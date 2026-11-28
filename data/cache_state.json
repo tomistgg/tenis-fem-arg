@@ -3,16 +3,16 @@
     "wta_full_calendar_cache.json": {
       "from": "2026-10-31",
       "to": "2027-12-31",
-      "fetchedAt": "2026-11-28T15:29:06Z",
-      "lastAttemptAt": "2026-11-28T15:29:06Z",
-      "fetchedRunId": "20261128T150848Z-cf6eac6917",
-      "lastAttemptRunId": "20261128T150848Z-cf6eac6917"
+      "fetchedAt": "2026-11-28T20:42:47Z",
+      "lastAttemptAt": "2026-11-28T20:42:47Z",
+      "fetchedRunId": "20261128T204044Z-faac49ef5a",
+      "lastAttemptRunId": "20261128T204044Z-faac49ef5a"
     },
     "itf_calendar_cache.json": {
       "year": 2026,
-      "count": 688,
-      "fetchedAt": "2026-11-28T14:18:35Z",
-      "lastAttemptAt": "2026-11-28T15:11:08Z",
+      "count": 721,
+      "fetchedAt": "2026-11-28T20:43:28Z",
+      "lastAttemptAt": "2026-11-28T20:43:28Z",
       "endYear": 2027
     }
   },
@@ -345,6 +345,13 @@
           "Simone Pratt",
           "Olivia Elliott"
         ]
+      },
+      "https://www.wtatennis.com/tournaments/2056/angers-125/2026/player-list": {
+        "duplicatePlayersAlerted": [
+          "Greet Minnen",
+          "Katarina Zavatska",
+          "Valentina Ryser"
+        ]
       }
     },
     "itf_drawsheets_cache.json": {
@@ -440,9 +447,6 @@
       },
       "1100203860_M_0": {
         "fetchedAt": "2026-07-13T02:12:20Z"
-      },
-      "1100205164_M_0": {
-        "fetchedAt": "2026-11-14T16:37:36Z"
       },
       "1100205140_Q_0": {
         "fetchedAt": "2026-11-14T21:57:59Z"
@@ -575,6 +579,12 @@
       },
       "1100205610_M_0": {
         "fetchedAt": "2026-11-28T15:00:03Z"
+      },
+      "1100205168_M_0": {
+        "fetchedAt": "2026-11-28T20:42:34Z"
+      },
+      "1100204038_M_0": {
+        "fetchedAt": "2026-11-28T20:54:28Z"
       }
     },
     "draws_store_cache.json": {
@@ -1279,10 +1289,13 @@
         "completedAt": "2026-11-23T02:57:26Z"
       },
       "https://www.wtatennis.com/tournaments/2052/buenos-aires-125/2026/player-list": {
-        "fetchedAt": "2026-11-28T15:20:43Z"
+        "fetchedAt": "2026-11-28T20:49:56Z"
       },
       "w-itf-bra-2026-016": {
-        "fetchedAt": "2026-11-28T15:20:44Z"
+        "fetchedAt": "2026-11-28T20:49:57Z"
+      },
+      "https://www.wtatennis.com/tournaments/2056/angers-125/2026/player-list": {
+        "fetchedAt": "2026-11-28T20:49:56Z"
       }
     }
   }

@@ -114,7 +114,9 @@
           {"round": 3, "match_num": 0, "winner_name": "V. Erjavec", "score": "WO"},
           {"round": 3, "match_num": 1, "winner_name": "J. Riera", "score": "75 61"},
           {"round": 3, "match_num": 2, "winner_name": "G. Maristany Zulet...", "score": "63 36 63"},
-          {"round": 3, "match_num": 3, "winner_name": "V. Lepchenko", "score": "63 67(0) 64"}
+          {"round": 3, "match_num": 3, "winner_name": "V. Lepchenko", "score": "63 67(0) 64"},
+          {"round": 4, "match_num": 0, "winner_name": "V. Erjavec", "score": "76(4) 61"},
+          {"round": 4, "match_num": 1, "winner_name": "G. Maristany Zulet...", "score": "60 62"}
         ],
         "round_labels": [
           "Round of 32",
@@ -150,7 +152,8 @@
           {"round": 1, "match_num": 1, "winner_name": "T. McGiffin / A. Osborne", "score": "63 64"},
           {"round": 1, "match_num": 2, "winner_name": "L. Ayala / S. A. Larraya Guidi", "score": "64 46 11-9"},
           {"round": 1, "match_num": 3, "winner_name": "A. Akli / A. Rencheli", "score": "63 64"},
-          {"round": 2, "match_num": 0, "winner_name": "N. Brancaccio / I. Oz", "score": "64 75"}
+          {"round": 2, "match_num": 0, "winner_name": "N. Brancaccio / I. Oz", "score": "64 75"},
+          {"round": 2, "match_num": 1, "winner_name": "A. Akli / A. Rencheli", "score": "63 57 10-7"}
         ],
         "round_labels": [
           "Quarterfinals",
@@ -239,7 +242,9 @@
           {"round": 3, "match_num": 0, "winner_name": "V. Strakhova", "score": "63 63"},
           {"round": 3, "match_num": 1, "winner_name": "D. Egorova", "score": "63 46 63"},
           {"round": 3, "match_num": 2, "winner_name": "R. Roura Llaverias", "score": "57 61 40 RET"},
-          {"round": 3, "match_num": 3, "winner_name": "L. Perez Alarcon", "score": "64 16 62"}
+          {"round": 3, "match_num": 3, "winner_name": "L. Perez Alarcon", "score": "64 16 62"},
+          {"round": 4, "match_num": 0, "winner_name": "V. Strakhova", "score": "64 64"},
+          {"round": 4, "match_num": 1, "winner_name": "R. Roura Llaverias", "score": "52 RET"}
         ],
         "round_labels": [
           "Round of 32",
@@ -250,6 +255,74 @@
         ],
         "num_rounds": 5,
         "wtn_gm": 13.2177
+      }
+    }
+  },
+  "https://www.wtatennis.com/tournaments/2056/angers-125/2026/player-list":
+  {
+    "meta":
+    {
+      "name": "WTA 125 Angers",
+      "level": "WTA 125",
+      "week": "Week of November 30",
+      "startDate": "2026-11-30",
+      "endDate": "2026-12-06",
+      "arg_visibility": {"has_arg_main":false,"has_arg_qual":false,"has_arg_any":false}
+    },
+    "draws":
+    {
+      "MDS":
+      {
+        "tournament_name": "Open Angers Loire Trelaze",
+        "location": "ANGERS, FRA",
+        "dates": "November 29- December 6 2026",
+        "prize": "€ 100,000",
+        "surface": "Hard, Indoor",
+        "draw_type": "SINGLES MAIN DRAW",
+        "draw_size": 32,
+        "players": [
+          {"pos": 1, "seed": "1", "name": "KARTAL, Sonay", "country": "GBR", "wtn": "7.32"},
+          {"pos": 2, "name": "PALICOVA, Barbora", "country": "CZE", "wtn": "10.2"},
+          {"pos": 3, "name": "ENCHEVA, Lidia", "country": "BUL", "wtn": "10.7"},
+          {"pos": 4, "name": "MINNEN, Greet", "country": "BEL", "wtn": "9.2"},
+          {"pos": 5, "name": "ZAVATSKA, Katarina", "country": "UKR", "wtn": "10.47"},
+          {"pos": 6, "entry": "WC", "name": "MARTYNOV, Diana", "country": "FRA", "wtn": "12.81"},
+          {"pos": 7, "entry": "WC", "name": "NGOUNOUE, Clervie", "country": "USA", "wtn": "11.82"},
+          {"pos": 8, "seed": "8", "name": "BUREL, Clara", "country": "FRA", "wtn": "8.7"},
+          {"pos": 9, "seed": "4", "name": "PODREZ, Veronika", "country": "UKR", "wtn": "8.96"},
+          {"pos": 10, "name": "BOLKVADZE, Mariam", "country": "GEO", "wtn": "10.6"},
+          {"pos": 11, "name": "DENCHEVA, Rositsa", "country": "BUL", "wtn": "9.83"},
+          {"pos": 12, "name": "FALKOWSKA, Weronika", "country": "POL", "wtn": "11.06"},
+          {"pos": 13, "name": "KHAMUTSIANSKAYA, Darya", "wtn": "10.66"},
+          {"pos": 14, "name": "PONCHET, Jessika", "country": "FRA", "wtn": "9.94"},
+          {"pos": 15, "entry": "WC", "name": "LEONARD, Manon", "country": "FRA", "wtn": "10.42"},
+          {"pos": 16, "seed": "7", "name": "KOSTOVIC, Teodora", "country": "SRB", "wtn": "9.6"},
+          {"pos": 17, "seed": "5", "name": "JACQUEMOT, Elsa", "country": "FRA", "wtn": "10.18"},
+          {"pos": 18, "name": "BOULARD, Liv", "country": "FRA", "wtn": "13.33"},
+          {"pos": 19, "name": "FALEI, Aliona", "wtn": "9.95"},
+          {"pos": 20, "name": "SOULIE, Alice", "country": "FRA", "wtn": "15.08"},
+          {"pos": 21, "name": "PRIDANKINA, Elena", "wtn": "9.76"},
+          {"pos": 22, "name": "RYSER, Valentina", "country": "SUI", "wtn": "11.55"},
+          {"pos": 23, "name": "FRIEDSAM, Anna-Lena", "country": "GER", "wtn": "10.64"},
+          {"pos": 24, "seed": "3", "name": "PIGATO, Lisa", "country": "ITA", "wtn": "9.63"},
+          {"pos": 25, "seed": "6", "name": "TUBELLO, Alice", "country": "FRA", "wtn": "8.86"},
+          {"pos": 26, "name": "DODIN, Oceane", "country": "FRA", "wtn": "9.96"},
+          {"pos": 27, "name": "DE STEFANO, Samira", "country": "ITA", "wtn": "9.76"},
+          {"pos": 28, "name": "HODZIC, Mina", "country": "GER", "wtn": "12.17"},
+          {"pos": 29, "name": "ILIEV, Sarah", "country": "FRA", "wtn": "12.81"},
+          {"pos": 30, "entry": "WC", "name": "LIM, Jenny", "country": "FRA", "wtn": "11.4"},
+          {"pos": 31, "name": "ASTAKHOVA, Darya", "wtn": "10.02"},
+          {"pos": 32, "seed": "2", "name": "ZHANG, Shuai", "country": "CHN", "wtn": "9.61"}
+        ],
+        "round_labels": [
+          "Round of 32",
+          "Round of 16",
+          "Quarterfinals",
+          "Semifinals",
+          "Final"
+        ],
+        "num_rounds": 5,
+        "wtn_gm": 10.4299
       }
     }
   }
