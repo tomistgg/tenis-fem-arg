@@ -3,16 +3,16 @@
     "wta_full_calendar_cache.json": {
       "from": "2026-10-31",
       "to": "2027-12-31",
-      "fetchedAt": "2026-11-28T14:17:44Z",
-      "lastAttemptAt": "2026-11-28T14:17:44Z",
-      "fetchedRunId": "20261128T141633Z-f29eee39ba",
-      "lastAttemptRunId": "20261128T141633Z-f29eee39ba"
+      "fetchedAt": "2026-11-28T15:29:06Z",
+      "lastAttemptAt": "2026-11-28T15:29:06Z",
+      "fetchedRunId": "20261128T150848Z-cf6eac6917",
+      "lastAttemptRunId": "20261128T150848Z-cf6eac6917"
     },
     "itf_calendar_cache.json": {
       "year": 2026,
-      "count": 721,
+      "count": 688,
       "fetchedAt": "2026-11-28T14:18:35Z",
-      "lastAttemptAt": "2026-11-28T14:18:35Z",
+      "lastAttemptAt": "2026-11-28T15:11:08Z",
       "endYear": 2027
     }
   },
@@ -1279,10 +1279,10 @@
         "completedAt": "2026-11-23T02:57:26Z"
       },
       "https://www.wtatennis.com/tournaments/2052/buenos-aires-125/2026/player-list": {
-        "fetchedAt": "2026-11-28T14:57:39Z"
+        "fetchedAt": "2026-11-28T15:20:43Z"
       },
       "w-itf-bra-2026-016": {
-        "fetchedAt": "2026-11-28T14:57:40Z"
+        "fetchedAt": "2026-11-28T15:20:44Z"
       }
     }
   }
