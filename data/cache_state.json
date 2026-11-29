@@ -3,16 +3,16 @@
     "wta_full_calendar_cache.json": {
       "from": "2026-11-01",
       "to": "2027-12-31",
-      "fetchedAt": "2026-11-29T14:57:30Z",
-      "lastAttemptAt": "2026-11-29T14:57:30Z",
-      "fetchedRunId": "20261129T145555Z-cd954edb29",
-      "lastAttemptRunId": "20261129T145555Z-cd954edb29"
+      "fetchedAt": "2026-11-29T22:30:24Z",
+      "lastAttemptAt": "2026-11-29T22:30:24Z",
+      "fetchedRunId": "20261129T222825Z-c3c4ba2a8a",
+      "lastAttemptRunId": "20261129T222825Z-c3c4ba2a8a"
     },
     "itf_calendar_cache.json": {
       "year": 2026,
       "count": 721,
-      "fetchedAt": "2026-11-29T15:00:56Z",
-      "lastAttemptAt": "2026-11-29T15:00:56Z",
+      "fetchedAt": "2026-11-29T22:33:46Z",
+      "lastAttemptAt": "2026-11-29T22:33:46Z",
       "endYear": 2027
     }
   },
@@ -1277,16 +1277,18 @@
         "completedAt": "2026-11-23T02:57:26Z"
       },
       "https://www.wtatennis.com/tournaments/2052/buenos-aires-125/2026/player-list": {
-        "fetchedAt": "2026-11-29T15:28:59Z"
+        "fetchedAt": "2026-11-29T22:34:48Z",
+        "completedAt": "2026-11-29T22:34:48Z"
       },
       "w-itf-bra-2026-016": {
-        "fetchedAt": "2026-11-29T15:28:59Z"
+        "fetchedAt": "2026-11-29T22:34:48Z",
+        "completedAt": "2026-11-29T22:34:48Z"
       },
       "https://www.wtatennis.com/tournaments/2056/angers-125/2026/player-list": {
-        "fetchedAt": "2026-11-29T15:28:59Z"
+        "fetchedAt": "2026-11-29T22:34:48Z"
       },
       "w-itf-per-2026-001": {
-        "fetchedAt": "2026-11-29T15:31:13Z"
+        "fetchedAt": "2026-11-29T22:37:05Z"
       }
     }
   }

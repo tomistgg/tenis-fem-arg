@@ -1,10 +1,10 @@
 {
   "from": "2026-11-01",
   "to": "2027-12-31",
-  "fetchedAt": "2026-11-29T14:57:30Z",
-  "lastAttemptAt": "2026-11-29T14:57:30Z",
-  "fetchedRunId": "20261129T145555Z-cd954edb29",
-  "lastAttemptRunId": "20261129T145555Z-cd954edb29",
+  "fetchedAt": "2026-11-29T22:30:24Z",
+  "lastAttemptAt": "2026-11-29T22:30:24Z",
+  "fetchedRunId": "20261129T222825Z-c3c4ba2a8a",
+  "lastAttemptRunId": "20261129T222825Z-c3c4ba2a8a",
   "items": [
     {
       "tournamentGroup": { "id": 1023, "name": "GUANGZHOU", "level": "WTA 250" },
@@ -372,7 +372,7 @@
       "title": "Copa Colsanitas Colsubsidio - Bogota, COL", "level": "WTA 250",
       "surface": "Clay", "inOutdoor": "O",
       "city": "BOGOTA", "country": "COL",
-      "singlesDrawSize": 0
+      "singlesDrawSize": 32
     },
     {
       "tournamentGroup": { "id": 804, "name": "CHARLESTON", "level": "WTA 500" },
@@ -380,7 +380,7 @@
       "title": "Credit One Charleston Open - Charleston, SC, USA", "level": "WTA 500",
       "surface": "Clay", "inOutdoor": "O",
       "city": "CHARLESTON", "country": "USA",
-      "singlesDrawSize": 0
+      "singlesDrawSize": 48
     },
     {
       "tournamentGroup": { "id": 528, "name": "LINZ", "level": "WTA 500" },
