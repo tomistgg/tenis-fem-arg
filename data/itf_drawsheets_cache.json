@@ -1,1236 +1,4 @@
 {
-  "1100205159_M_0":
-    {
-      "data":
-        {
-          "eventId": 1100724061, "drawsheetStructure": "KO",
-          "koGroups": [
-              {
-                "rounds": [
-                    {
-                      "roundDesc": "1st Round", "roundNumber": 1,
-                      "matches": [
-                          {
-                            "matchId": 1183786142, "playStatusCode": "PC",
-                            "teams": [
-                                {
-                                  "scores": ["6(5)",6,7], "isWinner": true, "seeding": 1, "entryStatus": "DA",
-                                  "player": {"playerId":800544012,"nationality":"BUL","givenName":"Elizara","familyName":"Yaneva"}
-                                },
-                                {
-                                  "scores": [7,4,"6(5)"], "isWinner": false, "entryStatus": "DA",
-                                  "player": {"playerId":800399886,"nationality":"EST","givenName":"Elena","familyName":"Malygina"}
-                                }
-                            ]
-                          },
-                          {
-                            "matchId": 1183786143, "playStatusCode": "PC",
-                            "teams": [
-                                {
-                                  "scores": [6,4,7], "isWinner": true, "entryStatus": "Q",
-                                  "player": {"playerId":800579453,"nationality":"GER","givenName":"Julia","familyName":"Stusek"}
-                                },
-                                {
-                                  "scores": [4,6,5], "isWinner": false, "entryStatus": "WC",
-                                  "player": {"playerId":800571573,"nationality":"CZE","givenName":"Amelie Justine","familyName":"Hejtmanek"}
-                                }
-                            ]
-                          },
-                          {
-                            "matchId": 1183786144, "playStatusCode": "PC", "resultStatusDesc": "Retired", "resultStatusCode": "RET",
-                            "teams": [
-                                {
-                                  "scores": [6,3], "isWinner": true, "entryStatus": "DA",
-                                  "player": {"playerId":800341823,"nationality":"GEO","givenName":"Mariam","familyName":"Bolkvadze"}
-                                },
-                                {
-                                  "scores": [4,0], "isWinner": false, "entryStatus": "DA",
-                                  "player": {"playerId":800487933,"nationality":"SRB","givenName":"Lola","familyName":"Radivojevic"}
-                                }
-                            ]
-                          },
-                          {
-                            "matchId": 1183786145, "playStatusCode": "PC",
-                            "teams": [
-                                {
-                                  "scores": [6,6], "isWinner": true, "entryStatus": "Q",
-                                  "player": {"playerId":800638346,"nationality":"CZE","givenName":"Denisa","familyName":"Zoldakova"}
-                                },
-                                {
-                                  "scores": [3,3], "isWinner": false, "seeding": 6, "entryStatus": "DA",
-                                  "player": {"playerId":800413049,"nationality":"MLT","givenName":"Francesca","familyName":"Curmi"}
-                                }
-                            ]
-                          },
-                          {
-                            "matchId": 1183786146, "playStatusCode": "PC",
-                            "teams": [
-                                {
-                                  "scores": [6,6], "isWinner": true, "seeding": 3, "entryStatus": "DA",
-                                  "player": {"playerId":800467264,"nationality":"UKR","givenName":"Anastasiia","familyName":"Sobolieva"}
-                                },
-                                {
-                                  "scores": [4,3], "isWinner": false, "entryStatus": "WC",
-                                  "player": {"playerId":800565070,"nationality":"SVK","givenName":"Renata","familyName":"Jamrichova"}
-                                }
-                            ]
-                          },
-                          {
-                            "matchId": 1183786147, "playStatusCode": "PC",
-                            "teams": [
-                                {
-                                  "scores": [6,7], "isWinner": true, "entryStatus": "Q",
-                                  "player": {"playerId":800392097,"nationality":"GBR","givenName":"Emily","familyName":"Appleton"}
-                                },
-                                {
-                                  "scores": [4,5], "isWinner": false, "entryStatus": "Q",
-                                  "player": {"playerId":800513553,"nationality":"GBR","givenName":"Amelia","familyName":"Rajecki"}
-                                }
-                            ]
-                          },
-                          {
-                            "matchId": 1183786148, "playStatusCode": "PC", "resultStatusDesc": "Retired", "resultStatusCode": "RET",
-                            "teams": [
-                                {
-                                  "scores": [3,0], "isWinner": false, "entryStatus": "DA",
-                                  "player": {"playerId":800367920,"nationality":"FIN","givenName":"Anastasia","familyName":"Kulikova"}
-                                },
-                                {
-                                  "scores": [6,1], "isWinner": true, "entryStatus": "DA",
-                                  "player": {"playerId":800572951,"nationality":"CZE","givenName":"Alena","familyName":"Kovackova"}
-                                }
-                            ]
-                          },
-                          {
-                            "matchId": 1183786149, "playStatusCode": "PC",
-                            "teams": [
-                                {
-                                  "scores": [6,6], "isWinner": true, "entryStatus": "DA",
-                                  "player": {"playerId":800338206,"nationality":"FRA","givenName":"Jessika","familyName":"Ponchet"}
-                                },
-                                {
-                                  "scores": [2,0], "isWinner": false, "seeding": 8, "entryStatus": "DA",
-                                  "player": {"playerId":800340155,"nationality":"CAN","givenName":"Katherine","familyName":"Sebov"}
-                                }
-                            ]
-                          },
-                          {
-                            "matchId": 1183786150, "playStatusCode": "PC",
-                            "teams": [
-                                {
-                                  "scores": [6,6], "isWinner": true, "seeding": 7, "entryStatus": "DA",
-                                  "player": {"playerId":800478342,"nationality":"GBR","givenName":"Alicia","familyName":"Dudeney"}
-                                },
-                                {
-                                  "scores": [4,2], "isWinner": false, "entryStatus": "WC",
-                                  "player": {"playerId":800508848,"nationality":"SVK","givenName":"Radka","familyName":"Zelnickova"}
-                                }
-                            ]
-                          },
-                          {
-                            "matchId": 1183786151, "playStatusCode": "PC",
-                            "teams": [
-                                {
-                                  "scores": [7,6], "isWinner": true, "entryStatus": "Q",
-                                  "player": {"playerId":800645834,"nationality":"GBR","givenName":"Mika","familyName":"Stojsavljevic"}
-                                },
-                                {
-                                  "scores": [5,2], "isWinner": false, "entryStatus": "Q",
-                                  "player": {"playerId":800442989,"nationality":"CZE","givenName":"Petra","familyName":"Sedlackova"}
-                                }
-                            ]
-                          },
-                          {
-                            "matchId": 1183786152, "playStatusCode": "PC",
-                            "teams": [
-                                {
-                                  "scores": [6,6], "isWinner": true, "entryStatus": "Q",
-                                  "player": {"playerId":800372529,"nationality":"CZE","givenName":"Aneta","familyName":"Laboutkova"}
-                                },
-                                {
-                                  "scores": [1,0], "isWinner": false, "entryStatus": "WC",
-                                  "player": {"playerId":800623936,"nationality":"SVK","givenName":"Silvia","familyName":"Husarova"}
-                                }
-                            ]
-                          },
-                          {
-                            "matchId": 1183786153, "playStatusCode": "PC",
-                            "teams": [
-                                {
-                                  "scores": ["6(2)",4], "isWinner": false, "entryStatus": "DA",
-                                  "player": {"playerId":800581729,"nationality":"USA","givenName":"Carolyn","familyName":"Ansari"}
-                                },
-                                {
-                                  "scores": [7,6], "isWinner": true, "seeding": 4, "entryStatus": "DA",
-                                  "player": {"playerId":800531859,"nationality":"SRB","givenName":"Mia","familyName":"Ristic"}
-                                }
-                            ]
-                          },
-                          {
-                            "matchId": 1183786154, "playStatusCode": "PC",
-                            "teams": [
-                                {
-                                  "scores": [6,6], "isWinner": true, "seeding": 5, "entryStatus": "DA",
-                                  "player": {"playerId":800391778,"nationality":"NED","givenName":"Suzan","familyName":"Lamens"}
-                                },
-                                {
-                                  "scores": [3,2], "isWinner": false, "entryStatus": "DA",
-                                  "player": {"playerId":800520666,"nationality":"BUL","givenName":"Lidia","familyName":"Encheva"}
-                                }
-                            ]
-                          },
-                          {
-                            "matchId": 1183786155, "playStatusCode": "PC",
-                            "teams": [
-                                {
-                                  "scores": [6,6], "isWinner": true, "entryStatus": "Q",
-                                  "player": {"playerId":800361815,"nationality":"GBR","givenName":"Jodie Anna","familyName":"Burrage"}
-                                },
-                                {
-                                  "scores": [3,0], "isWinner": false, "entryStatus": "DA",
-                                  "player": {"playerId":800521912,"nationality":"GER","givenName":"Ella","familyName":"Seidel"}
-                                }
-                            ]
-                          },
-                          {
-                            "matchId": 1183786156, "playStatusCode": "PC",
-                            "teams": [
-                                {
-                                  "scores": [6,1,6], "isWinner": true, "entryStatus": "DA",
-                                  "player": {"playerId":800492340,"nationality":"BLR","givenName":"Daria","familyName":"KHOMUTSIANSKAYA"}
-                                },
-                                {
-                                  "scores": [3,6,1], "isWinner": false, "entryStatus": "DA",
-                                  "player": {"playerId":800327978,"nationality":"FRA","givenName":"Oceane","familyName":"Dodin"}
-                                }
-                            ]
-                          },
-                          {
-                            "matchId": 1183786157, "playStatusCode": "PC",
-                            "teams": [
-                                {
-                                  "scores": [6,6], "isWinner": true, "entryStatus": "DA",
-                                  "player": {"playerId":800332378,"nationality":"BEL","givenName":"Greet","familyName":"Minnen"}
-                                },
-                                {
-                                  "scores": [2,2], "isWinner": false, "seeding": 2, "entryStatus": "DA",
-                                  "player": {"playerId":800569456,"nationality":"SRB","givenName":"Teodora","familyName":"Kostovic"}
-                                }
-                            ]
-                          }
-                      ],
-                      "ties": null
-                    },
-                    {
-                      "roundDesc": "2nd Round", "roundNumber": 2,
-                      "matches": [
-                          {
-                            "matchId": 1183786134, "playStatusCode": "PC",
-                            "teams": [
-                                {
-                                  "scores": [6,6], "isWinner": true, "seeding": 1, "entryStatus": "DA",
-                                  "player": {"playerId":800544012,"nationality":"BUL","givenName":"Elizara","familyName":"Yaneva"}
-                                },
-                                {
-                                  "scores": [1,2], "isWinner": false, "entryStatus": "Q",
-                                  "player": {"playerId":800579453,"nationality":"GER","givenName":"Julia","familyName":"Stusek"}
-                                }
-                            ]
-                          },
-                          {
-                            "matchId": 1183786135, "playStatusCode": "PC",
-                            "teams": [
-                                {
-                                  "scores": [6,6], "isWinner": true, "entryStatus": "DA",
-                                  "player": {"playerId":800341823,"nationality":"GEO","givenName":"Mariam","familyName":"Bolkvadze"}
-                                },
-                                {
-                                  "scores": [4,2], "isWinner": false, "entryStatus": "Q",
-                                  "player": {"playerId":800638346,"nationality":"CZE","givenName":"Denisa","familyName":"Zoldakova"}
-                                }
-                            ]
-                          },
-                          {
-                            "matchId": 1183786136, "playStatusCode": "PC", "resultStatusDesc": "Retired", "resultStatusCode": "RET",
-                            "teams": [
-                                {
-                                  "scores": [5,1], "isWinner": false, "seeding": 3, "entryStatus": "DA",
-                                  "player": {"playerId":800467264,"nationality":"UKR","givenName":"Anastasiia","familyName":"Sobolieva"}
-                                },
-                                {
-                                  "scores": [7,2], "isWinner": true, "entryStatus": "Q",
-                                  "player": {"playerId":800392097,"nationality":"GBR","givenName":"Emily","familyName":"Appleton"}
-                                }
-                            ]
-                          },
-                          {
-                            "matchId": 1183786137, "playStatusCode": "PC",
-                            "teams": [
-                                {
-                                  "scores": [5,1], "isWinner": false, "entryStatus": "DA",
-                                  "player": {"playerId":800572951,"nationality":"CZE","givenName":"Alena","familyName":"Kovackova"}
-                                },
-                                {
-                                  "scores": [7,6], "isWinner": true, "entryStatus": "DA",
-                                  "player": {"playerId":800338206,"nationality":"FRA","givenName":"Jessika","familyName":"Ponchet"}
-                                }
-                            ]
-                          },
-                          {
-                            "matchId": 1183786138, "playStatusCode": "PC",
-                            "teams": [
-                                {
-                                  "scores": [3,6,3], "isWinner": false, "seeding": 7, "entryStatus": "DA",
-                                  "player": {"playerId":800478342,"nationality":"GBR","givenName":"Alicia","familyName":"Dudeney"}
-                                },
-                                {
-                                  "scores": [6,2,6], "isWinner": true, "entryStatus": "Q",
-                                  "player": {"playerId":800645834,"nationality":"GBR","givenName":"Mika","familyName":"Stojsavljevic"}
-                                }
-                            ]
-                          },
-                          {
-                            "matchId": 1183786139, "playStatusCode": "PC",
-                            "teams": [
-                                {
-                                  "scores": [6,2,3], "isWinner": false, "entryStatus": "Q",
-                                  "player": {"playerId":800372529,"nationality":"CZE","givenName":"Aneta","familyName":"Laboutkova"}
-                                },
-                                {
-                                  "scores": [4,6,6], "isWinner": true, "seeding": 4, "entryStatus": "DA",
-                                  "player": {"playerId":800531859,"nationality":"SRB","givenName":"Mia","familyName":"Ristic"}
-                                }
-                            ]
-                          },
-                          {
-                            "matchId": 1183786140, "playStatusCode": "PC",
-                            "teams": [
-                                {
-                                  "scores": [6,6], "isWinner": true, "seeding": 5, "entryStatus": "DA",
-                                  "player": {"playerId":800391778,"nationality":"NED","givenName":"Suzan","familyName":"Lamens"}
-                                },
-                                {
-                                  "scores": [3,4], "isWinner": false, "entryStatus": "Q",
-                                  "player": {"playerId":800361815,"nationality":"GBR","givenName":"Jodie Anna","familyName":"Burrage"}
-                                }
-                            ]
-                          },
-                          {
-                            "matchId": 1183786141, "playStatusCode": "PC",
-                            "teams": [
-                                {
-                                  "scores": [0,"6(5)"], "isWinner": false, "entryStatus": "DA",
-                                  "player": {"playerId":800492340,"nationality":"BLR","givenName":"Daria","familyName":"KHOMUTSIANSKAYA"}
-                                },
-                                {
-                                  "scores": [6,7], "isWinner": true, "entryStatus": "DA",
-                                  "player": {"playerId":800332378,"nationality":"BEL","givenName":"Greet","familyName":"Minnen"}
-                                }
-                            ]
-                          }
-                      ],
-                      "ties": null
-                    },
-                    {
-                      "roundDesc": "Quarter-finals", "roundNumber": 3,
-                      "matches": [
-                          {
-                            "matchId": 1183786130, "playStatusCode": "PC",
-                            "teams": [
-                                {
-                                  "scores": [6,6], "isWinner": true, "seeding": 1, "entryStatus": "DA",
-                                  "player": {"playerId":800544012,"nationality":"BUL","givenName":"Elizara","familyName":"Yaneva"}
-                                },
-                                {
-                                  "scores": [2,4], "isWinner": false, "entryStatus": "DA",
-                                  "player": {"playerId":800341823,"nationality":"GEO","givenName":"Mariam","familyName":"Bolkvadze"}
-                                }
-                            ]
-                          },
-                          {
-                            "matchId": 1183786131, "playStatusCode": "PC",
-                            "teams": [
-                                {
-                                  "scores": [3,7,7], "isWinner": true, "entryStatus": "Q",
-                                  "player": {"playerId":800392097,"nationality":"GBR","givenName":"Emily","familyName":"Appleton"}
-                                },
-                                {
-                                  "scores": [6,"6(6)",5], "isWinner": false, "entryStatus": "DA",
-                                  "player": {"playerId":800338206,"nationality":"FRA","givenName":"Jessika","familyName":"Ponchet"}
-                                }
-                            ]
-                          },
-                          {
-                            "matchId": 1183786132, "playStatusCode": "PC",
-                            "teams": [
-                                {
-                                  "scores": [6,3,6], "isWinner": true, "entryStatus": "Q",
-                                  "player": {"playerId":800645834,"nationality":"GBR","givenName":"Mika","familyName":"Stojsavljevic"}
-                                },
-                                {
-                                  "scores": [4,6,0], "isWinner": false, "seeding": 4, "entryStatus": "DA",
-                                  "player": {"playerId":800531859,"nationality":"SRB","givenName":"Mia","familyName":"Ristic"}
-                                }
-                            ]
-                          },
-                          {
-                            "matchId": 1183786133, "playStatusCode": "PC",
-                            "teams": [
-                                {
-                                  "scores": [5,1], "isWinner": false, "seeding": 5, "entryStatus": "DA",
-                                  "player": {"playerId":800391778,"nationality":"NED","givenName":"Suzan","familyName":"Lamens"}
-                                },
-                                {
-                                  "scores": [7,6], "isWinner": true, "entryStatus": "DA",
-                                  "player": {"playerId":800332378,"nationality":"BEL","givenName":"Greet","familyName":"Minnen"}
-                                }
-                            ]
-                          }
-                      ],
-                      "ties": null
-                    },
-                    {
-                      "roundDesc": "Semi-finals", "roundNumber": 4,
-                      "matches": [
-                          {
-                            "matchId": 1183786128, "playStatusCode": "PC",
-                            "teams": [
-                                {
-                                  "scores": [6,6], "isWinner": true, "seeding": 1, "entryStatus": "DA",
-                                  "player": {"playerId":800544012,"nationality":"BUL","givenName":"Elizara","familyName":"Yaneva"}
-                                },
-                                {
-                                  "scores": [0,2], "isWinner": false, "entryStatus": "Q",
-                                  "player": {"playerId":800392097,"nationality":"GBR","givenName":"Emily","familyName":"Appleton"}
-                                }
-                            ]
-                          },
-                          {
-                            "matchId": 1183786129, "playStatusCode": "PC",
-                            "teams": [
-                                {
-                                  "scores": [7,5,6], "isWinner": true, "entryStatus": "Q",
-                                  "player": {"playerId":800645834,"nationality":"GBR","givenName":"Mika","familyName":"Stojsavljevic"}
-                                },
-                                {
-                                  "scores": ["6(5)",7,4], "isWinner": false, "entryStatus": "DA",
-                                  "player": {"playerId":800332378,"nationality":"BEL","givenName":"Greet","familyName":"Minnen"}
-                                }
-                            ]
-                          }
-                      ],
-                      "ties": null
-                    },
-                    {
-                      "roundDesc": "Final", "roundNumber": 5,
-                      "matches": [
-                          {
-                            "matchId": 1183786127, "playStatusCode": "PC",
-                            "teams": [
-                                {
-                                  "scores": [7,6], "isWinner": true, "seeding": 1, "entryStatus": "DA",
-                                  "player": {"playerId":800544012,"nationality":"BUL","givenName":"Elizara","familyName":"Yaneva"}
-                                },
-                                {
-                                  "scores": ["6(1)",3], "isWinner": false, "entryStatus": "Q",
-                                  "player": {"playerId":800645834,"nationality":"GBR","givenName":"Mika","familyName":"Stojsavljevic"}
-                                }
-                            ]
-                          }
-                      ],
-                      "ties": null
-                    }
-                ]
-              }
-          ],
-          "rrGroups": null
-        }
-    },
-  "1100205159_Q_0":
-    {
-      "data":
-        {
-          "eventId": 1100724062, "drawsheetStructure": "KO",
-          "koGroups": [
-              {
-                "rounds": [
-                    {
-                      "roundDesc": "1st Round", "roundNumber": 1,
-                      "matches": [
-                          {
-                            "matchId": 1183786166, "playStatusCode": "PC",
-                            "teams": [
-                                {
-                                  "scores": [6,6], "isWinner": true, "seeding": 1, "entryStatus": "DA",
-                                  "player": {"playerId":800645834,"nationality":"GBR","givenName":"Mika","familyName":"Stojsavljevic"}
-                                },
-                                {
-                                  "scores": [1,1], "isWinner": false, "entryStatus": "DA",
-                                  "player": {"playerId":800576602,"nationality":"GER","givenName":"Lola","familyName":"Giza"}
-                                }
-                            ]
-                          },
-                          {
-                            "matchId": 1183786167, "playStatusCode": "PC",
-                            "teams": [
-                                {
-                                  "scores": [6,1,6], "isWinner": true, "entryStatus": "DA",
-                                  "player": {"playerId":800640533,"nationality":"POL","givenName":"Amelia","familyName":"Paszun"}
-                                },
-                                {
-                                  "scores": [1,6,4], "isWinner": false, "seeding": 9, "entryStatus": "DA",
-                                  "player": {"playerId":800315881,"nationality":"CRO","givenName":"Tena","familyName":"Lukas"}
-                                }
-                            ]
-                          },
-                          {
-                            "matchId": 1183786168, "playStatusCode": "PC",
-                            "teams": [
-                                {
-                                  "scores": [6,6], "isWinner": true, "seeding": 2, "entryStatus": "DA",
-                                  "player": {"playerId":800579453,"nationality":"GER","givenName":"Julia","familyName":"Stusek"}
-                                },
-                                {
-                                  "scores": [2,3], "isWinner": false, "entryStatus": "DA",
-                                  "player": {"playerId":800487865,"nationality":"UKR","givenName":"Kateryna","familyName":"Lazarenko"}
-                                }
-                            ]
-                          },
-                          {
-                            "matchId": 1183786169, "playStatusCode": "PC",
-                            "teams": [
-                                {
-                                  "scores": [6,"6(5)",4], "isWinner": false, "entryStatus": "DA",
-                                  "player": {"playerId":800557633,"nationality":"UZB","givenName":"Laima","familyName":"Vladson"}
-                                },
-                                {
-                                  "scores": [2,7,6], "isWinner": true, "seeding": 16, "entryStatus": "DA",
-                                  "player": {"playerId":800535870,"nationality":"BEL","givenName":"Jana","familyName":"Otzipka"}
-                                }
-                            ]
-                          },
-                          {
-                            "matchId": 1183786170, "playStatusCode": "PC",
-                            "teams": [
-                                {
-                                  "scores": [6,6], "isWinner": true, "seeding": 3, "entryStatus": "DA",
-                                  "player": {"playerId":800513553,"nationality":"GBR","givenName":"Amelia","familyName":"Rajecki"}
-                                },
-                                {
-                                  "scores": [4,1], "isWinner": false, "entryStatus": "DA",
-                                  "player": {"playerId":800598394,"nationality":"CZE","givenName":"Amy","familyName":"Sucha"}
-                                }
-                            ]
-                          },
-                          {
-                            "matchId": 1183786171, "playStatusCode": "PC",
-                            "teams": [
-                                {
-                                  "scores": [6,6], "isWinner": true, "entryStatus": "DA",
-                                  "player": {"playerId":800542873,"nationality":"BUL","givenName":"Iva","familyName":"Ivanova"}
-                                },
-                                {
-                                  "scores": [4,2], "isWinner": false, "seeding": 13, "entryStatus": "DA",
-                                  "player": {"playerId":800534730,"nationality":"CZE","givenName":"Lucie","familyName":"Petruzelova"}
-                                }
-                            ]
-                          },
-                          {
-                            "matchId": 1183786172, "playStatusCode": "PC",
-                            "teams": [
-                                {
-                                  "scores": [6,6], "isWinner": true, "seeding": 4, "entryStatus": "DA",
-                                  "player": {"playerId":800638346,"nationality":"CZE","givenName":"Denisa","familyName":"Zoldakova"}
-                                },
-                                {
-                                  "scores": [2,2], "isWinner": false, "entryStatus": "WC",
-                                  "player": {"playerId":800590632,"nationality":"UKR","givenName":"Anastasiia","familyName":"Hnidets"}
-                                }
-                            ]
-                          },
-                          {
-                            "matchId": 1183786173, "playStatusCode": "PC",
-                            "teams": [
-                                {
-                                  "scores": ["6(7)",3], "isWinner": false, "entryStatus": "DA",
-                                  "player": {"playerId":800543880,"nationality":"RUS","givenName":"Valeriia","familyName":"Artemeva"}
-                                },
-                                {
-                                  "scores": [7,6], "isWinner": true, "seeding": 14, "entryStatus": "DA",
-                                  "player": {"playerId":800460522,"nationality":"NED","givenName":"Jasmijn","familyName":"Gimbrere"}
-                                }
-                            ]
-                          },
-                          {
-                            "matchId": 1183786174, "playStatusCode": "PC",
-                            "teams": [
-                                {
-                                  "scores": [7,4,6], "isWinner": true, "seeding": 5, "entryStatus": "DA",
-                                  "player": {"playerId":800372529,"nationality":"CZE","givenName":"Aneta","familyName":"Laboutkova"}
-                                },
-                                {
-                                  "scores": ["6(5)",6,4], "isWinner": false, "entryStatus": "WC",
-                                  "player": {"playerId":800654767,"nationality":"SVK","givenName":"Kali","familyName":"Supova"}
-                                }
-                            ]
-                          },
-                          {
-                            "matchId": 1183786175, "playStatusCode": "PC",
-                            "teams": [
-                                {
-                                  "scores": [3,3], "isWinner": false, "entryStatus": "WC",
-                                  "player": {"playerId":800566937,"nationality":"SVK","givenName":"Dominika","familyName":"Pirohova"}
-                                },
-                                {
-                                  "scores": [6,6], "isWinner": true, "seeding": 15, "entryStatus": "DA",
-                                  "player": {"playerId":800370524,"nationality":"CZE","givenName":"Aneta","familyName":"Kucmova"}
-                                }
-                            ]
-                          },
-                          {
-                            "matchId": 1183786176, "playStatusCode": "PC",
-                            "teams": [
-                                {
-                                  "scores": [6,6], "isWinner": true, "seeding": 6, "entryStatus": "DA",
-                                  "player": {"playerId":800154823,"nationality":"BUL","givenName":"Isabella","familyName":"Shinikova"}
-                                },
-                                {
-                                  "scores": [4,0], "isWinner": false, "entryStatus": "WC",
-                                  "player": {"playerId":800596592,"nationality":"SVK","givenName":"Vanesa","familyName":"Salaiova"}
-                                }
-                            ]
-                          },
-                          {
-                            "matchId": 1183786177, "playStatusCode": "PC",
-                            "teams": [
-                                {
-                                  "scores": [4,3], "isWinner": false, "entryStatus": "DA",
-                                  "player": {"playerId":800473288,"nationality":"USA","givenName":"Dalayna","familyName":"Hewitt"}
-                                },
-                                {
-                                  "scores": [6,6], "isWinner": true, "seeding": 12, "entryStatus": "DA",
-                                  "player": {"playerId":800361815,"nationality":"GBR","givenName":"Jodie Anna","familyName":"Burrage"}
-                                }
-                            ]
-                          },
-                          {
-                            "matchId": 1183786178, "playStatusCode": "PC",
-                            "teams": [
-                                {
-                                  "scores": [2,6,5], "isWinner": false, "seeding": 7, "entryStatus": "DA",
-                                  "player": {"playerId":800545846,"nationality":"LAT","givenName":"Beatrise","familyName":"Zeltina"}
-                                },
-                                {
-                                  "scores": [6,2,7], "isWinner": true, "entryStatus": "DA",
-                                  "player": {"playerId":800442989,"nationality":"CZE","givenName":"Petra","familyName":"Sedlackova"}
-                                }
-                            ]
-                          },
-                          {
-                            "matchId": 1183786179, "playStatusCode": "PC",
-                            "teams": [
-                                {
-                                  "scores": [6,6], "isWinner": true, "entryStatus": "DA",
-                                  "player": {"playerId":800295357,"nationality":"ESP","givenName":"Georgina","familyName":"Garcia-Perez"}
-                                },
-                                {
-                                  "scores": [3,3], "isWinner": false, "seeding": 10, "entryStatus": "DA",
-                                  "player": {"playerId":800495699,"nationality":"ROU","givenName":"Maria Sara","familyName":"Popa"}
-                                }
-                            ]
-                          },
-                          {
-                            "matchId": 1183786180, "playStatusCode": "PC",
-                            "teams": [
-                                {
-                                  "scores": [6,6], "isWinner": true, "seeding": 8, "entryStatus": "DA",
-                                  "player": {"playerId":800392097,"nationality":"GBR","givenName":"Emily","familyName":"Appleton"}
-                                },
-                                {
-                                  "scores": [4,2], "isWinner": false, "entryStatus": "WC",
-                                  "player": {"playerId":800640040,"nationality":"SVK","givenName":"Nikola","familyName":"Farkasova"}
-                                }
-                            ]
-                          },
-                          {
-                            "matchId": 1183786181, "playStatusCode": "PC",
-                            "teams": [
-                                {
-                                  "scores": [2,6,6], "isWinner": true, "entryStatus": "DA",
-                                  "player": {"playerId":800441280,"nationality":"RUS","givenName":"Milana","familyName":"Zhabrailova"}
-                                },
-                                {
-                                  "scores": [6,3,2], "isWinner": false, "seeding": 11, "entryStatus": "DA",
-                                  "player": {"playerId":800590692,"nationality":"ITA","givenName":"Isabella Maria","familyName":"Serban"}
-                                }
-                            ]
-                          }
-                      ],
-                      "ties": null
-                    },
-                    {
-                      "roundDesc": "2nd Round", "roundNumber": 2,
-                      "matches": [
-                          {
-                            "matchId": 1183786158, "playStatusCode": "TP",
-                            "teams": [
-                                {
-                                  "scores": [], "isWinner": false, "seeding": 1, "entryStatus": "DA",
-                                  "player": {"playerId":800645834,"nationality":"GBR","givenName":"Mika","familyName":"Stojsavljevic"}
-                                },
-                                {
-                                  "scores": [], "isWinner": false, "entryStatus": "DA",
-                                  "player": {"playerId":800640533,"nationality":"POL","givenName":"Amelia","familyName":"Paszun"}
-                                }
-                            ]
-                          },
-                          {
-                            "matchId": 1183786159, "playStatusCode": "TP",
-                            "teams": [
-                                {
-                                  "scores": [], "isWinner": false, "seeding": 2, "entryStatus": "DA",
-                                  "player": {"playerId":800579453,"nationality":"GER","givenName":"Julia","familyName":"Stusek"}
-                                },
-                                {
-                                  "scores": [], "isWinner": false, "seeding": 16, "entryStatus": "DA",
-                                  "player": {"playerId":800535870,"nationality":"BEL","givenName":"Jana","familyName":"Otzipka"}
-                                }
-                            ]
-                          },
-                          {
-                            "matchId": 1183786160, "playStatusCode": "TP",
-                            "teams": [
-                                {
-                                  "scores": [], "isWinner": false, "seeding": 3, "entryStatus": "DA",
-                                  "player": {"playerId":800513553,"nationality":"GBR","givenName":"Amelia","familyName":"Rajecki"}
-                                },
-                                {
-                                  "scores": [], "isWinner": false, "entryStatus": "DA",
-                                  "player": {"playerId":800542873,"nationality":"BUL","givenName":"Iva","familyName":"Ivanova"}
-                                }
-                            ]
-                          },
-                          {
-                            "matchId": 1183786161, "playStatusCode": "TP",
-                            "teams": [
-                                {
-                                  "scores": [], "isWinner": false, "seeding": 4, "entryStatus": "DA",
-                                  "player": {"playerId":800638346,"nationality":"CZE","givenName":"Denisa","familyName":"Zoldakova"}
-                                },
-                                {
-                                  "scores": [], "isWinner": false, "seeding": 14, "entryStatus": "DA",
-                                  "player": {"playerId":800460522,"nationality":"NED","givenName":"Jasmijn","familyName":"Gimbrere"}
-                                }
-                            ]
-                          },
-                          {
-                            "matchId": 1183786162, "playStatusCode": "TP",
-                            "teams": [
-                                {
-                                  "scores": [], "isWinner": false, "seeding": 5, "entryStatus": "DA",
-                                  "player": {"playerId":800372529,"nationality":"CZE","givenName":"Aneta","familyName":"Laboutkova"}
-                                },
-                                {
-                                  "scores": [], "isWinner": false, "seeding": 15, "entryStatus": "DA",
-                                  "player": {"playerId":800370524,"nationality":"CZE","givenName":"Aneta","familyName":"Kucmova"}
-                                }
-                            ]
-                          },
-                          {
-                            "matchId": 1183786163, "playStatusCode": "TP",
-                            "teams": [
-                                {
-                                  "scores": [], "isWinner": false, "seeding": 6, "entryStatus": "DA",
-                                  "player": {"playerId":800154823,"nationality":"BUL","givenName":"Isabella","familyName":"Shinikova"}
-                                },
-                                {
-                                  "scores": [], "isWinner": false, "seeding": 12, "entryStatus": "DA",
-                                  "player": {"playerId":800361815,"nationality":"GBR","givenName":"Jodie Anna","familyName":"Burrage"}
-                                }
-                            ]
-                          },
-                          {
-                            "matchId": 1183786164, "playStatusCode": "TP",
-                            "teams": [
-                                {
-                                  "scores": [], "isWinner": false, "entryStatus": "DA",
-                                  "player": {"playerId":800442989,"nationality":"CZE","givenName":"Petra","familyName":"Sedlackova"}
-                                },
-                                {
-                                  "scores": [], "isWinner": false, "entryStatus": "DA",
-                                  "player": {"playerId":800295357,"nationality":"ESP","givenName":"Georgina","familyName":"Garcia-Perez"}
-                                }
-                            ]
-                          },
-                          {
-                            "matchId": 1183786165, "playStatusCode": "TP",
-                            "teams": [
-                                {
-                                  "scores": [], "isWinner": false, "seeding": 8, "entryStatus": "DA",
-                                  "player": {"playerId":800392097,"nationality":"GBR","givenName":"Emily","familyName":"Appleton"}
-                                },
-                                {
-                                  "scores": [], "isWinner": false, "entryStatus": "DA",
-                                  "player": {"playerId":800441280,"nationality":"RUS","givenName":"Milana","familyName":"Zhabrailova"}
-                                }
-                            ]
-                          }
-                      ],
-                      "ties": null
-                    }
-                ]
-              }
-          ],
-          "rrGroups": null
-        }
-    },
-  "1100205235_M_0":
-    {
-      "data":
-        {
-          "eventId": 1100724974, "drawsheetStructure": "KO",
-          "koGroups": [
-              {
-                "rounds": [
-                    {
-                      "roundDesc": "1st Round", "roundNumber": 1,
-                      "matches": [
-                          {
-                            "matchId": 1183786983, "playStatusCode": "PC",
-                            "teams": [
-                                {
-                                  "scores": [6,7], "isWinner": true, "seeding": 1, "entryStatus": "DA",
-                                  "player": {"playerId":800394670,"nationality":"USA","givenName":"Hanna","familyName":"Chang"}
-                                },
-                                {
-                                  "scores": [4,"6(5)"], "isWinner": false, "entryStatus": "DA",
-                                  "player": {"playerId":800540359,"nationality":"USA","givenName":"Julia","familyName":"Adams"}
-                                }
-                            ]
-                          },
-                          {
-                            "matchId": 1183786984, "playStatusCode": "PC",
-                            "teams": [
-                                {
-                                  "scores": [7,6], "isWinner": true, "entryStatus": "Q",
-                                  "player": {"playerId":800412943,"nationality":"FRA","givenName":"Salma","familyName":"Djoubri"}
-                                },
-                                {
-                                  "scores": ["6(5)",2], "isWinner": false, "entryStatus": "WC",
-                                  "player": {"playerId":800765496,"nationality":"USA","givenName":"Kennedy","familyName":"Drenser-Hagmann"}
-                                }
-                            ]
-                          },
-                          {
-                            "matchId": 1183786985, "playStatusCode": "PC",
-                            "teams": [
-                                {
-                                  "scores": [7,4,7], "isWinner": true, "entryStatus": "DA",
-                                  "player": {"playerId":800719373,"nationality":"USA","givenName":"Kristina","familyName":"Penickova"}
-                                },
-                                {
-                                  "scores": [5,6,5], "isWinner": false, "entryStatus": "Q",
-                                  "player": {"playerId":800571061,"nationality":"USA","givenName":"Violeta","familyName":"Martinez"}
-                                }
-                            ]
-                          },
-                          {
-                            "matchId": 1183786986, "playStatusCode": "PC",
-                            "teams": [
-                                {
-                                  "scores": [3,3], "isWinner": false, "entryStatus": "WC",
-                                  "player": {"playerId":800709314,"nationality":"USA","givenName":"Lani","familyName":"Chang"}
-                                },
-                                {
-                                  "scores": [6,6], "isWinner": true, "seeding": 8, "entryStatus": "DA",
-                                  "player": {"playerId":800437387,"nationality":"RUS","givenName":"Alina","familyName":"Shcherbinina"}
-                                }
-                            ]
-                          },
-                          {
-                            "matchId": 1183786987, "playStatusCode": "PC",
-                            "teams": [
-                                {
-                                  "scores": [6,6], "isWinner": true, "seeding": 3, "entryStatus": "DA",
-                                  "player": {"playerId":800447395,"nationality":"USA","givenName":"Lea","familyName":"Ma"}
-                                },
-                                {
-                                  "scores": [4,2], "isWinner": false, "entryStatus": "Q",
-                                  "player": {"playerId":800560374,"nationality":"USA","givenName":"Kate","familyName":"Sharabura"}
-                                }
-                            ]
-                          },
-                          {
-                            "matchId": 1183786988, "playStatusCode": "PC",
-                            "teams": [
-                                {
-                                  "scores": [6,7], "isWinner": true, "entryStatus": "SE",
-                                  "player": {"playerId":800462806,"nationality":"USA","givenName":"Rachel","familyName":"Gailis"}
-                                },
-                                {
-                                  "scores": [0,"6(0)"], "isWinner": false, "entryStatus": "DA",
-                                  "player": {"playerId":800531317,"nationality":"RUS","givenName":"Arina","familyName":"Bulatova"}
-                                }
-                            ]
-                          },
-                          {
-                            "matchId": 1183786989, "playStatusCode": "PC",
-                            "teams": [
-                                {
-                                  "scores": [6,6], "isWinner": true, "entryStatus": "SR",
-                                  "player": {"playerId":800409566,"nationality":"USA","givenName":"Ashley","familyName":"Lahey"}
-                                },
-                                {
-                                  "scores": [2,1], "isWinner": false, "entryStatus": "SR",
-                                  "player": {"playerId":800477904,"nationality":"GRE","givenName":"Michaela","familyName":"Laki"}
-                                }
-                            ]
-                          },
-                          {
-                            "matchId": 1183786990, "playStatusCode": "PC",
-                            "teams": [
-                                {
-                                  "scores": [6,6], "isWinner": true, "entryStatus": "SE",
-                                  "player": {"playerId":800649504,"nationality":"EGY","givenName":"Jana","familyName":"Hossam Salah"}
-                                },
-                                {
-                                  "scores": [1,4], "isWinner": false, "seeding": 6, "entryStatus": "DA",
-                                  "player": {"playerId":800424115,"nationality":"ESP","givenName":"Aran","familyName":"Teixido Garcia"}
-                                }
-                            ]
-                          },
-                          {
-                            "matchId": 1183786991, "playStatusCode": "PC",
-                            "teams": [
-                                {
-                                  "scores": [6,6], "isWinner": true, "seeding": 5, "entryStatus": "DA",
-                                  "player": {"playerId":800512247,"nationality":"GBR","givenName":"Ella","familyName":"McDonald"}
-                                },
-                                {
-                                  "scores": [1,3], "isWinner": false, "entryStatus": "Q",
-                                  "player": {"playerId":800703935,"nationality":"USA","givenName":"Anita","familyName":"Tu"}
-                                }
-                            ]
-                          },
-                          {
-                            "matchId": 1183786992, "playStatusCode": "PC",
-                            "teams": [
-                                {
-                                  "scores": [2,"6(1)"], "isWinner": false, "entryStatus": "Q",
-                                  "player": {"playerId":800511125,"nationality":"USA","givenName":"Victoria","familyName":"Mulville"}
-                                },
-                                {
-                                  "scores": [6,7], "isWinner": true, "entryStatus": "DA",
-                                  "player": {"playerId":800472995,"nationality":"USA","givenName":"Victoria","familyName":"Hu"}
-                                }
-                            ]
-                          },
-                          {
-                            "matchId": 1183786993, "playStatusCode": "PC",
-                            "teams": [
-                                {
-                                  "scores": [4,1], "isWinner": false, "entryStatus": "Q",
-                                  "player": {"playerId":800693144,"nationality":"USA","givenName":"Yael","familyName":"Saffar"}
-                                },
-                                {
-                                  "scores": [6,6], "isWinner": true, "entryStatus": "DA",
-                                  "player": {"playerId":800525880,"nationality":"USA","givenName":"Carson","familyName":"Tanguilig"}
-                                }
-                            ]
-                          },
-                          {
-                            "matchId": 1183786994, "playStatusCode": "PC",
-                            "teams": [
-                                {
-                                  "scores": [0,1], "isWinner": false, "entryStatus": "LL",
-                                  "player": {"playerId":800349299,"nationality":"USA","givenName":"Adriana","familyName":"Reami"}
-                                },
-                                {
-                                  "scores": [6,6], "isWinner": true, "seeding": 4, "entryStatus": "DA",
-                                  "player": {"playerId":800479515,"nationality":"USA","givenName":"Kylie","familyName":"Collins"}
-                                }
-                            ]
-                          },
-                          {
-                            "matchId": 1183786995, "playStatusCode": "PC",
-                            "teams": [
-                                {
-                                  "scores": [6,6], "isWinner": true, "seeding": 7, "entryStatus": "DA",
-                                  "player": {"playerId":800479568,"nationality":"USA","givenName":"Madison","familyName":"Sieg"}
-                                },
-                                {
-                                  "scores": [1,2], "isWinner": false, "entryStatus": "DA",
-                                  "player": {"playerId":800567311,"nationality":"GBR","givenName":"Allegra","familyName":"Korpanec Davies"}
-                                }
-                            ]
-                          },
-                          {
-                            "matchId": 1183786996, "playStatusCode": "PC", "resultStatusDesc": "Retired", "resultStatusCode": "RET",
-                            "teams": [
-                                {
-                                  "scores": [4,0], "isWinner": false, "entryStatus": "Q",
-                                  "player": {"playerId":800367147,"nationality":"CZE","givenName":"Laetitia","familyName":"Pulchartova"}
-                                },
-                                {
-                                  "scores": [6,3], "isWinner": true, "entryStatus": "Q",
-                                  "player": {"playerId":800626569,"nationality":"USA","givenName":"Sophie","familyName":"LLEWELLYN"}
-                                }
-                            ]
-                          },
-                          {
-                            "matchId": 1183786997, "playStatusCode": "PC",
-                            "teams": [
-                                {
-                                  "scores": [6,6], "isWinner": true, "entryStatus": "DA",
-                                  "player": {"playerId":800653329,"nationality":"USA","givenName":"Capucine","familyName":"Jauffret"}
-                                },
-                                {
-                                  "scores": [4,4], "isWinner": false, "entryStatus": "DA",
-                                  "player": {"playerId":800426771,"nationality":"ROU","givenName":"Ilinca Dalina","familyName":"Amariei"}
-                                }
-                            ]
-                          },
-                          {
-                            "matchId": 1183786998, "playStatusCode": "PC",
-                            "teams": [
-                                {
-                                  "scores": [6,"6(7)",6], "isWinner": true, "entryStatus": "WC",
-                                  "player": {"playerId":800646432,"nationality":"USA","givenName":"Jordyn","familyName":"Hazelitt"}
-                                },
-                                {
-                                  "scores": [1,7,4], "isWinner": false, "entryStatus": "DA",
-                                  "player": {"playerId":800503456,"nationality":"RUS","givenName":"Ekaterina","familyName":"Maklakova"}
-                                }
-                            ]
-                          }
-                      ],
-                      "ties": null
-                    },
-                    {
-                      "roundDesc": "2nd Round", "roundNumber": 2,
-                      "matches": [
-                          {
-                            "matchId": 1183786975, "playStatusCode": "PC",
-                            "teams": [
-                                {
-                                  "scores": [2,4], "isWinner": false, "seeding": 1, "entryStatus": "DA",
-                                  "player": {"playerId":800394670,"nationality":"USA","givenName":"Hanna","familyName":"Chang"}
-                                },
-                                {
-                                  "scores": [6,6], "isWinner": true, "entryStatus": "Q",
-                                  "player": {"playerId":800412943,"nationality":"FRA","givenName":"Salma","familyName":"Djoubri"}
-                                }
-                            ]
-                          },
-                          {
-                            "matchId": 1183786976, "playStatusCode": "PC",
-                            "teams": [
-                                {
-                                  "scores": [4,6,9], "isWinner": false, "entryStatus": "DA",
-                                  "player": {"playerId":800719373,"nationality":"USA","givenName":"Kristina","familyName":"Penickova"}
-                                },
-                                {
-                                  "scores": [6,3,11], "isWinner": true, "seeding": 8, "entryStatus": "DA",
-                                  "player": {"playerId":800437387,"nationality":"RUS","givenName":"Alina","familyName":"Shcherbinina"}
-                                }
-                            ]
-                          },
-                          {
-                            "matchId": 1183786977, "playStatusCode": "PC",
-                            "teams": [
-                                {
-                                  "scores": [7,3,11], "isWinner": true, "seeding": 3, "entryStatus": "DA",
-                                  "player": {"playerId":800447395,"nationality":"USA","givenName":"Lea","familyName":"Ma"}
-                                },
-                                {
-                                  "scores": [5,6,9], "isWinner": false, "entryStatus": "SE",
-                                  "player": {"playerId":800462806,"nationality":"USA","givenName":"Rachel","familyName":"Gailis"}
-                                }
-                            ]
-                          },
-                          {
-                            "matchId": 1183786978, "playStatusCode": "PC",
-                            "teams": [
-                                {
-                                  "scores": [6,5,10], "isWinner": false, "entryStatus": "SR",
-                                  "player": {"playerId":800409566,"nationality":"USA","givenName":"Ashley","familyName":"Lahey"}
-                                },
-                                {
-                                  "scores": [2,7,12], "isWinner": true, "entryStatus": "SE",
-                                  "player": {"playerId":800649504,"nationality":"EGY","givenName":"Jana","familyName":"Hossam Salah"}
-                                }
-                            ]
-                          },
-                          {
-                            "matchId": 1183786979, "playStatusCode": "PC",
-                            "teams": [
-                                {
-                                  "scores": [6,5,4], "isWinner": false, "seeding": 5, "entryStatus": "DA",
-                                  "player": {"playerId":800512247,"nationality":"GBR","givenName":"Ella","familyName":"McDonald"}
-                                },
-                                {
-                                  "scores": [2,7,10], "isWinner": true, "entryStatus": "DA",
-                                  "player": {"playerId":800472995,"nationality":"USA","givenName":"Victoria","familyName":"Hu"}
-                                }
-                            ]
-                          },
-                          {
-                            "matchId": 1183786980, "playStatusCode": "PC", "resultStatusDesc": "Retired", "resultStatusCode": "RET",
-                            "teams": [
-                                {
-                                  "scores": [6,2], "isWinner": true, "entryStatus": "DA",
-                                  "player": {"playerId":800525880,"nationality":"USA","givenName":"Carson","familyName":"Tanguilig"}
-                                },
-                                {
-                                  "scores": [1,0], "isWinner": false, "seeding": 4, "entryStatus": "DA",
-                                  "player": {"playerId":800479515,"nationality":"USA","givenName":"Kylie","familyName":"Collins"}
-                                }
-                            ]
-                          },
-                          {
-                            "matchId": 1183786981, "playStatusCode": "PC",
-                            "teams": [
-                                {
-                                  "scores": [7,6], "isWinner": true, "seeding": 7, "entryStatus": "DA",
-                                  "player": {"playerId":800479568,"nationality":"USA","givenName":"Madison","familyName":"Sieg"}
-                                },
-                                {
-                                  "scores": [5,0], "isWinner": false, "entryStatus": "Q",
-                                  "player": {"playerId":800626569,"nationality":"USA","givenName":"Sophie","familyName":"LLEWELLYN"}
-                                }
-                            ]
-                          },
-                          {
-                            "matchId": 1183786982, "playStatusCode": "PC",
-                            "teams": [
-                                {
-                                  "scores": [2,3], "isWinner": false, "entryStatus": "DA",
-                                  "player": {"playerId":800653329,"nationality":"USA","givenName":"Capucine","familyName":"Jauffret"}
-                                },
-                                {
-                                  "scores": [6,6], "isWinner": true, "entryStatus": "WC",
-                                  "player": {"playerId":800646432,"nationality":"USA","givenName":"Jordyn","familyName":"Hazelitt"}
-                                }
-                            ]
-                          }
-                      ],
-                      "ties": null
-                    },
-                    {
-                      "roundDesc": "Quarter-finals", "roundNumber": 3,
-                      "matches": [
-                          {
-                            "matchId": 1183786971, "playStatusCode": "PC",
-                            "teams": [
-                                {
-                                  "scores": [3,0], "isWinner": false, "entryStatus": "Q",
-                                  "player": {"playerId":800412943,"nationality":"FRA","givenName":"Salma","familyName":"Djoubri"}
-                                },
-                                {
-                                  "scores": [6,6], "isWinner": true, "seeding": 8, "entryStatus": "DA",
-                                  "player": {"playerId":800437387,"nationality":"RUS","givenName":"Alina","familyName":"Shcherbinina"}
-                                }
-                            ]
-                          },
-                          {
-                            "matchId": 1183786972, "playStatusCode": "PC",
-                            "teams": [
-                                {
-                                  "scores": [3,6,7], "isWinner": true, "seeding": 3, "entryStatus": "DA",
-                                  "player": {"playerId":800447395,"nationality":"USA","givenName":"Lea","familyName":"Ma"}
-                                },
-                                {
-                                  "scores": [6,0,"6(5)"], "isWinner": false, "entryStatus": "SE",
-                                  "player": {"playerId":800649504,"nationality":"EGY","givenName":"Jana","familyName":"Hossam Salah"}
-                                }
-                            ]
-                          },
-                          {
-                            "matchId": 1183786973, "playStatusCode": "PC",
-                            "teams": [
-                                {
-                                  "scores": [2,2], "isWinner": false, "entryStatus": "DA",
-                                  "player": {"playerId":800472995,"nationality":"USA","givenName":"Victoria","familyName":"Hu"}
-                                },
-                                {
-                                  "scores": [6,6], "isWinner": true, "entryStatus": "DA",
-                                  "player": {"playerId":800525880,"nationality":"USA","givenName":"Carson","familyName":"Tanguilig"}
-                                }
-                            ]
-                          },
-                          {
-                            "matchId": 1183786974, "playStatusCode": "PC",
-                            "teams": [
-                                {
-                                  "scores": [7,6], "isWinner": true, "seeding": 7, "entryStatus": "DA",
-                                  "player": {"playerId":800479568,"nationality":"USA","givenName":"Madison","familyName":"Sieg"}
-                                },
-                                {
-                                  "scores": [5,3], "isWinner": false, "entryStatus": "WC",
-                                  "player": {"playerId":800646432,"nationality":"USA","givenName":"Jordyn","familyName":"Hazelitt"}
-                                }
-                            ]
-                          }
-                      ],
-                      "ties": null
-                    },
-                    {
-                      "roundDesc": "Semi-finals", "roundNumber": 4,
-                      "matches": [
-                          {
-                            "matchId": 1183786969, "playStatusCode": "PC", "resultStatusDesc": "Retired", "resultStatusCode": "RET",
-                            "teams": [
-                                {
-                                  "scores": [6,3], "isWinner": true, "seeding": 8, "entryStatus": "DA",
-                                  "player": {"playerId":800437387,"nationality":"RUS","givenName":"Alina","familyName":"Shcherbinina"}
-                                },
-                                {
-                                  "scores": [1,2], "isWinner": false, "seeding": 3, "entryStatus": "DA",
-                                  "player": {"playerId":800447395,"nationality":"USA","givenName":"Lea","familyName":"Ma"}
-                                }
-                            ]
-                          },
-                          {
-                            "matchId": 1183786970, "playStatusCode": "PC",
-                            "teams": [
-                                {
-                                  "scores": [5,3], "isWinner": false, "entryStatus": "DA",
-                                  "player": {"playerId":800525880,"nationality":"USA","givenName":"Carson","familyName":"Tanguilig"}
-                                },
-                                {
-                                  "scores": [7,6], "isWinner": true, "seeding": 7, "entryStatus": "DA",
-                                  "player": {"playerId":800479568,"nationality":"USA","givenName":"Madison","familyName":"Sieg"}
-                                }
-                            ]
-                          }
-                      ],
-                      "ties": null
-                    },
-                    {
-                      "roundDesc": "Final", "roundNumber": 5,
-                      "matches": [
-                          {
-                            "matchId": 1183786968, "playStatusCode": "IP",
-                            "teams": [
-                                {
-                                  "scores": [], "isWinner": false, "seeding": 8, "entryStatus": "DA",
-                                  "player": {"playerId":800437387,"nationality":"RUS","givenName":"Alina","familyName":"Shcherbinina"}
-                                },
-                                {
-                                  "scores": [], "isWinner": false, "seeding": 7, "entryStatus": "DA",
-                                  "player": {"playerId":800479568,"nationality":"USA","givenName":"Madison","familyName":"Sieg"}
-                                }
-                            ]
-                          }
-                      ],
-                      "ties": null
-                    }
-                ]
-              }
-          ],
-          "rrGroups": null
-        }
-    },
   "1100205495_Q_0":
     {
       "data":
@@ -5822,12 +4590,12 @@
                             "matchId": 1183792990, "playStatusCode": "PC",
                             "teams": [
                                 {
-                                  "scores": [6,6], "isWinner": true, "seeding": 1, "entryStatus": "DA",
-                                  "player": {"playerId":800451820,"nationality":"INA","givenName":"Priska Madelyn","familyName":"Nugroho"}
+                                  "player": {"playerId":800451820,"nationality":"INA","givenName":"Priska Madelyn","familyName":"Nugroho"},
+                                  "scores": [6,6], "isWinner": true, "seeding": 1, "entryStatus": "DA"
                                 },
                                 {
-                                  "scores": [1,1], "isWinner": false, "entryStatus": "Q",
-                                  "player": {"playerId":800587894,"nationality":"IND","givenName":"Aishwarya","familyName":"Jadhav"}
+                                  "player": {"playerId":800587894,"nationality":"IND","givenName":"Aishwarya","familyName":"Jadhav"},
+                                  "scores": [1,1], "isWinner": false, "entryStatus": "Q"
                                 }
                             ]
                           },
@@ -5835,12 +4603,12 @@
                             "matchId": 1183792991, "playStatusCode": "PC",
                             "teams": [
                                 {
-                                  "scores": [6,4,6], "isWinner": true, "entryStatus": "DA",
-                                  "player": {"playerId":800433734,"nationality":"RUS","givenName":"Maria","familyName":"Mikhailova"}
+                                  "player": {"playerId":800433734,"nationality":"RUS","givenName":"Maria","familyName":"Mikhailova"},
+                                  "scores": [6,4,6], "isWinner": true, "entryStatus": "DA"
                                 },
                                 {
-                                  "scores": [4,6,3], "isWinner": false, "entryStatus": "DA",
-                                  "player": {"playerId":800546820,"nationality":"IND","givenName":"Sonal","familyName":"Patil"}
+                                  "player": {"playerId":800546820,"nationality":"IND","givenName":"Sonal","familyName":"Patil"},
+                                  "scores": [4,6,3], "isWinner": false, "entryStatus": "DA"
                                 }
                             ]
                           },
@@ -5848,12 +4616,12 @@
                             "matchId": 1183792992, "playStatusCode": "PC",
                             "teams": [
                                 {
-                                  "scores": [7,6], "isWinner": true, "entryStatus": "Q",
-                                  "player": {"playerId":800650811,"nationality":"JPN","givenName":"suzuna","familyName":"oigawa"}
+                                  "player": {"playerId":800650811,"nationality":"JPN","givenName":"suzuna","familyName":"oigawa"},
+                                  "scores": [7,6], "isWinner": true, "entryStatus": "Q"
                                 },
                                 {
-                                  "scores": [5,2], "isWinner": false, "entryStatus": "DA",
-                                  "player": {"playerId":800570427,"nationality":"KOR","givenName":"Onyu","familyName":"Choi"}
+                                  "player": {"playerId":800570427,"nationality":"KOR","givenName":"Onyu","familyName":"Choi"},
+                                  "scores": [5,2], "isWinner": false, "entryStatus": "DA"
                                 }
                             ]
                           },
@@ -5861,12 +4629,12 @@
                             "matchId": 1183792993, "playStatusCode": "PC",
                             "teams": [
                                 {
-                                  "scores": ["6(6)",7,6], "isWinner": true, "entryStatus": "DA",
-                                  "player": {"playerId":800459916,"nationality":"IND","givenName":"Sandeepti Singh","familyName":"Rao"}
+                                  "player": {"playerId":800459916,"nationality":"IND","givenName":"Sandeepti Singh","familyName":"Rao"},
+                                  "scores": ["6(6)",7,6], "isWinner": true, "entryStatus": "DA"
                                 },
                                 {
-                                  "scores": [7,5,2], "isWinner": false, "seeding": 8, "entryStatus": "DA",
-                                  "player": {"playerId":800451396,"nationality":"IND","givenName":"Shrivalli Rashmikaa","familyName":"Bhamidipaty"}
+                                  "player": {"playerId":800451396,"nationality":"IND","givenName":"Shrivalli Rashmikaa","familyName":"Bhamidipaty"},
+                                  "scores": [7,5,2], "isWinner": false, "seeding": 8, "entryStatus": "DA"
                                 }
                             ]
                           },
@@ -5874,12 +4642,12 @@
                             "matchId": 1183792994, "playStatusCode": "PC",
                             "teams": [
                                 {
-                                  "scores": [6,6], "isWinner": true, "seeding": 3, "entryStatus": "DA",
-                                  "player": {"playerId":800563856,"nationality":"THA","givenName":"Kamonwan","familyName":"Yodpetch"}
+                                  "player": {"playerId":800563856,"nationality":"THA","givenName":"Kamonwan","familyName":"Yodpetch"},
+                                  "scores": [6,6], "isWinner": true, "seeding": 3, "entryStatus": "DA"
                                 },
                                 {
-                                  "scores": [2,4], "isWinner": false, "entryStatus": "DA",
-                                  "player": {"playerId":800548578,"nationality":"IND","givenName":"Shruti","familyName":"Ahlawat"}
+                                  "player": {"playerId":800548578,"nationality":"IND","givenName":"Shruti","familyName":"Ahlawat"},
+                                  "scores": [2,4], "isWinner": false, "entryStatus": "DA"
                                 }
                             ]
                           },
@@ -5887,12 +4655,12 @@
                             "matchId": 1183792995, "playStatusCode": "PC",
                             "teams": [
                                 {
-                                  "scores": [6,6], "isWinner": true, "entryStatus": "Q",
-                                  "player": {"playerId":800572688,"nationality":"IND","givenName":"Danica","familyName":"Fernando"}
+                                  "player": {"playerId":800572688,"nationality":"IND","givenName":"Danica","familyName":"Fernando"},
+                                  "scores": [6,6], "isWinner": true, "entryStatus": "Q"
                                 },
                                 {
-                                  "scores": [4,1], "isWinner": false, "entryStatus": "DA",
-                                  "player": {"playerId":800367626,"nationality":"IND","givenName":"Jennifer","familyName":"Luikham"}
+                                  "player": {"playerId":800367626,"nationality":"IND","givenName":"Jennifer","familyName":"Luikham"},
+                                  "scores": [4,1], "isWinner": false, "entryStatus": "DA"
                                 }
                             ]
                           },
@@ -5900,12 +4668,12 @@
                             "matchId": 1183792996, "playStatusCode": "PC",
                             "teams": [
                                 {
-                                  "scores": [5,0], "isWinner": false, "entryStatus": "WC",
-                                  "player": {"playerId":800706622,"nationality":"IND","givenName":"AKANSHA","familyName":"GHOSH"}
+                                  "player": {"playerId":800706622,"nationality":"IND","givenName":"AKANSHA","familyName":"GHOSH"},
+                                  "scores": [5,0], "isWinner": false, "entryStatus": "WC"
                                 },
                                 {
-                                  "scores": [7,6], "isWinner": true, "entryStatus": "Q",
-                                  "player": {"playerId":800588557,"nationality":"IND","givenName":"Arunkumar","familyName":"Lakshmi Prabha"}
+                                  "player": {"playerId":800588557,"nationality":"IND","givenName":"Arunkumar","familyName":"Lakshmi Prabha"},
+                                  "scores": [7,6], "isWinner": true, "entryStatus": "Q"
                                 }
                             ]
                           },
@@ -5913,12 +4681,12 @@
                             "matchId": 1183792997, "playStatusCode": "PC",
                             "teams": [
                                 {
-                                  "scores": [1,0], "isWinner": false, "entryStatus": "WC",
-                                  "player": {"playerId":800679424,"nationality":"IND","givenName":"Aleena","familyName":"Farid"}
+                                  "player": {"playerId":800679424,"nationality":"IND","givenName":"Aleena","familyName":"Farid"},
+                                  "scores": [1,0], "isWinner": false, "entryStatus": "WC"
                                 },
                                 {
-                                  "scores": [6,6], "isWinner": true, "seeding": 7, "entryStatus": "DA",
-                                  "player": {"playerId":800590927,"nationality":"ISR","givenName":"Maayan","familyName":"Laron"}
+                                  "player": {"playerId":800590927,"nationality":"ISR","givenName":"Maayan","familyName":"Laron"},
+                                  "scores": [6,6], "isWinner": true, "seeding": 7, "entryStatus": "DA"
                                 }
                             ]
                           },
@@ -5926,12 +4694,12 @@
                             "matchId": 1183792998, "playStatusCode": "PC",
                             "teams": [
                                 {
-                                  "scores": [6,5,5], "isWinner": false, "seeding": 6, "entryStatus": "DA",
-                                  "player": {"playerId":800516567,"nationality":"POL","givenName":"Zuzanna","familyName":"Bednarz"}
+                                  "player": {"playerId":800516567,"nationality":"POL","givenName":"Zuzanna","familyName":"Bednarz"},
+                                  "scores": [6,5,5], "isWinner": false, "seeding": 6, "entryStatus": "DA"
                                 },
                                 {
-                                  "scores": [4,7,7], "isWinner": true, "entryStatus": "DA",
-                                  "player": {"playerId":800399594,"nationality":"DEN","givenName":"Elena","familyName":"Jamshidi"}
+                                  "player": {"playerId":800399594,"nationality":"DEN","givenName":"Elena","familyName":"Jamshidi"},
+                                  "scores": [4,7,7], "isWinner": true, "entryStatus": "DA"
                                 }
                             ]
                           },
@@ -5939,12 +4707,12 @@
                             "matchId": 1183792999, "playStatusCode": "PC",
                             "teams": [
                                 {
-                                  "scores": [6,6], "isWinner": true, "entryStatus": "JR",
-                                  "player": {"playerId":800741292,"nationality":"IND","givenName":"Jensi","familyName":"Dipakbhai Kanabar"}
+                                  "player": {"playerId":800741292,"nationality":"IND","givenName":"Jensi","familyName":"Dipakbhai Kanabar"},
+                                  "scores": [6,6], "isWinner": true, "entryStatus": "JR"
                                 },
                                 {
-                                  "scores": [1,2], "isWinner": false, "entryStatus": "Q",
-                                  "player": {"playerId":800563520,"nationality":"IND","givenName":"Riya","familyName":"Sachdeva"}
+                                  "player": {"playerId":800563520,"nationality":"IND","givenName":"Riya","familyName":"Sachdeva"},
+                                  "scores": [1,2], "isWinner": false, "entryStatus": "Q"
                                 }
                             ]
                           },
@@ -5952,12 +4720,12 @@
                             "matchId": 1183793000, "playStatusCode": "PC",
                             "teams": [
                                 {
-                                  "scores": [6,6], "isWinner": true, "entryStatus": "WC",
-                                  "player": {"playerId":800565074,"nationality":"IND","givenName":"Sohini","familyName":"Sanjay Mohanty"}
+                                  "player": {"playerId":800565074,"nationality":"IND","givenName":"Sohini","familyName":"Sanjay Mohanty"},
+                                  "scores": [6,6], "isWinner": true, "entryStatus": "WC"
                                 },
                                 {
-                                  "scores": [3,0], "isWinner": false, "entryStatus": "DA",
-                                  "player": {"playerId":800647818,"nationality":"GER","givenName":"Anastasiya","familyName":"Kuparev"}
+                                  "player": {"playerId":800647818,"nationality":"GER","givenName":"Anastasiya","familyName":"Kuparev"},
+                                  "scores": [3,0], "isWinner": false, "entryStatus": "DA"
                                 }
                             ]
                           },
@@ -5965,12 +4733,12 @@
                             "matchId": 1183793001, "playStatusCode": "PC",
                             "teams": [
                                 {
-                                  "scores": [4,5], "isWinner": false, "entryStatus": "WC",
-                                  "player": {"playerId":800660632,"nationality":"IND","givenName":"Aditi","familyName":"Rawat"}
+                                  "player": {"playerId":800660632,"nationality":"IND","givenName":"Aditi","familyName":"Rawat"},
+                                  "scores": [4,5], "isWinner": false, "entryStatus": "WC"
                                 },
                                 {
-                                  "scores": [6,7], "isWinner": true, "seeding": 4, "entryStatus": "DA",
-                                  "player": {"playerId":800522796,"nationality":"RUS","givenName":"Maria","familyName":"Pankratova"}
+                                  "player": {"playerId":800522796,"nationality":"RUS","givenName":"Maria","familyName":"Pankratova"},
+                                  "scores": [6,7], "isWinner": true, "seeding": 4, "entryStatus": "DA"
                                 }
                             ]
                           },
@@ -5978,12 +4746,12 @@
                             "matchId": 1183793002, "playStatusCode": "PC",
                             "teams": [
                                 {
-                                  "scores": [4,4], "isWinner": false, "seeding": 5, "entryStatus": "DA",
-                                  "player": {"playerId":800346595,"nationality":"IND","givenName":"Zeel","familyName":"Desai"}
+                                  "player": {"playerId":800346595,"nationality":"IND","givenName":"Zeel","familyName":"Desai"},
+                                  "scores": [4,4], "isWinner": false, "seeding": 5, "entryStatus": "DA"
                                 },
                                 {
-                                  "scores": [6,6], "isWinner": true, "entryStatus": "DA",
-                                  "player": {"playerId":800505902,"nationality":"IND","givenName":"Kashish","familyName":"Bhatia"}
+                                  "player": {"playerId":800505902,"nationality":"IND","givenName":"Kashish","familyName":"Bhatia"},
+                                  "scores": [6,6], "isWinner": true, "entryStatus": "DA"
                                 }
                             ]
                           },
@@ -5991,12 +4759,12 @@
                             "matchId": 1183793003, "playStatusCode": "PC",
                             "teams": [
                                 {
-                                  "scores": ["6(5)",6,6], "isWinner": true, "entryStatus": "Q",
-                                  "player": {"playerId":800464968,"nationality":"NED","givenName":"Florentine","familyName":"Dekkers"}
+                                  "player": {"playerId":800464968,"nationality":"NED","givenName":"Florentine","familyName":"Dekkers"},
+                                  "scores": ["6(5)",6,6], "isWinner": true, "entryStatus": "Q"
                                 },
                                 {
-                                  "scores": [7,3,4], "isWinner": false, "entryStatus": "Q",
-                                  "player": {"playerId":800577513,"nationality":"IND","givenName":"Nemha Sarah","familyName":"Kispotta"}
+                                  "player": {"playerId":800577513,"nationality":"IND","givenName":"Nemha Sarah","familyName":"Kispotta"},
+                                  "scores": [7,3,4], "isWinner": false, "entryStatus": "Q"
                                 }
                             ]
                           },
@@ -6004,12 +4772,12 @@
                             "matchId": 1183793004, "playStatusCode": "PC",
                             "teams": [
                                 {
-                                  "scores": [6,6], "isWinner": true, "entryStatus": "DA",
-                                  "player": {"playerId":800570036,"nationality":"TPE","givenName":"Fang An","familyName":"Lin"}
+                                  "player": {"playerId":800570036,"nationality":"TPE","givenName":"Fang An","familyName":"Lin"},
+                                  "scores": [6,6], "isWinner": true, "entryStatus": "DA"
                                 },
                                 {
-                                  "scores": [1,1], "isWinner": false, "entryStatus": "DA",
-                                  "player": {"playerId":800543887,"nationality":"IND","givenName":"Madhurima","familyName":"Sawant"}
+                                  "player": {"playerId":800543887,"nationality":"IND","givenName":"Madhurima","familyName":"Sawant"},
+                                  "scores": [1,1], "isWinner": false, "entryStatus": "DA"
                                 }
                             ]
                           },
@@ -6017,12 +4785,12 @@
                             "matchId": 1183793005, "playStatusCode": "PC",
                             "teams": [
                                 {
-                                  "scores": [3,4], "isWinner": false, "entryStatus": "Q",
-                                  "player": {"playerId":800582551,"nationality":"IND","givenName":"Maahi","familyName":"Shah"}
+                                  "player": {"playerId":800582551,"nationality":"IND","givenName":"Maahi","familyName":"Shah"},
+                                  "scores": [3,4], "isWinner": false, "entryStatus": "Q"
                                 },
                                 {
-                                  "scores": [6,6], "isWinner": true, "seeding": 2, "entryStatus": "DA",
-                                  "player": {"playerId":800292059,"nationality":"RUS","givenName":"Ekaterina","familyName":"Yashina"}
+                                  "player": {"playerId":800292059,"nationality":"RUS","givenName":"Ekaterina","familyName":"Yashina"},
+                                  "scores": [6,6], "isWinner": true, "seeding": 2, "entryStatus": "DA"
                                 }
                             ]
                           }
@@ -6036,12 +4804,12 @@
                             "matchId": 1183792982, "playStatusCode": "PC",
                             "teams": [
                                 {
-                                  "scores": [6,6], "isWinner": true, "seeding": 1, "entryStatus": "DA",
-                                  "player": {"playerId":800451820,"nationality":"INA","givenName":"Priska Madelyn","familyName":"Nugroho"}
+                                  "player": {"playerId":800451820,"nationality":"INA","givenName":"Priska Madelyn","familyName":"Nugroho"},
+                                  "scores": [6,6], "isWinner": true, "seeding": 1, "entryStatus": "DA"
                                 },
                                 {
-                                  "scores": [1,0], "isWinner": false, "entryStatus": "DA",
-                                  "player": {"playerId":800433734,"nationality":"RUS","givenName":"Maria","familyName":"Mikhailova"}
+                                  "player": {"playerId":800433734,"nationality":"RUS","givenName":"Maria","familyName":"Mikhailova"},
+                                  "scores": [1,0], "isWinner": false, "entryStatus": "DA"
                                 }
                             ]
                           },
@@ -6049,12 +4817,12 @@
                             "matchId": 1183792983, "playStatusCode": "PC",
                             "teams": [
                                 {
-                                  "scores": [3,4], "isWinner": false, "entryStatus": "Q",
-                                  "player": {"playerId":800650811,"nationality":"JPN","givenName":"suzuna","familyName":"oigawa"}
+                                  "player": {"playerId":800650811,"nationality":"JPN","givenName":"suzuna","familyName":"oigawa"},
+                                  "scores": [3,4], "isWinner": false, "entryStatus": "Q"
                                 },
                                 {
-                                  "scores": [6,6], "isWinner": true, "entryStatus": "DA",
-                                  "player": {"playerId":800459916,"nationality":"IND","givenName":"Sandeepti Singh","familyName":"Rao"}
+                                  "player": {"playerId":800459916,"nationality":"IND","givenName":"Sandeepti Singh","familyName":"Rao"},
+                                  "scores": [6,6], "isWinner": true, "entryStatus": "DA"
                                 }
                             ]
                           },
@@ -6062,12 +4830,12 @@
                             "matchId": 1183792984, "playStatusCode": "PC",
                             "teams": [
                                 {
-                                  "scores": [6,6], "isWinner": true, "seeding": 3, "entryStatus": "DA",
-                                  "player": {"playerId":800563856,"nationality":"THA","givenName":"Kamonwan","familyName":"Yodpetch"}
+                                  "player": {"playerId":800563856,"nationality":"THA","givenName":"Kamonwan","familyName":"Yodpetch"},
+                                  "scores": [6,6], "isWinner": true, "seeding": 3, "entryStatus": "DA"
                                 },
                                 {
-                                  "scores": [1,4], "isWinner": false, "entryStatus": "Q",
-                                  "player": {"playerId":800572688,"nationality":"IND","givenName":"Danica","familyName":"Fernando"}
+                                  "player": {"playerId":800572688,"nationality":"IND","givenName":"Danica","familyName":"Fernando"},
+                                  "scores": [1,4], "isWinner": false, "entryStatus": "Q"
                                 }
                             ]
                           },
@@ -6075,12 +4843,12 @@
                             "matchId": 1183792985, "playStatusCode": "PC",
                             "teams": [
                                 {
-                                  "scores": [1,7,3], "isWinner": false, "entryStatus": "Q",
-                                  "player": {"playerId":800588557,"nationality":"IND","givenName":"Arunkumar","familyName":"Lakshmi Prabha"}
+                                  "player": {"playerId":800588557,"nationality":"IND","givenName":"Arunkumar","familyName":"Lakshmi Prabha"},
+                                  "scores": [1,7,3], "isWinner": false, "entryStatus": "Q"
                                 },
                                 {
-                                  "scores": [6,"6(6)",6], "isWinner": true, "seeding": 7, "entryStatus": "DA",
-                                  "player": {"playerId":800590927,"nationality":"ISR","givenName":"Maayan","familyName":"Laron"}
+                                  "player": {"playerId":800590927,"nationality":"ISR","givenName":"Maayan","familyName":"Laron"},
+                                  "scores": [6,"6(6)",6], "isWinner": true, "seeding": 7, "entryStatus": "DA"
                                 }
                             ]
                           },
@@ -6088,12 +4856,12 @@
                             "matchId": 1183792986, "playStatusCode": "PC",
                             "teams": [
                                 {
-                                  "scores": [3,0], "isWinner": false, "entryStatus": "DA",
-                                  "player": {"playerId":800399594,"nationality":"DEN","givenName":"Elena","familyName":"Jamshidi"}
+                                  "player": {"playerId":800399594,"nationality":"DEN","givenName":"Elena","familyName":"Jamshidi"},
+                                  "scores": [3,0], "isWinner": false, "entryStatus": "DA"
                                 },
                                 {
-                                  "scores": [6,6], "isWinner": true, "entryStatus": "JR",
-                                  "player": {"playerId":800741292,"nationality":"IND","givenName":"Jensi","familyName":"Dipakbhai Kanabar"}
+                                  "player": {"playerId":800741292,"nationality":"IND","givenName":"Jensi","familyName":"Dipakbhai Kanabar"},
+                                  "scores": [6,6], "isWinner": true, "entryStatus": "JR"
                                 }
                             ]
                           },
@@ -6101,12 +4869,12 @@
                             "matchId": 1183792987, "playStatusCode": "PC",
                             "teams": [
                                 {
-                                  "scores": [2,1], "isWinner": false, "entryStatus": "WC",
-                                  "player": {"playerId":800565074,"nationality":"IND","givenName":"Sohini","familyName":"Sanjay Mohanty"}
+                                  "player": {"playerId":800565074,"nationality":"IND","givenName":"Sohini","familyName":"Sanjay Mohanty"},
+                                  "scores": [2,1], "isWinner": false, "entryStatus": "WC"
                                 },
                                 {
-                                  "scores": [6,6], "isWinner": true, "seeding": 4, "entryStatus": "DA",
-                                  "player": {"playerId":800522796,"nationality":"RUS","givenName":"Maria","familyName":"Pankratova"}
+                                  "player": {"playerId":800522796,"nationality":"RUS","givenName":"Maria","familyName":"Pankratova"},
+                                  "scores": [6,6], "isWinner": true, "seeding": 4, "entryStatus": "DA"
                                 }
                             ]
                           },
@@ -6114,12 +4882,12 @@
                             "matchId": 1183792988, "playStatusCode": "PC",
                             "teams": [
                                 {
-                                  "scores": [4,2], "isWinner": false, "entryStatus": "DA",
-                                  "player": {"playerId":800505902,"nationality":"IND","givenName":"Kashish","familyName":"Bhatia"}
+                                  "player": {"playerId":800505902,"nationality":"IND","givenName":"Kashish","familyName":"Bhatia"},
+                                  "scores": [4,2], "isWinner": false, "entryStatus": "DA"
                                 },
                                 {
-                                  "scores": [6,6], "isWinner": true, "entryStatus": "Q",
-                                  "player": {"playerId":800464968,"nationality":"NED","givenName":"Florentine","familyName":"Dekkers"}
+                                  "player": {"playerId":800464968,"nationality":"NED","givenName":"Florentine","familyName":"Dekkers"},
+                                  "scores": [6,6], "isWinner": true, "entryStatus": "Q"
                                 }
                             ]
                           },
@@ -6127,12 +4895,12 @@
                             "matchId": 1183792989, "playStatusCode": "PC",
                             "teams": [
                                 {
-                                  "scores": [5,6,6], "isWinner": true, "entryStatus": "DA",
-                                  "player": {"playerId":800570036,"nationality":"TPE","givenName":"Fang An","familyName":"Lin"}
+                                  "player": {"playerId":800570036,"nationality":"TPE","givenName":"Fang An","familyName":"Lin"},
+                                  "scores": [5,6,6], "isWinner": true, "entryStatus": "DA"
                                 },
                                 {
-                                  "scores": [7,1,4], "isWinner": false, "seeding": 2, "entryStatus": "DA",
-                                  "player": {"playerId":800292059,"nationality":"RUS","givenName":"Ekaterina","familyName":"Yashina"}
+                                  "player": {"playerId":800292059,"nationality":"RUS","givenName":"Ekaterina","familyName":"Yashina"},
+                                  "scores": [7,1,4], "isWinner": false, "seeding": 2, "entryStatus": "DA"
                                 }
                             ]
                           }
@@ -6146,12 +4914,12 @@
                             "matchId": 1183792978, "playStatusCode": "PC",
                             "teams": [
                                 {
-                                  "scores": [6,6], "isWinner": true, "seeding": 1, "entryStatus": "DA",
-                                  "player": {"playerId":800451820,"nationality":"INA","givenName":"Priska Madelyn","familyName":"Nugroho"}
+                                  "player": {"playerId":800451820,"nationality":"INA","givenName":"Priska Madelyn","familyName":"Nugroho"},
+                                  "scores": [6,6], "isWinner": true, "seeding": 1, "entryStatus": "DA"
                                 },
                                 {
-                                  "scores": [1,0], "isWinner": false, "entryStatus": "DA",
-                                  "player": {"playerId":800459916,"nationality":"IND","givenName":"Sandeepti Singh","familyName":"Rao"}
+                                  "player": {"playerId":800459916,"nationality":"IND","givenName":"Sandeepti Singh","familyName":"Rao"},
+                                  "scores": [1,0], "isWinner": false, "entryStatus": "DA"
                                 }
                             ]
                           },
@@ -6159,12 +4927,12 @@
                             "matchId": 1183792979, "playStatusCode": "PC",
                             "teams": [
                                 {
-                                  "scores": [6,6], "isWinner": true, "seeding": 3, "entryStatus": "DA",
-                                  "player": {"playerId":800563856,"nationality":"THA","givenName":"Kamonwan","familyName":"Yodpetch"}
+                                  "player": {"playerId":800563856,"nationality":"THA","givenName":"Kamonwan","familyName":"Yodpetch"},
+                                  "scores": [6,6], "isWinner": true, "seeding": 3, "entryStatus": "DA"
                                 },
                                 {
-                                  "scores": [1,4], "isWinner": false, "seeding": 7, "entryStatus": "DA",
-                                  "player": {"playerId":800590927,"nationality":"ISR","givenName":"Maayan","familyName":"Laron"}
+                                  "player": {"playerId":800590927,"nationality":"ISR","givenName":"Maayan","familyName":"Laron"},
+                                  "scores": [1,4], "isWinner": false, "seeding": 7, "entryStatus": "DA"
                                 }
                             ]
                           },
@@ -6172,12 +4940,12 @@
                             "matchId": 1183792980, "playStatusCode": "PC",
                             "teams": [
                                 {
-                                  "scores": [7,6], "isWinner": true, "entryStatus": "JR",
-                                  "player": {"playerId":800741292,"nationality":"IND","givenName":"Jensi","familyName":"Dipakbhai Kanabar"}
+                                  "player": {"playerId":800741292,"nationality":"IND","givenName":"Jensi","familyName":"Dipakbhai Kanabar"},
+                                  "scores": [7,6], "isWinner": true, "entryStatus": "JR"
                                 },
                                 {
-                                  "scores": ["6(4)",2], "isWinner": false, "seeding": 4, "entryStatus": "DA",
-                                  "player": {"playerId":800522796,"nationality":"RUS","givenName":"Maria","familyName":"Pankratova"}
+                                  "player": {"playerId":800522796,"nationality":"RUS","givenName":"Maria","familyName":"Pankratova"},
+                                  "scores": ["6(4)",2], "isWinner": false, "seeding": 4, "entryStatus": "DA"
                                 }
                             ]
                           },
@@ -6185,12 +4953,12 @@
                             "matchId": 1183792981, "playStatusCode": "PC", "resultStatusDesc": "Retired", "resultStatusCode": "RET",
                             "teams": [
                                 {
-                                  "scores": [6], "isWinner": true, "entryStatus": "Q",
-                                  "player": {"playerId":800464968,"nationality":"NED","givenName":"Florentine","familyName":"Dekkers"}
+                                  "player": {"playerId":800464968,"nationality":"NED","givenName":"Florentine","familyName":"Dekkers"},
+                                  "scores": [6], "isWinner": true, "entryStatus": "Q"
                                 },
                                 {
-                                  "scores": [2], "isWinner": false, "entryStatus": "DA",
-                                  "player": {"playerId":800570036,"nationality":"TPE","givenName":"Fang An","familyName":"Lin"}
+                                  "player": {"playerId":800570036,"nationality":"TPE","givenName":"Fang An","familyName":"Lin"},
+                                  "scores": [2], "isWinner": false, "entryStatus": "DA"
                                 }
                             ]
                           }
@@ -6204,12 +4972,12 @@
                             "matchId": 1183792976, "playStatusCode": "PC",
                             "teams": [
                                 {
-                                  "scores": [6,6], "isWinner": true, "seeding": 1, "entryStatus": "DA",
-                                  "player": {"playerId":800451820,"nationality":"INA","givenName":"Priska Madelyn","familyName":"Nugroho"}
+                                  "player": {"playerId":800451820,"nationality":"INA","givenName":"Priska Madelyn","familyName":"Nugroho"},
+                                  "scores": [6,6], "isWinner": true, "seeding": 1, "entryStatus": "DA"
                                 },
                                 {
-                                  "scores": [1,4], "isWinner": false, "seeding": 3, "entryStatus": "DA",
-                                  "player": {"playerId":800563856,"nationality":"THA","givenName":"Kamonwan","familyName":"Yodpetch"}
+                                  "player": {"playerId":800563856,"nationality":"THA","givenName":"Kamonwan","familyName":"Yodpetch"},
+                                  "scores": [1,4], "isWinner": false, "seeding": 3, "entryStatus": "DA"
                                 }
                             ]
                           },
@@ -6217,12 +4985,12 @@
                             "matchId": 1183792977, "playStatusCode": "PC",
                             "teams": [
                                 {
-                                  "scores": [6,6], "isWinner": true, "entryStatus": "JR",
-                                  "player": {"playerId":800741292,"nationality":"IND","givenName":"Jensi","familyName":"Dipakbhai Kanabar"}
+                                  "player": {"playerId":800741292,"nationality":"IND","givenName":"Jensi","familyName":"Dipakbhai Kanabar"},
+                                  "scores": [6,6], "isWinner": true, "entryStatus": "JR"
                                 },
                                 {
-                                  "scores": [1,0], "isWinner": false, "entryStatus": "Q",
-                                  "player": {"playerId":800464968,"nationality":"NED","givenName":"Florentine","familyName":"Dekkers"}
+                                  "player": {"playerId":800464968,"nationality":"NED","givenName":"Florentine","familyName":"Dekkers"},
+                                  "scores": [1,0], "isWinner": false, "entryStatus": "Q"
                                 }
                             ]
                           }
@@ -6236,12 +5004,12 @@
                             "matchId": 1183792975, "playStatusCode": "PC",
                             "teams": [
                                 {
-                                  "scores": [6,6], "isWinner": true, "seeding": 1, "entryStatus": "DA",
-                                  "player": {"playerId":800451820,"nationality":"INA","givenName":"Priska Madelyn","familyName":"Nugroho"}
+                                  "player": {"playerId":800451820,"nationality":"INA","givenName":"Priska Madelyn","familyName":"Nugroho"},
+                                  "scores": [6,6], "isWinner": true, "seeding": 1, "entryStatus": "DA"
                                 },
                                 {
-                                  "scores": [3,1], "isWinner": false, "entryStatus": "JR",
-                                  "player": {"playerId":800741292,"nationality":"IND","givenName":"Jensi","familyName":"Dipakbhai Kanabar"}
+                                  "player": {"playerId":800741292,"nationality":"IND","givenName":"Jensi","familyName":"Dipakbhai Kanabar"},
+                                  "scores": [3,1], "isWinner": false, "entryStatus": "JR"
                                 }
                             ]
                           }
@@ -18856,14 +17624,14 @@
                             ]
                           },
                           {
-                            "matchId": 1183802594, "playStatusCode": "TP",
+                            "matchId": 1183802594, "playStatusCode": "PC",
                             "teams": [
                                 {
-                                  "scores": [], "isWinner": false, "entryStatus": "DA",
+                                  "scores": [2,3], "isWinner": false, "entryStatus": "DA",
                                   "player": {"playerId":800708545,"nationality":"PER","givenName":"Almudena","familyName":"Varela"}
                                 },
                                 {
-                                  "scores": [], "isWinner": false, "entryStatus": "DA",
+                                  "scores": [6,6], "isWinner": true, "entryStatus": "DA",
                                   "player": {"playerId":800713574,"nationality":"PER","givenName":"FLAVIA","familyName":"SAN MIGUEL ARIAS"}
                                 }
                             ]
@@ -18905,14 +17673,14 @@
                             ]
                           },
                           {
-                            "matchId": 1183802598, "playStatusCode": "TP",
+                            "matchId": 1183802598, "playStatusCode": "PC",
                             "teams": [
                                 {
-                                  "scores": [], "isWinner": false, "entryStatus": "DA",
+                                  "scores": ["6(5)",3], "isWinner": false, "entryStatus": "DA",
                                   "player": {"playerId":800443760,"nationality":"MEX","givenName":"Haina","familyName":"Franco"}
                                 },
                                 {
-                                  "scores": [], "isWinner": false, "entryStatus": "DA",
+                                  "scores": [7,6], "isWinner": true, "entryStatus": "DA",
                                   "player": {"playerId":800708739,"nationality":"GBR","givenName":"Clarice","familyName":"Ouvarova"}
                                 }
                             ]
@@ -18954,14 +17722,14 @@
                             ]
                           },
                           {
-                            "matchId": 1183802602, "playStatusCode": "TP",
+                            "matchId": 1183802602, "playStatusCode": "PC",
                             "teams": [
                                 {
-                                  "scores": [], "isWinner": false, "entryStatus": "DA",
+                                  "scores": [6,6], "isWinner": true, "entryStatus": "DA",
                                   "player": {"playerId":800791377,"nationality":"ARG","givenName":"Florencia","familyName":"Mardones"}
                                 },
                                 {
-                                  "scores": [], "isWinner": false, "entryStatus": "DA",
+                                  "scores": [0,0], "isWinner": false, "entryStatus": "DA",
                                   "player": {"playerId":800709277,"nationality":"PER","givenName":"Luana","familyName":"Tuesta Vargas Machuca"}
                                 }
                             ]
@@ -19051,14 +17819,14 @@
                             ]
                           },
                           {
-                            "matchId": 1183802610, "playStatusCode": "TP",
+                            "matchId": 1183802610, "playStatusCode": "NP", "resultStatusDesc": "Walkover", "resultStatusCode": "WO",
                             "teams": [
                                 {
                                   "scores": [], "isWinner": false, "entryStatus": "DA",
                                   "player": {"playerId":800302923,"nationality":"VEN","givenName":"Nadia","familyName":"Echeverria Alam"}
                                 },
                                 {
-                                  "scores": [], "isWinner": false, "entryStatus": "DA",
+                                  "scores": [], "isWinner": true, "entryStatus": "DA",
                                   "player": {"playerId":800759753,"nationality":"VEN","givenName":"stephanie","familyName":"pumar"}
                                 }
                             ]
@@ -19148,14 +17916,14 @@
                             ]
                           },
                           {
-                            "matchId": 1183802618, "playStatusCode": "TP",
+                            "matchId": 1183802618, "playStatusCode": "PC",
                             "teams": [
                                 {
-                                  "scores": [], "isWinner": false, "entryStatus": "DA",
+                                  "scores": [6,7], "isWinner": true, "entryStatus": "DA",
                                   "player": {"playerId":800714569,"nationality":"PER","givenName":"Triana","familyName":"Tocon"}
                                 },
                                 {
-                                  "scores": [], "isWinner": false, "entryStatus": "DA",
+                                  "scores": [4,"6(5)"], "isWinner": false, "entryStatus": "DA",
                                   "player": {"playerId":800661768,"nationality":"USA","givenName":"Sofia","familyName":"Mills"}
                                 }
                             ]
@@ -19179,23 +17947,23 @@
                       "roundDesc": "2nd Round", "roundNumber": 2,
                       "matches": [
                           {
-                            "matchId": 1183802572, "playStatusCode": "TP",
+                            "matchId": 1183802572, "playStatusCode": "NP", "resultStatusDesc": "Walkover", "resultStatusCode": "WO",
                             "teams": [
                                 {
                                   "scores": [], "isWinner": false, "seeding": 1, "entryStatus": "DA",
                                   "player": {"playerId":800365266,"nationality":"NED","givenName":"Demi","familyName":"Tran"}
                                 },
                                 {
-                                  "scores": [], "isWinner": false, "entryStatus": "DA",
+                                  "scores": [], "isWinner": true, "entryStatus": "DA",
                                   "player": {"playerId":800752062,"nationality":"BAH","givenName":"Sarai Gabrielle","familyName":"Clarke"}
                                 }
                             ]
                           },
                           {
-                            "matchId": 1183802573, "playStatusCode": "TP",
+                            "matchId": 1183802573, "playStatusCode": "NP", "resultStatusDesc": "Walkover", "resultStatusCode": "WO",
                             "teams": [
                                 {
-                                  "scores": [], "isWinner": false, "entryStatus": "DA",
+                                  "scores": [], "isWinner": true, "entryStatus": "DA",
                                   "player": {"playerId":800532825,"nationality":"COL","givenName":"Andrea","familyName":"Ocampo"}
                                 },
                                 {
@@ -19205,14 +17973,14 @@
                             ]
                           },
                           {
-                            "matchId": 1183802574, "playStatusCode": "TP",
+                            "matchId": 1183802574, "playStatusCode": "PC",
                             "teams": [
                                 {
-                                  "scores": [], "isWinner": false, "seeding": 2, "entryStatus": "DA",
+                                  "scores": [6,6], "isWinner": true, "seeding": 2, "entryStatus": "DA",
                                   "player": {"playerId":800465560,"nationality":"SUI","givenName":"Natalia","familyName":"Fehr"}
                                 },
                                 {
-                                  "scores": [], "isWinner": false, "entryStatus": "DA",
+                                  "scores": [0,0], "isWinner": false, "entryStatus": "DA",
                                   "player": {"playerId":800660458,"nationality":"CAN","givenName":"Melissa","familyName":"Holmberg"}
                                 }
                             ]
@@ -19221,7 +17989,8 @@
                             "matchId": 1183802575, "playStatusCode": "TP",
                             "teams": [
                                 {
-                                  "scores": [], "isWinner": false, "entryStatus": null
+                                  "scores": [], "isWinner": false, "entryStatus": "DA",
+                                  "player": {"playerId":800713574,"nationality":"PER","givenName":"FLAVIA","familyName":"SAN MIGUEL ARIAS"}
                                 },
                                 {
                                   "scores": [], "isWinner": false, "entryStatus": "DA",
@@ -19230,14 +17999,14 @@
                             ]
                           },
                           {
-                            "matchId": 1183802576, "playStatusCode": "TP",
+                            "matchId": 1183802576, "playStatusCode": "PC",
                             "teams": [
                                 {
-                                  "scores": [], "isWinner": false, "seeding": 3, "entryStatus": "DA",
+                                  "scores": [4,5], "isWinner": false, "seeding": 3, "entryStatus": "DA",
                                   "player": {"playerId":800548355,"nationality":"ARG","givenName":"Angela","familyName":"Portoman"}
                                 },
                                 {
-                                  "scores": [], "isWinner": false, "entryStatus": "DA",
+                                  "scores": [6,7], "isWinner": true, "entryStatus": "DA",
                                   "player": {"playerId":800652888,"nationality":"COL","givenName":"Valentina","familyName":"Garcia Rojas"}
                                 }
                             ]
@@ -19246,7 +18015,8 @@
                             "matchId": 1183802577, "playStatusCode": "TP",
                             "teams": [
                                 {
-                                  "scores": [], "isWinner": false, "entryStatus": null
+                                  "scores": [], "isWinner": false, "entryStatus": "DA",
+                                  "player": {"playerId":800708739,"nationality":"GBR","givenName":"Clarice","familyName":"Ouvarova"}
                                 },
                                 {
                                   "scores": [], "isWinner": false, "entryStatus": "DA",
@@ -19255,10 +18025,10 @@
                             ]
                           },
                           {
-                            "matchId": 1183802578, "playStatusCode": "TP",
+                            "matchId": 1183802578, "playStatusCode": "NP", "resultStatusDesc": "Walkover", "resultStatusCode": "WO",
                             "teams": [
                                 {
-                                  "scores": [], "isWinner": false, "seeding": 4, "entryStatus": "DA",
+                                  "scores": [], "isWinner": true, "seeding": 4, "entryStatus": "DA",
                                   "player": {"playerId":800537740,"nationality":"BAR","givenName":"Gabrielle","familyName":"Leslie"}
                                 },
                                 {
@@ -19271,7 +18041,8 @@
                             "matchId": 1183802579, "playStatusCode": "TP",
                             "teams": [
                                 {
-                                  "scores": [], "isWinner": false, "entryStatus": null
+                                  "scores": [], "isWinner": false, "entryStatus": "DA",
+                                  "player": {"playerId":800791377,"nationality":"ARG","givenName":"Florencia","familyName":"Mardones"}
                                 },
                                 {
                                   "scores": [], "isWinner": false, "entryStatus": "DA",
@@ -19280,10 +18051,10 @@
                             ]
                           },
                           {
-                            "matchId": 1183802580, "playStatusCode": "TP",
+                            "matchId": 1183802580, "playStatusCode": "NP", "resultStatusDesc": "Walkover", "resultStatusCode": "WO",
                             "teams": [
                                 {
-                                  "scores": [], "isWinner": false, "seeding": 5, "entryStatus": "DA",
+                                  "scores": [], "isWinner": true, "seeding": 5, "entryStatus": "DA",
                                   "player": {"playerId":800784472,"nationality":"CHI","givenName":"Blanca","familyName":"Figueroa Carrasco"}
                                 },
                                 {
@@ -19293,20 +18064,20 @@
                             ]
                           },
                           {
-                            "matchId": 1183802581, "playStatusCode": "TP",
+                            "matchId": 1183802581, "playStatusCode": "PC",
                             "teams": [
                                 {
-                                  "scores": [], "isWinner": false, "entryStatus": "DA",
+                                  "scores": [1,1], "isWinner": false, "entryStatus": "DA",
                                   "player": {"playerId":800782960,"nationality":"PAR","givenName":"Guisella","familyName":"Insfran"}
                                 },
                                 {
-                                  "scores": [], "isWinner": false, "seeding": 10, "entryStatus": "DA",
+                                  "scores": [6,6], "isWinner": true, "seeding": 10, "entryStatus": "DA",
                                   "player": {"playerId":800735765,"nationality":"USA","givenName":"Autumn","familyName":"Pitts-Clark"}
                                 }
                             ]
                           },
                           {
-                            "matchId": 1183802582, "playStatusCode": "TP",
+                            "matchId": 1183802582, "playStatusCode": "NP",
                             "teams": [
                                 {
                                   "scores": [], "isWinner": false, "seeding": 6, "entryStatus": "DA",
@@ -19322,7 +18093,8 @@
                             "matchId": 1183802583, "playStatusCode": "TP",
                             "teams": [
                                 {
-                                  "scores": [], "isWinner": false, "entryStatus": null
+                                  "scores": [], "isWinner": false, "entryStatus": "DA",
+                                  "player": {"playerId":800759753,"nationality":"VEN","givenName":"stephanie","familyName":"pumar"}
                                 },
                                 {
                                   "scores": [], "isWinner": false, "seeding": 11, "entryStatus": "DA",
@@ -19331,10 +18103,10 @@
                             ]
                           },
                           {
-                            "matchId": 1183802584, "playStatusCode": "TP",
+                            "matchId": 1183802584, "playStatusCode": "NP", "resultStatusDesc": "Walkover", "resultStatusCode": "WO",
                             "teams": [
                                 {
-                                  "scores": [], "isWinner": false, "seeding": 7, "entryStatus": "WC",
+                                  "scores": [], "isWinner": true, "seeding": 7, "entryStatus": "WC",
                                   "player": {"playerId":800694576,"nationality":"CAN","givenName":"Jasmine","familyName":"Li"}
                                 },
                                 {
@@ -19344,27 +18116,27 @@
                             ]
                           },
                           {
-                            "matchId": 1183802585, "playStatusCode": "TP",
+                            "matchId": 1183802585, "playStatusCode": "NP", "resultStatusDesc": "Walkover", "resultStatusCode": "WO",
                             "teams": [
                                 {
                                   "scores": [], "isWinner": false, "entryStatus": "DA",
                                   "player": {"playerId":800756494,"nationality":"NED","givenName":"Noa","familyName":"Shiloh Branker"}
                                 },
                                 {
-                                  "scores": [], "isWinner": false, "seeding": 12, "entryStatus": "DA",
+                                  "scores": [], "isWinner": true, "seeding": 12, "entryStatus": "DA",
                                   "player": {"playerId":800560426,"nationality":"USA","givenName":"Madison","familyName":"Rose"}
                                 }
                             ]
                           },
                           {
-                            "matchId": 1183802586, "playStatusCode": "TP",
+                            "matchId": 1183802586, "playStatusCode": "PC",
                             "teams": [
                                 {
-                                  "scores": [], "isWinner": false, "seeding": 8, "entryStatus": "DA",
+                                  "scores": ["6(4)",6,10], "isWinner": true, "seeding": 8, "entryStatus": "DA",
                                   "player": {"playerId":800853692,"nationality":"ESP","givenName":"Ariadna","familyName":"Perez Lerchundi"}
                                 },
                                 {
-                                  "scores": [], "isWinner": false, "entryStatus": "DA",
+                                  "scores": [7,4,4], "isWinner": false, "entryStatus": "DA",
                                   "player": {"playerId":800655834,"nationality":"PER","givenName":"Leticia Yamila","familyName":"Rojas Vega"}
                                 }
                             ]
@@ -19373,7 +18145,8 @@
                             "matchId": 1183802587, "playStatusCode": "TP",
                             "teams": [
                                 {
-                                  "scores": [], "isWinner": false, "entryStatus": null
+                                  "scores": [], "isWinner": false, "entryStatus": "DA",
+                                  "player": {"playerId":800714569,"nationality":"PER","givenName":"Triana","familyName":"Tocon"}
                                 },
                                 {
                                   "scores": [], "isWinner": false, "seeding": 9, "entryStatus": "DA",
@@ -19391,10 +18164,12 @@
                             "matchId": 1183802564, "playStatusCode": "TP",
                             "teams": [
                                 {
-                                  "scores": [], "isWinner": false, "entryStatus": null
+                                  "scores": [], "isWinner": false, "entryStatus": "DA",
+                                  "player": {"playerId":800752062,"nationality":"BAH","givenName":"Sarai Gabrielle","familyName":"Clarke"}
                                 },
                                 {
-                                  "scores": [], "isWinner": false, "entryStatus": null
+                                  "scores": [], "isWinner": false, "entryStatus": "DA",
+                                  "player": {"playerId":800532825,"nationality":"COL","givenName":"Andrea","familyName":"Ocampo"}
                                 }
                             ]
                           },
@@ -19402,7 +18177,8 @@
                             "matchId": 1183802565, "playStatusCode": "TP",
                             "teams": [
                                 {
-                                  "scores": [], "isWinner": false, "entryStatus": null
+                                  "scores": [], "isWinner": false, "seeding": 2, "entryStatus": "DA",
+                                  "player": {"playerId":800465560,"nationality":"SUI","givenName":"Natalia","familyName":"Fehr"}
                                 },
                                 {
                                   "scores": [], "isWinner": false, "entryStatus": null
@@ -19413,7 +18189,8 @@
                             "matchId": 1183802566, "playStatusCode": "TP",
                             "teams": [
                                 {
-                                  "scores": [], "isWinner": false, "entryStatus": null
+                                  "scores": [], "isWinner": false, "entryStatus": "DA",
+                                  "player": {"playerId":800652888,"nationality":"COL","givenName":"Valentina","familyName":"Garcia Rojas"}
                                 },
                                 {
                                   "scores": [], "isWinner": false, "entryStatus": null
@@ -19424,7 +18201,8 @@
                             "matchId": 1183802567, "playStatusCode": "TP",
                             "teams": [
                                 {
-                                  "scores": [], "isWinner": false, "entryStatus": null
+                                  "scores": [], "isWinner": false, "seeding": 4, "entryStatus": "DA",
+                                  "player": {"playerId":800537740,"nationality":"BAR","givenName":"Gabrielle","familyName":"Leslie"}
                                 },
                                 {
                                   "scores": [], "isWinner": false, "entryStatus": null
@@ -19435,10 +18213,12 @@
                             "matchId": 1183802568, "playStatusCode": "TP",
                             "teams": [
                                 {
-                                  "scores": [], "isWinner": false, "entryStatus": null
+                                  "scores": [], "isWinner": false, "seeding": 5, "entryStatus": "DA",
+                                  "player": {"playerId":800784472,"nationality":"CHI","givenName":"Blanca","familyName":"Figueroa Carrasco"}
                                 },
                                 {
-                                  "scores": [], "isWinner": false, "entryStatus": null
+                                  "scores": [], "isWinner": false, "seeding": 10, "entryStatus": "DA",
+                                  "player": {"playerId":800735765,"nationality":"USA","givenName":"Autumn","familyName":"Pitts-Clark"}
                                 }
                             ]
                           },
@@ -19457,10 +18237,12 @@
                             "matchId": 1183802570, "playStatusCode": "TP",
                             "teams": [
                                 {
-                                  "scores": [], "isWinner": false, "entryStatus": null
+                                  "scores": [], "isWinner": false, "seeding": 7, "entryStatus": "WC",
+                                  "player": {"playerId":800694576,"nationality":"CAN","givenName":"Jasmine","familyName":"Li"}
                                 },
                                 {
-                                  "scores": [], "isWinner": false, "entryStatus": null
+                                  "scores": [], "isWinner": false, "seeding": 12, "entryStatus": "DA",
+                                  "player": {"playerId":800560426,"nationality":"USA","givenName":"Madison","familyName":"Rose"}
                                 }
                             ]
                           },
@@ -19468,7 +18250,8 @@
                             "matchId": 1183802571, "playStatusCode": "TP",
                             "teams": [
                                 {
-                                  "scores": [], "isWinner": false, "entryStatus": null
+                                  "scores": [], "isWinner": false, "seeding": 8, "entryStatus": "DA",
+                                  "player": {"playerId":800853692,"nationality":"ESP","givenName":"Ariadna","familyName":"Perez Lerchundi"}
                                 },
                                 {
                                   "scores": [], "isWinner": false, "entryStatus": null
@@ -20242,6 +19025,1040 @@
                                 },
                                 {
                                   "scores": [], "isWinner": false, "entryStatus": null
+                                }
+                            ]
+                          }
+                      ],
+                      "ties": null
+                    }
+                ]
+              }
+          ],
+          "rrGroups": null
+        }
+    },
+  "1100205286_Q_0":
+    {
+      "data":
+        {
+          "eventId": 1100725796, "drawsheetStructure": "KO",
+          "koGroups": [
+              {
+                "rounds": [
+                    {
+                      "roundDesc": "1st Round", "roundNumber": 1,
+                      "matches": [
+                          {
+                            "matchId": 1183803693, "playStatusCode": "TP",
+                            "teams": [
+                                {
+                                  "scores": [], "isWinner": false, "seeding": 1, "entryStatus": "DA",
+                                  "player": {"playerId":800412943,"nationality":"FRA","givenName":"Salma","familyName":"Djoubri"}
+                                },
+                                {
+                                  "scores": [], "isWinner": false, "entryStatus": "WC",
+                                  "player": {"playerId":800590805,"nationality":"ESA","givenName":"Susana","familyName":"Souhrada"}
+                                }
+                            ]
+                          },
+                          {
+                            "matchId": 1183803694, "playStatusCode": "TP",
+                            "teams": [
+                                {
+                                  "scores": [], "isWinner": false, "entryStatus": "DA",
+                                  "player": {"playerId":800541940,"nationality":"USA","givenName":"Diana Maria","familyName":"Ilie"}
+                                },
+                                {
+                                  "scores": [], "isWinner": false, "seeding": 11, "entryStatus": "DA",
+                                  "player": {"playerId":800431909,"nationality":"USA","givenName":"Kolie","familyName":"Allen"}
+                                }
+                            ]
+                          },
+                          {
+                            "matchId": 1183803695, "playStatusCode": "TP",
+                            "teams": [
+                                {
+                                  "scores": [], "isWinner": false, "seeding": 2, "entryStatus": "DA",
+                                  "player": {"playerId":800389226,"nationality":"MAR","givenName":"Diae","familyName":"El Jardi"}
+                                },
+                                {
+                                  "scores": [], "isWinner": false, "entryStatus": "WC",
+                                  "player": {"playerId":800688713,"nationality":"USA","givenName":"Leena","familyName":"Friedman"}
+                                }
+                            ]
+                          },
+                          {
+                            "matchId": 1183803696, "playStatusCode": "TP",
+                            "teams": [
+                                {
+                                  "scores": [], "isWinner": false, "entryStatus": "DA",
+                                  "player": {"playerId":800398019,"nationality":"ARM","givenName":"Marina","familyName":"Davtyan"}
+                                },
+                                {
+                                  "scores": [], "isWinner": false, "seeding": 16, "entryStatus": "DA",
+                                  "player": {"playerId":800232575,"nationality":"BUL","givenName":"Dia","familyName":"Evtimova"}
+                                }
+                            ]
+                          },
+                          {
+                            "matchId": 1183803697, "playStatusCode": "TP",
+                            "teams": [
+                                {
+                                  "scores": [], "isWinner": false, "seeding": 3, "entryStatus": "DA",
+                                  "player": {"playerId":800678384,"nationality":"CAN","givenName":"Clemence","familyName":"Mercier"}
+                                },
+                                {
+                                  "scores": [], "isWinner": false, "entryStatus": "DA",
+                                  "player": {"playerId":800704369,"nationality":"UKR","givenName":"Aleksandra","familyName":"Kyselova"}
+                                }
+                            ]
+                          },
+                          {
+                            "matchId": 1183803698, "playStatusCode": "TP",
+                            "teams": [
+                                {
+                                  "scores": [], "isWinner": false, "entryStatus": "DA",
+                                  "player": {"playerId":800540089,"nationality":"ROU","givenName":"Ioana Teodora","familyName":"Sava"}
+                                },
+                                {
+                                  "scores": [], "isWinner": false, "seeding": 9, "entryStatus": "DA",
+                                  "player": {"playerId":800829633,"nationality":"USA","givenName":"Carlota","familyName":"Moreno"}
+                                }
+                            ]
+                          },
+                          {
+                            "matchId": 1183803699, "playStatusCode": "TP",
+                            "teams": [
+                                {
+                                  "scores": [], "isWinner": false, "seeding": 4, "entryStatus": "WC",
+                                  "player": {"playerId":800479559,"nationality":"USA","givenName":"Gabriella","familyName":"Price"}
+                                },
+                                {
+                                  "scores": [], "isWinner": false, "entryStatus": "DA",
+                                  "player": {"playerId":800255403,"nationality":"USA","givenName":"Tori","familyName":"Kinard"}
+                                }
+                            ]
+                          },
+                          {
+                            "matchId": 1183803700, "playStatusCode": "TP",
+                            "teams": [
+                                {
+                                  "scores": [], "isWinner": false, "entryStatus": "DA",
+                                  "player": {"playerId":800475600,"nationality":"HUN","givenName":"Panna","familyName":"Bartha"}
+                                },
+                                {
+                                  "scores": [], "isWinner": false, "seeding": 15, "entryStatus": "DA",
+                                  "player": {"playerId":800345528,"nationality":"UKR","givenName":"Khrystyna","familyName":"Vozniak"}
+                                }
+                            ]
+                          },
+                          {
+                            "matchId": 1183803701, "playStatusCode": "TP",
+                            "teams": [
+                                {
+                                  "scores": [], "isWinner": false, "seeding": 5, "entryStatus": "DA",
+                                  "player": {"playerId":800410614,"nationality":"MEX","givenName":"Amanda Carolina","familyName":"Nava Elkin"}
+                                },
+                                {
+                                  "scores": [], "isWinner": false, "entryStatus": "WC",
+                                  "player": {"playerId":800712711,"nationality":"USA","givenName":"Lyla","familyName":"Middleton"}
+                                }
+                            ]
+                          },
+                          {
+                            "matchId": 1183803702, "playStatusCode": "TP",
+                            "teams": [
+                                {
+                                  "scores": [], "isWinner": false, "entryStatus": "DA",
+                                  "player": {"playerId":800558911,"nationality":"USA","givenName":"Juliette","familyName":"Nask"}
+                                },
+                                {
+                                  "scores": [], "isWinner": false, "seeding": 13, "entryStatus": "DA",
+                                  "player": {"playerId":800572105,"nationality":"POL","givenName":"Dominika","familyName":"Podhajecka"}
+                                }
+                            ]
+                          },
+                          {
+                            "matchId": 1183803703, "playStatusCode": "TP",
+                            "teams": [
+                                {
+                                  "scores": [], "isWinner": false, "seeding": 6, "entryStatus": "DA",
+                                  "player": {"playerId":800511125,"nationality":"USA","givenName":"Victoria","familyName":"Mulville"}
+                                },
+                                {
+                                  "scores": [], "isWinner": false, "entryStatus": "DA",
+                                  "player": {"playerId":800560989,"nationality":"USA","givenName":"Sophie","familyName":"Williams"}
+                                }
+                            ]
+                          },
+                          {
+                            "matchId": 1183803704, "playStatusCode": "TP",
+                            "teams": [
+                                {
+                                  "scores": [], "isWinner": false, "entryStatus": "DA",
+                                  "player": {"playerId":800687474,"nationality":"USA","givenName":"Juliana Nicole","familyName":"Singeorzan"}
+                                },
+                                {
+                                  "scores": [], "isWinner": false, "seeding": 12, "entryStatus": "DA",
+                                  "player": {"playerId":800538485,"nationality":"RUS","givenName":"Kira","familyName":"Matushkina"}
+                                }
+                            ]
+                          },
+                          {
+                            "matchId": 1183803705, "playStatusCode": "TP",
+                            "teams": [
+                                {
+                                  "scores": [], "isWinner": false, "seeding": 7, "entryStatus": "DA",
+                                  "player": {"playerId":800522807,"nationality":"ESP","givenName":"Carolina","familyName":"Gomez"}
+                                },
+                                {
+                                  "scores": [], "isWinner": false, "entryStatus": "DA",
+                                  "player": {"playerId":800765352,"nationality":"USA","givenName":"Serafima","familyName":"Elizarova"}
+                                }
+                            ]
+                          },
+                          {
+                            "matchId": 1183803706, "playStatusCode": "TP",
+                            "teams": [
+                                {
+                                  "scores": [], "isWinner": false, "entryStatus": "DA",
+                                  "player": {"playerId":800765354,"nationality":"USA","givenName":"Amaliia","familyName":"Elizarova"}
+                                },
+                                {
+                                  "scores": [], "isWinner": false, "seeding": 10, "entryStatus": "DA",
+                                  "player": {"playerId":800298590,"nationality":"ROU","givenName":"Elena-Teodora","familyName":"Cadar"}
+                                }
+                            ]
+                          },
+                          {
+                            "matchId": 1183803707, "playStatusCode": "TP",
+                            "teams": [
+                                {
+                                  "scores": [], "isWinner": false, "seeding": 8, "entryStatus": "DA",
+                                  "player": {"playerId":800514466,"nationality":"POL","givenName":"Malwina","familyName":"Rowinska"}
+                                },
+                                {
+                                  "scores": [], "isWinner": false, "entryStatus": "WC",
+                                  "player": {"playerId":800714003,"nationality":"USA","givenName":"Zaire","familyName":"Clarke"}
+                                }
+                            ]
+                          },
+                          {
+                            "matchId": 1183803708, "playStatusCode": "TP",
+                            "teams": [
+                                {
+                                  "scores": [], "isWinner": false, "entryStatus": "DA",
+                                  "player": {"playerId":800543943,"nationality":"CZE","givenName":"Amelie","familyName":"Smejkalova"}
+                                },
+                                {
+                                  "scores": [], "isWinner": false, "seeding": 14, "entryStatus": "DA",
+                                  "player": {"playerId":800682208,"nationality":"USA","givenName":"Ava","familyName":"Rodriguez"}
+                                }
+                            ]
+                          }
+                      ],
+                      "ties": null
+                    },
+                    {
+                      "roundDesc": "2nd Round", "roundNumber": 2,
+                      "matches": [
+                          {
+                            "matchId": 1183803709, "playStatusCode": "TP",
+                            "teams": [
+                                {
+                                  "scores": [], "isWinner": false, "entryStatus": null
+                                },
+                                {
+                                  "scores": [], "isWinner": false, "entryStatus": null
+                                }
+                            ]
+                          },
+                          {
+                            "matchId": 1183803710, "playStatusCode": "TP",
+                            "teams": [
+                                {
+                                  "scores": [], "isWinner": false, "entryStatus": null
+                                },
+                                {
+                                  "scores": [], "isWinner": false, "entryStatus": null
+                                }
+                            ]
+                          },
+                          {
+                            "matchId": 1183803711, "playStatusCode": "TP",
+                            "teams": [
+                                {
+                                  "scores": [], "isWinner": false, "entryStatus": null
+                                },
+                                {
+                                  "scores": [], "isWinner": false, "entryStatus": null
+                                }
+                            ]
+                          },
+                          {
+                            "matchId": 1183803712, "playStatusCode": "TP",
+                            "teams": [
+                                {
+                                  "scores": [], "isWinner": false, "entryStatus": null
+                                },
+                                {
+                                  "scores": [], "isWinner": false, "entryStatus": null
+                                }
+                            ]
+                          },
+                          {
+                            "matchId": 1183803713, "playStatusCode": "TP",
+                            "teams": [
+                                {
+                                  "scores": [], "isWinner": false, "entryStatus": null
+                                },
+                                {
+                                  "scores": [], "isWinner": false, "entryStatus": null
+                                }
+                            ]
+                          },
+                          {
+                            "matchId": 1183803714, "playStatusCode": "TP",
+                            "teams": [
+                                {
+                                  "scores": [], "isWinner": false, "entryStatus": null
+                                },
+                                {
+                                  "scores": [], "isWinner": false, "entryStatus": null
+                                }
+                            ]
+                          },
+                          {
+                            "matchId": 1183803715, "playStatusCode": "TP",
+                            "teams": [
+                                {
+                                  "scores": [], "isWinner": false, "entryStatus": null
+                                },
+                                {
+                                  "scores": [], "isWinner": false, "entryStatus": null
+                                }
+                            ]
+                          },
+                          {
+                            "matchId": 1183803716, "playStatusCode": "TP",
+                            "teams": [
+                                {
+                                  "scores": [], "isWinner": false, "entryStatus": null
+                                },
+                                {
+                                  "scores": [], "isWinner": false, "entryStatus": null
+                                }
+                            ]
+                          }
+                      ],
+                      "ties": null
+                    }
+                ]
+              }
+          ],
+          "rrGroups": null
+        }
+    },
+  "1100205286_M_0":
+    {
+      "data":
+        {
+          "eventId": 1100725795, "drawsheetStructure": "KO",
+          "koGroups": [
+              {
+                "rounds": [
+                    {
+                      "roundDesc": "1st Round", "roundNumber": 1,
+                      "matches": [
+                          {
+                            "matchId": 1183803662, "playStatusCode": "TP",
+                            "teams": [
+                                {
+                                  "scores": [], "isWinner": false, "entryStatus": null
+                                },
+                                {
+                                  "scores": [], "isWinner": false, "entryStatus": null
+                                }
+                            ]
+                          },
+                          {
+                            "matchId": 1183803663, "playStatusCode": "TP",
+                            "teams": [
+                                {
+                                  "scores": [], "isWinner": false, "entryStatus": null
+                                },
+                                {
+                                  "scores": [], "isWinner": false, "entryStatus": null
+                                }
+                            ]
+                          },
+                          {
+                            "matchId": 1183803664, "playStatusCode": "TP",
+                            "teams": [
+                                {
+                                  "scores": [], "isWinner": false, "entryStatus": null
+                                },
+                                {
+                                  "scores": [], "isWinner": false, "entryStatus": null
+                                }
+                            ]
+                          },
+                          {
+                            "matchId": 1183803665, "playStatusCode": "TP",
+                            "teams": [
+                                {
+                                  "scores": [], "isWinner": false, "entryStatus": null
+                                },
+                                {
+                                  "scores": [], "isWinner": false, "entryStatus": null
+                                }
+                            ]
+                          },
+                          {
+                            "matchId": 1183803666, "playStatusCode": "TP",
+                            "teams": [
+                                {
+                                  "scores": [], "isWinner": false, "entryStatus": null
+                                },
+                                {
+                                  "scores": [], "isWinner": false, "entryStatus": null
+                                }
+                            ]
+                          },
+                          {
+                            "matchId": 1183803667, "playStatusCode": "TP",
+                            "teams": [
+                                {
+                                  "scores": [], "isWinner": false, "entryStatus": null
+                                },
+                                {
+                                  "scores": [], "isWinner": false, "entryStatus": null
+                                }
+                            ]
+                          },
+                          {
+                            "matchId": 1183803668, "playStatusCode": "TP",
+                            "teams": [
+                                {
+                                  "scores": [], "isWinner": false, "entryStatus": null
+                                },
+                                {
+                                  "scores": [], "isWinner": false, "entryStatus": null
+                                }
+                            ]
+                          },
+                          {
+                            "matchId": 1183803669, "playStatusCode": "TP",
+                            "teams": [
+                                {
+                                  "scores": [], "isWinner": false, "entryStatus": null
+                                },
+                                {
+                                  "scores": [], "isWinner": false, "entryStatus": null
+                                }
+                            ]
+                          },
+                          {
+                            "matchId": 1183803670, "playStatusCode": "TP",
+                            "teams": [
+                                {
+                                  "scores": [], "isWinner": false, "entryStatus": null
+                                },
+                                {
+                                  "scores": [], "isWinner": false, "entryStatus": null
+                                }
+                            ]
+                          },
+                          {
+                            "matchId": 1183803671, "playStatusCode": "TP",
+                            "teams": [
+                                {
+                                  "scores": [], "isWinner": false, "entryStatus": null
+                                },
+                                {
+                                  "scores": [], "isWinner": false, "entryStatus": null
+                                }
+                            ]
+                          },
+                          {
+                            "matchId": 1183803672, "playStatusCode": "TP",
+                            "teams": [
+                                {
+                                  "scores": [], "isWinner": false, "entryStatus": null
+                                },
+                                {
+                                  "scores": [], "isWinner": false, "entryStatus": null
+                                }
+                            ]
+                          },
+                          {
+                            "matchId": 1183803673, "playStatusCode": "TP",
+                            "teams": [
+                                {
+                                  "scores": [], "isWinner": false, "entryStatus": null
+                                },
+                                {
+                                  "scores": [], "isWinner": false, "entryStatus": null
+                                }
+                            ]
+                          },
+                          {
+                            "matchId": 1183803674, "playStatusCode": "TP",
+                            "teams": [
+                                {
+                                  "scores": [], "isWinner": false, "entryStatus": null
+                                },
+                                {
+                                  "scores": [], "isWinner": false, "entryStatus": null
+                                }
+                            ]
+                          },
+                          {
+                            "matchId": 1183803675, "playStatusCode": "TP",
+                            "teams": [
+                                {
+                                  "scores": [], "isWinner": false, "entryStatus": null
+                                },
+                                {
+                                  "scores": [], "isWinner": false, "entryStatus": null
+                                }
+                            ]
+                          },
+                          {
+                            "matchId": 1183803676, "playStatusCode": "TP",
+                            "teams": [
+                                {
+                                  "scores": [], "isWinner": false, "entryStatus": null
+                                },
+                                {
+                                  "scores": [], "isWinner": false, "entryStatus": null
+                                }
+                            ]
+                          },
+                          {
+                            "matchId": 1183803677, "playStatusCode": "TP",
+                            "teams": [
+                                {
+                                  "scores": [], "isWinner": false, "entryStatus": null
+                                },
+                                {
+                                  "scores": [], "isWinner": false, "entryStatus": null
+                                }
+                            ]
+                          }
+                      ],
+                      "ties": null
+                    },
+                    {
+                      "roundDesc": "2nd Round", "roundNumber": 2,
+                      "matches": [
+                          {
+                            "matchId": 1183803678, "playStatusCode": "TP",
+                            "teams": [
+                                {
+                                  "scores": [], "isWinner": false, "entryStatus": null
+                                },
+                                {
+                                  "scores": [], "isWinner": false, "entryStatus": null
+                                }
+                            ]
+                          },
+                          {
+                            "matchId": 1183803679, "playStatusCode": "TP",
+                            "teams": [
+                                {
+                                  "scores": [], "isWinner": false, "entryStatus": null
+                                },
+                                {
+                                  "scores": [], "isWinner": false, "entryStatus": null
+                                }
+                            ]
+                          },
+                          {
+                            "matchId": 1183803680, "playStatusCode": "TP",
+                            "teams": [
+                                {
+                                  "scores": [], "isWinner": false, "entryStatus": null
+                                },
+                                {
+                                  "scores": [], "isWinner": false, "entryStatus": null
+                                }
+                            ]
+                          },
+                          {
+                            "matchId": 1183803681, "playStatusCode": "TP",
+                            "teams": [
+                                {
+                                  "scores": [], "isWinner": false, "entryStatus": null
+                                },
+                                {
+                                  "scores": [], "isWinner": false, "entryStatus": null
+                                }
+                            ]
+                          },
+                          {
+                            "matchId": 1183803682, "playStatusCode": "TP",
+                            "teams": [
+                                {
+                                  "scores": [], "isWinner": false, "entryStatus": null
+                                },
+                                {
+                                  "scores": [], "isWinner": false, "entryStatus": null
+                                }
+                            ]
+                          },
+                          {
+                            "matchId": 1183803683, "playStatusCode": "TP",
+                            "teams": [
+                                {
+                                  "scores": [], "isWinner": false, "entryStatus": null
+                                },
+                                {
+                                  "scores": [], "isWinner": false, "entryStatus": null
+                                }
+                            ]
+                          },
+                          {
+                            "matchId": 1183803684, "playStatusCode": "TP",
+                            "teams": [
+                                {
+                                  "scores": [], "isWinner": false, "entryStatus": null
+                                },
+                                {
+                                  "scores": [], "isWinner": false, "entryStatus": null
+                                }
+                            ]
+                          },
+                          {
+                            "matchId": 1183803685, "playStatusCode": "TP",
+                            "teams": [
+                                {
+                                  "scores": [], "isWinner": false, "entryStatus": null
+                                },
+                                {
+                                  "scores": [], "isWinner": false, "entryStatus": null
+                                }
+                            ]
+                          }
+                      ],
+                      "ties": null
+                    },
+                    {
+                      "roundDesc": "Quarter-finals", "roundNumber": 3,
+                      "matches": [
+                          {
+                            "matchId": 1183803686, "playStatusCode": "TP",
+                            "teams": [
+                                {
+                                  "scores": [], "isWinner": false, "entryStatus": null
+                                },
+                                {
+                                  "scores": [], "isWinner": false, "entryStatus": null
+                                }
+                            ]
+                          },
+                          {
+                            "matchId": 1183803687, "playStatusCode": "TP",
+                            "teams": [
+                                {
+                                  "scores": [], "isWinner": false, "entryStatus": null
+                                },
+                                {
+                                  "scores": [], "isWinner": false, "entryStatus": null
+                                }
+                            ]
+                          },
+                          {
+                            "matchId": 1183803688, "playStatusCode": "TP",
+                            "teams": [
+                                {
+                                  "scores": [], "isWinner": false, "entryStatus": null
+                                },
+                                {
+                                  "scores": [], "isWinner": false, "entryStatus": null
+                                }
+                            ]
+                          },
+                          {
+                            "matchId": 1183803689, "playStatusCode": "TP",
+                            "teams": [
+                                {
+                                  "scores": [], "isWinner": false, "entryStatus": null
+                                },
+                                {
+                                  "scores": [], "isWinner": false, "entryStatus": null
+                                }
+                            ]
+                          }
+                      ],
+                      "ties": null
+                    },
+                    {
+                      "roundDesc": "Semi-finals", "roundNumber": 4,
+                      "matches": [
+                          {
+                            "matchId": 1183803690, "playStatusCode": "TP",
+                            "teams": [
+                                {
+                                  "scores": [], "isWinner": false, "entryStatus": null
+                                },
+                                {
+                                  "scores": [], "isWinner": false, "entryStatus": null
+                                }
+                            ]
+                          },
+                          {
+                            "matchId": 1183803691, "playStatusCode": "TP",
+                            "teams": [
+                                {
+                                  "scores": [], "isWinner": false, "entryStatus": null
+                                },
+                                {
+                                  "scores": [], "isWinner": false, "entryStatus": null
+                                }
+                            ]
+                          }
+                      ],
+                      "ties": null
+                    },
+                    {
+                      "roundDesc": "Final", "roundNumber": 5,
+                      "matches": [
+                          {
+                            "matchId": 1183803692, "playStatusCode": "TP",
+                            "teams": [
+                                {
+                                  "scores": [], "isWinner": false, "entryStatus": null
+                                },
+                                {
+                                  "scores": [], "isWinner": false, "entryStatus": null
+                                }
+                            ]
+                          }
+                      ],
+                      "ties": null
+                    }
+                ]
+              }
+          ],
+          "rrGroups": null
+        }
+    },
+  "1100205520_Q_0":
+    {
+      "data":
+        {
+          "eventId": 1100729863, "drawsheetStructure": "KO",
+          "koGroups": [
+              {
+                "rounds": [
+                    {
+                      "roundDesc": "1st Round", "roundNumber": 1,
+                      "matches": [
+                          {
+                            "matchId": 1183802362, "playStatusCode": "NP", "resultStatusDesc": "BYE", "resultStatusCode": "BYE",
+                            "teams": [
+                                {
+                                  "scores": [], "isWinner": true, "seeding": 1, "entryStatus": "DA",
+                                  "player": {"playerId":800363038,"nationality":"CHI","givenName":"Barbara","familyName":"Gatica"}
+                                },
+                                {
+                                  "scores": [], "isWinner": false, "entryStatus": null
+                                }
+                            ]
+                          },
+                          {
+                            "matchId": 1183802363, "playStatusCode": "NP", "resultStatusDesc": "BYE", "resultStatusCode": "BYE",
+                            "teams": [
+                                {
+                                  "scores": [], "isWinner": false, "entryStatus": null
+                                },
+                                {
+                                  "scores": [], "isWinner": true, "seeding": 10, "entryStatus": "DA",
+                                  "player": {"playerId":800436435,"nationality":"ESP","givenName":"Maria","familyName":"Berlanga Bandera"}
+                                }
+                            ]
+                          },
+                          {
+                            "matchId": 1183802364, "playStatusCode": "NP", "resultStatusDesc": "BYE", "resultStatusCode": "BYE",
+                            "teams": [
+                                {
+                                  "scores": [], "isWinner": true, "seeding": 2, "entryStatus": "DA",
+                                  "player": {"playerId":800492802,"nationality":"MEX","givenName":"Julia","familyName":"Garcia"}
+                                },
+                                {
+                                  "scores": [], "isWinner": false, "entryStatus": null
+                                }
+                            ]
+                          },
+                          {
+                            "matchId": 1183802365, "playStatusCode": "PC",
+                            "teams": [
+                                {
+                                  "scores": [3,6,6], "isWinner": true, "entryStatus": "DA",
+                                  "player": {"playerId":800828815,"nationality":"UKR","givenName":"Aleksandrina","familyName":"Artomenko"}
+                                },
+                                {
+                                  "scores": [6,4,3], "isWinner": false, "seeding": 16, "entryStatus": "DA",
+                                  "player": {"playerId":800837162,"nationality":"COL","givenName":"Arantxa","familyName":"Sanchez Bahamon"}
+                                }
+                            ]
+                          },
+                          {
+                            "matchId": 1183802366, "playStatusCode": "NP", "resultStatusDesc": "BYE", "resultStatusCode": "BYE",
+                            "teams": [
+                                {
+                                  "scores": [], "isWinner": true, "seeding": 3, "entryStatus": "DA",
+                                  "player": {"playerId":800591630,"nationality":"USA","givenName":"Ashton","familyName":"Bowers"}
+                                },
+                                {
+                                  "scores": [], "isWinner": false, "entryStatus": null
+                                }
+                            ]
+                          },
+                          {
+                            "matchId": 1183802367, "playStatusCode": "PC",
+                            "teams": [
+                                {
+                                  "scores": [6,6], "isWinner": true, "entryStatus": "DA",
+                                  "player": {"playerId":800725473,"nationality":"USA","givenName":"Kairrie","familyName":"Fu"}
+                                },
+                                {
+                                  "scores": [1,4], "isWinner": false, "seeding": 13, "entryStatus": "DA",
+                                  "player": {"playerId":800777462,"nationality":"CAN","givenName":"Havah Kaur","familyName":"Kaler"}
+                                }
+                            ]
+                          },
+                          {
+                            "matchId": 1183802368, "playStatusCode": "NP", "resultStatusDesc": "BYE", "resultStatusCode": "BYE",
+                            "teams": [
+                                {
+                                  "scores": [], "isWinner": true, "seeding": 4, "entryStatus": "DA",
+                                  "player": {"playerId":800391172,"nationality":"GER","givenName":"Luisa","familyName":"Meyer auf der Heide"}
+                                },
+                                {
+                                  "scores": [], "isWinner": false, "entryStatus": null
+                                }
+                            ]
+                          },
+                          {
+                            "matchId": 1183802369, "playStatusCode": "NP", "resultStatusDesc": "BYE", "resultStatusCode": "BYE",
+                            "teams": [
+                                {
+                                  "scores": [], "isWinner": false, "entryStatus": null
+                                },
+                                {
+                                  "scores": [], "isWinner": true, "seeding": 9, "entryStatus": "DA",
+                                  "player": {"playerId":800693144,"nationality":"USA","givenName":"Yael","familyName":"Saffar"}
+                                }
+                            ]
+                          },
+                          {
+                            "matchId": 1183802370, "playStatusCode": "NP", "resultStatusDesc": "BYE", "resultStatusCode": "BYE",
+                            "teams": [
+                                {
+                                  "scores": [], "isWinner": true, "seeding": 5, "entryStatus": "DA",
+                                  "player": {"playerId":800414802,"nationality":"GER","givenName":"Angelina","familyName":"Wirges"}
+                                },
+                                {
+                                  "scores": [], "isWinner": false, "entryStatus": null
+                                }
+                            ]
+                          },
+                          {
+                            "matchId": 1183802371, "playStatusCode": "PC",
+                            "teams": [
+                                {
+                                  "scores": [1,3], "isWinner": false, "entryStatus": "DA",
+                                  "player": {"playerId":800654639,"nationality":"USA","givenName":"Gabriela","familyName":"Vilar"}
+                                },
+                                {
+                                  "scores": [6,6], "isWinner": true, "seeding": 12, "entryStatus": "DA",
+                                  "player": {"playerId":800818846,"nationality":"CAN","givenName":"Nalah","familyName":"Kaler"}
+                                }
+                            ]
+                          },
+                          {
+                            "matchId": 1183802372, "playStatusCode": "NP", "resultStatusDesc": "BYE", "resultStatusCode": "BYE",
+                            "teams": [
+                                {
+                                  "scores": [], "isWinner": true, "seeding": 6, "entryStatus": "DA",
+                                  "player": {"playerId":800367147,"nationality":"CZE","givenName":"Laetitia","familyName":"Pulchartova"}
+                                },
+                                {
+                                  "scores": [], "isWinner": false, "entryStatus": null
+                                }
+                            ]
+                          },
+                          {
+                            "matchId": 1183802373, "playStatusCode": "PC",
+                            "teams": [
+                                {
+                                  "scores": [1,2], "isWinner": false, "entryStatus": "WC",
+                                  "player": {"playerId":800488523,"nationality":"CAN","givenName":"Rachael","familyName":"Phelan"}
+                                },
+                                {
+                                  "scores": [6,6], "isWinner": true, "seeding": 14, "entryStatus": "DA",
+                                  "player": {"playerId":800560374,"nationality":"USA","givenName":"Kate","familyName":"Sharabura"}
+                                }
+                            ]
+                          },
+                          {
+                            "matchId": 1183802374, "playStatusCode": "NP", "resultStatusDesc": "BYE", "resultStatusCode": "BYE",
+                            "teams": [
+                                {
+                                  "scores": [], "isWinner": true, "seeding": 7, "entryStatus": "DA",
+                                  "player": {"playerId":800307527,"nationality":"BRA","givenName":"Rebeca","familyName":"Pereira"}
+                                },
+                                {
+                                  "scores": [], "isWinner": false, "entryStatus": null
+                                }
+                            ]
+                          },
+                          {
+                            "matchId": 1183802375, "playStatusCode": "PC",
+                            "teams": [
+                                {
+                                  "scores": [1,6,4], "isWinner": false, "entryStatus": "DA",
+                                  "player": {"playerId":800437815,"nationality":"KAZ","givenName":"Elena","familyName":"Kim"}
+                                },
+                                {
+                                  "scores": [6,1,6], "isWinner": true, "seeding": 15, "entryStatus": "DA",
+                                  "player": {"playerId":800507637,"nationality":"USA","givenName":"Prisha","familyName":"Vyas"}
+                                }
+                            ]
+                          },
+                          {
+                            "matchId": 1183802376, "playStatusCode": "NP", "resultStatusDesc": "BYE", "resultStatusCode": "BYE",
+                            "teams": [
+                                {
+                                  "scores": [], "isWinner": true, "seeding": 8, "entryStatus": "DA",
+                                  "player": {"playerId":800767226,"nationality":"CHN","givenName":"Baotong","familyName":"Xu"}
+                                },
+                                {
+                                  "scores": [], "isWinner": false, "entryStatus": null
+                                }
+                            ]
+                          },
+                          {
+                            "matchId": 1183802377, "playStatusCode": "NP", "resultStatusDesc": "BYE", "resultStatusCode": "BYE",
+                            "teams": [
+                                {
+                                  "scores": [], "isWinner": false, "entryStatus": null
+                                },
+                                {
+                                  "scores": [], "isWinner": true, "seeding": 11, "entryStatus": "DA",
+                                  "player": {"playerId":800441881,"nationality":"USA","givenName":"Jenna","familyName":"Dean"}
+                                }
+                            ]
+                          }
+                      ],
+                      "ties": null
+                    },
+                    {
+                      "roundDesc": "2nd Round", "roundNumber": 2,
+                      "matches": [
+                          {
+                            "matchId": 1183802354, "playStatusCode": "PC",
+                            "teams": [
+                                {
+                                  "scores": [6,6], "isWinner": true, "seeding": 1, "entryStatus": "DA",
+                                  "player": {"playerId":800363038,"nationality":"CHI","givenName":"Barbara","familyName":"Gatica"}
+                                },
+                                {
+                                  "scores": [3,0], "isWinner": false, "seeding": 10, "entryStatus": "DA",
+                                  "player": {"playerId":800436435,"nationality":"ESP","givenName":"Maria","familyName":"Berlanga Bandera"}
+                                }
+                            ]
+                          },
+                          {
+                            "matchId": 1183802355, "playStatusCode": "TP",
+                            "teams": [
+                                {
+                                  "scores": [], "isWinner": false, "seeding": 2, "entryStatus": "DA",
+                                  "player": {"playerId":800492802,"nationality":"MEX","givenName":"Julia","familyName":"Garcia"}
+                                },
+                                {
+                                  "scores": [], "isWinner": false, "entryStatus": "DA",
+                                  "player": {"playerId":800828815,"nationality":"UKR","givenName":"Aleksandrina","familyName":"Artomenko"}
+                                }
+                            ]
+                          },
+                          {
+                            "matchId": 1183802356, "playStatusCode": "TP",
+                            "teams": [
+                                {
+                                  "scores": [], "isWinner": false, "seeding": 3, "entryStatus": "DA",
+                                  "player": {"playerId":800591630,"nationality":"USA","givenName":"Ashton","familyName":"Bowers"}
+                                },
+                                {
+                                  "scores": [], "isWinner": false, "entryStatus": "DA",
+                                  "player": {"playerId":800725473,"nationality":"USA","givenName":"Kairrie","familyName":"Fu"}
+                                }
+                            ]
+                          },
+                          {
+                            "matchId": 1183802357, "playStatusCode": "TP",
+                            "teams": [
+                                {
+                                  "scores": [], "isWinner": false, "seeding": 4, "entryStatus": "DA",
+                                  "player": {"playerId":800391172,"nationality":"GER","givenName":"Luisa","familyName":"Meyer auf der Heide"}
+                                },
+                                {
+                                  "scores": [], "isWinner": false, "seeding": 9, "entryStatus": "DA",
+                                  "player": {"playerId":800693144,"nationality":"USA","givenName":"Yael","familyName":"Saffar"}
+                                }
+                            ]
+                          },
+                          {
+                            "matchId": 1183802358, "playStatusCode": "TP",
+                            "teams": [
+                                {
+                                  "scores": [], "isWinner": false, "seeding": 5, "entryStatus": "DA",
+                                  "player": {"playerId":800414802,"nationality":"GER","givenName":"Angelina","familyName":"Wirges"}
+                                },
+                                {
+                                  "scores": [], "isWinner": false, "seeding": 12, "entryStatus": "DA",
+                                  "player": {"playerId":800818846,"nationality":"CAN","givenName":"Nalah","familyName":"Kaler"}
+                                }
+                            ]
+                          },
+                          {
+                            "matchId": 1183802359, "playStatusCode": "TP",
+                            "teams": [
+                                {
+                                  "scores": [], "isWinner": false, "seeding": 6, "entryStatus": "DA",
+                                  "player": {"playerId":800367147,"nationality":"CZE","givenName":"Laetitia","familyName":"Pulchartova"}
+                                },
+                                {
+                                  "scores": [], "isWinner": false, "seeding": 14, "entryStatus": "DA",
+                                  "player": {"playerId":800560374,"nationality":"USA","givenName":"Kate","familyName":"Sharabura"}
+                                }
+                            ]
+                          },
+                          {
+                            "matchId": 1183802360, "playStatusCode": "TP",
+                            "teams": [
+                                {
+                                  "scores": [], "isWinner": false, "seeding": 7, "entryStatus": "DA",
+                                  "player": {"playerId":800307527,"nationality":"BRA","givenName":"Rebeca","familyName":"Pereira"}
+                                },
+                                {
+                                  "scores": [], "isWinner": false, "seeding": 15, "entryStatus": "DA",
+                                  "player": {"playerId":800507637,"nationality":"USA","givenName":"Prisha","familyName":"Vyas"}
+                                }
+                            ]
+                          },
+                          {
+                            "matchId": 1183802361, "playStatusCode": "PC",
+                            "teams": [
+                                {
+                                  "scores": [5,7,6], "isWinner": true, "seeding": 8, "entryStatus": "DA",
+                                  "player": {"playerId":800767226,"nationality":"CHN","givenName":"Baotong","familyName":"Xu"}
+                                },
+                                {
+                                  "scores": [7,5,4], "isWinner": false, "seeding": 11, "entryStatus": "DA",
+                                  "player": {"playerId":800441881,"nationality":"USA","givenName":"Jenna","familyName":"Dean"}
                                 }
                             ]
                           }

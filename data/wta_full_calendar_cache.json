@@ -1,75 +1,11 @@
 {
-  "from": "2026-11-01",
+  "from": "2026-11-02",
   "to": "2027-12-31",
-  "fetchedAt": "2026-11-29T22:30:24Z",
-  "lastAttemptAt": "2026-11-29T22:30:24Z",
-  "fetchedRunId": "20261129T222825Z-c3c4ba2a8a",
-  "lastAttemptRunId": "20261129T222825Z-c3c4ba2a8a",
+  "fetchedAt": "2026-11-30T05:46:35Z",
+  "lastAttemptAt": "2026-11-30T05:46:35Z",
+  "fetchedRunId": "20261130T054517Z-40102da7f6",
+  "lastAttemptRunId": "20261130T054517Z-40102da7f6",
   "items": [
-    {
-      "tournamentGroup": { "id": 1023, "name": "GUANGZHOU", "level": "WTA 250" },
-      "year": 2026, "startDate": "2026-10-26", "endDate": "2026-11-01",
-      "title": "Guangzhou Open - Guangzhou, CHN", "level": "WTA 250",
-      "surface": "Hard", "inOutdoor": "O",
-      "city": "GUANGZHOU", "country": "CHN",
-      "singlesDrawSize": 32
-    },
-    {
-      "tournamentGroup": { "id": 1056, "name": "TOKYO", "level": "WTA 500" },
-      "year": 2026, "startDate": "2026-10-26", "endDate": "2026-11-01",
-      "title": "Toray Pan Pacific Open Tennis - Tokyo, JPN", "level": "WTA 500",
-      "surface": "Hard", "inOutdoor": "O",
-      "city": "TOKYO", "country": "JPN",
-      "singlesDrawSize": 28
-    },
-    {
-      "tournamentGroup": { "id": 1145, "name": "QUERETARO 125", "level": "WTA 125" },
-      "year": 2026, "startDate": "2026-10-26", "endDate": "2026-11-01",
-      "title": "Queretaro Open - Queretaro, MEX", "level": "WTA 125",
-      "surface": "Clay", "inOutdoor": "O",
-      "city": "QUERETARO", "country": "MEX",
-      "singlesDrawSize": 32
-    },
-    {
-      "tournamentGroup": { "id": 1180, "name": "CURITIBA 125", "level": "WTA 125" },
-      "year": 2026, "startDate": "2026-10-26", "endDate": "2026-11-01",
-      "title": "Curitiba Open - Curitiba, BRA", "level": "WTA 125",
-      "surface": "Clay", "inOutdoor": "O",
-      "city": "CURITIBA", "country": "BRA",
-      "singlesDrawSize": 32
-    },
-    {
-      "tournamentGroup": { "id": 1174, "name": "COURMAYEUR 125", "level": "WTA 125" },
-      "year": 2026, "startDate": "2026-10-26", "endDate": "2026-11-01",
-      "title": "Valle D'Aosta Ladies Open - Courmayeur, ITA", "level": "WTA 125",
-      "surface": "Hard", "inOutdoor": "I",
-      "city": "COURMAYEUR", "country": "ITA",
-      "singlesDrawSize": 32
-    },
-    {
-      "tournamentGroup": { "id": 1074, "name": "HONG KONG", "level": "WTA 250" },
-      "year": 2026, "startDate": "2026-11-02", "endDate": "2026-11-08",
-      "title": "Prudential Hong Kong Tennis Open - Hong Kong, China", "level": "WTA 250",
-      "surface": "Hard", "inOutdoor": "O",
-      "city": "HONG KONG", "country": "HKG",
-      "singlesDrawSize": 32
-    },
-    {
-      "tournamentGroup": { "id": 1110, "name": "CALI 125", "level": "WTA 125" },
-      "year": 2026, "startDate": "2026-11-02", "endDate": "2026-11-07",
-      "title": "Reto Win Tennis Cali Open - Cali, COL", "level": "WTA 125",
-      "surface": "Clay", "inOutdoor": "O",
-      "city": "CALI", "country": "COL",
-      "singlesDrawSize": 32
-    },
-    {
-      "tournamentGroup": { "id": 1148, "name": "CHENNAI", "level": "WTA 250" },
-      "year": 2026, "startDate": "2026-11-02", "endDate": "2026-11-08",
-      "title": "Chennai Open - Chennai, IND", "level": "WTA 250",
-      "surface": "Hard", "inOutdoor": "O",
-      "city": "CHENNAI", "country": "IND",
-      "singlesDrawSize": 32
-    },
     {
       "tournamentGroup": { "id": 1176, "name": "LUANDA 125", "level": "WTA 125" },
       "year": 2026, "startDate": "2026-11-02", "endDate": "2026-11-08",
@@ -84,6 +20,30 @@
       "title": "American Tennis Open Miami - Miami, FL, USA", "level": "WTA 125",
       "surface": "Hard", "inOutdoor": "O",
       "city": "MIAMI", "country": "USA",
+      "singlesDrawSize": 32
+    },
+    {
+      "tournamentGroup": { "id": 1148, "name": "CHENNAI", "level": "WTA 250" },
+      "year": 2026, "startDate": "2026-11-02", "endDate": "2026-11-08",
+      "title": "Chennai Open - Chennai, IND", "level": "WTA 250",
+      "surface": "Hard", "inOutdoor": "O",
+      "city": "CHENNAI", "country": "IND",
+      "singlesDrawSize": 32
+    },
+    {
+      "tournamentGroup": { "id": 1110, "name": "CALI 125", "level": "WTA 125" },
+      "year": 2026, "startDate": "2026-11-02", "endDate": "2026-11-07",
+      "title": "Reto Win Tennis Cali Open - Cali, COL", "level": "WTA 125",
+      "surface": "Clay", "inOutdoor": "O",
+      "city": "CALI", "country": "COL",
+      "singlesDrawSize": 32
+    },
+    {
+      "tournamentGroup": { "id": 1074, "name": "HONG KONG", "level": "WTA 250" },
+      "year": 2026, "startDate": "2026-11-02", "endDate": "2026-11-08",
+      "title": "Prudential Hong Kong Tennis Open - Hong Kong, China", "level": "WTA 250",
+      "surface": "Hard", "inOutdoor": "O",
+      "city": "HONG KONG", "country": "HKG",
       "singlesDrawSize": 32
     },
     {
@@ -119,19 +79,19 @@
       "singlesDrawSize": 32
     },
     {
-      "tournamentGroup": { "id": 1118, "name": "QUITO 125", "level": "WTA 125" },
-      "year": 2026, "startDate": "2026-11-30", "endDate": "2026-12-06",
-      "title": "Quito Open - Quito, ECU", "level": "WTA 125",
-      "surface": "Clay", "inOutdoor": "O",
-      "city": "QUITO", "country": "ECU",
-      "singlesDrawSize": 32
-    },
-    {
       "tournamentGroup": { "id": 2056, "name": "ANGERS 125", "level": "WTA 125" },
       "year": 2026, "startDate": "2026-11-30", "endDate": "2026-12-06",
       "title": "Open Angers Loire Trélazé - Angers, FRA", "level": "WTA 125",
       "surface": "Hard", "inOutdoor": "I",
       "city": "ANGERS", "country": "FRA",
+      "singlesDrawSize": 32
+    },
+    {
+      "tournamentGroup": { "id": 1118, "name": "QUITO 125", "level": "WTA 125" },
+      "year": 2026, "startDate": "2026-11-30", "endDate": "2026-12-06",
+      "title": "Quito Open - Quito, ECU", "level": "WTA 125",
+      "surface": "Clay", "inOutdoor": "O",
+      "city": "QUITO", "country": "ECU",
       "singlesDrawSize": 32
     },
     {
@@ -215,14 +175,6 @@
       "singlesDrawSize": 28
     },
     {
-      "tournamentGroup": { "id": 2050, "name": "CLUJ-NAPOCA", "level": "WTA 250" },
-      "year": 2027, "startDate": "2027-01-31", "endDate": "2027-02-06",
-      "title": "Transylvania Open powered by Kaufland - Cluj-Napoca, ROU", "level": "WTA 250",
-      "surface": "Hard", "inOutdoor": "I",
-      "city": "CLUJ-NAPOCA", "country": "ROU",
-      "singlesDrawSize": 32
-    },
-    {
       "tournamentGroup": { "id": 1154, "name": "OSTRAVA", "level": "WTA 250" },
       "year": 2027, "startDate": "2027-01-31", "endDate": "2027-02-06",
       "title": "Ostrava Open - Ostrava, CZE", "level": "WTA 250",
@@ -231,11 +183,11 @@
       "singlesDrawSize": 32
     },
     {
-      "tournamentGroup": { "id": 1100, "name": "MUMBAI 125", "level": "WTA 125" },
-      "year": 2027, "startDate": "2027-02-01", "endDate": "2027-02-07",
-      "title": "L&T Maha Open - Pune, IND", "level": "WTA 125",
-      "surface": "Hard", "inOutdoor": "O",
-      "city": "PUNE", "country": "IND",
+      "tournamentGroup": { "id": 2050, "name": "CLUJ-NAPOCA", "level": "WTA 250" },
+      "year": 2027, "startDate": "2027-01-31", "endDate": "2027-02-06",
+      "title": "Transylvania Open powered by Kaufland - Cluj-Napoca, ROU", "level": "WTA 250",
+      "surface": "Hard", "inOutdoor": "I",
+      "city": "CLUJ-NAPOCA", "country": "ROU",
       "singlesDrawSize": 32
     },
     {
@@ -244,6 +196,14 @@
       "title": "Perth Tennis International #1", "level": "WTA 125",
       "surface": "Hard", "inOutdoor": "O",
       "city": "PERTH", "country": "AUS",
+      "singlesDrawSize": 32
+    },
+    {
+      "tournamentGroup": { "id": 1100, "name": "MUMBAI 125", "level": "WTA 125" },
+      "year": 2027, "startDate": "2027-02-01", "endDate": "2027-02-07",
+      "title": "L&T Maha Open - Pune, IND", "level": "WTA 125",
+      "surface": "Hard", "inOutdoor": "O",
+      "city": "PUNE", "country": "IND",
       "singlesDrawSize": 32
     },
     {
@@ -303,19 +263,19 @@
       "singlesDrawSize": 28
     },
     {
-      "tournamentGroup": { "id": 1157, "name": "LES SABLES D'OLONNE 125", "level": "WTA 125" },
-      "year": 2027, "startDate": "2027-02-22", "endDate": "2027-02-27",
-      "title": "Open Arena Les Sables d'Olonne - Les Sables d'Olonne, FRA", "level": "WTA 125",
-      "surface": "Hard", "inOutdoor": "I",
-      "city": "LES SABLES D'OLONNE", "country": "FRA",
-      "singlesDrawSize": 32
-    },
-    {
       "tournamentGroup": { "id": 2082, "name": "AUSTIN", "level": "WTA 250" },
       "year": 2027, "startDate": "2027-02-22", "endDate": "2027-02-28",
       "title": "ATX Open - Austin, TX, USA", "level": "WTA 250",
       "surface": "Hard", "inOutdoor": "O",
       "city": "AUSTIN", "country": "USA",
+      "singlesDrawSize": 32
+    },
+    {
+      "tournamentGroup": { "id": 1157, "name": "LES SABLES D'OLONNE 125", "level": "WTA 125" },
+      "year": 2027, "startDate": "2027-02-22", "endDate": "2027-02-27",
+      "title": "Open Arena Les Sables d'Olonne - Les Sables d'Olonne, FRA", "level": "WTA 125",
+      "surface": "Hard", "inOutdoor": "I",
+      "city": "LES SABLES D'OLONNE", "country": "FRA",
       "singlesDrawSize": 32
     },
     {
@@ -367,20 +327,20 @@
       "singlesDrawSize": 32
     },
     {
-      "tournamentGroup": { "id": 894, "name": "BOGOTA", "level": "WTA 250" },
-      "year": 2027, "startDate": "2027-03-29", "endDate": "2027-04-04",
-      "title": "Copa Colsanitas Colsubsidio - Bogota, COL", "level": "WTA 250",
-      "surface": "Clay", "inOutdoor": "O",
-      "city": "BOGOTA", "country": "COL",
-      "singlesDrawSize": 32
-    },
-    {
       "tournamentGroup": { "id": 804, "name": "CHARLESTON", "level": "WTA 500" },
       "year": 2027, "startDate": "2027-03-29", "endDate": "2027-04-04",
       "title": "Credit One Charleston Open - Charleston, SC, USA", "level": "WTA 500",
       "surface": "Clay", "inOutdoor": "O",
       "city": "CHARLESTON", "country": "USA",
       "singlesDrawSize": 48
+    },
+    {
+      "tournamentGroup": { "id": 894, "name": "BOGOTA", "level": "WTA 250" },
+      "year": 2027, "startDate": "2027-03-29", "endDate": "2027-04-04",
+      "title": "Copa Colsanitas Colsubsidio - Bogota, COL", "level": "WTA 250",
+      "surface": "Clay", "inOutdoor": "O",
+      "city": "BOGOTA", "country": "COL",
+      "singlesDrawSize": 32
     },
     {
       "tournamentGroup": { "id": 528, "name": "LINZ", "level": "WTA 500" },
@@ -463,19 +423,19 @@
       "singlesDrawSize": 0
     },
     {
-      "tournamentGroup": { "id": 1080, "name": "NOTTINGHAM", "level": "WTA 250" },
-      "year": 2027, "startDate": "2027-06-14", "endDate": "2027-06-20",
-      "title": "Lexus Nottingham Open - Nottingham, GBR", "level": "WTA 250",
-      "surface": "Grass", "inOutdoor": "O",
-      "city": "NOTTINGHAM", "country": "GBR",
-      "singlesDrawSize": 0
-    },
-    {
       "tournamentGroup": { "id": 2012, "name": "BERLIN", "level": "WTA 500" },
       "year": 2027, "startDate": "2027-06-14", "endDate": "2027-06-20",
       "title": "VANDA Pharmaceuticals Berlin Tennis Open - Berlin, GER", "level": "WTA 500",
       "surface": "Grass", "inOutdoor": "O",
       "city": "BERLIN", "country": "GER",
+      "singlesDrawSize": 0
+    },
+    {
+      "tournamentGroup": { "id": 1080, "name": "NOTTINGHAM", "level": "WTA 250" },
+      "year": 2027, "startDate": "2027-06-14", "endDate": "2027-06-20",
+      "title": "Lexus Nottingham Open - Nottingham, GBR", "level": "WTA 250",
+      "surface": "Grass", "inOutdoor": "O",
+      "city": "NOTTINGHAM", "country": "GBR",
       "singlesDrawSize": 0
     },
     {
@@ -519,14 +479,6 @@
       "singlesDrawSize": 0
     },
     {
-      "tournamentGroup": { "id": 1082, "name": "PRAGUE", "level": "WTA 250" },
-      "year": 2027, "startDate": "2027-07-19", "endDate": "2027-07-25",
-      "title": "Livesport Prague Open - Prague, CZE", "level": "WTA 250",
-      "surface": "Hard", "inOutdoor": "O",
-      "city": "PRAGUE", "country": "CZE",
-      "singlesDrawSize": 0
-    },
-    {
       "tournamentGroup": { "id": 2063, "name": "IASI", "level": "WTA 250" },
       "year": 2027, "startDate": "2027-07-19", "endDate": "2027-07-25",
       "title": "UniCredit Iasi Open  - Iasi, ROU", "level": "WTA 250",
@@ -535,11 +487,11 @@
       "singlesDrawSize": 0
     },
     {
-      "tournamentGroup": { "id": 1045, "name": "WASHINGTON DC", "level": "WTA 500" },
-      "year": 2027, "startDate": "2027-07-26", "endDate": "2027-08-01",
-      "title": "Mubadala DC Open - Washington, DC, USA", "level": "WTA 500",
+      "tournamentGroup": { "id": 1082, "name": "PRAGUE", "level": "WTA 250" },
+      "year": 2027, "startDate": "2027-07-19", "endDate": "2027-07-25",
+      "title": "Livesport Prague Open - Prague, CZE", "level": "WTA 250",
       "surface": "Hard", "inOutdoor": "O",
-      "city": "WASHINGTON DC", "country": "USA",
+      "city": "PRAGUE", "country": "CZE",
       "singlesDrawSize": 0
     },
     {
@@ -548,6 +500,14 @@
       "title": "The Memphis Classic - Memphis, TN, USA", "level": "WTA 250",
       "surface": "Hard", "inOutdoor": "O",
       "city": "MEMPHIS", "country": "USA",
+      "singlesDrawSize": 0
+    },
+    {
+      "tournamentGroup": { "id": 1045, "name": "WASHINGTON DC", "level": "WTA 500" },
+      "year": 2027, "startDate": "2027-07-26", "endDate": "2027-08-01",
+      "title": "Mubadala DC Open - Washington, DC, USA", "level": "WTA 500",
+      "surface": "Hard", "inOutdoor": "O",
+      "city": "WASHINGTON DC", "country": "USA",
       "singlesDrawSize": 0
     },
     {
@@ -647,14 +607,6 @@
       "singlesDrawSize": 0
     },
     {
-      "tournamentGroup": { "id": 1056, "name": "TOKYO", "level": "WTA 500" },
-      "year": 2027, "startDate": "2027-10-25", "endDate": "2027-10-31",
-      "title": "Toray Pan Pacific Open Tennis - Tokyo, JPN", "level": "WTA 500",
-      "surface": "Hard", "inOutdoor": "O",
-      "city": "TOKYO", "country": "JPN",
-      "singlesDrawSize": 0
-    },
-    {
       "tournamentGroup": { "id": 1023, "name": "GUANGZHOU", "level": "WTA 250" },
       "year": 2027, "startDate": "2027-10-25", "endDate": "2027-10-31",
       "title": "Guangzhou Open - Guangzhou, CHN", "level": "WTA 250",
@@ -663,11 +615,11 @@
       "singlesDrawSize": 0
     },
     {
-      "tournamentGroup": { "id": 1183, "name": "MANILA", "level": "WTA 250" },
-      "year": 2027, "startDate": "2027-11-01", "endDate": "2027-11-07",
-      "title": "Philippine Women's Open - Manila, PHI", "level": "WTA 250",
+      "tournamentGroup": { "id": 1056, "name": "TOKYO", "level": "WTA 500" },
+      "year": 2027, "startDate": "2027-10-25", "endDate": "2027-10-31",
+      "title": "Toray Pan Pacific Open Tennis - Tokyo, JPN", "level": "WTA 500",
       "surface": "Hard", "inOutdoor": "O",
-      "city": "MANILA", "country": "PHI",
+      "city": "TOKYO", "country": "JPN",
       "singlesDrawSize": 0
     },
     {
@@ -676,6 +628,14 @@
       "title": "Prudential Hong Kong Tennis Open - Hong Kong, China", "level": "WTA 250",
       "surface": "Hard", "inOutdoor": "O",
       "city": "HONG KONG", "country": "HKG",
+      "singlesDrawSize": 0
+    },
+    {
+      "tournamentGroup": { "id": 1183, "name": "MANILA", "level": "WTA 250" },
+      "year": 2027, "startDate": "2027-11-01", "endDate": "2027-11-07",
+      "title": "Philippine Women's Open - Manila, PHI", "level": "WTA 250",
+      "surface": "Hard", "inOutdoor": "O",
+      "city": "MANILA", "country": "PHI",
       "singlesDrawSize": 0
     },
     {
