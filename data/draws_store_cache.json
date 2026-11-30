@@ -269,5 +269,58 @@
         "num_rounds": 1
       }
     }
+  },
+  "w-itf-tur-2026-031":
+  {
+    "meta":
+    {
+      "name": "W15 Antalya 1",
+      "level": "W15",
+      "week": "Week of November 30",
+      "startDate": "2026-11-30T00:00:00",
+      "endDate": "2026-12-06T00:00:00",
+      "arg_visibility": {"has_arg_main":true,"has_arg_qual":false,"has_arg_any":true}
+    },
+    "draws":
+    {
+      "MDS":
+      {
+        "draw_size": 32,
+        "players": [
+          {"pos": 1, "seed": "1", "name": "TODONI, Cristiana Nicoleta", "country": "ROU", "itf_id": "800544953", "wtn": "12.85"},
+          {"pos": 5, "name": "SAFTA, Anastasia", "country": "ROU", "itf_id": "800499674", "wtn": "15.78"},
+          {"pos": 7, "entry": "WC", "name": "YILMAZ, EYLUL ASYA", "country": "TUR", "itf_id": "800661220", "wtn": "19.69"},
+          {"pos": 8, "seed": "6", "name": "TSUJIOKA, Shiho", "country": "JPN", "itf_id": "800581418", "wtn": "14.02"},
+          {"pos": 9, "seed": "3", "name": "NOGUCHI, Sae", "country": "JPN", "itf_id": "800780931", "wtn": "13.00"},
+          {"pos": 10, "name": "DELL'EDERA, Francesca", "country": "ITA", "itf_id": "800335043", "wtn": "16.76"},
+          {"pos": 11, "name": "KENZHIBAYEVA, Sandugash", "country": "KAZ", "itf_id": "800467003", "wtn": "16.2"},
+          {"pos": 12, "name": "BRUNO, Valentina Abril", "country": "ARG", "itf_id": "800659656", "wtn": "16.76"},
+          {"pos": 13, "name": "DIAZ ADROVER, Cristina", "country": "ESP", "itf_id": "800504834", "wtn": "13.96"},
+          {"pos": 14, "entry": "WC", "name": "BALKAN, Zumra", "country": "TUR", "itf_id": "800636913", "wtn": "17.67"},
+          {"pos": 15, "name": "LUESCHER, Sophie", "country": "SUI", "itf_id": "800440790", "wtn": "13.03"},
+          {"pos": 16, "seed": "7", "name": "TREVISAN, Federica", "country": "ITA", "itf_id": "800425167", "wtn": "14.41"},
+          {"pos": 17, "seed": "5", "name": "YORUK, Ilay", "country": "TUR", "itf_id": "800394109", "wtn": "13.11"},
+          {"pos": 18, "name": "SEVCIKOVA, Linda", "country": "CZE", "itf_id": "800397759", "wtn": "15.9"},
+          {"pos": 19, "name": "KARTSEVA, Anna", "country": "RUS", "itf_id": "800587831", "wtn": "14.72"},
+          {"pos": 20, "name": "BOEHNER, Laura", "country": "GER", "itf_id": "800401434", "wtn": "14.91"},
+          {"pos": 23, "entry": "WC", "name": "STABAUER, Theresa", "country": "AUT", "itf_id": "800548995", "wtn": "15.52"},
+          {"pos": 24, "seed": "4", "name": "LACINOVA, Adelina", "country": "LAT", "itf_id": "800592997", "wtn": "12.92"},
+          {"pos": 25, "seed": "8", "name": "AMIRAGHYAN, Ani", "country": "ARM", "itf_id": "800157534", "wtn": "12.53"},
+          {"pos": 28, "entry": "WC", "name": "ODORIZZI, Caterina", "country": "ITA", "itf_id": "800508511", "wtn": "16.07"},
+          {"pos": 29, "name": "OBRADOVIC, Andrea", "country": "SRB", "itf_id": "800475675", "wtn": "13.27"},
+          {"pos": 30, "name": "OANA, Anamaria Federica", "country": "ROU", "itf_id": "800576954", "wtn": "15.4"},
+          {"pos": 31, "name": "ATAY, Selina", "country": "TUR", "itf_id": "800383783", "wtn": "15.22"},
+          {"pos": 32, "seed": "2", "name": "PETKOVIC, Anna", "country": "GER", "itf_id": "800508954", "wtn": "12.35"}
+        ],
+        "round_labels": [
+          "Round of 32",
+          "Round of 16",
+          "Quarterfinals",
+          "Semifinals",
+          "Final"
+        ],
+        "num_rounds": 5
+      }
+    }
   }
 }
