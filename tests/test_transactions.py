@@ -357,6 +357,88 @@ def test_friday_ranking_recheck_preserves_accepted_data_on_partial_responses(mon
     assert fetched == [current_date, current_date, current_date]
 
 
+def test_cloudflare_daily_ranking_check_keeps_failed_attempts_and_skips_historical_repairs(monkeypatch):
+    previous, current = "2026-07-20", "2026-07-27"
+    previous_rows = [ranking_row(previous), ranking_row(previous, player_id="2", rank="2")]
+    current_rows = [{**row, "week_date": current, "points": "110"} for row in previous_rows]
+    corrected = [{**row, "points": "120"} for row in current_rows]
+    by_date = {"2020-01-06": [ranking_row("2020-01-06", points="")], previous: previous_rows, current: current_rows}
+    status = {"requested_date": current, "previous_date": previous, "status": "confirmed_changed",
+              "comparison": "different_from_previous_week", "cutoff": "Monday 10:00 Europe/Madrid",
+              "last_checked_at": "2026-07-27T10:00:00+02:00", "message": "Accepted"}
+    clock = {"now": datetime(2026, 7, 28, 11, 59, tzinfo=MADRID)}
+    responses, fetched, rewrites = iter(([], corrected)), [], []
+    monkeypatch.setenv("WTARG_DAILY_RANKINGS", "1")
+    monkeypatch.setattr(weekly_ranking, "load_csv_by_date", lambda: by_date)
+    monkeypatch.setattr(weekly_ranking, "load_status", lambda: dict(status))
+    monkeypatch.setattr(weekly_ranking, "now_madrid", lambda: clock["now"])
+    monkeypatch.setattr(weekly_ranking, "ranking_is_valid", lambda rows: len(rows or []) == 2)
+    monkeypatch.setattr(weekly_ranking, "sync_wta_players", lambda *args: 0)
+    monkeypatch.setattr(weekly_ranking, "fetch_from_api", lambda day: fetched.append(day) or next(responses))
+    monkeypatch.setattr(weekly_ranking, "rewrite_csv", lambda rows: rewrites.append(dict(rows)))
+
+    def remember(next_status):
+        status.clear()
+        status.update(next_status)
+        return True
+
+    monkeypatch.setattr(weekly_ranking, "save_status", remember)
+    weekly_ranking.main()
+    assert fetched == []
+    clock["now"] = datetime(2026, 7, 28, 12, tzinfo=MADRID)
+    weekly_ranking.main()
+    assert fetched == [current] and by_date[current] == current_rows and rewrites == []
+    assert status["last_checked_at"] == "2026-07-27T10:00:00+02:00"
+    assert status["daily_last_attempt_at"] == "2026-07-28T12:00:00+02:00"
+    clock["now"] = datetime(2026, 7, 28, 14, tzinfo=MADRID)
+    weekly_ranking.main()
+    assert fetched == [current]
+    clock["now"] = datetime(2026, 7, 29, 12, tzinfo=MADRID)
+    weekly_ranking.main()
+    assert fetched == [current, current] and by_date[current] == corrected and len(rewrites) == 1
+    RankingRefreshModel.model_validate(status)
+
+
+def test_cloudflare_daily_mode_retains_cutoff_pending_retries_and_frozen_noon_followup(monkeypatch):
+    previous, current = "2026-07-20", "2026-07-27"
+    previous_rows = [ranking_row(previous), ranking_row(previous, player_id="2", rank="2")]
+    frozen = [{**row, "week_date": current} for row in previous_rows]
+    changed = [{**row, "points": "120"} for row in frozen]
+    by_date, status = {previous: previous_rows}, {}
+    clock = {"now": datetime(2026, 7, 27, 9, 59, tzinfo=MADRID)}
+    responses, fetched = iter(([], frozen, changed)), []
+    monkeypatch.setenv("WTARG_DAILY_RANKINGS", "1")
+    monkeypatch.setattr(weekly_ranking, "load_csv_by_date", lambda: by_date)
+    monkeypatch.setattr(weekly_ranking, "load_status", lambda: dict(status))
+    monkeypatch.setattr(weekly_ranking, "now_madrid", lambda: clock["now"])
+    monkeypatch.setattr(weekly_ranking, "ranking_is_valid", lambda rows: len(rows or []) == 2)
+    monkeypatch.setattr(weekly_ranking, "sync_wta_players", lambda *args: 0)
+    monkeypatch.setattr(weekly_ranking, "fetch_from_api", lambda day: fetched.append(day) or next(responses))
+    monkeypatch.setattr(weekly_ranking, "rewrite_csv", lambda rows: None)
+
+    def remember(next_status):
+        status.clear()
+        status.update(next_status)
+        return True
+
+    monkeypatch.setattr(weekly_ranking, "save_status", remember)
+    weekly_ranking.main()
+    assert fetched == [] and status["status"] == "pending_publication"
+    clock["now"] = datetime(2026, 7, 27, 10, tzinfo=MADRID)
+    weekly_ranking.main()
+    assert fetched == [current] and status["status"] == "pending_publication"
+    clock["now"] = datetime(2026, 7, 27, 11, tzinfo=MADRID)
+    weekly_ranking.main()
+    assert fetched == [current, current] and status["status"] == "confirmed_frozen"
+    clock["now"] = datetime(2026, 7, 27, 12, tzinfo=MADRID)
+    weekly_ranking.main()
+    assert fetched == [current, current, current] and status["status"] == "confirmed_changed"
+    clock["now"] = datetime(2026, 7, 27, 14, tzinfo=MADRID)
+    weekly_ranking.main()
+    assert fetched == [current, current, current]
+    RankingRefreshModel.model_validate(status)
+
+
 def test_itf_natural_key_is_not_match_id_alone():
     first = {"tournamentId": "100", "date": "2025-02-01", "matchId": "42"}
     reused = {"tournamentId": "200", "date": "2025-02-01", "matchId": "42"}

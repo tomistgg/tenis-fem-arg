@@ -1,0 +1,561 @@
+"""Run the existing transactional collectors in isolation and publish fenced Cloudflare updates."""
+
+from __future__ import annotations
+
+import argparse
+import os
+import shutil
+import signal
+import subprocess
+import sys
+import time
+import uuid
+from contextlib import suppress
+from datetime import date, timedelta
+from pathlib import Path
+
+from cloudflare.assess_import import ROOT, fingerprints, json_text, read_json
+from cloudflare.collector_client import CollectorClient, CollectorError, Heartbeat
+from cloudflare.collector_delta import normalized_model, runtime_ranking_archives, write_delta_plan
+from cloudflare.prepare_read_release import digest, encoded, resources_from_site, text_parts
+from cloudflare.ranking_assets import build_ranking_assets, publish_ranking_assets
+from cloudflare.source_checkpoint import (
+    checkpoint_sources,
+    overlay_authored,
+    retire_sources,
+    unpack_sources,
+    validate_manifest,
+)
+from cloudflare.tournament_history import reconcile_tournament_history
+from cloudflare.wtn_recovery import load_pending, merge_observations, observation_date, save_pending, upload_pending
+from run_state import _atomic_json, run_madrid_date
+from time_utils import MADRID, parse_utc_timestamp, utc_now
+
+SUMMARY = ROOT / ".run_state/cloudflare-latest.json"
+PENDING = ROOT / ".run_state/cloudflare-wtn-pending.json"
+EMAIL = ROOT / ".run_snapshot/cloudflare_email_report.md"
+WORK_ROOT = ROOT / "cloudflare/.local/collector-runs"
+
+
+def timestamp() -> str:
+    return utc_now().isoformat()
+
+
+def match_history_window(source: dict) -> dict:
+    """Refuse known stale gaps; native lookback windows are not completeness certificates."""
+    since_text = source.get("matchHistorySince")
+    try:
+        if not isinstance(since_text, str):
+            raise ValueError("missing history boundary")
+        since = parse_utc_timestamp(since_text)
+    except (TypeError, ValueError):
+        raise CollectorError(
+            "The saved checkpoint needs a verified match-history boundary before collection."
+        ) from None
+    now = utc_now()
+    if since > now:
+        raise CollectorError("The saved match-history boundary is in the future; collection was stopped.")
+    today = now.astimezone(MADRID).date()
+    monday = today - timedelta(days=today.weekday())
+    since_day = since.astimezone(MADRID).date()
+    since_monday = since_day - timedelta(days=since_day.weekday())
+    wta_start = monday - timedelta(days=7)
+    itf_start = wta_start if today.weekday() <= 1 else monday
+    if since_monday < max(wta_start, itf_start):
+        raise CollectorError(
+            "The saved checkpoint has a match-history gap outside the native WTA/ITF windows; "
+            "reviewed historical recovery is required before collection."
+        )
+    return {"since": since_text, "sinceMonday": since_monday.isoformat(),
+            "wtaWindowStart": wta_start.isoformat(), "itfWindowStart": itf_start.isoformat()}
+
+
+def next_match_history_since(source: dict, state: dict) -> str:
+    """Keep unresolved degraded work in scope; success advances only to its start."""
+    previous = source["matchHistorySince"]
+    if state["status"] != "success":
+        return previous
+    try:
+        started_text = state.get("started_at")
+        if not isinstance(started_text, str):
+            raise ValueError("missing native start")
+        started = parse_utc_timestamp(started_text)
+        if not parse_utc_timestamp(previous) <= started <= utc_now():
+            raise ValueError("invalid native start")
+    except (TypeError, ValueError):
+        raise CollectorError(
+            "The native run lacks a valid match-history start; the saved release was retained."
+        ) from None
+    return started_text
+
+
+def source_revision() -> str:
+    result = subprocess.run(["git", "rev-parse", "HEAD"], cwd=ROOT, capture_output=True, text=True,
+                            timeout=30, check=True).stdout.strip()
+    expected = os.environ.get("GITHUB_SHA")
+    if expected and expected != result:
+        raise ValueError("The checkout differs from the workflow's reviewed source revision.")
+    return result
+
+
+def reviewed_identity_hash(revision: str) -> str:
+    from cloudflare.identity_patch import git_identity_hash
+
+    return git_identity_hash(revision)
+
+
+def identity_basis(source: dict, git_hash: str, *, has_patch: bool) -> dict | None:
+    registry = next((item for item in source["files"] if item["name"] == "player_aliases_wta_itf.json"), None)
+    expected = source.get("gitIdentityHash") or (registry["rawSha256"] if registry else None)
+    if (not expected or git_hash != expected) and not has_patch:
+        raise CollectorError("Reviewed Git identity changes require an explicit per-record identity patch.")
+    return registry
+
+
+def verify_source_head(revision: str, origin: str) -> None:
+    if origin.startswith(("http://127.0.0.1:", "http://localhost:")):
+        return
+    result = subprocess.run(["git", "ls-remote", "--heads", "origin", "refs/heads/main"], cwd=ROOT,
+                            capture_output=True, text=True, timeout=30, check=False)
+    if result.returncode or result.stdout.split()[:1] != [revision]:
+        raise ValueError("The reviewed source revision is no longer the main branch head; publication was refused.")
+
+
+def checkout_authored(target: Path, revision: str) -> None:
+    from cloudflare.source_checkpoint import authored_names
+
+    target.mkdir()
+    for name in sorted(authored_names()):
+        result = subprocess.run(["git", "show", f"{revision}:data/{name}"], cwd=ROOT,
+                                capture_output=True, timeout=30, check=False)
+        if result.returncode:
+            raise ValueError(f"Reviewed Git source is missing: {name}")
+        (target / name).write_bytes(result.stdout)
+
+
+def stop_owned_process(process: subprocess.Popen) -> None:
+    if process.poll() is not None:
+        return
+    if os.name == "nt":
+        subprocess.run(["taskkill", "/PID", str(process.pid), "/T", "/F"], stdout=subprocess.DEVNULL,
+                       stderr=subprocess.DEVNULL, timeout=15, check=False)
+    else:
+        os.killpg(process.pid, signal.SIGTERM)
+    try:
+        process.wait(timeout=10)
+    except subprocess.TimeoutExpired:
+        if os.name != "nt":
+            os.killpg(process.pid, signal.SIGKILL)
+        else:
+            process.kill()
+        process.wait(timeout=10)
+
+
+def run_pipeline(work: Path, client: CollectorClient, heartbeat: Heartbeat) -> dict:
+    environment = dict(os.environ)
+    environment.pop("WTARG_TRANSACTION_ACTIVE", None)
+    environment.pop("CLOUDFLARE_API_TOKEN", None)
+    environment.pop("WTARG_RANKING_PUBLISH_ENABLED", None)
+    environment.update({
+        "WTARG_DATA_DIR": str(work / "data"), "WTARG_SITE_ROOT": str(work / "generated"),
+        "WTARG_LIVE_SITE_ROOT": str(work / "generated"), "WTARG_DEPLOY_ROOT": str(work / "site"),
+        "WTARG_TRANSACTION_STAGING_PARENT": str(work / "transactions"),
+        "WTARG_TRANSACTION_STATE_PARENT": str(work / "state"),
+        "WTARG_COLLECTOR_JOB_ID": client.job_id, "WTARG_COLLECTOR_LEASE_TOKEN": client.lease_token,
+        "WTARG_WTN_PENDING_PATH": str(PENDING), "WTARG_CLOUDFLARE_PACING": "1",
+        "WTARG_DAILY_RANKINGS": "1",
+        "WTARG_RUN_TIMEOUT_SECONDS": "6000", "WTARG_SITE_BUILD_TIMEOUT_SECONDS": "900",
+        "PYTHONDONTWRITEBYTECODE": "1", "PYTHONUTF8": "1", "PYTHONIOENCODING": "utf-8",
+    })
+    heartbeat.update("Collecting WTA/ITF data using the existing browser/PDF pipeline")
+    with (work / "collector.log").open("x", encoding="utf-8") as log:
+        options = {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP} if os.name == "nt" else {
+            "start_new_session": True,
+        }
+        process = subprocess.Popen([sys.executable, "-B", str(ROOT / "main.py")], cwd=ROOT, env=environment,
+                                   stdin=subprocess.DEVNULL, stdout=log, stderr=log, **options)
+        started = time.monotonic()
+        try:
+            while process.poll() is None:
+                heartbeat.check()
+                if time.monotonic() - started > 6300:
+                    raise CollectorError("The bounded collector run exceeded 105 minutes.")
+                time.sleep(1)
+        except BaseException:
+            stop_owned_process(process)
+            raise
+    status_path = work / "state/latest.json"
+    if not status_path.exists():
+        raise CollectorError("The transactional collector did not create a final status.")
+    status = read_json(status_path)
+    if not status.get("finished_at") or status.get("status") not in {"success", "degraded", "partial", "failed"}:
+        raise CollectorError("The transactional collector did not finish safely.")
+    if process.returncode != 0 and status["status"] in {"success", "degraded"}:
+        raise CollectorError("The collector process failed despite its saved success status.")
+    return status
+
+
+def restore_verified_profiles(data: Path, observations: dict, work: Path) -> None:
+    from itf_wtn import recover_profile_wtn_checkpoints
+    from time_utils import madrid_today
+
+    recent = {player_id: observation for player_id, observation in observations.items()
+              if 0 <= (madrid_today() - date.fromisoformat(observation_date(observation))).days <= 5}
+    if recent:
+        path = work / "recovered-wtn.json"
+        _atomic_json(path, recent)
+        recover_profile_wtn_checkpoints(path, data / "itf_wtn_cache.json")
+
+
+def independent_profiles(client: CollectorClient, source_response: dict) -> dict:
+    observations = source_response.get("wtnObservations", {})
+    cursor, seen = source_response.get("nextWtnCursor"), set()
+    while cursor:
+        if cursor in seen or len(seen) >= 2000:
+            raise CollectorError("The verified WTN source returned an invalid page sequence.")
+        seen.add(cursor)
+        page = client.call("POST", "/wtn-page", {"cursor": cursor})
+        observations = merge_observations(observations, page.get("wtnObservations", {}))
+        cursor = page.get("nextWtnCursor")
+    return merge_observations(observations)
+
+
+def make_read_release(resources: dict, source: dict, current: dict) -> tuple[dict, list[dict]]:
+    descriptions, uploads = {}, []
+    ranking_assets = source.get("rankingAssets")
+    for name, value in resources.items():
+        raw = encoded(value)
+        if ranking_assets and name.startswith("rankings-"):
+            parts = list(text_parts(raw.decode("utf-8")))
+            descriptions[name] = {"storage": "asset", "assetStore": "rankings",
+                                  "assetReleaseId": ranking_assets["bundleId"],
+                                  "sha256": digest(raw), "bytes": len(raw),
+                                  "parts": [{"sha256": digest(part.encode("utf-8")),
+                                             "bytes": len(part.encode("utf-8"))} for part in parts]}
+            continue
+        old = current.get("resources", {}).get(name)
+        if old and old["sha256"] == digest(raw):
+            backing = "assetReleaseId" if old["storage"] == "asset" else "d1ReleaseId"
+            descriptions[name] = {**old, backing: old.get(backing, current["releaseId"])}
+            continue
+        parts = list(text_parts(raw.decode("utf-8")))
+        descriptions[name] = {"storage": "d1", "sha256": digest(raw), "bytes": len(raw),
+                              "parts": [{"sha256": digest(part.encode("utf-8")),
+                                         "bytes": len(part.encode("utf-8")),
+                                         "storedBytes": len(encoded({"text": part}))} for part in parts]}
+        uploads.extend({"resource": name, "index": index, "text": part} for index, part in enumerate(parts))
+    manifest = {"schemaVersion": 1, "applicationVersion": resources["bootstrap"]["applicationVersion"],
+                "sourceVersion": source["sourceVersion"], "sourceFrozenAt": source["capturedAt"],
+                "preparedAt": timestamp(), "resources": descriptions}
+    if ranking_assets:
+        manifest["rankingAssets"] = ranking_assets
+    manifest["releaseId"] = digest(encoded(manifest))
+    return manifest, uploads
+
+
+def rollback(client: CollectorClient) -> None:
+    for _ in range(10001):
+        state = client.call("POST", "/rollback")
+        if state.get("complete") is True:
+            return
+    raise CollectorError("The bounded normalization rollback did not complete.")
+
+
+def cleanup(client: CollectorClient) -> dict:
+    deleted = 0
+    for page in range(200):
+        result = client.call("POST", "/gc", {"limit": 50}, fenced=False)
+        if (type(result.get("continuation")) is not bool or type(result.get("complete")) is not bool
+                or result["complete"] == result["continuation"] or type(result.get("deleted")) is not int):
+            raise CollectorError("The collector cleanup response could not be verified.")
+        if result["deleted"] < 0:
+            raise CollectorError("The collector cleanup returned an invalid deletion count.")
+        deleted += result["deleted"]
+        if not result["continuation"]:
+            return {"pages": page + 1, "deleted": deleted}
+    raise CollectorError("Collector cleanup did not finish within its request budget; collection was stopped.")
+
+
+def storage_capacity(client: CollectorClient) -> dict:
+    result = client.call("GET", "/storage")
+    fields = ("databaseBytes", "limitBytes", "recoveryReserveBytes", "availableBytes")
+    if any(type(result.get(key)) is not int or result[key] < 0 for key in fields):
+        raise CollectorError("The shared database capacity could not be verified.")
+    if result["databaseBytes"] + result["recoveryReserveBytes"] >= result["limitBytes"]:
+        raise CollectorError("The shared database needs a storage review before another collection can start.")
+    return result
+
+
+def normalization_budget(batches: list[list[dict]]) -> dict:
+    # Leave room for JavaScript/Python float formatting and the per-batch journal envelope.
+    return {"operations": sum(map(len, batches)), "batches": len(batches),
+            "bytes": sum((len(encoded(batch)) * 101 + 99) // 100 + 1024 for batch in batches)}
+
+
+def write_private_report(summary: dict) -> None:
+    from execution_analysis import render_status_markdown, wtn_alert_lines
+
+    state = summary.get("run_status") or {"status": summary["status"], "finished_at": summary.get("finished_at")}
+    report = render_status_markdown(state, deployment_status="success" if summary.get("published") else "failure",
+                                    title="WTARG Cloudflare update report")
+    full_report = False
+    work = Path(summary["work_dir"]) if summary.get("work_dir") else None
+    if work and (work / "before").is_dir() and (work / "data").is_dir():
+        try:
+            from generate_run_report import compute_report, render_email_markdown
+
+            alerts = compute_report(str(work / "before"), str(work / "data"), sync_identities=False,
+                                    today=run_madrid_date(state))
+            alerts["run_status"] = state
+            report = render_email_markdown(alerts)
+            full_report = True
+            changed = fingerprints(work / "before") != fingerprints(work / "data")
+            if changed and not report.rstrip().endswith("None detected."):
+                summary["notification_needed"] = True
+        except Exception:
+            summary["report_warning"] = "The detailed private report could not be completed; run issues are retained."
+            summary["notification_needed"] = True
+    lines = [report, "", "## Cloudflare data publication",
+             "- Accepted saved update." if summary.get("published") else "- No new data release was published."]
+    if summary.get("error"):
+        lines.append("- " + summary["error"])
+    if not full_report:
+        lines.extend(wtn_alert_lines(state))
+    if summary.get("pending_wtn_observations"):
+        lines.append(f"- {len(summary['pending_wtn_observations'])} verified singles WTN observations "
+                     "remain in private recovery.")
+    EMAIL.parent.mkdir(parents=True, exist_ok=True)
+    EMAIL.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    _atomic_json(SUMMARY, summary)
+
+
+def collect(*, client: CollectorClient | None = None, pipeline=run_pipeline, asset_publisher=publish_ranking_assets,
+            recovery_status: Path | None = None, seed_data: Path | None = None,
+            identity_patch: Path | None = None) -> dict:
+    summary = {"schemaVersion": 1, "started_at": timestamp(), "finished_at": None,
+               "status": "failed", "claimed": False, "skipped": False, "published": False,
+               "notification_needed": True, "pending_wtn_observations": {}}
+    heartbeat = None
+    claim = None
+    needs_finish = False
+    try:
+        pending = merge_observations(load_pending(PENDING), load_pending(recovery_status) if recovery_status else {})
+        save_pending(PENDING, pending)
+        summary["pending_wtn_observations"] = pending
+        if os.environ.get("WTARG_COLLECTOR_ENABLED") != "1":
+            raise CollectorError("The Cloudflare collector is disabled; publication remains unchanged.")
+        client = client or CollectorClient.from_environment()
+        revision = source_revision()
+        verify_source_head(revision, client.origin)
+        summary["cleanup_before"] = cleanup(client)
+        claim = client.claim()
+        if not claim.get("jobId"):
+            delay = (claim.get("nextCollectionAt", 0) - time.time() * 1000) / 1000
+            if 0 < delay <= 300:
+                time.sleep(delay + 1)
+                claim = client.claim()
+        if not claim.get("jobId"):
+            summary.update(status="skipped", skipped=True, notification_needed=False)
+            return summary
+        summary.update(claimed=True, job_id=claim["jobId"])
+        needs_finish = True
+        heartbeat = Heartbeat(client).start()
+        summary["cleanup_claimed"] = cleanup(client)
+        if claim.get("repairing"):
+            rollback(client)
+            needs_finish = False
+            heartbeat.close()
+            summary["cleanup_after"] = cleanup(client)
+            summary.update(status="skipped", skipped=True, notification_needed=False,
+                           repair_completed=True)
+            return summary
+        summary["storage_before"] = storage_capacity(client)
+        work = WORK_ROOT / uuid.uuid4().hex
+        work.mkdir(parents=True)
+        summary["work_dir"] = str(work)
+        saved = client.call("GET", "/source")
+        source = saved.get("manifest")
+        if not source:
+            if (seed_data is None or digest(json_text(fingerprints(seed_data)).encode("utf-8"))
+                    != claim.get("baseSourceVersion")):
+                raise CollectorError("An approved complete source checkpoint must be bootstrapped before collection.")
+            raise CollectorError("Source seeding requires the reviewed Step 6 bootstrap; collection was not started.")
+        validate_manifest(source)
+        if source["sourceVersion"] != claim.get("baseSourceVersion"):
+            raise CollectorError("The claimed source version differs from its accepted checkpoint.")
+        summary["match_history_window"] = match_history_window(source)
+        unpack_sources(source, work / "before", lambda checksum: client.call("GET", "/source/blobs/" + checksum))
+        heartbeat.check()
+        shutil.copytree(work / "before", work / "data")
+        summary["retired_sources"] = retire_sources(work / "data", source)
+        if (ROOT / "data/flags").is_dir():
+            shutil.copytree(ROOT / "data/flags", work / "data/flags")
+        checkout_authored(work / "authored", revision)
+        summary["authored_overlays"] = overlay_authored(work / "authored", work / "data")
+        git_identity = reviewed_identity_hash(revision)
+        identity_source = identity_basis(source, git_identity, has_patch=identity_patch is not None)
+        if identity_patch:
+            from cloudflare.identity_patch import MAX_PATCH_BYTES, apply_identity_patch
+
+            if identity_patch.stat().st_size > MAX_PATCH_BYTES:
+                raise CollectorError("The reviewed identity patch exceeds its bounded input limit.")
+            if identity_source is None:
+                raise CollectorError("The accepted source checkpoint does not contain its identity registry.")
+            summary["identity_patch"] = apply_identity_patch(
+                work / "data", read_json(identity_patch), accepted_source_version=source["sourceVersion"],
+                registry_sha256=identity_source["rawSha256"], source_revision=revision,
+            )
+        observations = independent_profiles(client, saved)
+        restore_verified_profiles(work / "data", merge_observations(observations, pending), work)
+        if pending:
+            with suppress(CollectorError):
+                upload_pending(client, PENDING)
+        summary["run_status"] = pipeline(work, client, heartbeat)
+        state = summary["run_status"]
+        if state["status"] not in {"success", "degraded"} or not state.get("promotion", {}).get("deploy_site_promoted"):
+            summary["status"] = state["status"] if state["status"] in {"partial", "failed"} else "failed"
+            raise CollectorError("The collector transaction was not promotable; the saved release was retained.")
+        # Native loaders read today's date independently; a run can cross a narrowing weekday boundary.
+        match_history_window(source)
+        history_since = next_match_history_since(source, state)
+        heartbeat.update("Preparing validated source and normalized changes", state="publishing")
+        normalized_at = source.get("normalizedAt")
+        if not normalized_at:
+            raise CollectorError("The source checkpoint lacks its reconciled normalization timestamp.")
+        captured = timestamp()
+        updated_source, blobs = checkpoint_sources(work / "data", revision, previous=source,
+                                                   normalized_at=normalized_at, captured_at=captured,
+                                                   external_rankings=True)
+        updated_source["gitIdentityHash"] = git_identity
+        updated_source["matchHistorySince"] = history_since
+        if identity_patch:
+            updated_source["identityPatchRevision"] = revision
+        current = client.call("GET", "/wtarg/v1/manifest", public=True)
+        if current["releaseId"] != claim.get("baseReleaseId"):
+            raise CollectorError("The public release changed while this collector was running.")
+        before_model = normalized_model(work / "before", work / "models/before", normalized_at,
+                                        source.get("rankingCheckpointWeeks", {}))
+        from cloudflare.canonical_keys import apply_key_overrides, reconcile_canonical_keys
+
+        prior_keys = source.get("canonicalKeyOverrides", {})
+        apply_key_overrides(before_model, prior_keys)
+        prior_history = source.get("tournamentHistory")
+        reconcile_tournament_history(before_model, prior_history)
+        heartbeat.check()
+        after_model = normalized_model(work / "data", work / "models/after", normalized_at)
+        updated_source["canonicalKeyOverrides"] = reconcile_canonical_keys(before_model, after_model, prior_keys)
+        history = reconcile_tournament_history(after_model, prior_history, before_model=before_model)
+        if any(history.values()):
+            updated_source["tournamentHistory"] = history
+        updated_source["rankingCheckpointWeeks"] = runtime_ranking_archives(
+            before_model, after_model, source.get("rankingCheckpointWeeks", {}),
+        )
+        plan = write_delta_plan(before_model, after_model, work / "normalized-deltas.json")
+        summary["normalized_delta"] = plan
+        resources = resources_from_site(work / "site")
+        package = build_ranking_assets(work / "data", resources, updated_source, after_model.parent,
+                                       work / "ranking-assets")
+        heartbeat.update("Verifying immutable ranking files")
+        verify_source_head(revision, client.origin)
+        updated_source["rankingAssets"] = asset_publisher(package, revision, previous=source.get("rankingAssets"),
+                                                         heartbeat=heartbeat)
+        summary["ranking_assets"] = {"bundle_id": package["bundle_id"],
+                                     "reused": source.get("rankingAssets") == updated_source["rankingAssets"]}
+        manifest, parts = make_read_release(resources, updated_source, current)
+        verify_source_head(revision, client.origin)
+        batches = read_json(Path(plan["path"]))
+        summary["storage_plan"] = client.call("POST", "/preflight", {
+            "manifest": manifest, "sourceManifest": updated_source, "deltaBudget": normalization_budget(batches),
+        })
+        hashes = []
+        for index, operations in enumerate(batches):
+            heartbeat.update(f"Saving normalized changes ({index + 1}/{plan['batches']})")
+            response = client.call("POST", "/delta", {"batchId": index, "operations": operations})
+            hashes.append(response["operationsHash"])
+        client.call("POST", "/stage", {"manifest": manifest, "sourceManifest": updated_source,
+                                         "expectedBatches": len(hashes), "deltaHashes": hashes})
+        for index, blob in enumerate(blobs.values()):
+            heartbeat.update(f"Saving changed source parts ({index + 1}/{len(blobs)})")
+            client.call("POST", "/source/blobs/" + blob["sha256"], blob)
+        for index, part in enumerate(parts):
+            heartbeat.update(f"Saving website data ({index + 1}/{len(parts)})")
+            client.call("POST", "/part", part)
+        heartbeat.check()
+        verify_source_head(revision, client.origin)
+        try:
+            client.call("POST", "/commit", {"outcome": state["status"]})
+        except CollectorError:
+            accepted = client.call("GET", "/source").get("manifest")
+            shown = client.call("GET", "/wtarg/v1/manifest", public=True)
+            if (not accepted or accepted["sourceVersion"] != updated_source["sourceVersion"]
+                    or shown["releaseId"] != manifest["releaseId"]):
+                raise
+        summary.update(status=state["status"], published=True, release_id=manifest["releaseId"],
+                       source_version=updated_source["sourceVersion"],
+                       notification_needed=state["status"] == "degraded")
+        needs_finish = False
+        heartbeat.close()
+        try:
+            summary["cleanup_after"] = cleanup(client)
+        except CollectorError:
+            summary["cleanup_warning"] = "The accepted update is saved, but bounded cleanup needs another attempt."
+            summary.update(status="degraded", notification_needed=True)
+        return summary
+    except BaseException as error:
+        if isinstance(error, (KeyboardInterrupt, SystemExit)):
+            summary["error"] = "Collector execution was interrupted; the previous saved release remains active."
+        else:
+            summary["error"] = str(error)[:500]
+        if summary["status"] not in {"partial", "failed"}:
+            summary["status"] = "failed"
+        if client and claim and needs_finish and not summary["published"]:
+            with suppress(CollectorError):
+                upload_pending(client, PENDING)
+            try:
+                details = {"issues": summary.get("run_status", {}).get("issues", [])[:30]}
+                finished = client.call("POST", "/finish", {"state": summary["status"],
+                                                            "error": "Collector update was not published.",
+                                                            "details": details})
+                if finished.get("needsRollback"):
+                    rollback(client)
+            except CollectorError:
+                summary["rollback_pending"] = True
+        if client and claim and claim.get("jobId"):
+            if heartbeat:
+                heartbeat.close()
+            try:
+                summary["cleanup_after"] = cleanup(client)
+            except CollectorError:
+                summary["cleanup_warning"] = "Temporary collector data could not be fully cleaned; saved data was kept."
+        return summary
+    finally:
+        if client and claim and claim.get("jobId"):
+            with suppress(CollectorError):
+                upload_pending(client, PENDING)
+        if heartbeat:
+            heartbeat.close()
+        summary["finished_at"] = timestamp()
+        try:
+            summary["pending_wtn_observations"] = load_pending(PENDING)
+        except ValueError:
+            summary["pending_recovery_error"] = "The private WTN recovery file could not be validated."
+        if summary["pending_wtn_observations"] and summary["status"] == "success":
+            summary.update(status="degraded", notification_needed=True)
+        write_private_report(summary)
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--recovery-status", type=Path)
+    parser.add_argument("--seed-data", type=Path,
+                        help="Only validates an approved bootstrap seed; never starts an import.")
+    parser.add_argument("--identity-patch", type=Path, help="An explicit reviewed per-record identity correction plan.")
+    args = parser.parse_args()
+    result = collect(recovery_status=args.recovery_status, seed_data=args.seed_data, identity_patch=args.identity_patch)
+    print(f"Cloudflare collector: {result['status']}; published={result['published']}. Private report: {SUMMARY}")
+    raise SystemExit(0 if result["status"] in {"success", "degraded", "skipped"} else
+                     2 if result["status"] == "partial" else 1)
+
+
+if __name__ == "__main__":
+    main()

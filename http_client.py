@@ -11,11 +11,13 @@ from typing import Any
 
 import requests
 
+from cloudflare.provider_pacing import install_request_pacing
 from pipeline_errors import SourceRequestError
 from run_state import IssueSeverity, record_run_issue
 
 DEFAULT_TIMEOUT = (10.0, 30.0)
 RETRYABLE_STATUS_CODES = {408, 425, 429, 500, 502, 503, 504}
+install_request_pacing()
 
 
 class SlidingWindowRateLimiter:

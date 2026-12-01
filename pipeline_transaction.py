@@ -25,13 +25,14 @@ from run_state import (
     load_run_state,
 )
 from runtime_logging import get_logger
+from runtime_paths import DATA_DIR as RUNTIME_DATA_DIR
 from time_utils import utc_now
 
 logger = get_logger("transaction")
 PROJECT_ROOT = Path(__file__).resolve().parent
-PRODUCTION_DATA_DIR = PROJECT_ROOT / "data"
-STAGING_PARENT = PROJECT_ROOT / ".run_staging"
-STATE_PARENT = PROJECT_ROOT / ".run_state"
+PRODUCTION_DATA_DIR = RUNTIME_DATA_DIR
+STAGING_PARENT = Path(os.environ.get("WTARG_TRANSACTION_STAGING_PARENT", PROJECT_ROOT / ".run_staging")).resolve()
+STATE_PARENT = Path(os.environ.get("WTARG_TRANSACTION_STATE_PARENT", PROJECT_ROOT / ".run_state")).resolve()
 LATEST_STATE_PATH = STATE_PARENT / "latest.json"
 STAGING_CLEANUP_ATTEMPTS = 3
 RETIRED_GENERATED_DATA_FILES = {
@@ -250,7 +251,7 @@ def _promote_site_files(
         promoted = []
     for source in sorted(path for path in staging_site.rglob("*") if path.is_file()):
         relative = source.relative_to(staging_site)
-        destination = PROJECT_ROOT / relative
+        destination = Path(os.environ.get("WTARG_LIVE_SITE_ROOT", PROJECT_ROOT)) / relative
         if destination.exists() and _sha256(source) == _sha256(destination):
             continue
         backup = backup_root / relative if destination.exists() else None
@@ -355,7 +356,7 @@ def _promote_all(
     deploy_swapped = False
     deploy_promoted = False
     deploy_promotion_mode = "not-requested"
-    deploy_target = PROJECT_ROOT / ".site"
+    deploy_target = Path(os.environ.get("WTARG_DEPLOY_ROOT", PROJECT_ROOT / ".site")).resolve()
 
     try:
         try:

@@ -1,0 +1,204 @@
+"""Reviewed identity corrections cannot erase discoveries or bypass canonical source constraints."""
+
+import copy
+import hashlib
+import json
+from types import SimpleNamespace
+
+import pytest
+
+from canonical_data import MATCH_SOURCES, PLAYER_FIELDS, RANKING_FILENAMES
+from cloudflare import identity_patch as identities
+
+SOURCE = "a" * 64
+REVISION = "b" * 40
+
+
+def player(identifier, name):
+    row = {field: [] if field == "aliases" or field.startswith("additional_") else "" for field in PLAYER_FIELDS}
+    row.update(player_key=f"wta:{identifier}", display_name=name, country="ARG", wta_id=str(identifier), wta_name=name)
+    return row
+
+
+def patch_for(rows, registry_hash="c" * 64):
+    replacement = {**rows[0], "dob": "2000-02-29", "aliases": ["Reviewed alias"]}
+    return {"schemaVersion": 1, "expectedSourceVersion": SOURCE, "registrySha256": registry_hash,
+            "sourceRevision": REVISION, "updates": [{"canonicalName": rows[0]["display_name"],
+                "beforeSha256": identities.record_sha256(rows[0]), "record": replacement}]}
+
+
+def corrected(rows, patch):
+    return identities.patched_registry(rows, patch, accepted_source_version=SOURCE,
+                                       registry_sha256="c" * 64, source_revision=REVISION)
+
+
+def test_reviewed_replacement_preserves_unmentioned_discoveries_and_input_records():
+    rows = [player(1, "Reviewed Player"), player(2, "Automatically Discovered Player")]
+    original = copy.deepcopy(rows)
+    result = corrected(rows, patch_for(rows))
+    assert result[0]["dob"] == "2000-02-29"
+    assert result[1] == rows[1]
+    assert rows == original
+    assert result[0]["player_key"] == rows[0]["player_key"]
+    assert identities.record_sha256(rows[0]) == identities.record_sha256(dict(reversed(list(rows[0].items()))))
+
+
+@pytest.mark.parametrize("field,value", [("expectedSourceVersion", "d" * 64), ("registrySha256", "d" * 64),
+                                         ("sourceRevision", "d" * 40), ("schemaVersion", True)])
+def test_patch_requires_the_exact_reviewed_source_registry_and_revision(field, value):
+    rows = [player(1, "Reviewed Player")]
+    patch = patch_for(rows)
+    patch[field] = value
+    with pytest.raises(ValueError, match="accepted source or Git revision"):
+        corrected(rows, patch)
+
+
+def test_exact_before_hash_and_exact_existing_name_prevent_stale_or_fuzzy_overwrites():
+    rows = [player(1, "Reviewed Player")]
+    patch = patch_for(rows)
+    rows[0]["itf_id"] = "800001234"
+    with pytest.raises(ValueError, match="changed after review"):
+        corrected(rows, patch)
+    patch = patch_for(rows)
+    patch["updates"][0]["canonicalName"] = "reviewed player"
+    with pytest.raises(ValueError, match="exact existing canonical"):
+        corrected(rows, patch)
+
+
+@pytest.mark.parametrize("change", ["delete", "key", "conflicting-id", "duplicate-name", "bad-schema", "bad-date"])
+def test_deletion_key_changes_conflicting_source_ids_and_invalid_schema_are_rejected(change):
+    rows = [player(1, "Reviewed Player"), player(2, "Another Player")]
+    patch = patch_for(rows)
+    record = patch["updates"][0]["record"]
+    if change == "delete":
+        patch["updates"][0]["record"] = None
+    elif change == "key":
+        record["player_key"] = "wta:changed"
+    elif change == "conflicting-id":
+        record["wta_id"] = "2"
+    elif change == "duplicate-name":
+        record["display_name"] = "Another Player"
+    elif change == "bad-schema":
+        record["unexpected"] = "not allowed"
+    else:
+        record["dob"] = "2001-02-29"
+    with pytest.raises(ValueError):
+        corrected(rows, patch)
+
+
+def test_patch_is_bounded_and_never_adds_or_updates_one_identity_twice():
+    rows = [player(1, "Reviewed Player")]
+    patch = patch_for(rows)
+    patch["updates"] *= 101
+    with pytest.raises(ValueError):
+        corrected(rows, patch)
+    patch = patch_for(rows)
+    patch["updates"] *= 2
+    with pytest.raises(ValueError, match="duplicated"):
+        corrected(rows, patch)
+    patch = patch_for(rows)
+    patch["updates"][0]["canonicalName"] = "New Player"
+    with pytest.raises(ValueError, match="existing canonical"):
+        corrected(rows, patch)
+
+
+def test_reviewed_correction_cannot_remove_a_normalized_alias():
+    rows = [player(1, "Reviewed Player")]
+    rows[0]["aliases"] = ["Historical Alias"]
+    patch = patch_for(rows)
+    patch["updates"][0]["record"]["aliases"] = []
+    with pytest.raises(ValueError, match="normalized alias.*separately reviewed identity migration"):
+        corrected(rows, patch)
+
+
+def test_reviewed_correction_cannot_remove_an_unused_provider_id():
+    rows = [player(1, "Reviewed Player")]
+    rows[0]["additional_wta_ids"] = ["123456"]
+    patch = patch_for(rows)
+    patch["updates"][0]["record"]["additional_wta_ids"] = []
+    with pytest.raises(ValueError, match="provider ID.*separately reviewed identity migration"):
+        corrected(rows, patch)
+
+
+def test_alias_normalization_and_provider_primary_order_do_not_invent_removals():
+    rows = [player(1, "Reviewed Player")]
+    rows[0]["aliases"] = ["Históricál Alias"]
+    rows[0]["additional_wta_ids"] = ["123456"]
+    patch = patch_for(rows)
+    replacement = patch["updates"][0]["record"]
+    replacement.update(aliases=["HISTORICAL ALIAS"], wta_id="123456", additional_wta_ids=["1"])
+    assert corrected(rows, patch)[0] == replacement
+
+
+def isolated_data(tmp_path, monkeypatch):
+    monkeypatch.setattr(identities, "ROOT", tmp_path)
+    target = tmp_path / "cloudflare/.local/collector-runs/fixture/data"
+    target.mkdir(parents=True)
+    rows = [player(1, "Reviewed Player"), player(2, "Automatically Discovered Player")]
+    path = target / "player_aliases_wta_itf.json"
+    path.write_text(json.dumps(rows) + "\n", encoding="utf-8")
+    for name in RANKING_FILENAMES:
+        (target / name).write_text("week_date,id,rank,points,player,country,dob\n", encoding="utf-8")
+    with (target / RANKING_FILENAMES[-1]).open("a", encoding="utf-8") as output:
+        output.write("2026-11-09,1,1,1000,Reviewed Player,ARG,\n")
+    for name in MATCH_SOURCES:
+        header = "matchId,date,tournamentId,winnerId,winnerName,loserId,loserName\n"
+        (target / name).write_text(header, encoding="utf-8")
+    return target, path, rows, hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def apply(target, patch, registry_hash):
+    return identities.apply_identity_patch(target, patch, accepted_source_version=SOURCE,
+                                           registry_sha256=registry_hash, source_revision=REVISION)
+
+
+def test_only_isolated_collector_data_can_be_patched(tmp_path, monkeypatch):
+    target, path, rows, registry_hash = isolated_data(tmp_path, monkeypatch)
+    patch = patch_for(rows, registry_hash)
+    result = apply(target, patch, registry_hash)
+    updated = json.loads(path.read_text(encoding="utf-8"))
+    assert result["updated"] == 1
+    assert result["registrySha256"] == hashlib.sha256(path.read_bytes()).hexdigest()
+    assert updated[1] == rows[1]
+    with pytest.raises(ValueError, match="isolated collector"):
+        apply(tmp_path / "data", patch, registry_hash)
+
+
+def test_rank_source_ids_remain_valid_and_failures_do_not_change_registry_bytes(tmp_path, monkeypatch):
+    target, path, rows, registry_hash = isolated_data(tmp_path, monkeypatch)
+    original = path.read_bytes()
+    patch = patch_for(rows, registry_hash)
+    patch["updates"][0]["record"]["wta_id"] = ""
+    with pytest.raises(ValueError):
+        apply(target, patch, registry_hash)
+    assert path.read_bytes() == original
+    patch = patch_for(rows, registry_hash)
+    path.write_bytes(original + b" ")
+    with pytest.raises(ValueError, match="accepted raw registry"):
+        apply(target, patch, registry_hash)
+    assert path.read_bytes() == original + b" "
+
+
+def test_concurrent_local_change_is_preserved_instead_of_overwritten(tmp_path, monkeypatch):
+    target, path, rows, registry_hash = isolated_data(tmp_path, monkeypatch)
+    concurrent = path.read_bytes() + b" "
+    monkeypatch.setattr(identities, "validate_matches", lambda *args: path.write_bytes(concurrent))
+    with pytest.raises(ValueError, match="changed during validation"):
+        apply(target, patch_for(rows, registry_hash), registry_hash)
+    assert path.read_bytes() == concurrent
+    assert all(file.suffix in {".csv", ".json"} for file in target.iterdir())
+
+
+def test_git_identity_hash_reads_the_exact_reviewed_blob_without_a_shell(monkeypatch):
+    calls = []
+
+    def run(command, **kwargs):
+        calls.append((command, kwargs))
+        return SimpleNamespace(returncode=0, stdout=b"reviewed registry bytes\n")
+
+    monkeypatch.setattr(identities.subprocess, "run", run)
+    assert identities.git_identity_hash(REVISION) == hashlib.sha256(b"reviewed registry bytes\n").hexdigest()
+    assert calls[0][0] == ["git", "show", REVISION + ":data/player_aliases_wta_itf.json"]
+    assert not calls[0][1].get("shell")
+    with pytest.raises(ValueError):
+        identities.git_identity_hash("HEAD; injected")

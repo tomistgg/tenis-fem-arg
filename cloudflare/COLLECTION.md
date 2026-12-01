@@ -1,0 +1,324 @@
+# WTARG collection and Refresh
+
+Step 5 connects the existing Python/browser/PDF collector to the shared Worker. That integration
+remains local and disabled. The standalone ranking host and GitHub publishing credentials are now
+configured, with all initial files verified; see [RANKING_FILES.md](RANKING_FILES.md).
+The additive WTARG schema and partial hidden import are now staged in D1. The existing updater,
+Worker, website and collection schedule are unchanged. No Git changes were pushed, and no paid
+service was enabled. Daily import continuation is not scheduled.
+
+## Collection behavior
+
+The public Refresh button requests one shared update. It shows queued, collecting, saving,
+completed and failed states, with a server-controlled two-minute cooldown. It joins existing work
+instead of starting another browser session. The full WTA/ITF cycle retains the two-hour ITF gate;
+clicking Refresh cannot turn that into two-minute ITF polling. A queued request waits for the
+scheduled external runner. The button does not dispatch a separate GitHub workflow.
+
+The new GitHub workflow is `.github/workflows/cloudflare-collector.yml`. Its two-hour schedule and
+manual trigger are disabled unless `WTARG_CLOUDFLARE_ENABLED=true`, and collection is restricted to
+the repository's default branch. It shares the legacy workflow's concurrency group. The legacy
+workflow continues unchanged by default; it gates off when the new collector is enabled.
+
+This workflow updates data, not website code. The separate manual website-code workflow is
+prepared in `.github/workflows/cloudflare-website.yml`; see [WEBSITE.md](WEBSITE.md). It remains
+gated off and requires a matching accepted code/data generation before publishing. Complete its
+rollout before switching away from the legacy Pages job. GitHub runner availability determines
+when queued work actually starts.
+
+The prepared WTA ranking layout uses a separate immutable file dataset. Once enabled, the Cloudflare
+collector checks an accepted current week daily after Madrid noon, with the existing Monday
+publication retry and frozen-week
+follow-up rules. Historical weeks are not routinely fetched again. Only changed ranking content
+creates another static-file deployment; other two-hour collections reuse its verified URL. See
+[RANKING_FILES.md](RANKING_FILES.md) for the file contract, completed hosting setup and remaining rollout checks.
+
+The collector stays outside an ordinary Worker because the Step 2 feasibility pilot did not prove
+complete ITF browser collection or native WTA PDF parsing there. Existing local WTA collection is
+retained too; this step does not claim that every native Python request already reuses the shared
+JavaScript WTA source cache. Provider changes require their own parity evidence.
+
+## Durable inputs and accepted releases
+
+Each run claims a private lease before requesting providers. It restores the complete accepted
+source checkpoint into a new isolated directory and verifies every compressed/raw hash and size.
+The active inventory has 46 files and declares `inventoryVersion: 2`; legacy checkpoints contain
+48 files and omit that field or declare version 1. After restoring a legacy checkpoint, the runner
+retires the two AO race files only from its isolated working copy, applies reviewed authored inputs,
+and runs the existing transactional collector there. The before copy and historical import stay intact.
+Repository `data/`, local authored edits and the deployed site are not its working directory.
+
+Inventory retirement requires the exact reviewed `WTARG_AUTHORED_REVISION`. Subsequent collections
+cannot resurrect the legacy inventory. Current/previous checkpoint cleanup preserves referenced
+parts, not every generation forever; Git history and the immutable initial package retain the retired
+AO bytes for older recovery. The transition was rehearsed with zero canonical row changes.
+
+Source files use deterministic gzip and bounded, content-addressed chunks. The four WTA ranking CSVs
+use binary static files outside D1; other sources retain bounded base64 D1 chunks. Unchanged files
+reuse their existing bytes. The checkpoint preserves exact CSV/JSON bytes, including historical
+rankings, missing point values, canonical identities, draw/entry state and frozen metric evidence.
+This is recovery storage, not just the public frontend feed.
+
+New accepted checkpoints also carry `matchHistorySince`, the earliest collection-start boundary
+still requiring reconciliation. Production sealing seeds it from the independently verified legacy
+producer job's start, not the later snapshot capture. Before provider/profile work, the runner
+refuses a boundary whose Madrid week falls outside either native match loader's current window.
+A degraded run retains the old boundary; only a successful native transaction can advance it to
+that transaction's start. Historical checkpoints without this metadata remain restorable, but
+cannot start Cloudflare collection until a reviewed boundary is supplied by production sealing.
+
+This is a necessary stale-gap check, not proof that every match is complete. It does not backfill
+old events, recover observations that were never made, or certify late results from long events.
+If a freeze exceeds the native windows, perform a separately verified bounded historical recovery
+before enabling collection; changing a capture timestamp cannot substitute for that recovery.
+
+Only changed normalized rows are sent to the 19 `wtarg_*` tables. WTA player ranking rows are not
+duplicated in SQL: week metadata, publication status and checksums reference the complete immutable
+weekly files. ITF ranking rows retain their existing contract. Mechanical normalization
+timestamps do not cause a complete reimport. Fixed table/column allowlists, exact before-images,
+foreign keys, consecutive batch IDs and immutable batch hashes protect those updates. Runtime
+coordination records cannot be overwritten through this path.
+
+Verified provider IDs preserve SQL player keys when an ITF player receives their first WTA ID.
+The checkpoint carries the reviewed key map into subsequent rebuilds. Conflicting mappings fail
+instead of merging players by similar names or leaving historical references behind.
+
+Every batch saves an undo journal in the same transaction as its mutations. An interrupted or
+rejected update must undo those batches in reverse order before another provider collection starts.
+Recovery refuses independently changed rows instead of deleting them. Permanent history and frozen
+metrics are not pruned to fit a current view. Pending GM work survives retirement; completed GM work
+becomes a completed audit record.
+
+Native Static Assets are read-only during a Worker request. Ranking resources therefore use an
+immutable Cloudflare Pages deployment, verified before the release is accepted. Other changed public
+resources use D1 chunks. Unchanged static and D1 resources reference their original accepted parts; references
+stay direct across later generations instead of copying the same resource at every refresh.
+The browser keeps its existing version-pinned URLs and verifies hashes regardless of backing store.
+Weekly ranking metadata uses stable `ranking-assets:wta_singles:<date>:<sha256>` references resolved
+within the accepted immutable dataset. Its origin never replaces the original CSV bytes or labels.
+
+Website scripts/styles use a code-version URL; bundled data uses its own baseline-version URL.
+Both eager and lazy static scripts carry integrity hashes. This prevents a browser cache from
+combining an old loader or ranking bundle with a newer generated page. An accepted update uses
+one guarded reload, preserving the current section and URL filters.
+
+Publication checks the complete staged chunk inventory and normalized journal. It atomically
+switches both the source checkpoint and public read-release pointers and completes the job.
+Only finished, promotable `success` or `degraded` native transactions can publish. Degraded accepted
+updates show a generic limited-source notice; `partial`/`failed` transactions keep the previous
+accepted data. A receipt makes a retried commit safe after a lost response.
+
+## Leases, pacing and budgets
+
+The runner renews its three-minute lease every thirty seconds. It stops its owned child process
+group if the heartbeat fails or the bounded run times out. Lease tokens and base checkpoint
+identity fence late writers. GET requests never start collection or write job state.
+
+Opt-in pacing coordinates provider requests across Python subprocesses through D1. Native quiet
+periods and backoff remain in place. HTTP redirects/retries and browser fallbacks are paced;
+blocked responses persist backoff so a new process cannot reset the protection. Private pacing
+failures stop the opted-in collector rather than falling back to an uncoordinated request.
+
+The default collector write reserve is 60,000 modeled writes/day, with a maximum of 60,000; the
+initial planning assumption leaves 40,000 for other account activity. This is not measured account
+headroom or a billing guarantee. Removing the duplicate WTA SQL ranking working set avoids its
+earlier per-player rollover write cost. The local delta planner also checks its own allowance. The undo journal has a
+20 MiB ceiling, and storage/body/response bounds fail closed before acceptance.
+
+Cleanup is bounded and restricted to this collector's snapshot namespaces. It preserves current
+and previous accepted generations, static backing proofs, active staging, pending undo and verified
+WTN observations. Historical tennis records, frozen metrics and the other two websites' data are
+outside that cleanup. Account storage, actual billed writes and Worker CPU still need measurement
+before enabling production. See [the official D1 limits](https://developers.cloudflare.com/d1/platform/limits/).
+
+## Storage safeguards
+
+The collector completes a guarded cleanup sweep before claiming work and again after claiming,
+before restoring sources or fetching providers. It also cleans after accepted saves, failures and
+completed rollback. A sweep has a 200-request bound; an unfinished or unverifiable sweep stops new
+collection. Failed uploads cannot silently accumulate while successful saves are awaited.
+
+The private read-only `/storage` endpoint measures the whole shared database using D1's documented
+[`meta.size_after`](https://developers.cloudflare.com/d1/worker-api/return-object/). The default
+WTARG ceiling is **400,000,000 bytes**, with a separate **32 MiB recovery reserve**. An explicitly
+reviewed `WTARG_STORAGE_LIMIT_BYTES` can lower that ceiling or raise it only as far as 450,000,000.
+These are local safeguards, not an account-wide quota reservation or automatic plan upgrade.
+
+After the native collector finishes, `/preflight` checks the exact new manifests and a bounded
+normalization budget before any normalized rows change. It counts only missing source chunks and
+new public parts, includes conservative page/index/metadata growth, and reserves recovery space.
+Growing uploads and normalized batches check current size again. Unknown size, changed plans or
+insufficient room fail closed and retain the accepted release. No historical tennis rows, frozen
+metrics, verified WTN observations or other websites' data are deleted to make an update fit.
+
+Cleanup uses one guarded deletion statement for each bounded group. Normalized batches contain at
+most eight rows, leaving room for validation and undo queries under the Free per-request query
+limit. Referenced D1 parts remain available individually; retaining one resource does not retain
+all unrelated parts from its original release.
+
+The physical database size can remain high after deletion if SQLite keeps reusable pages. The
+guard does not assume those pages are immediately released. It can therefore require a storage
+review even after cleanup. Other applications' later writes and actual Cloudflare page growth still
+need monitoring before production is enabled.
+
+## Singles WTN and alerts
+
+WTN eligibility remains singles-only: doubles draws do not enqueue profile lookups. The existing
+five-day reuse rules, previous-week eligibility, forty-player bound and quiet periods remain.
+Verified profile observations and negative checks are independently recoverable when the broader
+run fails. Their original observation/check dates survive; recovery does not manufacture freshness.
+Positive evidence and later negative checks merge independently so replaying an older cached value
+cannot erase a newer verified value.
+
+Independent observations use private, bounded pages. Failed uploads remain in a durable local
+pending file, written before upload. The GitHub workflow saves only its outcome summary, email
+report and pending checkpoint in a seven-day artifact. Before collecting, it restores the latest
+same-branch prior artifact using the existing GitHub token with read-only Actions permission.
+Reruns use `run_attempt` as well as `run_id`; a failed recovery cannot mask an earlier recoverable
+checkpoint. Recovery validates bounded ZIP members and signed redirects without forwarding the
+GitHub token to storage hosts. It stops before providers if recovery is uncertain or more than
+1,000 artifact metadata records would need scanning.
+
+Existing meaningful-change emails and failure/degraded alerts retain the SMTP integration,
+including affected singles-player profile links and reasons. Public status receives generic
+summaries, not those diagnostics. No email is sent by the local rehearsal.
+
+## Reviewed authored corrections
+
+The active configuration/manual files remain Git-authored. Replacing their saved content requires
+`WTARG_AUTHORED_REVISION` to match the explicitly approved Git revision; public Refresh accepts no
+configuration body. Normal collection cannot approve its own authored changes.
+
+The identity registry contains both authored corrections and automatic discoveries. A changed Git
+identity directory must be accompanied by an explicit `--identity-patch`; replacing the entire saved
+registry would lose discoveries. `identity_patch.py` accepts at most 100 exact-before full-record
+corrections against a specific accepted source/registry hash and reviewed Git revision. It preserves
+stable canonical keys and unmentioned identities and validates ranking/match references. Scalar
+corrections and added aliases/IDs are supported. Alias/provider-ID removals require a separate
+reviewed identity migration, because ordinary collection preserves those permanent index records.
+The backend also requires approval of the patch's revision.
+
+## Local rehearsal
+
+Prepare a complete isolated baseline and source seed with the locked environment:
+
+```powershell
+.venv\Scripts\python.exe -B -m cloudflare.prepare_collector_preview
+```
+
+This freezes current inputs, reimports and reconciles all domains, renders original/restored data
+offline, and prepares a public read plan, `collector-seed.json` and streamed `normalized.ndjson`.
+It writes only ignored `cloudflare/.local/` output. The latest paths are in
+`cloudflare/.local/step5-latest.json`.
+
+From `wta-tracker`:
+
+```powershell
+$preview = Get-Content '../tenis-fem-arg/cloudflare/.local/step5-latest.json' -Raw | ConvertFrom-Json
+node cloudflare/preview-wtarg.mjs --release $preview.output --site $preview.site --collector-seed $preview.output --port 8766
+```
+
+Open `http://127.0.0.1:8766/` and choose a section. The local Worker has isolated D1, a temporary
+collector credential and blocked outbound provider requests. Refresh can queue work; the preview
+does not silently run a real browser collection. Stop the terminal with Ctrl+C. Omitting
+`--collector-seed` keeps the preview's collection controls disabled.
+
+## Local validation
+
+The full Python suite passes 729 tests and 64 subtests; the shared Worker regression suite passes
+163 tests, including the existing Haute Cadence and Tracker routes. Ruff passes for changed Python
+files. The local SDK-to-Worker rehearsal changed one ITF entry rank and produced exactly one
+normalized operation. The exact updated player/section/position/rank appeared in the accepted public
+bootstrap and in an independently restored source checkpoint. All 48 source files restored with
+verified hashes; repository data remained unchanged. An immediate second claim respected the
+two-hour gate. The native render made zero provider requests.
+
+The final offline comparison matched all 76 generated files (89,910,739 bytes per tree) between
+original and restored data. Real Chrome then opened all thirteen sections against the complete
+local Worker seed: 13,428 identities, 36 tournaments, 42,346 history rows and all 45 published
+2026 ranking weeks. Refresh queued work, disabled the control and retained its shared two-minute
+deadline after reload; a second POST returned 429 without extending that deadline. Desktop/mobile
+status placement passed. Blocking the manifest restored the complete bundled snapshot with no
+runtime errors. A separate same-URL tampered identity bundle was rejected by Chrome's integrity
+check, with a visible failure and no mixed application activation. External HTTPS was blocked, so
+external flag images were not part of that check. The ignored local report is
+`cloudflare/.local/step5-browser-report.json`.
+
+The storage follow-up passes 120 focused Python tests and 181 shared-backend tests, including
+failed-stage cleanup, pointer/lease races, missing size metadata, near-capacity refusal, immutable
+retries, declared normalization-budget enforcement and Free per-request query counts. A separate
+full-baseline HTTP rehearsal reused all 48 public resources without copying their parts, exercised
+one unchanged normalized row through the real journal protocol, and grew the isolated database from
+191,795,200 to 191,873,024 bytes (77,824 bytes). All 48 public resource hashes and all 48 restored
+source files verified after cleanup; repository data stayed unchanged. Real Chrome loaded all
+thirteen sections through the reused D1 backing and retained the new release after reload, with no
+runtime/integrity errors. Results are in `cloudflare/.local/storage-http-report.json` and
+`cloudflare/.local/storage-browser-report.json`.
+
+The subsequent file-first ranking verification passes 763 Python tests, 64 subtests and 193 shared
+backend tests. Its local baseline has zero WTA player-ranking SQL rows and restores the four ranking
+CSVs through immutable static recovery files. D1 falls from about 192 MB to 126 MB. All ranking
+records, all 76 generated website files and all 48 source-file hashes remain accounted for; see
+[RANKING_FILES.md](RANKING_FILES.md) for the updated measurements and separate live verification of
+the published ranking files. The full migration remains disabled.
+
+These checks use local SQLite/Miniflare and an offline fixture in place of provider collection.
+They do not establish live ITF/WTA parity for a new execution environment or measured production
+D1 CPU, storage, row billing or GitHub scheduling behavior.
+
+## Before Step 6
+
+The production package and its interrupted/resumed local rehearsal are described in
+[PRODUCTION_IMPORT.md](PRODUCTION_IMPORT.md). Its 1,213 batches model twelve daily import allowances;
+202 batches / 50,138 canonical rows are now staged remotely, with 59,700 writes reserved for UTC day
+2026-11-15. The latest daily budget stopped further work; rerun the importer
+after the server's UTC date changes. Fresh catch-up before acceptance remains separate rollout work.
+
+GitHub now has `WTARG_API_URL` and `WTARG_COLLECTOR_TOKEN`. The same secret is staged on undeployed
+Worker version `747a09bf-7b48-4a6f-a93b-f20883b861dd`; active Worker traffic is unchanged. The
+temporary encrypted local handoff was removed. Before promoting reviewed Worker code, verify that
+its version includes the matching secret. Neither collection gate has been enabled.
+
+Complete the hidden baseline import before acceptance. The website-code path is prepared in
+[WEBSITE.md](WEBSITE.md). Fresh catch-up, guarded first acceptance and post-commit recovery remain
+rollout prerequisites; see [CUTOVER.md](CUTOVER.md). A normal collector claim cannot create the first
+accepted checkpoint. Measure shared account usage and reserve
+enough space for staged data and rollback before selecting the write budget. Only then enable both
+the Worker flag and the repository gate. This preparation creates no paid resource, publishes no
+Worker/site, enables no workflow and leaves the legacy production data path running.
+
+The private resumable catch-up, first-acceptance and exact migration-rollback commands are now
+implemented for local rehearsal. Their 40,000-write cutover allowance shares a 60,000-write planning
+pool with initial-import and collector reservations. Persistent maintenance blocks regular collector
+mutations and cleanup while a partial migration owns the database. Remote mutations require a
+separate clean reviewed production package and independently verified final legacy provenance;
+today's dirty-workspace package cannot activate production. The routine collector's single-run
+write limit is unchanged; measure ordinary and large update costs before enabling that schedule.
+
+The following original capacity figures describe the earlier SQL-working-set/D1-CSV design, before
+the file-first ranking change. They remain a comparison, not the current baseline. The four ranking
+CSV recovery files and their approximately 63 MB of D1 payload are now external static files.
+
+The original capacity check prompted the safeguards above; it is not a promise that every possible
+update fits D1 Free. Its nineteen normalized tables and indexes occupied 117,915,648 bytes. One source
+checkpoint uses 67,926,635 JSON/base64 payload bytes and all public resource parts use about
+60,331,161 bytes. Current, previous and staged copies with no chunk reuse, plus the 20 MiB undo
+reserve, total about 523.66 million bytes **before snapshot rows/indexes, database page overhead or
+the other websites**. Retaining the full Step 3 compatibility database raises this to about
+549.64 million bytes. This does not provide safe headroom under the 500 MB free limit.
+Three generations described the earlier unguarded sizing scenario. Failed staging or delayed
+cleanup could retain more; the new cleanup gate and capacity checks stop new updates in that case.
+The original local measurements are in
+`cloudflare/.local/step5-capacity-estimate.json`.
+
+Ordinary updates reuse unchanged source chunks and static archives, so that conservative peak is
+not a measured normal run. Before rollout, measure actual shared usage and establish a bounded
+staging/storage plan that fits the free allowance. If that requires a different storage service or
+paid capacity, discuss it before enabling anything.
+
+A read-only `wrangler d1 info` check on 2026-11-14 reported **4,886,528 bytes** in the existing shared
+production database, with **11,054 rows written** and 59,336 rows read over its trailing 24 hours.
+This is one database's observed activity, not all-account calendar-day quota usage or a future
+capacity guarantee. The measurement report is saved locally in
+`cloudflare/.local/storage-production-readonly.json`. No remote SQL, deployment or data update was
+performed by that check.

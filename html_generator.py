@@ -8,6 +8,7 @@ import re
 from datetime import datetime, timedelta
 from html import escape, unescape
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from calendar_builder import format_week_label
 from config import (
@@ -63,6 +64,7 @@ _FRONTEND_ASSETS = {
     "css/app.css": "assets/app.css",
     "js/app.js": "assets/js/app.js",
     "js/data-loader.js": "assets/js/data-loader.js",
+    "js/refresh.js": "assets/js/refresh.js",
     "js/router.js": "assets/js/router.js",
     "js/tabs/draws.js": "assets/js/tabs/draws.js",
     "js/tabs/roadtogs.js": "assets/js/tabs/roadtogs.js",
@@ -76,6 +78,72 @@ _CSP_META_RE = re.compile(
     r'\s*<meta\s+http-equiv=["\']Content-Security-Policy["\']\s+content=(?:"[^"]*"|\'[^\']*\')\s*/?>',
     re.IGNORECASE,
 )
+
+
+def frontend_application_version():
+    """Identify the code/template contract independently of changing tennis data."""
+    paths = sorted(path for path in _FRONTEND_SOURCE_ROOT.rglob("*") if path.is_file())
+    paths.extend(
+        Path(__file__).parent / "assets" / name
+        for name in ("app-shell.js", "translations.js", "language.js")
+    )
+    paths.append(Path(__file__))
+    digest = hashlib.sha256()
+    for path in paths:
+        digest.update(path.relative_to(Path(__file__).parent).as_posix().encode("utf-8"))
+        digest.update(b"\0")
+        digest.update(path.read_bytes())
+    return digest.hexdigest()
+
+
+def _bundle_integrities(data_dir):
+    paths = [Path(data_dir) / name for name in ("history_data_bundle.js", "player_aliases_wta_itf_bundle.js")]
+    paths.extend(sorted(Path(data_dir).glob("wta_rankings_*_bundle.js")))
+    return {"data/" + path.name: "sha256-" + base64.b64encode(hashlib.sha256(path.read_bytes()).digest()).decode("ascii")
+            for path in paths if path.is_file()}
+
+
+def _version_frontend_urls(html, site_root, application_version, baseline_version):
+    """Pin code/cache versions and let SRI reject data from a different static deployment."""
+    tag_pattern = re.compile(r'<(?:script|link)\b[^>]*>', re.IGNORECASE)
+    url_pattern = re.compile(r'\b(src|data-src|href)="((?:assets|data)/[^"?#]+\.(?:js|css))(?:\?[^"#]*)?"')
+
+    def version_tag(match):
+        tag = match.group(0)
+        url = url_pattern.search(tag)
+        if not url:
+            return tag
+        attribute, filename = url.group(1, 2)
+        data = filename == "assets/js/generated-data.js" or filename.startswith("data/")
+        version = baseline_version if data else application_version
+        tag = tag[:url.start()] + f'{attribute}="{filename}?v={version}"' + tag[url.end():]
+        path = Path(site_root) / filename
+        if not path.is_file():
+            path = Path(__file__).parent / filename
+        if path.is_file():
+            integrity = "sha256-" + base64.b64encode(hashlib.sha256(path.read_bytes()).digest()).decode("ascii")
+            name = "data-integrity" if attribute == "data-src" else "integrity"
+            ending = "/>" if tag.endswith("/>") else ">"
+            tag = tag[:-len(ending)] + f' {name}="{integrity}" crossorigin="anonymous"' + ending
+        return tag
+
+    return tag_pattern.sub(version_tag, html)
+
+
+def _read_api_base():
+    value = os.environ.get("WTARG_READ_API", "").strip().rstrip("/")
+    if not value:
+        return "/" if os.environ.get("WTARG_READ_API", "").strip() == "/" else ""
+    if any(character.isspace() or ord(character) < 32 or character in "<>\"'\\" for character in value):
+        raise ValueError("WTARG_READ_API must contain a valid origin without markup or whitespace.")
+    parsed = urlsplit(value)
+    _ = parsed.port  # Validate an explicitly configured port before writing the CSP.
+    local = parsed.hostname in {"localhost", "127.0.0.1", "::1"}
+    if (parsed.scheme != "https" and not (parsed.scheme == "http" and local)) or (
+        not parsed.netloc or parsed.username or parsed.password or parsed.query or parsed.fragment or parsed.path
+    ):
+        raise ValueError("WTARG_READ_API must be '/' or an HTTPS origin (HTTP loopback is allowed for preview).")
+    return value
 
 
 def _week_label_sort_key(label):
@@ -320,6 +388,8 @@ def _content_security_policy_meta(trusted_html):
     script_src = "'self' 'unsafe-hashes'"
     if script_sources:
         script_src = f"{script_src} {script_sources}"
+    read_api = _read_api_base()
+    api_origin = f" {read_api}" if read_api and read_api != "/" else ""
     policy = (
         "default-src 'self'; "
         f"script-src {script_src}; "
@@ -327,7 +397,7 @@ def _content_security_policy_meta(trusted_html):
         "img-src 'self' data: blob: https://purecatamphetamine.github.io; "
         "font-src 'self' data:; "
         "connect-src 'self' https://script.google.com https://script.googleusercontent.com "
-        "https://api.country.is; "
+        f"https://api.country.is{api_origin}; "
         "object-src 'none'; "
         "base-uri 'self'; "
         "form-action 'self'; "
@@ -2290,10 +2360,28 @@ def generate_html(
         "gsThresholdMd": GS_THRESHOLD_MD,
         "milestones": milestones_data,
     }
+    application_version = frontend_application_version()
+    frontend_data["baselineBundles"] = _bundle_integrities(output_data_dir)
+    baseline_version = hashlib.sha256(json.dumps(
+        [application_version, frontend_data, frontend_context], ensure_ascii=False, separators=(",", ":"),
+    ).encode("utf-8")).hexdigest()
+    site_root = output_site_root
+    _write_frontend_assets(site_root, frontend_data)
+    write_text_if_changed(
+        os.path.join(output_data_dir, "read-bootstrap.json"),
+        json.dumps({"schemaVersion": 1, "applicationVersion": application_version,
+                    "data": frontend_data, "fragments": {key: str(value) for key, value in frontend_context.items()}},
+                   ensure_ascii=False, separators=(",", ":")),
+        encoding="utf-8",
+    )
     trusted_app_template = _read_frontend_source("templates/app.html")
     html_template = _render_frontend_source(
         "templates/app.html", frontend_context, source=trusted_app_template
     )
+    html_template = html_template.replace("__WTARG_READ_API_BASE__", escape(_read_api_base(), quote=True))
+    html_template = html_template.replace("__WTARG_APPLICATION_VERSION__", application_version)
+    html_template = html_template.replace("__WTARG_BASELINE_VERSION__", baseline_version)
+    html_template = _version_frontend_urls(html_template, site_root, application_version, baseline_version)
     html_template = _apply_content_security_policy(
         html_template,
         trusted_html=trusted_app_template,
@@ -2301,11 +2389,10 @@ def generate_html(
     # Always write generated site files beside this module.  main.py may be
     # launched with a different working directory (for example from an IDE),
     # but build_deploy_site.py and the local file URL use the project root.
-    site_root = output_site_root
-    _write_frontend_assets(site_root, frontend_data)
     write_text_if_changed(os.path.join(site_root, "app.html"), html_template, encoding="utf-8-sig")
 
     launcher_template = _read_frontend_source("templates/index.html")
+    launcher_template = _version_frontend_urls(launcher_template, site_root, application_version, baseline_version)
     launcher_template = _apply_content_security_policy(
         launcher_template, trusted_html=launcher_template
     ).rstrip() + "\n"

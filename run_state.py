@@ -5,11 +5,12 @@ from __future__ import annotations
 import json
 import os
 import sys
+from datetime import date
 from pathlib import Path
 from typing import Any, Literal
 
 from pipeline_errors import PipelineError
-from time_utils import utc_timestamp
+from time_utils import madrid_today, parse_utc_timestamp, utc_timestamp
 
 RunStatus = Literal["running", "success", "degraded", "partial", "failed"]
 IssueSeverity = Literal["degraded", "partial"]
@@ -43,6 +44,12 @@ def load_run_state(path: Path | None = None) -> dict[str, Any]:
     if not isinstance(payload, dict):
         raise ValueError(f"invalid run-state object: {selected}")
     return payload
+
+
+def run_madrid_date(state: dict[str, Any] | None = None) -> date:
+    """Keep calendar decisions on the run's start date across Madrid midnight."""
+    started_at = (load_run_state() if state is None else state).get("started_at")
+    return madrid_today(parse_utc_timestamp(started_at)) if started_at else madrid_today()
 
 
 def initialize_run_state(path: Path, run_id: str, staging_dir: Path) -> None:

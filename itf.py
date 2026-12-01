@@ -13,6 +13,7 @@ from selenium.common.exceptions import InvalidSessionIdException, WebDriverExcep
 from urllib3.exceptions import HTTPError as Urllib3HTTPError
 
 from calendar_builder import get_next_monday
+from cloudflare.provider_pacing import install_request_pacing, report_provider_backoff, wait_for_provider
 from config import (
     ITF_CALENDAR_CACHE_FILE,
     PLAYER_IDENTITY_INDEX,
@@ -34,6 +35,7 @@ from utils import (
 )
 
 logger = get_logger("itf")
+install_request_pacing()
 
 ITF_BASE_URL = "https://www.itftennis.com"
 ITF_CALENDAR_PAGE_URL = f"{ITF_BASE_URL}/en/tournament-calendar/womens-world-tennis-tour-calendar/"
@@ -62,6 +64,7 @@ def _itf_wait_for_rate_limit():
 
 def _itf_note_blocked_response():
     global _itf_block_streak, _itf_next_request_at
+    report_provider_backoff("itf")
     _itf_block_streak += 1
     backoff = min(_ITF_BLOCK_BACKOFF_MAX, _ITF_BLOCK_BACKOFF_BASE * (2 ** (_itf_block_streak - 1)))
     _itf_next_request_at = max(_itf_next_request_at, monotonic() + backoff)
@@ -454,6 +457,7 @@ def _ensure_itf_session(driver, force_navigation=False):
     if _itf_session_warmed and not force_navigation:
         return
     try:
+        wait_for_provider("itf", "browser")
         driver.get(ITF_CALENDAR_PAGE_URL)
         settle_min, settle_max = (2.5, 4.0) if force_navigation else (1.8, 3.0)
         time.sleep(random.uniform(settle_min, settle_max))
@@ -469,6 +473,7 @@ def _fetch_itf_text(driver, url, timeout_ms=12000):
     if driver is None or _itf_browser_unavailable:
         return ""
     _itf_wait_for_rate_limit()
+    wait_for_provider("itf", "api")
     script = """
 const url = arguments[0];
 const timeoutMs = arguments[1];
@@ -599,6 +604,7 @@ def _fetch_itf_json_via_navigation(driver, url, settle_seconds=1.0):
         return None
     try:
         _itf_wait_for_rate_limit()
+        wait_for_provider("itf", "browser")
         driver.get(url)
         time.sleep(max(0.0, float(settle_seconds)))
         raw = ""
@@ -1090,6 +1096,7 @@ def get_itf_players(tournament_key, driver):
             acceptance_url = _lookup_acceptance_url_from_calendar(key_lower)
             if acceptance_url:
                 try:
+                    wait_for_provider("itf", "browser")
                     driver.get(acceptance_url)
                     time.sleep(random.uniform(3, 5))
                     root_data = _parse_acceptance_html_sections(driver.page_source)

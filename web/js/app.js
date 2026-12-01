@@ -1,6 +1,7 @@
             const tournamentData = window.WTARG_DATA.tournaments;
             const _localScriptPromises = {};
             function _loadLocalScriptOnce(src) {
+                if (window.WTARG_READ_API) return window.WTARG_READ_API.loadBundle(src);
                 if (_localScriptPromises[src]) return _localScriptPromises[src];
                 _localScriptPromises[src] = new Promise((resolve, reject) => {
                     if (!src) {
@@ -8,7 +9,13 @@
                         return;
                     }
                     const script = document.createElement('script');
-                    script.src = src;
+                    const version = document.querySelector?.('meta[name="wtarg-baseline-version"]')?.content;
+                    script.src = version ? src + (src.includes('?') ? '&' : '?') + 'v=' + version : src;
+                    const integrity = window.WTARG_DATA.baselineBundles?.[src];
+                    if (integrity) {
+                        script.integrity = integrity;
+                        script.crossOrigin = 'anonymous';
+                    }
                     script.async = true;
                     script.dataset.localBundle = src;
                     script.onload = () => {
@@ -1051,7 +1058,8 @@
             }
 
             document.body.classList.add('home-mode');
-            document.addEventListener('DOMContentLoaded', initCalendarFilters);
+            if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', initCalendarFilters);
+            else initCalendarFilters();
 
             const BJKC_PLAYERS = window.WTARG_DATA.bjkcPlayers;
 

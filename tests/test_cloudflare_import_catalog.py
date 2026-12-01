@@ -1,0 +1,138 @@
+"""Catalog import safety checks; all inputs and SQLite state are local temporary fixtures."""
+
+import json
+import sqlite3
+import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+from canonical_data import PlayerIdentityIndex, canonical_tournament
+from cloudflare.import_catalog import ImportCatalog
+
+ROOT = Path(__file__).resolve().parents[1]
+STAMP = "2026-11-13T20:00:00Z"
+
+
+class ImportCatalogTests(unittest.TestCase):
+    def setUp(self):
+        temporary = TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.data = Path(temporary.name)
+        self.identities = PlayerIdentityIndex([
+            {"player_key": "itf:800111", "display_name": "Existing Player", "itf_id": "800111"},
+        ])
+        for filename, value in {
+            "wta_full_calendar_cache.json": {"items": []}, "itf_calendar_cache.json": {"items": []},
+            "wta_pre_2016.json": [], "wta_missing_tournaments.json": [], "current_gs.json": {},
+            "olympic_games.json": {}, "manual_calendar_entries.json": [], "calendar_snapshot.json": [],
+            "tournament_draw_sizes.json": [], "tournament_snapshot.json": {}, "itf_event_filters_cache.json": {},
+            "itf_player_details.json": [], "calendar_change_history.json": [],
+        }.items():
+            self.save(filename, value)
+
+    def save(self, filename, value):
+        (self.data / filename).write_text(json.dumps(value), encoding="utf-8")
+
+    @staticmethod
+    def event(source, identifier, year, name):
+        key = canonical_tournament({"tournamentId": identifier, "date": f"{year}-01-01",
+                                    "tournamentName": name}, source).tournament_key
+        return {"tournament_key": key, "source": source, "source_id": identifier,
+                "season": year, "name": name, "updated_at": STAMP}
+
+    def test_provider_id_and_season_reuse_authoritative_match_edition(self):
+        old = self.event("wta", "1181", 2025, "Old Official Name")
+        current = self.event("wta", "1181", 2026, "Full Official Event Name")
+        catalog = ImportCatalog(self.identities, STAMP, [old, current])
+        url = "https://www.wtatennis.com/tournaments/1181/renamed-slug/2026/player-list"
+        key = catalog.event_key(url, {"name": "Short display name", "startDate": "2026-11-09"})
+        self.assertEqual(key, current["tournament_key"])
+        self.assertNotEqual(key, old["tournament_key"])
+        row = next(row for row in catalog.tables["wtarg_tournaments"] if row["tournament_key"] == key)
+        self.assertEqual(row["name"], "Full Official Event Name")
+        self.assertIn("Short display name", row["payload_json"])
+        self.assertEqual(catalog.tables["wtarg_tournament_sources"][0]["source_url"], url)
+
+    def test_reused_ambiguous_provider_ids_do_not_merge_unverified_names(self):
+        first = self.event("wta", "20", 2026, "First Edition")
+        second = self.event("wta", "20", 2026, "Second Edition")
+        catalog = ImportCatalog(self.identities, STAMP, [first, second])
+        key = catalog.event_key("wta:20:2026", {"name": "Unknown rename"})
+        self.assertTrue(key.startswith("legacy:"))
+        self.assertNotIn(key, {first["tournament_key"], second["tournament_key"]})
+        self.assertEqual(catalog.event_key("wta:20:2026"), key)
+        self.assertEqual(catalog.counts["unresolved_editions"], 1)
+        self.assertTrue(catalog.warnings)
+        exact = catalog.event_key("https://www.wtatennis.com/tournaments/20/a/2026/player-list",
+                                  {"name": "First Edition"})
+        self.assertEqual(exact, first["tournament_key"])
+
+    def test_itf_numeric_crosswalk_links_calendar_key_without_inventing_numeric_id(self):
+        self.save("itf_event_filters_cache.json", {"w-itf-bra-2026-019": 1100205596})
+        self.save("itf_calendar_cache.json", {"year": 2026, "items": [{
+            "tournamentKey": "W-ITF-BRA-2026-019", "name": "W15 Sao Carlos", "category": "W15",
+            "startDate": "2026-11-09T00:00:00", "endDate": "2026-11-15T00:00:00",
+        }]})
+        known = self.event("itf", "1100205596", 2026, "W15 São Carlos")
+        catalog = ImportCatalog(self.identities, STAMP, [known]).load(self.data)
+        self.assertEqual(catalog.event_key("w-itf-bra-2026-019"), known["tournament_key"])
+        aliases = catalog.tables["wtarg_tournament_sources"]
+        self.assertTrue(all(row["event_id"] == "1100205596" for row in aliases))
+        unknown = catalog.event_key("w-itf-arg-2026-999", {"name": "Unknown Numeric ID"})
+        row = next(row for row in catalog.tables["wtarg_tournaments"] if row["tournament_key"] == unknown)
+        self.assertEqual(row["source_id"], "w-itf-arg-2026-999")
+
+    def test_compact_catalogs_preserve_mixed_sources_draw_sizes_manual_and_profile_evidence(self):
+        self.save("wta_missing_tournaments.json", [
+            ["Legacy ITF", "/en/tournament/old/arg/2000/w-witf-arg-01a-2000/", "WITF",
+             "18 Sep to 24 Sep 2000", "Buenos Aires", "Clay", "C"],
+            ["Legacy Slam", "/en/tournament/slam/aus/2000/w-sl-aus-01a-2000/", "SL", "17 Jan to 30 Jan 2000",
+             "Melbourne", "Hard", "H"],
+        ])
+        self.save("current_gs.json", {"year": 2026, "startDate": "2026-06-29", "tournamentName": "Wimbledon",
+                                      "tournamentLink": "wimbledon/gbr/2026/w-sl-gbr-2026-001/"})
+        self.save("manual_calendar_entries.json", [{"name": "Manual Cup", "startDate": "2026-11-16",
+                                                    "country": "JPN", "correction": "must survive"}])
+        self.save("calendar_snapshot.json", {
+            "fields": ["name", "source", "tournamentId", "startDate", "mainDrawSize"],
+            "weeks": {"Week of November 16": [["Upcoming", "WTA", 2076, "2026-11-16", 32]]},
+        })
+        self.save("tournament_draw_sizes.json", [["WTA", "2026-11-16", "Upcoming", "2076", "WTA 125", 32, 16,
+                                                  "Exact point-rule context"]])
+        profiles = [{"playerId": "800111", "birthYear": 2006, "playHand": "Unknown"},
+                    {"playerId": "800999", "birthYear": 2008, "backHandStyle": "Two Handed"}]
+        self.save("itf_player_details.json", profiles)
+        self.save("calendar_change_history.json", [{"date": "2026-11-13", "changes": [
+            {"name": "Changed Event", "startDate": "2027-01-25", "actions": ["Added"]},
+        ]}])
+        catalog = ImportCatalog(self.identities, STAMP).load(self.data)
+        rows = catalog.tables
+        self.assertEqual(catalog.counts["wta_missing_tournaments.json"], 2)
+        self.assertEqual(catalog.counts["unresolved_player_details"], 1)
+        sources = {row["name"]: row["source"] for row in rows["wtarg_tournaments"]}
+        self.assertEqual(sources["Legacy ITF"], "itf")
+        self.assertEqual(sources["Legacy Slam"], "grand_slam")
+        self.assertEqual(sources["Wimbledon"], "grand_slam")
+        self.assertIn("must survive", packed_rows(rows["wtarg_tournaments"]))
+        self.assertIn("Exact point-rule context", packed_rows(rows["wtarg_tournaments"]))
+        profile_states = [row for row in rows["wtarg_source_state"] if row["source"] == "itf_player_details"]
+        self.assertEqual([json.loads(row["payload_json"])["profile"] for row in profile_states], profiles)
+        self.assertNotIn("dob", json.loads(profile_states[0]["payload_json"])["profile"])
+        self.assertIsNone(json.loads(profile_states[1]["payload_json"])["player_key"])
+        self.assertEqual(rows["wtarg_calendar_changes"][0]["detected_at"], "2026-11-13")
+        with sqlite3.connect(":memory:") as db:
+            db.execute("PRAGMA foreign_keys=ON")
+            db.executescript((ROOT / "cloudflare/schema.sql").read_text(encoding="utf-8"))
+            for table, values in rows.items():
+                for row in values:
+                    db.execute(f"INSERT INTO {table} ({','.join(row)}) VALUES ({','.join('?' for _ in row)})",
+                               tuple(row.values()))
+            self.assertEqual(db.execute("PRAGMA foreign_key_check").fetchall(), [])
+
+
+def packed_rows(rows):
+    return json.dumps(rows, ensure_ascii=False)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -171,6 +171,7 @@ def main():
     except (TypeError, ValueError):
         last_checked_at = None
     daily_cutoff = publication_now.replace(hour=12, minute=0, second=0, microsecond=0)
+    daily_mode = os.environ.get("WTARG_DAILY_RANKINGS") == "1"
     retry_due = (
         status_is_accepted
         and publication_now.weekday() <= 4
@@ -178,9 +179,27 @@ def main():
         and publication_now >= daily_cutoff
         and (last_checked_at is None or last_checked_at < daily_cutoff)
     )
+    if daily_mode:
+        try:
+            last_attempt = datetime.fromisoformat(status_before.get("daily_last_attempt_at", ""))
+            if last_attempt.tzinfo is None or last_attempt > publication_now:
+                last_attempt = None
+        except (TypeError, ValueError):
+            last_attempt = None
+        last_attempt = last_attempt or last_checked_at
+        checked_today = last_attempt is not None and last_attempt.astimezone(publication_now.tzinfo).date() == (
+            publication_now.date()
+        )
+        # A frozen first publication before noon still gets its existing late-publication follow-up.
+        frozen_followup = (status_before.get("status") == "confirmed_frozen" and publication_now.weekday() <= 4
+                           and (last_attempt is None or last_attempt < daily_cutoff))
+        retry_due = status_is_accepted and publication_now >= daily_cutoff and (not checked_today or frozen_followup)
 
     # --- Step 1: re-fetch CSV dates missing points/dob ---
     for date_str in sorted(by_date):
+        if daily_mode:
+            # File history is immutable recovery evidence, not a queue of historical API repairs.
+            continue
         # Step 2 exclusively owns an unaccepted current week so that the generic
         # repair pass cannot fetch or publish it before Monday 10:00 Madrid time.
         if date_str == this_monday and not status_is_accepted:
@@ -257,7 +276,7 @@ def main():
                 logger.info(status["message"])
             elif status_is_accepted:
                 # A failed recheck must not retract an already accepted week.
-                status = status_before
+                status = dict(status_before)
                 logger.warning("Ranking recheck failed; retaining the accepted week and retrying later.")
             else:
                 # A failed post-cutoff check is not an accepted update. Remove
@@ -277,6 +296,8 @@ def main():
                     ),
                 }
                 logger.info(status["message"])
+            if daily_mode:
+                status["daily_last_attempt_at"] = publication_now.isoformat()
         save_status(status)
     else:
         logger.debug(f"This week's ranking already accepted as {status_before.get('status')}; next check is not due.")

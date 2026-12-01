@@ -8,9 +8,13 @@ import time
 import unicodedata
 from datetime import date, timedelta
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import requests
 
+from cloudflare.collector_client import CollectorError
+from cloudflare.provider_pacing import collector_client, report_provider_backoff, wait_for_provider
+from cloudflare.wtn_recovery import load_pending, merge_observations, save_pending
 from runtime_logging import get_logger
 from time_utils import madrid_today
 from utils import save_json_file
@@ -198,6 +202,33 @@ def checkpoint_profile_wtn(cache_path, cache, player_id):
         }
         save_json_file(journal_path, journal)
     save_json_file(cache_path, cache)
+    if os.environ.get("WTARG_CLOUDFLARE_PACING") == "1" and journal_path:
+        pending_path = Path(os.environ["WTARG_WTN_PENDING_PATH"])
+        pending = merge_observations(load_pending(pending_path), {str(player_id): journal[player_id]})
+        save_pending(pending_path, pending)
+        try:
+            collector_client().call("POST", "/wtn", {
+                "observations": [{"playerId": str(player_id), "observation": journal[player_id]}],
+            })
+        except CollectorError:
+            logger.warning("Verified singles WTN checkpoint remains in private recovery; upload will retry.")
+        else:
+            pending.pop(str(player_id), None)
+            save_pending(pending_path, pending)
+
+
+def _official_singles_profile(url, player_id):
+    try:
+        parsed = urlsplit(url)
+    except ValueError:
+        return False
+    return (
+        parsed.scheme == "https" and parsed.hostname in {"www.itftennis.com", "www.world.tennis", "world.tennis"}
+        and not (parsed.username or parsed.password or parsed.query or parsed.fragment)
+        and len(url) <= 500 and re.fullmatch(
+            fr"/en/players/[a-z0-9-]+/{player_id}/[a-z]{{2,3}}/(?:wt/s/overview|jt/s)/?", parsed.path, re.IGNORECASE,
+        )
+    )
 
 
 def recover_profile_wtn_checkpoints(journal_path, cache_path):
@@ -226,7 +257,7 @@ def recover_profile_wtn_checkpoints(journal_path, cache_path):
             if isinstance(record, dict) else False
         )
         if (not str(pid).isdigit() or not (valid_value or valid_absence)
-                or not url.startswith("https://www.itftennis.com/en/players/") or f"/{pid}/" not in url):
+                or not _official_singles_profile(url, str(pid))):
             raise ValueError(f"Invalid verified WTN checkpoint for {pid}")
     # A damaged production cache must never be replaced with an empty cache.
     path = Path(cache_path)
@@ -471,11 +502,13 @@ def _wta_player_with_itf_id(player):
 
 
 def _profile_source(driver, url, settle_seconds):
+    wait_for_provider("itf", "profile")
     driver.get(url)
     if settle_seconds:
         time.sleep(settle_seconds)
     source = driver.page_source or ""
     if len(source) < 5000 and re.search(r"noindex\s*,\s*nofollow", source, re.IGNORECASE):
+        report_provider_backoff("itf")
         raise ITFProfileBlocked("ITF profile request was challenged")
     return source
 
@@ -734,7 +767,7 @@ def refresh_entry_list_wtn(
     if fetch_profiles:
         logger.info("Singles WTN refresh: %s updated, %s unavailable or unattempted.",
                     succeeded, queue_size - succeeded)
-    propagate_wtn(entry_cache, cache, resolve_itf_player=resolve_itf_player)
+    propagate_wtn(entry_cache, cache, resolve_itf_player=resolve_itf_player, today=today)
     return cache
 
 

@@ -66,6 +66,19 @@ scopes can be tightened incrementally without hiding existing failures.
 
 ## Run the project
 
+The proposed shared Cloudflare migration is being prepared locally. Its additive schema, complete
+source mapping, import rules, and free-first capacity assessment are in
+[`cloudflare/MIGRATION.md`](cloudflare/MIGRATION.md). The measured WTA/ITF collector feasibility
+results are in [`cloudflare/COLLECTOR_PILOT.md`](cloudflare/COLLECTOR_PILOT.md). Run the read-only assessment with
+`python -B -m cloudflare.assess_import` from the locked environment. This preparation does not change
+the existing collectors, two-hour workflow, website, or production database.
+The complete local import, source restore and offline website parity rehearsal is documented in
+[`cloudflare/IMPORT_REHEARSAL.md`](cloudflare/IMPORT_REHEARSAL.md).
+The local read API, versioned website adapter and browser preview are described in
+[`cloudflare/READ_API.md`](cloudflare/READ_API.md). API loading remains opt-in; no live release is changed.
+The external collector, durable recovery and disabled Refresh workflow are described in
+[`cloudflare/COLLECTION.md`](cloudflare/COLLECTION.md).
+
 Build the deployable static site from the committed data:
 
 ```text

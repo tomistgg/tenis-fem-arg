@@ -27,7 +27,7 @@ from selenium.webdriver.chrome.service import Service
 from webdriver_manager.chrome import ChromeDriverManager
 
 from ranking_publication import accepted_ranking_dates, effective_wta_ranking_date, load_ranking_status
-from run_state import report_run_issue
+from run_state import report_run_issue, run_madrid_date
 from runtime_logging import configure_logging, get_logger
 from runtime_paths import DATA_DIR as RUNTIME_DATA_DIR
 from time_utils import MADRID, madrid_now, madrid_today, new_york_now, utc_now, utc_timestamp
@@ -1832,6 +1832,7 @@ def main():
         help="Skip WTN observations, profile requests, and main-draw WTN archiving for this run.",
     )
     args = parser.parse_args()
+    wtn_today = run_madrid_date()
 
     if args.verbose:
         os.environ["WTARG_VERBOSE"] = "1"
@@ -1924,7 +1925,7 @@ def main():
                 driver,
                 entry_cache,
                 ITF_WTN_CACHE_FILE,
-                today=madrid_today(),
+                today=wtn_today,
                 fetch_profiles=False,
                 tournament_weeks=entry_tournament_weeks,
                 fresh_itf_entry_lists=fresh_itf_entry_lists,
@@ -2404,6 +2405,7 @@ def main():
                 prefetched_itf_draws,
                 archive_path=os.path.join(DATA_DIR, ARCHIVE_FILENAME),
                 itf_tournament_ids=_event_filters_cache,
+                today=wtn_today,
             ))
     else:
         main_draws = []
@@ -2417,6 +2419,7 @@ def main():
             include_entry_players=True, profile_failures=profile_failures,
             tournament_weeks=entry_tournament_weeks, max_profile_fetches=40,
             require_previous_week_draw=True, recent_draws=wtn_draw_history.items(),
+            today=wtn_today,
         )
 
     if not skip_draws_fetch and not args.skip_wtn:
@@ -2429,11 +2432,11 @@ def main():
             entry_cache=entry_cache,
             profile_failures=profile_failures,
             recent_draws=[*draws_store.items(), *main_draws, *wtn_draw_history.items()],
+            today=wtn_today,
         )
 
     # Preserve singles rosters for next week's WTN decisions without retaining old website draws.
-    today = madrid_today()
-    previous_monday = today - timedelta(days=today.weekday() + 7)
+    previous_monday = wtn_today - timedelta(days=wtn_today.weekday() + 7)
     previous_monday_text = previous_monday.isoformat()
     for key, tournament in [*draws_store.items(), *main_draws]:
         meta = tournament.get("meta") or tournament
@@ -2451,6 +2454,7 @@ def main():
     }
     save_json_file(wtn_draw_history_path, wtn_draw_history)
     # Prune draws for tournaments that are definitely over (endDate < today).
+    today = madrid_today()
     keys_to_delete = []
     for t_key, tdata in (draws_store or {}).items():
         if not isinstance(tdata, dict):
@@ -2544,6 +2548,7 @@ def main():
     # Persist draws cache so a successful draw doesn't disappear on a later failed run.
     propagate_wtn(
         entry_cache, normalize_wtn_cache(load_wtn_cache(ITF_WTN_CACHE_FILE)), draws_store,
+        today=wtn_today,
     )
     save_cache(ENTRY_LISTS_CACHE_FILE, entry_cache, formatter=dumps_entry_lists_cache)
     save_json_file(DRAWS_STORE_CACHE_FILE, draws_store, formatter=dumps_draws_store_cache)

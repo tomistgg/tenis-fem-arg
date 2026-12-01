@@ -6,6 +6,9 @@
         <meta name="theme-color" content="#093366">
         __WTARG_CSP_META__
         <title>WTARG</title>
+        <meta name="wtarg-api" content="__WTARG_READ_API_BASE__">
+        <meta name="wtarg-application-version" content="__WTARG_APPLICATION_VERSION__">
+        <meta name="wtarg-baseline-version" content="__WTARG_BASELINE_VERSION__">
         <link rel="apple-touch-icon" sizes="180x180" href="assets/apple-touch-icon.png?v=20260709">
         <link rel="manifest" href="site.webmanifest">
         <link rel="icon" type="image/png" sizes="192x192" href="assets/favicon-192.png">
@@ -20,13 +23,16 @@
         <link rel="stylesheet" href="assets/planner.css?v=20261019-compact-breakdown">
         <link rel="stylesheet" href="assets/language.css?v=20261002-focus-contrast">
     </head>
-    <body class="home-mode" onload="renderHistoryTable();">
+    <body class="home-mode">
         <button class="mobile-menu-toggle" onclick="toggleMobileMenu()">\u2630</button>
         <div class="app-container">
             <nav class="sidebar" id="sidebar" aria-label="Primary">
                 <div class="sidebar-header">
                     <img class="sidebar-logo" src="assets/wtarg-app-icon.png" alt="WTARG">
                     <button class="dark-mode-btn" onclick="toggleDarkMode()" title="Toggle dark mode" aria-label="Toggle dark mode"><svg class="dm-icon dm-icon-moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12.79A9 9 0 1 1 11.21 3a7 7 0 0 0 9.79 9.79z" fill="currentColor"/></svg><svg class="dm-icon dm-icon-sun" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="4" fill="currentColor"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/></svg></button>
+                </div>
+                <div class="wtarg-refresh-menu" id="wtarg-refresh-menu" hidden>
+                    <button class="wtarg-refresh-button" id="wtarg-refresh-button" type="button">Refresh data</button>
                 </div>
                 <a class="menu-item" id="btn-upcoming" href="app.html#upcoming" data-tab="upcoming">Schedule</a>
                 <a class="menu-item" id="btn-entrylists" href="app.html#entrylists" data-tab="entrylists">Entry Lists</a>
@@ -41,6 +47,8 @@
             </nav>
 
             <div class="main-content">
+                <p id="wtarg-data-status" role="status" aria-live="polite" hidden style="visibility:visible;position:relative;z-index:10;margin:0;padding:8px 16px;font:14px sans-serif;"></p>
+                <p id="wtarg-refresh-status" role="status" aria-live="polite" hidden></p>
                 <div id="view-home" class="single-layout">
                     <div class="home-hero">
                         <h1 class="home-title"><img class="home-logo" src="assets/wtarg-app-icon.png" alt="Women's Tennis Argentina"></h1>
@@ -102,12 +110,12 @@
                         <div class="table-wrapper">
                             <table id="schedule-table">
                                 <thead>
-                                    <tr>
-                                        <th class="sticky-col col-name">Player</th>
+                                    <tr data-wtarg-fragment="SCHEDULE_WEEK_HEADERS">
+                                        <th data-wtarg-static class="sticky-col col-name">Player</th>
                                         @@WTARG_SCHEDULE_WEEK_HEADERS@@
                                     </tr>
                                 </thead>
-                                <tbody id="tb">@@WTARG_TABLE_ROWS@@</tbody>
+                                <tbody id="tb" data-wtarg-fragment="TABLE_ROWS">@@WTARG_TABLE_ROWS@@</tbody>
                             </table>
                         </div>
                     </div>
@@ -115,8 +123,8 @@
 
                 <div id="view-entrylists" style="display: none;">
                     <div class="entry-layout">
-                        <div class="entry-menu">
-                            <div class="entry-menu-header">Tournaments</div>
+                        <div class="entry-menu" data-wtarg-fragment="ENTRY_MENU_HTML">
+                            <div class="entry-menu-header" data-wtarg-static>Tournaments</div>
                             @@WTARG_ENTRY_MENU_HTML@@
                         </div>
                         <div class="entry-content">
@@ -159,7 +167,7 @@
                             </div>
                             <div class="rankings-filter-container">
                                 <div class="rankings-date-picker">
-                                    <select id="rankings-year-select" class="rankings-date-select" aria-label="Rankings year" onchange="onRankingYearChange(this.value)">@@WTARG_RANKINGS_YEAR_OPTIONS@@</select>
+                                    <select id="rankings-year-select" class="rankings-date-select" aria-label="Rankings year" onchange="onRankingYearChange(this.value)" data-wtarg-fragment="RANKINGS_YEAR_OPTIONS">@@WTARG_RANKINGS_YEAR_OPTIONS@@</select>
                                     <select id="rankings-month-select" class="rankings-date-select" aria-label="Rankings month" onchange="onRankingMonthChange()"></select>
                                     <select id="rankings-day-select" class="rankings-date-select" aria-label="Rankings day"></select>
                                     <button type="button" id="rankings-load-btn" class="rankings-load-btn" aria-label="Show rankings for selected date" onclick="applyRankingSelection()">&#8594;</button>
@@ -181,7 +189,7 @@
                                         <th style="width:100px">DOB</th>
                                     </tr>
                                 </thead>
-                                <tbody id="rankings-body">@@WTARG_RANKINGS_ROWS@@</tbody>
+                                <tbody id="rankings-body" data-wtarg-fragment="RANKINGS_ROWS">@@WTARG_RANKINGS_ROWS@@</tbody>
                             </table>
                         </div>
                     </div>
@@ -331,9 +339,9 @@
                                     <h1 class="table-title">Match History</h1>
                                     <div class="history-header-actions history-header-actions-player">
                                         <div class="player-select-container">
-                                            <select id="playerHistorySelect">
-                                                <option value="">Select Player...</option>
-                                                <option value="__ALL__">ALL PLAYERS</option>
+                                            <select id="playerHistorySelect" data-wtarg-fragment="HISTORY_PLAYER_OPTIONS">
+                                                <option data-wtarg-static value="">Select Player...</option>
+                                                <option data-wtarg-static value="__ALL__">ALL PLAYERS</option>
                                                 @@WTARG_HISTORY_PLAYER_OPTIONS@@
                                             </select>
                                         </div>
@@ -386,11 +394,11 @@
                         <div class="table-wrapper">
                             <table id="national-table">
                                 <thead>
-                                    <tr>
+                                    <tr data-wtarg-fragment="NATIONAL_HEADER_HTML">
                                         @@WTARG_NATIONAL_HEADER_HTML@@
                                     </tr>
                                 </thead>
-                                <tbody id="national-body">@@WTARG_NATIONAL_ROWS@@</tbody>
+                                <tbody id="national-body" data-wtarg-fragment="NATIONAL_ROWS">@@WTARG_NATIONAL_ROWS@@</tbody>
                             </table>
                         </div>
                     </div>
@@ -398,15 +406,15 @@
                         <div class="table-wrapper">
                             <table id="captains-table">
                                 <thead>
-                                    <tr>
+                                    <tr data-wtarg-fragment="CAPTAINS_HEADER_HTML">
                                         @@WTARG_CAPTAINS_HEADER_HTML@@
                                     </tr>
                                 </thead>
-                                <tbody id="captains-body">@@WTARG_CAPTAINS_ROWS@@</tbody>
+                                <tbody id="captains-body" data-wtarg-fragment="CAPTAINS_ROWS">@@WTARG_CAPTAINS_ROWS@@</tbody>
                             </table>
                         </div>
                     </div>
-                    <div id="fedbcup-view-series">
+                    <div id="fedbcup-view-series" data-wtarg-fragment="BJKC_SERIES_HTML">
                         @@WTARG_BJKC_SERIES_HTML@@
                     </div>
                 </div>
@@ -502,12 +510,12 @@
 
                     </div>
 
-                    <div class="calendar-changes-panel" id="calendar-changes-panel">
+                    <div class="calendar-changes-panel" id="calendar-changes-panel" data-wtarg-fragment="CALENDAR_CHANGES_HTML">
                         @@WTARG_CALENDAR_CHANGES_HTML@@
                     </div>
 
                     <div class="content-card calendar-container">
-                        <div class="table-wrapper" tabindex="0" aria-label="Calendar table">
+                        <div class="table-wrapper" tabindex="0" aria-label="Calendar table" data-wtarg-fragment="CALENDAR_HTML">
                             @@WTARG_CALENDAR_HTML@@
                         </div>
                     </div>
@@ -519,14 +527,14 @@
                     </div>
                     <div class="roadtogs-controls">
                         <div class="player-select-container">
-                            <select id="roadtogsPlayerSelect">
-                                <option value="">Select Player...</option>
+                            <select id="roadtogsPlayerSelect" data-wtarg-fragment="ROADTOGS_PLAYER_OPTIONS">
+                                <option data-wtarg-static value="">Select Player...</option>
                                 @@WTARG_ROADTOGS_PLAYER_OPTIONS@@
                             </select>
                         </div>
                         <div id="roadtogs-points-total" style="font-size: 16px; font-weight: bold; padding-right: 12px;">Points: 0</div>
                     </div>
-                    <div class="roadtogs-cutoffs">
+                    <div class="roadtogs-cutoffs" data-wtarg-fragment="GS_TABLES_HTML">
                         @@WTARG_GS_TABLES_HTML@@
                     </div>
                     <div class="roadtogs-breakdown-controls">
@@ -535,14 +543,14 @@
                         </button>
                         <div class="roadtogs-cutoff-select-wrap">
                             <label class="roadtogs-cutoff-label" for="roadtogs-cutoff-select">Points breakdown date</label>
-                            <select id="roadtogs-cutoff-select" class="roadtogs-cutoff-select">
+                            <select id="roadtogs-cutoff-select" class="roadtogs-cutoff-select" data-wtarg-fragment="ROADTOGS_CUTOFF_OPTIONS">
                                 @@WTARG_ROADTOGS_CUTOFF_OPTIONS@@
                             </select>
                         </div>
                         <div id="roadtogs-info-panel" class="roadtogs-info-panel" hidden>
                             <div class="roadtogs-info-col roadtogs-info-legend">
                                 <div class="roadtogs-info-line"><span class="roadtogs-info-term">ACC. PTS</span><span>Points accumulated that count towards the ranking as of the cutoff date.</span></div>
-                                <div class="roadtogs-info-line"><span class="roadtogs-info-term">EST. NEED</span><span>Estimated points needed to qualify for the Grand Slam: @@WTARG_GS_THRESHOLD_Q@@ for Q, @@WTARG_GS_THRESHOLD_MD@@ for MD.</span></div>
+                                <div class="roadtogs-info-line"><span class="roadtogs-info-term">EST. NEED</span><span>Estimated points needed to qualify for the Grand Slam: <span data-wtarg-fragment="GS_THRESHOLD_Q">@@WTARG_GS_THRESHOLD_Q@@</span> for Q, <span data-wtarg-fragment="GS_THRESHOLD_MD">@@WTARG_GS_THRESHOLD_MD@@</span> for MD.</span></div>
                             </div>
                             <div class="roadtogs-info-col roadtogs-info-cutoffs">
                                 <div>Cutoffs 2025 (Q/MD) = <span style="color:#0066B3;font-weight:700;">AO 316/756</span> - <span style="color:#C8602A;font-weight:700;">RG 326/742</span> - <span style="color:#3D7A3D;font-weight:700;">WB 315/727</span> - <span style="color:#003087;font-weight:700;">US 323/730</span></div>
@@ -609,8 +617,8 @@
                     <section id="milestones-active" class="milestones-panel" role="tabpanel" hidden>
                         <div class="milestones-active-controls">
                             <div class="player-select-container">
-                                <select id="milestones-player-select">
-                                    <option value="">Select Player...</option>
+                                <select id="milestones-player-select" data-wtarg-fragment="MILESTONES_ACTIVE_PLAYER_OPTIONS">
+                                    <option data-wtarg-static value="">Select Player...</option>
                                     @@WTARG_MILESTONES_ACTIVE_PLAYER_OPTIONS@@
                                 </select>
                             </div>
@@ -656,7 +664,7 @@
                                         <span class="draws-tournament-note-es">Solo se muestran cuadros ITF con jugadoras <img src="assets/argentina.png" alt="ARG"></span>
                                     </div>
                                 </div>
-                                <select class="draws-tournament-native" id="draws-tournament-select" tabindex="-1" aria-hidden="true" onchange="onDrawTournamentChange(this.value)">
+                                <select class="draws-tournament-native" id="draws-tournament-select" tabindex="-1" aria-hidden="true" onchange="onDrawTournamentChange(this.value)" data-wtarg-fragment="DRAWS_DROPDOWN_HTML">
                                     @@WTARG_DRAWS_DROPDOWN_HTML@@
                                 </select>
                             </div>

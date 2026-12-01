@@ -17,6 +17,8 @@ __pycache__/
 .publish_staging/
 .quality-baseline/
 .quality-report.json
+/cloudflare/.local/
+/.wrangler/
 
 # Browser/deployment output: rebuild it into .site with build_deploy_site.py.
 /app.html
@@ -39,5 +41,6 @@ __pycache__/
 /assets/js/
 /data/history_data_bundle.js
 /data/player_aliases_wta_itf_bundle.js
+/data/read-bootstrap.json
 /data/wta_rankings_latest_bundle.js
 /data/wta_rankings_[0-9][0-9][0-9][0-9]_bundle.js

@@ -30,6 +30,7 @@ from canonical_data import (
 from config import repair_name_text
 from execution_analysis import analyze_execution, effective_run_status
 from html_generator import country_flag_html
+from run_state import run_madrid_date
 from runtime_logging import get_logger
 from time_utils import madrid_today, parse_utc_timestamp, utc_now
 from utils import (
@@ -461,7 +462,7 @@ def build_row_key(row, headers, source=None):
     return None
 
 
-def compute_report(before_dir, after_dir):
+def compute_report(before_dir, after_dir, *, sync_identities=True, today=None):
     report = {
         "withdrawals": [],
         "new_entry_lists": [],
@@ -487,7 +488,7 @@ def compute_report(before_dir, after_dir):
         os.path.join(after_dir, "main_draw_wtn_errors.json")
     ) or []
     main_draw_archive = load_json(os.path.join(after_dir, "main_draw_wtn_gm.json")) or {}
-    today = madrid_today()
+    today = today or madrid_today()
 
     def tournament_is_current(group):
         key = str(group.get("tournament_key") or "")
@@ -735,8 +736,9 @@ def compute_report(before_dir, after_dir):
     if added_rows_by_csv:
         new_match_rows = [item.get("row") or {} for rows in added_rows_by_csv.values() for item in rows]
         player_table_path = Path(aliases_path)
-        sync_itf_players(player_table_path, new_match_rows)
-        sync_wta_match_players(player_table_path, new_match_rows)
+        if sync_identities:
+            sync_itf_players(player_table_path, new_match_rows)
+            sync_wta_match_players(player_table_path, new_match_rows)
         player_index = PlayerIdentityIndex(load_player_rows(player_table_path))
 
         for csv_name, rows in added_rows_by_csv.items():
@@ -783,7 +785,7 @@ def compute_report(before_dir, after_dir):
     )
 
     if before_calendar and after_calendar:
-        added, changed, cancelled = diff_calendar_tournaments(before_calendar, after_calendar)
+        added, changed, cancelled = diff_calendar_tournaments(before_calendar, after_calendar, today=today)
         report["added_calendar_tournaments"] = added
         report["changed_calendar_tournaments"] = changed
         report["cancelled_calendar_tournaments"] = cancelled
@@ -1354,8 +1356,9 @@ def main():
         if not os.path.isdir(directory):
             parser.error(f"{label} directory does not exist: {directory}")
 
-    report = compute_report(args.before, args.after)
-    report["run_status"] = load_json(args.run_status) if args.run_status else None
+    run_status = load_json(args.run_status) if args.run_status else None
+    report = compute_report(args.before, args.after, today=run_madrid_date(run_status) if run_status else None)
+    report["run_status"] = run_status
     markdown = render_markdown(report)
     email_markdown = render_email_markdown(report) if args.email_output else None
 

@@ -1,6 +1,9 @@
             html.app-booting { background: #f8fafc; }
             html.app-booting[data-theme="dark"] { background: #111827; }
             html.app-booting body { visibility: hidden; }
+            #wtarg-refresh-status { margin: 0; padding: 4px 16px 8px; font-size: 12px; line-height: 1.4; }
+            .wtarg-refresh-button { width: 100%; padding: 9px 12px; border: 1px solid rgba(117,170,219,.5); border-radius: 8px; background: rgba(117,170,219,.16); color: #fff; font: inherit; font-size: 12px; cursor: pointer; }
+            .wtarg-refresh-button:disabled { opacity: .65; cursor: default; }
 
             @font-face { font-family: 'Montserrat'; src: url('Montserrat-SemiBold.ttf'); font-weight: 600; }
             @font-face { font-family: 'Montserrat'; src: url('Montserrat-ExtraBold.ttf'); font-weight: 800 900; }

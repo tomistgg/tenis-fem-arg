@@ -103,7 +103,8 @@
                 if (tab) window.switchTab(tab);
             }
 
-            document.addEventListener('DOMContentLoaded', applyRoute);
+            if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', applyRoute);
+            else applyRoute();
             window.addEventListener('hashchange', applyRoute);
             window.addEventListener('popstate', applyRoute);
         })();

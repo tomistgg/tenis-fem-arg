@@ -17,6 +17,7 @@ concurrency:
 
 jobs:
   refresh-build-upload:
+    if: vars.WTARG_CLOUDFLARE_ENABLED != 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     outputs:
@@ -30,6 +31,15 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 1
+
+      - name: Fetch pinned Worker test schemas
+        run: |
+          schema_dir="$GITHUB_WORKSPACE/../wta-tracker/cloudflare"
+          mkdir -p "$schema_dir"
+          base="https://raw.githubusercontent.com/tomistgg/wta-entry-lists/b998108faef1270170b71135957bd4b578a990f0/cloudflare"
+          for file in shared-schema.sql schema.sql; do
+            curl --fail --silent --show-error --retry 3 "$base/$file" --output "$schema_dir/$file"
+          done
 
       - name: Restore latest validated data state
         id: restore_data_state
@@ -55,6 +65,7 @@ jobs:
         run: |
           rm -f data/history_data_bundle.js
           rm -f data/player_aliases_wta_itf_bundle.js
+          rm -f data/read-bootstrap.json
           rm -f data/wta_rankings_latest_bundle.js
           rm -f data/wta_rankings_[0-9][0-9][0-9][0-9]_bundle.js
 

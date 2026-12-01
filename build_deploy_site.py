@@ -1,7 +1,9 @@
 import argparse
 import os
+import re
 import shutil
 import uuid
+from html import escape
 from pathlib import Path
 
 from runtime_logging import get_logger
@@ -118,11 +120,39 @@ def build_site(output_dir):
             shutil.rmtree(staged)
 
 
+def configure_read_api(site_dir, api_base):
+    """Opt a prepared preview into the read API without changing its data/code version."""
+    from html_generator import _read_api_base
+
+    previous = os.environ.get("WTARG_READ_API")
+    try:
+        os.environ["WTARG_READ_API"] = api_base
+        value = _read_api_base()
+    finally:
+        if previous is None:
+            os.environ.pop("WTARG_READ_API", None)
+        else:
+            os.environ["WTARG_READ_API"] = previous
+    page = Path(site_dir) / "app.html"
+    html = page.read_text(encoding="utf-8-sig")
+    pattern = r'(<meta name="wtarg-api" content=")[^"]*(">)'
+    html, count = re.subn(pattern, lambda match: match[1] + escape(value, quote=True) + match[2], html)
+    if count != 1:
+        raise ValueError("Prepared site must contain exactly one WTARG API configuration meta tag.")
+    if value and value != "/":
+        # The initial generated policy already contains an explicitly configured origin.
+        html = html.replace("connect-src &#x27;self&#x27;", f"connect-src &#x27;self&#x27; {escape(value, quote=True)}")
+    page.write_text(html, encoding="utf-8-sig")
+
+
 def main():
     parser = argparse.ArgumentParser(description="Build a deployable site directory.")
     parser.add_argument("--output", default=str(DEFAULT_OUTPUT_DIR), help="Output directory for the deploy site.")
+    parser.add_argument("--wtarg-api", help="Opt into a read API origin, or '/' for the same-origin local preview.")
     args = parser.parse_args()
 
+    if args.wtarg_api is not None:
+        os.environ["WTARG_READ_API"] = args.wtarg_api
     build_site(Path(args.output))
 
 

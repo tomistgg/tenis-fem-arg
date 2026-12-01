@@ -1,6 +1,8 @@
 import re
 from pathlib import Path
 
+import yaml
+
 PROJECT_DIR = Path(__file__).resolve().parents[1]
 WORKFLOW_DIR = PROJECT_DIR / ".github" / "workflows"
 
@@ -37,35 +39,49 @@ def test_ci_uses_hash_locked_installs_and_lock_based_pip_cache():
 
 
 def test_ci_installs_browser_and_driver_as_a_compatible_v2_pair():
-    workflows = "\n".join(
-        path.read_text(encoding="utf-8") for path in WORKFLOW_DIR.glob("*.yml")
-    )
+    workflows = [path.read_text(encoding="utf-8") for path in WORKFLOW_DIR.glob("*.yml")]
     compatible_action = (
         "browser-actions/setup-chrome@"
         "2e1d749697dd1612b833dba4a722266286fbefcd # v2.1.2"
     )
-    assert workflows.count(compatible_action) == 2
-    assert workflows.count("install-chromedriver: true") == 2
+    browser_workflows = [source for source in workflows if "browser-actions/setup-chrome@" in source]
+    assert browser_workflows
+    for source in browser_workflows:
+        count = source.count("browser-actions/setup-chrome@")
+        assert count == source.count(compatible_action) == source.count("install-chromedriver: true")
 
 
-def test_pages_is_built_uploaded_and_deployed_by_one_workflow():
-    workflow_text = {
+def test_pages_publishers_are_gated_by_the_same_cutover_setting():
+    workflows = {
         path.name: path.read_text(encoding="utf-8")
         for path in WORKFLOW_DIR.glob("*.yml")
     }
-    publishers = [
-        name
-        for name, text in workflow_text.items()
+    publishers = {
+        name for name, text in workflows.items()
         if "actions/upload-pages-artifact@" in text or "actions/deploy-pages@" in text
-    ]
+    }
+    assert publishers == {"hourly-update.yml", "cloudflare-website.yml"}
+    for publisher in publishers:
+        assert workflows[publisher].count("actions/upload-pages-artifact@") == 1
+        assert workflows[publisher].count("actions/deploy-pages@") == 1
+        assert "path: .site" in workflows[publisher]
 
-    assert publishers == ["hourly-update.yml"]
-    publisher = workflow_text["hourly-update.yml"]
-    assert publisher.count("actions/upload-pages-artifact@") == 1
-    assert publisher.count("actions/deploy-pages@") == 1
-    assert "path: .site" in publisher
-    assert "refs/heads/data-state" in publisher
-    assert "python build_deploy_site.py" not in publisher
+    legacy = yaml.safe_load(workflows["hourly-update.yml"])
+    cloudflare = yaml.safe_load(workflows["cloudflare-website.yml"])
+    assert legacy["concurrency"] == cloudflare["concurrency"]
+    assert legacy["jobs"]["refresh-build-upload"]["if"] == "vars.WTARG_CLOUDFLARE_ENABLED != 'true'"
+    assert legacy["jobs"]["deploy"]["needs"] == "refresh-build-upload"
+    assert "if" not in legacy["jobs"]["deploy"]
+    assert "refs/heads/data-state" in workflows["hourly-update.yml"]
+    assert "python build_deploy_site.py" not in workflows["hourly-update.yml"]
+
+    cloudflare_gate = (
+        "vars.WTARG_CLOUDFLARE_ENABLED == 'true' && "
+        "github.ref == format('refs/heads/{0}', github.event.repository.default_branch)"
+    )
+    assert cloudflare["jobs"]["build"]["if"] == cloudflare_gate
+    assert cloudflare["jobs"]["deploy"]["if"] == cloudflare_gate
+    assert cloudflare["jobs"]["deploy"]["needs"] == "build"
 
 
 def test_refresh_publishes_only_validated_data_to_main():

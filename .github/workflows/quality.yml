@@ -20,6 +20,15 @@ jobs:
         with:
           fetch-depth: 0
 
+      - name: Fetch pinned Worker test schemas
+        run: |
+          schema_dir="$GITHUB_WORKSPACE/../wta-tracker/cloudflare"
+          mkdir -p "$schema_dir"
+          base="https://raw.githubusercontent.com/tomistgg/wta-entry-lists/b998108faef1270170b71135957bd4b578a990f0/cloudflare"
+          for file in shared-schema.sql schema.sql; do
+            curl --fail --silent --show-error --retry 3 "$base/$file" --output "$schema_dir/$file"
+          done
+
       - name: Set up Python
         uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7
         with:

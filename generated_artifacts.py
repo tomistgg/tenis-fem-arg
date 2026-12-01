@@ -6,6 +6,7 @@ import argparse
 from pathlib import Path
 
 GENERATED_DATA_PATTERNS = (
+    "read-bootstrap.json",
     "history_data_bundle.js",
     "player_aliases_wta_itf_bundle.js",
     "wta_rankings_latest_bundle.js",

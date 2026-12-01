@@ -44,6 +44,7 @@ wtarg-validate-data = "canonical_data:main"
 wtarg-quality-gate = "data_quality:main"
 
 [tool.setuptools]
+packages = ["cloudflare"]
 py-modules = [
     "build_deploy_site",
     "calendar_builder",
@@ -55,12 +56,15 @@ py-modules = [
     "execution_analysis",
     "entry_withdrawals",
     "generate_run_report",
+    "generated_artifacts",
     "html_generator",
     "itf",
     "itf_drawsheet_cache",
     "itf_wtn",
     "main",
     "main_draw_wtn",
+    "lazy_browser",
+    "milestones",
     "planner",
     "migrate_canonical_data",
     "http_client",
@@ -70,12 +74,15 @@ py-modules = [
     "run_state",
     "runtime_logging",
     "runtime_paths",
+    "ranking_publication",
+    "site_renderer",
     "time_utils",
     "tournament_snapshot",
     "transactional_io",
     "tstrength",
     "utils",
     "wta",
+    "wta_calendar_cache",
 ]
 
 [tool.pytest.ini_options]

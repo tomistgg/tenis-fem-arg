@@ -969,4 +969,5 @@
                 syncUrlStateForTab('roadtogs');
             }
 
-            document.addEventListener('DOMContentLoaded', initRoadToGS);
+            if (['interactive', 'complete'].includes(document.readyState)) initRoadToGS();
+            else document.addEventListener('DOMContentLoaded', initRoadToGS);

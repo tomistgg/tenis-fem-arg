@@ -1,0 +1,205 @@
+name: Collect Cloudflare Data
+
+on:
+  schedule:
+    - cron: "0 */2 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: refresh-and-deploy-pages
+  cancel-in-progress: false
+
+jobs:
+  collect:
+    if: vars.WTARG_CLOUDFLARE_ENABLED == 'true' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    outputs:
+      notification_needed: ${{ steps.outcome.outputs.notification_needed }}
+      artifact_name: ${{ steps.outcome.outputs.artifact_name }}
+    permissions:
+      contents: read
+      actions: read
+    env:
+      WTARG_API_URL: ${{ vars.WTARG_API_URL }}
+      WTARG_COLLECTOR_ENABLED: "1"
+      PYTHONDONTWRITEBYTECODE: "1"
+
+    steps:
+      - name: Checkout exact source revision
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 1
+
+      - name: Set up Python
+        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7
+        with:
+          python-version-file: .python-version
+          cache: pip
+          cache-dependency-path: requirements.lock
+
+      - name: Install locked dependencies
+        run: |
+          python -m pip install --require-hashes -r requirements.lock
+          python -m pip install --no-deps --no-build-isolation --editable .
+          python -m pip check
+
+      - name: Set up Node for the pinned ranking-file publisher
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24'
+
+      - name: Recover pending verified singles WTN observations
+        id: recovery
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python -B -m cloudflare.recover_collector_wtn
+
+      - name: Install Google Chrome and matching driver
+        id: chrome
+        uses: browser-actions/setup-chrome@2e1d749697dd1612b833dba4a722266286fbefcd # v2.1.2
+        with:
+          chrome-version: stable
+          install-chromedriver: true
+
+      - name: Collect, validate, and publish an accepted data release
+        env:
+          WTARG_COLLECTOR_TOKEN: ${{ secrets.WTARG_COLLECTOR_TOKEN }}
+          WTARG_RANKING_PUBLISH_ENABLED: "1"
+          WTARG_RANKING_PAGES_PROJECT: ${{ vars.WTARG_RANKING_PAGES_PROJECT }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_PAGES_API_TOKEN }}
+          CHROME_BINARY: ${{ steps.chrome.outputs.chrome-path }}
+          CHROMEDRIVER: ${{ steps.chrome.outputs.chromedriver-path }}
+        run: |
+          test -n "$WTARG_API_URL"
+          test -n "$WTARG_COLLECTOR_TOKEN"
+          test -n "$WTARG_RANKING_PAGES_PROJECT"
+          test -n "$CLOUDFLARE_ACCOUNT_ID"
+          test -n "$CLOUDFLARE_API_TOKEN"
+          python -B -m cloudflare.collector_runner --recovery-status .run_state/cloudflare-recovery.json
+
+      - name: Record the private collector outcome
+        if: always()
+        id: outcome
+        env:
+          RECOVERY_OUTCOME: ${{ steps.recovery.outcome }}
+        run: |
+          python - <<'PY'
+          import json
+          import os
+          from datetime import datetime, timezone
+          from pathlib import Path
+
+          summary_path = Path(".run_state/cloudflare-latest.json")
+          report_path = Path(".run_snapshot/cloudflare_email_report.md")
+          pending_path = Path(".run_state/cloudflare-wtn-pending.json")
+          recovery_path = Path(".run_state/cloudflare-recovery.json")
+          recovery_known = os.environ.get("RECOVERY_OUTCOME") == "success"
+          recovered = {}
+          try:
+              recovery = json.loads(recovery_path.read_text(encoding="utf-8"))
+              recovered = recovery["pending_wtn_observations"]
+              if recovery.get("schemaVersion") != 1 or not isinstance(recovered, dict):
+                  raise ValueError("Invalid recovery checkpoint")
+          except (OSError, ValueError, KeyError, TypeError):
+              recovery_known = False
+          pending = None
+          if pending_path.exists():
+              try:
+                  checkpoint = json.loads(pending_path.read_text(encoding="utf-8"))
+                  pending = checkpoint["pending_wtn_observations"]
+                  if checkpoint.get("schemaVersion") != 1 or not isinstance(pending, dict):
+                      raise ValueError("Invalid durable checkpoint")
+              except (OSError, ValueError, KeyError, TypeError):
+                  recovery_known = False
+          try:
+              summary = json.loads(summary_path.read_text(encoding="utf-8"))
+              if not isinstance(summary, dict) or not summary.get("finished_at"):
+                  raise ValueError("Collector did not produce a finished summary")
+              if summary.get("status") not in {"success", "degraded", "partial", "failed", "skipped"}:
+                  raise ValueError("Collector produced an unknown outcome")
+          except (OSError, ValueError):
+              summary = {
+                  "status": "failed", "finished_at": datetime.now(timezone.utc).isoformat(),
+                  "claimed": False, "published": False, "notification_needed": True,
+                  "error": "The collector did not finish. Review the workflow setup and collection logs.",
+                  "pending_wtn_observations": pending if pending is not None else recovered,
+              }
+              summary_path.parent.mkdir(parents=True, exist_ok=True)
+              summary_path.write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
+          if recovery_known and pending is None:
+              remaining = summary.get("pending_wtn_observations", recovered)
+              if not isinstance(remaining, dict):
+                  recovery_known = False
+              else:
+                  pending_path.parent.mkdir(parents=True, exist_ok=True)
+                  pending_path.write_text(json.dumps({"schemaVersion": 1, "pending_wtn_observations": remaining}),
+                                          encoding="utf-8")
+          if not recovery_known:
+              summary.update(status="failed", notification_needed=True,
+                             error="Pending WTN recovery could not be verified; provider collection was stopped.")
+              summary_path.write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
+          needed = summary.get("notification_needed") is True or summary["status"] in {"degraded", "partial", "failed"}
+          if not report_path.exists():
+              report_path.parent.mkdir(parents=True, exist_ok=True)
+              report_path.write_text(
+                  "# WTARG Cloudflare collector\n\n"
+                  f"- Result: {summary['status']}.\n"
+                  "- Review this workflow run for collection and publication details.\n"
+                  "- Ranking files may be published; application code is not deployed by this workflow.\n",
+                  encoding="utf-8",
+              )
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
+              output.write(f"notification_needed={'true' if needed else 'false'}\n")
+              prefix = "wtarg-cloudflare-report-" if recovery_known else "wtarg-cloudflare-diagnostic-"
+              attempt = os.environ.get("GITHUB_RUN_ATTEMPT", "1")
+              output.write(f"artifact_name={prefix}{os.environ['GITHUB_RUN_ID']}-{attempt}\n")
+          artifact = Path(".run_snapshot/cloudflare-collector-report")
+          artifact.mkdir(parents=True, exist_ok=True)
+          (artifact / "cloudflare-latest.json").write_bytes(summary_path.read_bytes())
+          (artifact / "email_report.md").write_bytes(report_path.read_bytes())
+          if pending_path.exists():
+              (artifact / "cloudflare-wtn-pending.json").write_bytes(pending_path.read_bytes())
+          if not recovery_known:
+              raise SystemExit(1)
+          PY
+
+      - name: Preserve private collector diagnostics and alert
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: ${{ steps.outcome.outputs.artifact_name }}
+          path: .run_snapshot/cloudflare-collector-report/
+          if-no-files-found: error
+          include-hidden-files: true
+          retention-days: 7
+
+  notify:
+    if: always() && needs.collect.outputs.notification_needed == 'true'
+    needs: collect
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - name: Download the prepared collector alert
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: ${{ needs.collect.outputs.artifact_name }}
+          path: .run_snapshot/cloudflare-collector-report
+
+      - name: Send the existing private update alert
+        uses: dawidd6/action-send-mail@4226df7daafa6fc901a43789c49bf7ab309066e7 # v3
+        with:
+          server_address: smtp.gmail.com
+          server_port: 465
+          username: ${{ secrets.MAIL_USERNAME }}
+          password: ${{ secrets.MAIL_PASSWORD }}
+          subject: "WTARG Cloudflare Data Update - ${{ github.repository }} - Run #${{ github.run_number }}"
+          to: ${{ secrets.RECEIVE_ALERT }}
+          from: WTARG
+          body: file://.run_snapshot/cloudflare-collector-report/email_report.md

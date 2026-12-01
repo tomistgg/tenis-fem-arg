@@ -1,0 +1,648 @@
+"""Collector checkpoints, fencing, normalized deltas and singles WTN recovery are integrity boundaries."""
+
+import base64
+import json
+import shutil
+import sqlite3
+from contextlib import closing
+from datetime import date, datetime
+from pathlib import Path
+
+import pytest
+import requests
+
+from canonical_data import RANKING_FILENAMES, PlayerIdentityIndex
+from cloudflare import collector_delta as delta
+from cloudflare import collector_runner as runner
+from cloudflare import provider_pacing as pacing
+from cloudflare import source_checkpoint as checkpoint
+from cloudflare import wtn_recovery as wtn
+from cloudflare.assess_import import ROOT, json_text
+from cloudflare.collector_client import CollectorClient, CollectorError, Heartbeat, LeaseLost
+from cloudflare.import_rankings import prepare_rankings
+
+STAMP = "2026-11-14T02:22:42+00:00"
+REVISION = "a" * 40
+PLAYER = "800123"
+PROFILE = f"https://www.itftennis.com/en/players/example/{PLAYER}/arg/wt/s/overview/"
+STORAGE = {"databaseBytes": 1000000, "limitBytes": 400000000,
+           "recoveryReserveBytes": 33554432, "availableBytes": 365445568}
+
+
+@pytest.fixture
+def small_sources(tmp_path, monkeypatch):
+    data = tmp_path / "source"
+    data.mkdir()
+    (data / "history.csv").write_bytes(b'week,id,points,name\r\n2026-11-09,1,,"Name, original"\r\n')
+    (data / "settings.json").write_bytes(b'\xef\xbb\xbf{"null":null,"name":"caf\xc3\xa9"}\r\n')
+    monkeypatch.setattr(checkpoint, "source_names", lambda: {"history.csv", "settings.json"})
+    manifest, blobs = checkpoint.checkpoint_sources(data, REVISION, normalized_at=STAMP, captured_at=STAMP)
+    return data, manifest, blobs
+
+
+def test_source_checkpoint_retains_every_byte_and_reuses_unchanged_blobs(small_sources, tmp_path):
+    data, manifest, blobs = small_sources
+    checkpoint.unpack_sources(manifest, tmp_path / "restored", blobs.__getitem__)
+    assert {path.name: path.read_bytes() for path in data.iterdir()} == {
+        path.name: path.read_bytes() for path in (tmp_path / "restored").iterdir()
+    }
+    repeated, changes = checkpoint.checkpoint_sources(data, REVISION, previous=manifest,
+                                                     normalized_at=STAMP, captured_at=STAMP)
+    assert repeated == manifest and changes == {}
+    (data / "settings.json").write_text('{"updated":true}', encoding="utf-8")
+    updated, changes = checkpoint.checkpoint_sources(data, REVISION, previous=manifest,
+                                                    normalized_at=STAMP, captured_at=STAMP)
+    assert updated["files"][0] == manifest["files"][0]
+    assert len(changes) == 1 and updated["sourceVersion"] != manifest["sourceVersion"]
+
+
+def test_source_checkpoint_rejects_corruption_inventory_escape_and_zip_bombs(small_sources, tmp_path):
+    _, manifest, blobs = small_sources
+    changed = json.loads(json.dumps(manifest))
+    changed["files"][0]["name"] = "../private.json"
+    with pytest.raises(ValueError, match="filename"):
+        checkpoint.unpack_sources(changed, tmp_path / "escape", blobs.__getitem__)
+    assert not (tmp_path / "escape").exists()
+    corrupt = dict(blobs)
+    key = next(iter(corrupt))
+    corrupt[key] = {**corrupt[key], "base64": base64.b64encode(b"corrupt").decode()}
+    with pytest.raises(ValueError, match="checksum"):
+        checkpoint.unpack_sources(manifest, tmp_path / "corrupt", corrupt.__getitem__)
+    changed = json.loads(json.dumps(manifest))
+    item = changed["files"][0]
+    item["rawBytes"], item["rawSha256"] = 1, checkpoint.digest(b"x")
+    changed["totalRawBytes"] = sum(item["rawBytes"] for item in changed["files"])
+    raw_index = [{"name": item["name"], "bytes": item["rawBytes"], "sha256": item["rawSha256"]}
+                 for item in changed["files"]]
+    changed["sourceVersion"] = checkpoint.digest(json_text(raw_index).encode())
+    with pytest.raises(ValueError, match="decompression"):
+        checkpoint.unpack_sources(changed, tmp_path / "bomb", blobs.__getitem__)
+
+
+class Response:
+    def __init__(self, body, status=200):
+        self.body, self.status_code = body, status
+        self.ok = 200 <= status < 300
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        return None
+
+    def iter_content(self, size):
+        yield json.dumps(self.body).encode()
+
+
+def test_client_keeps_secret_out_of_public_reads_and_fences_private_mutations():
+    calls = []
+
+    def requester(method, url, **kwargs):
+        calls.append((method, url, kwargs))
+        return Response({"ok": True})
+
+    client = CollectorClient("https://example.workers.dev", "s" * 40, requester=requester)
+    with pytest.raises(LeaseLost):
+        client.call("POST", "/part", {})
+    client.job_id, client.lease_token = "job", "private-lease"
+    client.call("POST", "/part", {"jobId": "wrong", "text": "saved"})
+    assert json.loads(calls[0][2]["data"])["jobId"] == "job"
+    assert calls[0][2]["headers"]["Authorization"] == "Bearer " + "s" * 40
+    assert calls[0][2]["allow_redirects"] is False
+    client.call("GET", "/wtarg/v1/manifest", public=True)
+    assert "Authorization" not in calls[-1][2]["headers"]
+    assert calls[-1][1] == "https://example.workers.dev/wtarg/v1/manifest"
+    with pytest.raises(ValueError):
+        client.call("GET", "/source", public=True)
+
+
+def test_heartbeat_failure_prevents_continued_provider_work():
+    class Client:
+        calls = 0
+
+        def heartbeat(self, *args):
+            self.calls += 1
+            if self.calls > 1:
+                raise CollectorError("unavailable")
+
+    heartbeat = Heartbeat(Client(), interval=0.001).start()
+    try:
+        assert heartbeat.lost.wait(1)
+        with pytest.raises(LeaseLost):
+            heartbeat.check()
+    finally:
+        heartbeat.close()
+
+
+def positive(value="11.2", day="2026-11-13"):
+    return {"name": "Example", "country": "ARG", "wtn": value, "source": "profile",
+            "profile_url": PROFILE, "retrieved_at": day}
+
+
+def test_negative_recovery_keeps_newer_positive_and_its_original_date():
+    old_positive = positive()
+    negative = {**positive("14.6", "2026-11-09"), "no_wtn_checked_at": "2026-11-14",
+                "last_profile_url": PROFILE}
+    merged = wtn.merge_observations({PLAYER: old_positive}, {PLAYER: negative})[PLAYER]
+    assert merged["wtn"] == "11.2" and merged["retrieved_at"] == "2026-11-13"
+    assert merged["no_wtn_checked_at"] == "2026-11-14"
+    assert "observed_on" not in merged
+    reverse = wtn.merge_observations({PLAYER: negative}, {PLAYER: old_positive})[PLAYER]
+    assert reverse == merged
+
+
+def test_negative_without_value_survives_and_doubles_profile_links_are_rejected():
+    record = {"name": "Example", "no_wtn_checked_at": "2026-11-14", "last_profile_url": PROFILE}
+    assert wtn.merge_observations({PLAYER: record})[PLAYER] == record
+    invalid = {**record, "last_profile_url": PROFILE.replace("/wt/s/", "/wt/d/")}
+    with pytest.raises(ValueError, match="profile link"):
+        wtn.merge_observations({PLAYER: invalid})
+
+
+def test_failed_old_wtn_does_not_starve_new_profile_uploads(tmp_path):
+    path = tmp_path / "pending.json"
+    other = "800124"
+    older = positive(day="2026-11-01")
+    newer = {**positive(), "profile_url": PROFILE.replace(PLAYER, other)}
+    wtn.save_pending(path, {PLAYER: older, other: newer})
+    calls = []
+
+    class Client:
+        def call(self, method, endpoint, payload):
+            player_id = payload["observations"][0]["playerId"]
+            calls.append(player_id)
+            if player_id == PLAYER:
+                raise CollectorError("old checkpoint rejected", status=400)
+
+    with pytest.raises(CollectorError):
+        wtn.upload_pending(Client(), path)
+    assert calls == [other, PLAYER]
+    assert wtn.load_pending(path) == {PLAYER: older}
+
+
+def model(path: Path):
+    with closing(sqlite3.connect(path)) as db:
+        db.executescript((ROOT / "cloudflare/schema.sql").read_text(encoding="utf-8"))
+        db.execute("INSERT INTO wtarg_players(player_key,display_name,name_key,updated_at) VALUES(?,?,?,?)",
+                   ("wta:1", "Example", "example", STAMP))
+        db.commit()
+
+
+def test_normalized_delta_sends_full_default_rows_and_retains_permanent_deletions(tmp_path):
+    before, after = tmp_path / "before.sqlite", tmp_path / "after.sqlite"
+    model(before)
+    shutil.copy2(before, after)
+    with closing(sqlite3.connect(after)) as db:
+        db.execute("UPDATE wtarg_players SET display_name='Updated'")
+        db.commit()
+    operations = list(delta.delta_operations(before, after))
+    assert len(operations) == 1 and operations[0]["key"] == {"player_key": "wta:1"}
+    assert operations[0]["before"]["profile_json"] == "{}"
+    assert operations[0]["before"]["dob"] is None
+    report = delta.write_delta_plan(before, after, tmp_path / "plan.json")
+    assert report["operations"] == 1
+    with closing(sqlite3.connect(after)) as db:
+        db.execute("DELETE FROM wtarg_players")
+        db.commit()
+    assert list(delta.delta_operations(before, after)) == []
+
+
+def test_normalized_metadata_only_change_does_not_mass_rewrite_rows(tmp_path):
+    before, after = tmp_path / "before.sqlite", tmp_path / "after.sqlite"
+    model(before)
+    shutil.copy2(before, after)
+    with closing(sqlite3.connect(after)) as db:
+        db.execute("UPDATE wtarg_players SET updated_at='2026-11-15T00:00:00Z'")
+        db.commit()
+    assert list(delta.delta_operations(before, after)) == []
+
+
+def test_disabled_runner_preserves_recovered_wtn_without_calling_service(tmp_path, monkeypatch):
+    monkeypatch.setattr(runner, "PENDING", tmp_path / "pending.json")
+    monkeypatch.setattr(runner, "SUMMARY", tmp_path / "summary.json")
+    monkeypatch.setattr(runner, "EMAIL", tmp_path / "email.md")
+    monkeypatch.delenv("WTARG_COLLECTOR_ENABLED", raising=False)
+    recovery = tmp_path / "recovered.json"
+    wtn.save_pending(recovery, {PLAYER: positive()})
+    result = runner.collect(recovery_status=recovery)
+    assert result["status"] == "failed" and not result["claimed"]
+    assert result["pending_wtn_observations"][PLAYER]["wtn"] == positive()["wtn"]
+    assert result["pending_wtn_observations"][PLAYER]["retrieved_at"] == positive()["retrieved_at"]
+    assert runner.SUMMARY.exists() and runner.EMAIL.exists()
+
+
+def test_provider_pacing_is_opt_in_and_covers_actual_sends_and_backoff(monkeypatch):
+    original = requests.sessions.Session.send
+    monkeypatch.delenv("WTARG_CLOUDFLARE_PACING", raising=False)
+    pacing.install_request_pacing()
+    assert requests.sessions.Session.send is original
+    calls, feedback = [], []
+
+    def send(session, request, **kwargs):
+        response = requests.Response()
+        response.status_code = 429 if "limited" in request.url else 200
+        response._content = b'{"saved":true}'
+        return response
+
+    monkeypatch.setattr(requests.sessions.Session, "send", send)
+    monkeypatch.setenv("WTARG_CLOUDFLARE_PACING", "1")
+    monkeypatch.setattr(pacing, "wait_for_provider", lambda *args: calls.append(args))
+    monkeypatch.setattr(pacing, "report_provider_backoff", lambda provider: feedback.append(provider))
+    pacing.install_request_pacing()
+    with requests.Session() as session:
+        for url in ("https://api.wtatennis.com/tennis/limited", PROFILE,
+                    "https://example.workers.dev/wtarg/internal/v1/pace"):
+            session.send(requests.Request("GET", url).prepare())
+    assert calls == [("wta", "api"), ("itf", "profile")]
+    assert feedback == ["wta"]
+
+
+@pytest.mark.parametrize("capacity_rejected,cleanup_fails,publishing_fails", [
+    (False, False, False), (True, False, False), (False, True, False), (False, False, True),
+])
+@pytest.mark.parametrize("outcome", ["success", "degraded"])
+def test_runner_publishes_only_after_bounded_deltas_checkpoint_and_parts(
+    small_sources, tmp_path, monkeypatch, capacity_rejected, cleanup_fails, publishing_fails, outcome,
+):
+    _, source, blobs = small_sources
+    source["gitIdentityHash"] = "f" * 64
+    source["matchHistorySince"] = "2026-11-14T01:22:42+00:00"
+    monkeypatch.setattr(runner, "utc_now", lambda: datetime.fromisoformat("2026-11-14T03:22:42+00:00"))
+    monkeypatch.setenv("WTARG_COLLECTOR_ENABLED", "1")
+    monkeypatch.setattr(runner, "WORK_ROOT", tmp_path / "runs")
+    monkeypatch.setattr(runner, "PENDING", tmp_path / "pending.json")
+    monkeypatch.setattr(runner, "SUMMARY", tmp_path / "summary.json")
+    monkeypatch.setattr(runner, "EMAIL", tmp_path / "email.md")
+    monkeypatch.setattr(runner, "source_revision", lambda: REVISION)
+    monkeypatch.setattr(runner, "reviewed_identity_hash", lambda revision: "f" * 64)
+    monkeypatch.setattr(runner, "checkout_authored", lambda *args: None)
+    monkeypatch.setattr(runner, "overlay_authored", lambda *args: [])
+    monkeypatch.setattr(runner, "restore_verified_profiles", lambda *args: None)
+    monkeypatch.setattr(runner, "runtime_ranking_archives", lambda *args: {})
+
+    def normalized(directory, output, *args):
+        output.mkdir(parents=True)
+        path = output / "model.sqlite"
+        model(path)
+        if '"updated"' in (directory / "settings.json").read_text(encoding="utf-8-sig"):
+            with closing(sqlite3.connect(path)) as db:
+                db.execute("UPDATE wtarg_players SET display_name='Updated'")
+                db.commit()
+        return path
+
+    monkeypatch.setattr(runner, "normalized_model", normalized)
+    resources = {"bootstrap": {"schemaVersion": 1, "applicationVersion": "b" * 64, "data": {}, "fragments": {}},
+                 "identities": [], "history": [{"new": True}], "rankings-latest": {"p": [], "d": {}}}
+    monkeypatch.setattr(runner, "resources_from_site", lambda *args: resources)
+    ranking_ref = {"schemaVersion": 1, "bundleId": "e" * 64,
+                   "origin": "https://12345678.wtarg-ranking-files.pages.dev"}
+    monkeypatch.setattr(runner, "build_ranking_assets", lambda *args: {"bundle_id": ranking_ref["bundleId"]})
+
+    def publish_fixture(*args, **kwargs):
+        if publishing_fails:
+            raise ValueError("The immutable ranking deployment could not be verified")
+        return ranking_ref
+
+    class Client:
+        origin = "http://127.0.0.1:8766"
+        job_id, lease_token = "job", "lease"
+
+        def __init__(self):
+            self.calls = []
+            self.current = {"releaseId": "c" * 64, "resources": {}}
+            self.committed = False
+
+        def claim(self):
+            return {"jobId": self.job_id, "leaseToken": self.lease_token, "baseSourceVersion": source["sourceVersion"],
+                    "baseReleaseId": self.current["releaseId"], "repairing": False}
+
+        def heartbeat(self, state, progress):
+            return {}
+
+        def call(self, method, path, body=None, **kwargs):
+            self.calls.append((method, path, body))
+            if path == "/gc":
+                if self.committed and cleanup_fails:
+                    raise CollectorError("Cleanup temporarily unavailable")
+                return {"continuation": False, "complete": True, "deleted": 0}
+            if path == "/storage":
+                return STORAGE
+            if path == "/preflight":
+                assert body["deltaBudget"]["operations"] == 1 and body["deltaBudget"]["batches"] == 1
+                assert body["deltaBudget"]["bytes"] > 1024
+                if capacity_rejected:
+                    raise CollectorError("Saved data kept; storage capacity exceeded.", status=507)
+                return {"approved": True}
+            if path == "/finish":
+                return {"needsRollback": False}
+            if path == "/source":
+                return {"manifest": source, "wtnObservations": {}}
+            if path.startswith("/source/blobs/") and method == "GET":
+                return blobs[path.rsplit("/", 1)[1]]
+            if path == "/wtarg/v1/manifest":
+                return self.current
+            if path == "/delta":
+                assert len(body["operations"]) == 1
+                assert body["operations"][0]["after"]["display_name"] == "Updated"
+                return {"operationsHash": "d" * 64}
+            if path == "/stage":
+                assert body["expectedBatches"] == 1 and body["deltaHashes"] == ["d" * 64]
+                self.staged = body
+            if path == "/commit":
+                assert body == {"outcome": outcome}
+                self.current = self.staged["manifest"]
+                self.committed = True
+            return {}
+
+    def collect_fixture(work, client, heartbeat):
+        (work / "data/settings.json").write_text('{"updated":true}', encoding="utf-8")
+        return {"status": outcome, "started_at": STAMP, "finished_at": "2026-11-14T03:00:00+00:00", "issues": [],
+                "promotion": {"deploy_site_promoted": True}}
+
+    client = Client()
+    result = runner.collect(client=client, pipeline=collect_fixture, asset_publisher=publish_fixture)
+    paths = [path for method, path, body in client.calls]
+    assert paths[:3] == ["/gc", "/gc", "/storage"]
+    if capacity_rejected or publishing_fails:
+        assert result["published"] is False and result["status"] == "failed"
+        assert all(path not in paths for path in ("/delta", "/stage", "/part", "/commit", "/rollback"))
+        assert client.current["releaseId"] == "c" * 64
+        assert paths[-2:] == ["/finish", "/gc"]
+        if publishing_fails:
+            assert "/preflight" not in paths
+        return
+    assert result["published"] is True and result["status"] == ("degraded" if cleanup_fails else outcome)
+    assert paths.index("/preflight") < paths.index("/delta") < paths.index("/stage") < paths.index("/part")
+    assert paths.index("/part") < paths.index("/commit") < len(paths) - 1 and paths[-1] == "/gc"
+    assert "/finish" not in paths
+    assert "/rollback" not in paths
+    assert bool(result.get("cleanup_warning")) == cleanup_fails
+    accepted = client.staged["sourceManifest"]
+    assert accepted["sourceVersion"] != source["sourceVersion"]
+    assert accepted["matchHistorySince"] == (STAMP if outcome == "success" else source["matchHistorySince"])
+
+
+@pytest.mark.parametrize("capacity_ready", [True, False])
+def test_nonpromotable_run_keeps_saved_release_and_does_not_invent_pending_rollback(
+    small_sources, tmp_path, monkeypatch, capacity_ready,
+):
+    _, source, blobs = small_sources
+    source["gitIdentityHash"] = "f" * 64
+    source["matchHistorySince"] = STAMP
+    monkeypatch.setattr(runner, "utc_now", lambda: datetime.fromisoformat("2026-11-14T03:22:42+00:00"))
+    monkeypatch.setenv("WTARG_COLLECTOR_ENABLED", "1")
+    for key, value in (("WORK_ROOT", tmp_path / "runs"), ("PENDING", tmp_path / "pending.json"),
+                       ("SUMMARY", tmp_path / "summary.json"), ("EMAIL", tmp_path / "email.md")):
+        monkeypatch.setattr(runner, key, value)
+    monkeypatch.setattr(runner, "source_revision", lambda: REVISION)
+    monkeypatch.setattr(runner, "reviewed_identity_hash", lambda revision: "f" * 64)
+    monkeypatch.setattr(runner, "checkout_authored", lambda *args: None)
+    monkeypatch.setattr(runner, "overlay_authored", lambda *args: [])
+    monkeypatch.setattr(runner, "restore_verified_profiles", lambda *args: None)
+
+    class Client:
+        origin = "http://127.0.0.1:8766"
+        job_id, lease_token = "job", "lease"
+
+        def __init__(self):
+            self.calls = []
+
+        def claim(self):
+            return {"jobId": self.job_id, "baseSourceVersion": source["sourceVersion"]}
+
+        def heartbeat(self, *args):
+            return {}
+
+        def call(self, method, path, body=None, **kwargs):
+            self.calls.append(path)
+            if path == "/gc":
+                return {"continuation": False, "complete": True, "deleted": 0}
+            if path == "/storage":
+                return STORAGE if capacity_ready else {**STORAGE, "databaseBytes": 390000000, "availableBytes": 0}
+            if path == "/source":
+                return {"manifest": source}
+            if path.startswith("/source/blobs/"):
+                return blobs[path.rsplit("/", 1)[1]]
+            if path == "/finish":
+                return {"needsRollback": False}
+            raise AssertionError(f"Unexpected API call: {path}")
+
+    client = Client()
+    result = runner.collect(client=client, pipeline=lambda *args: {
+        "status": "partial", "finished_at": STAMP, "issues": [], "promotion": {"deploy_site_promoted": False},
+    })
+    assert result["status"] == ("partial" if capacity_ready else "failed") and result["published"] is False
+    assert "/commit" not in client.calls and "/rollback" not in client.calls
+    assert not result.get("rollback_pending")
+    assert client.calls[-1] == "/gc"
+    assert ("/source" in client.calls) == capacity_ready
+
+
+def test_runtime_ranking_archive_uri_reconstructs_exact_nullable_week(tmp_path):
+    data = tmp_path / "data"
+    data.mkdir()
+    identity = {"player_key": "wta:1", "display_name": "Example", "wta_id": "1", "country": "ARG"}
+    (data / "player_aliases_wta_itf.json").write_text(json.dumps([identity]), encoding="utf-8")
+    for index, name in enumerate(RANKING_FILENAMES):
+        body = "week_date,id,rank,points,player,country,dob\n"
+        if index == 3:
+            body += "2026-11-09,1,001,,Example,ARG,\n"
+        (data / name).write_text(body, encoding="utf-8")
+    for name, value in (("tournament_snapshot.json", {}), ("itf_rankings_cache.json", {}),
+                        ("wta_ranking_refresh_status.json", {"requested_date": "2026-11-09"})):
+        (data / name).write_text(json.dumps(value), encoding="utf-8")
+    archives = prepare_rankings(data, PlayerIdentityIndex([identity]), tmp_path / "archives", STAMP)
+    archived = archives["archive_index"][0]
+    body = delta.resolve_checkpoint_ranking(data, "2026-11-09", archived["sha256"])
+    assert body == (tmp_path / "archives" / archived["path"]).read_bytes()
+    assert json.loads(body)["rows"][0][2] is None
+    before, after = tmp_path / "before.sqlite", tmp_path / "after.sqlite"
+    model(before)
+    shutil.copy2(before, after)
+    with closing(sqlite3.connect(after)) as db:
+        db.execute("INSERT INTO wtarg_ranking_weeks(series,week_date,status,content_hash,archive_path) "
+                   "VALUES('wta_singles','2026-11-09','imported',?,?)", (archived["sha256"], archived["path"]))
+        db.commit()
+    mapping = delta.runtime_ranking_archives(before, after, {})
+    assert mapping == {"2026-11-09": archived["sha256"]}
+    with closing(sqlite3.connect(after)) as db:
+        assert db.execute("SELECT archive_path FROM wtarg_ranking_weeks").fetchone()[0] == (
+            "ranking-assets:wta_singles:2026-11-09:" + archived["sha256"]
+        )
+
+
+def test_pending_gm_job_completes_only_with_complete_metric_evidence(tmp_path):
+    before, after = tmp_path / "before.sqlite", tmp_path / "after.sqlite"
+    model(before)
+    with closing(sqlite3.connect(before)) as db:
+        db.execute("INSERT INTO wtarg_tournaments(tournament_key,source,name,updated_at) "
+                   "VALUES('event','itf','Event',?)", (STAMP,))
+        db.execute("INSERT INTO wtarg_jobs(job_key,source,kind,scope,tournament_key,discipline,draw_code,status) "
+                   "VALUES('wtarg:wtn_gm:example','itf','wtn_gm','event','event','S','MDS','waiting')")
+        db.commit()
+    shutil.copy2(before, after)
+    with closing(sqlite3.connect(after)) as db:
+        db.execute("DELETE FROM wtarg_jobs")
+        db.commit()
+    assert list(delta.delta_operations(before, after)) == []
+    with closing(sqlite3.connect(after)) as db:
+        db.execute("INSERT INTO wtarg_tournament_metrics(tournament_key,draw_code,metric,version,status,value,"
+                   "expected_count,covered_count,frozen,roster_hash,formula_version,computed_at) "
+                   "VALUES('event','MDS','wtn_gm',1,'complete',12,1,1,1,'roster','v1','2026-11-14')")
+        db.commit()
+    operations = list(delta.delta_operations(before, after))
+    job = next(item for item in operations if item["table"] == "wtarg_jobs")
+    assert job["after"]["status"] == "complete" and job["after"]["lease_token"] is None
+    assert job["after"]["last_success_at"] == "2026-11-14"
+    assert [item["table"] for item in operations].index("wtarg_tournament_metrics") < [
+        item["table"] for item in operations
+    ].index("wtarg_jobs")
+
+
+def test_official_world_tennis_checkpoint_recovery_preserves_profile_day(tmp_path, monkeypatch):
+    import itf_wtn
+
+    monkeypatch.setattr(itf_wtn, "madrid_today", lambda: date(2026, 11, 14))
+    record = {**positive(), "profile_url": PROFILE.replace("www.itftennis.com", "www.world.tennis")}
+    journal, cache = tmp_path / "journal.json", tmp_path / "cache.json"
+    journal.write_text(json.dumps({PLAYER: record}), encoding="utf-8")
+    assert itf_wtn.recover_profile_wtn_checkpoints(journal, cache) == 1
+    recovered = json.loads(cache.read_bytes())[PLAYER]
+    assert recovered["retrieved_at"] == "2026-11-13" and "observed_on" not in recovered
+    assert recovered["wtn"] == "11.2"
+
+
+def test_private_success_report_never_mutates_accepted_identities(tmp_path, monkeypatch):
+    import generate_run_report
+
+    before, after = tmp_path / "before", tmp_path / "after"
+    before.mkdir()
+    after.mkdir()
+    identities = [{"player_key": "wta:1", "display_name": "Example", "wta_id": "1", "country": "ARG"}]
+    header = ("matchId,date,tournamentId,winnerId,winnerName,winnerCountry,loserId,loserName,loserCountry,"
+              "tournamentName,tournamentCategory,roundName,draw,result,surface\n")
+    for directory in (before, after):
+        (directory / "player_aliases_wta_itf.json").write_text(json.dumps(identities), encoding="utf-8")
+        (directory / "wta_matches_arg.csv").write_text(header, encoding="utf-8")
+    with (after / "wta_matches_arg.csv").open("a", encoding="utf-8") as handle:
+        handle.write("M1,2026-11-09,10,1,Example,ARG,2,Other,FRA,Event,WTA 250,F,MAIN,6-2 6-2,Hard\n")
+    original = (after / "player_aliases_wta_itf.json").read_bytes()
+
+    def no_write(*args, **kwargs):
+        raise AssertionError("Report attempted to change accepted identities")
+
+    monkeypatch.setattr(generate_run_report, "sync_itf_players", no_write)
+    monkeypatch.setattr(generate_run_report, "sync_wta_match_players", no_write)
+    report = generate_run_report.compute_report(str(before), str(after), sync_identities=False)
+    assert report["added_matches"]["wta_matches_arg.csv"]["count"] == 1
+    assert (after / "player_aliases_wta_itf.json").read_bytes() == original
+
+
+def test_legacy_approved_identity_seed_only_initializes_matching_git_hash():
+    registry = {"name": "player_aliases_wta_itf.json", "rawSha256": "a" * 64}
+    source = {"files": [registry]}
+    assert runner.identity_basis(source, "a" * 64, has_patch=False) == registry
+    with pytest.raises(CollectorError, match="explicit per-record"):
+        runner.identity_basis(source, "b" * 64, has_patch=False)
+    # Automatically discovered registry rows do not change the separately pinned reviewed Git identity.
+    source["gitIdentityHash"] = "b" * 64
+    assert runner.identity_basis(source, "b" * 64, has_patch=False) == registry
+
+
+def test_unchanged_d1_resources_reuse_their_original_parts_across_generations():
+    resources = {"bootstrap": {"applicationVersion": "b" * 64, "data": {"name": 'café "one"'}},
+                 "identities": [], "history": [{"rank": 1}], "rankings-latest": {"p": [], "d": {}}}
+    source = {"sourceVersion": "a" * 64, "capturedAt": STAMP}
+    first, uploads = runner.make_read_release(resources, source, {"resources": {}})
+    assert len(uploads) == 4
+    for item in uploads:
+        descriptor = first["resources"][item["resource"]]["parts"][item["index"]]
+        assert descriptor["storedBytes"] == len(runner.encoded({"text": item["text"]}))
+    second, uploads = runner.make_read_release(resources, source, first)
+    assert uploads == []
+    assert {item["d1ReleaseId"] for item in second["resources"].values()} == {first["releaseId"]}
+    resources["history"] = [{"rank": 2}]
+    third, uploads = runner.make_read_release(resources, source, second)
+    assert [item["resource"] for item in uploads] == ["history"]
+    assert "d1ReleaseId" not in third["resources"]["history"]
+    assert third["resources"]["bootstrap"]["d1ReleaseId"] == first["releaseId"]
+
+
+@pytest.mark.parametrize("response,expected_calls", [
+    ({"continuation": True, "complete": False, "deleted": 1}, 200),
+    ({"continuation": False, "deleted": 0}, 1),
+    ({"continuation": False, "complete": False, "deleted": 0}, 1),
+])
+def test_unfinished_cleanup_stops_before_claim_or_provider_work(tmp_path, monkeypatch, response, expected_calls):
+    monkeypatch.setenv("WTARG_COLLECTOR_ENABLED", "1")
+    monkeypatch.setattr(runner, "PENDING", tmp_path / "pending.json")
+    monkeypatch.setattr(runner, "SUMMARY", tmp_path / "summary.json")
+    monkeypatch.setattr(runner, "EMAIL", tmp_path / "email.md")
+    monkeypatch.setattr(runner, "source_revision", lambda: REVISION)
+
+    class Client:
+        origin = "http://127.0.0.1:8766"
+        calls = 0
+
+        def call(self, method, path, body=None, **kwargs):
+            assert path == "/gc"
+            self.calls += 1
+            return response
+
+        def claim(self):
+            raise AssertionError("An incomplete cleanup must not claim another collection")
+
+    def forbidden_pipeline(*args):
+        raise AssertionError("An incomplete cleanup must not fetch providers")
+
+    client = Client()
+    result = runner.collect(client=client, pipeline=forbidden_pipeline)
+    assert not result["claimed"] and not result["published"] and result["status"] == "failed"
+    assert client.calls == expected_calls
+
+
+@pytest.mark.parametrize("response", [{}, {**STORAGE, "databaseBytes": None},
+                                      {**STORAGE, "databaseBytes": 390000000, "availableBytes": 0}])
+def test_unknown_or_full_shared_storage_cannot_start_collection(response):
+    class Client:
+        def call(self, method, path):
+            assert (method, path) == ("GET", "/storage")
+            return response
+
+    with pytest.raises(CollectorError):
+        runner.storage_capacity(Client())
+
+
+def test_repair_cleans_abandoned_uploads_after_undo_without_collecting(tmp_path, monkeypatch):
+    monkeypatch.setenv("WTARG_COLLECTOR_ENABLED", "1")
+    monkeypatch.setattr(runner, "PENDING", tmp_path / "pending.json")
+    monkeypatch.setattr(runner, "SUMMARY", tmp_path / "summary.json")
+    monkeypatch.setattr(runner, "EMAIL", tmp_path / "email.md")
+    monkeypatch.setattr(runner, "source_revision", lambda: REVISION)
+
+    class Client:
+        origin = "http://127.0.0.1:8766"
+
+        def __init__(self):
+            self.calls = []
+
+        def claim(self):
+            return {"jobId": "repair", "repairing": True}
+
+        def heartbeat(self, *args):
+            return {}
+
+        def call(self, method, path, body=None, **kwargs):
+            self.calls.append(path)
+            if path == "/gc":
+                return {"continuation": False, "complete": True, "deleted": 0}
+            assert path == "/rollback"
+            return {"complete": True}
+
+    def forbidden_pipeline(*args):
+        raise AssertionError("Repair must restore the previous data before collecting again")
+
+    client = Client()
+    result = runner.collect(client=client, pipeline=forbidden_pipeline)
+    assert result["repair_completed"] and result["status"] == "skipped" and not result["published"]
+    assert client.calls == ["/gc", "/gc", "/rollback", "/gc"]
