@@ -3,16 +3,16 @@
     "wta_full_calendar_cache.json": {
       "from": "2026-11-02",
       "to": "2027-12-31",
-      "fetchedAt": "2026-11-30T18:06:50Z",
-      "lastAttemptAt": "2026-11-30T18:06:50Z",
-      "fetchedRunId": "20261130T180451Z-4b865d4d55",
-      "lastAttemptRunId": "20261130T180451Z-4b865d4d55"
+      "fetchedAt": "2026-12-01T06:50:12Z",
+      "lastAttemptAt": "2026-12-01T06:50:12Z",
+      "fetchedRunId": "20261201T064909Z-e969454d53",
+      "lastAttemptRunId": "20261201T064909Z-e969454d53"
     },
     "itf_calendar_cache.json": {
       "year": 2026,
       "count": 721,
-      "fetchedAt": "2026-11-30T18:10:24Z",
-      "lastAttemptAt": "2026-11-30T18:10:24Z",
+      "fetchedAt": "2026-12-01T06:52:16Z",
+      "lastAttemptAt": "2026-12-01T06:52:16Z",
       "endYear": 2027
     }
   },
@@ -448,18 +448,6 @@
       "1100203860_M_0": {
         "fetchedAt": "2026-07-13T02:12:20Z"
       },
-      "1100205495_Q_0": {
-        "fetchedAt": "2026-11-17T06:29:47Z"
-      },
-      "1100203967_Q_0": {
-        "fetchedAt": "2026-11-17T06:30:13Z"
-      },
-      "1100205096_Q_0": {
-        "fetchedAt": "2026-11-17T06:31:19Z"
-      },
-      "1100205235_Q_0": {
-        "fetchedAt": "2026-11-17T06:31:43Z"
-      },
       "1100204167_M_0": {
         "fetchedAt": "2026-11-21T09:23:22Z"
       },
@@ -573,6 +561,27 @@
       },
       "1100205520_Q_0": {
         "fetchedAt": "2026-11-30T05:46:39Z"
+      },
+      "1100205650_Q_0": {
+        "fetchedAt": "2026-12-01T06:56:53Z"
+      },
+      "1100204038_Q_0": {
+        "fetchedAt": "2026-12-01T06:59:02Z"
+      },
+      "1100205207_Q_0": {
+        "fetchedAt": "2026-12-01T06:59:57Z"
+      },
+      "1100205497_Q_0": {
+        "fetchedAt": "2026-12-01T07:00:58Z"
+      },
+      "1100205098_Q_0": {
+        "fetchedAt": "2026-12-01T07:02:03Z"
+      },
+      "1100204823_Q_0": {
+        "fetchedAt": "2026-12-01T07:03:18Z"
+      },
+      "1100205610_Q_0": {
+        "fetchedAt": "2026-12-01T07:04:46Z"
       }
     },
     "draws_store_cache.json": {
@@ -1285,16 +1294,16 @@
         "completedAt": "2026-11-30T05:55:23Z"
       },
       "https://www.wtatennis.com/tournaments/2056/angers-125/2026/player-list": {
-        "fetchedAt": "2026-11-30T18:10:30Z"
+        "fetchedAt": "2026-12-01T06:56:40Z"
       },
       "w-itf-per-2026-001": {
-        "fetchedAt": "2026-11-30T18:13:41Z"
+        "fetchedAt": "2026-12-01T07:04:13Z"
       },
       "https://www.wtatennis.com/tournaments/1118/quito-125/2026/player-list": {
-        "fetchedAt": "2026-11-30T18:10:30Z"
+        "fetchedAt": "2026-12-01T06:56:40Z"
       },
       "w-itf-tur-2026-031": {
-        "fetchedAt": "2026-11-30T18:11:59Z"
+        "fetchedAt": "2026-12-01T07:02:46Z"
       }
     }
   }
