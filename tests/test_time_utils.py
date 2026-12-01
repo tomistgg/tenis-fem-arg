@@ -62,12 +62,15 @@ class TimeUtilsTests(unittest.TestCase):
         )
         violations = []
         for path in project_dir.rglob("*.py"):
-            if path.name in {"time_utils.py", Path(__file__).name} or any(part.startswith(".") for part in path.parts):
+            relative = path.relative_to(project_dir)
+            if path.name in {"time_utils.py", Path(__file__).name} or any(
+                part.startswith(".") for part in relative.parts
+            ):
                 continue
             source = path.read_text(encoding="utf-8-sig")
             for expression in forbidden:
                 if expression in source:
-                    violations.append(f"{path.relative_to(project_dir)}: {expression}")
+                    violations.append(f"{relative}: {expression}")
         self.assertEqual(violations, [])
 
 

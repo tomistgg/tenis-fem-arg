@@ -8,7 +8,7 @@ import re
 import sqlite3
 import uuid
 from contextlib import closing, nullcontext
-from datetime import UTC, date, datetime
+from datetime import date
 from pathlib import Path
 
 from cloudflare.assess_import import ROOT, json_text
@@ -17,6 +17,7 @@ from cloudflare.prepare_production_import import _layouts, _row
 from cloudflare.prepare_read_release import encoded
 from cloudflare.rehearse_import import BACKEND, local_path
 from cloudflare.rehearse_production_import import PUBLISHED, STAGED, _read_batch, load_plan
+from time_utils import utc_now
 
 CONTROL = "wtarg:production_import_remote"
 JOURNAL = "wtarg:production_import_remote_batch"
@@ -42,7 +43,7 @@ def statement(sql, params=()):
 
 
 def stamp():
-    return datetime.now(UTC).isoformat()
+    return utc_now().isoformat()
 
 
 def metadata(response):

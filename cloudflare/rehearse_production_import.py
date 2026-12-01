@@ -7,12 +7,13 @@ import json
 import re
 import sqlite3
 from contextlib import closing
-from datetime import UTC, date, datetime, timedelta
+from datetime import date, timedelta
 from pathlib import Path
 
 from cloudflare.assess_import import ROOT, insert, json_text, read_json
 from cloudflare.prepare_read_release import digest, encoded
 from cloudflare.rehearse_import import BACKEND, TABLE_ORDER, existing_data, initialize, local_path, snapshot_row
+from time_utils import utc_now
 
 CONTROL = "wtarg:production_import"
 JOURNAL = "wtarg:production_import_batch"
@@ -137,7 +138,7 @@ def _snapshot(db: sqlite3.Connection, kind: str, scope: str) -> dict | None:
 def rehearse(package: Path, database: Path | None = None, *, utc_day: str | None = None,
              stop_after_batches: int | None = None) -> dict:
     package, plan = load_plan(package)
-    today = date.fromisoformat(utc_day) if utc_day else datetime.now(UTC).date()
+    today = date.fromisoformat(utc_day) if utc_day else utc_now().date()
     day = today.isoformat()
     if stop_after_batches is not None and (type(stop_after_batches) is not int or stop_after_batches < 1):
         raise ValueError("A deliberate interruption needs a positive batch count.")
@@ -241,7 +242,7 @@ def main() -> None:
     args = parser.parse_args()
     if not 1 <= args.simulate_days <= 30:
         parser.error("simulate-days must be between 1 and 30")
-    first = date.fromisoformat(args.utc_day) if args.utc_day else datetime.now(UTC).date()
+    first = date.fromisoformat(args.utc_day) if args.utc_day else utc_now().date()
     for offset in range(args.simulate_days):
         result = rehearse(args.package, args.database, utc_day=(first + timedelta(days=offset)).isoformat(),
                           stop_after_batches=args.stop_after_batches)
