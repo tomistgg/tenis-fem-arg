@@ -57,10 +57,17 @@
         ],
         "matches": [
           {"round": 1, "match_num": 0, "winner_name": "S. Kartal", "score": "60 62"},
+          {"round": 1, "match_num": 1, "winner_name": "G. Minnen", "score": "61 62"},
+          {"round": 1, "match_num": 3, "winner_name": "C. Burel", "score": "64 46 62"},
+          {"round": 1, "match_num": 5, "winner_name": "W. Falkowska", "score": "64 62"},
           {"round": 1, "match_num": 6, "winner_name": "J. Ponchet", "score": "62 63"},
           {"round": 1, "match_num": 7, "winner_name": "T. Kostovic", "score": "64 36 61"},
+          {"round": 1, "match_num": 8, "winner_name": "E. Jacquemot", "score": "61 62"},
+          {"round": 1, "match_num": 9, "winner_name": "A. Falei", "score": "64 61"},
           {"round": 1, "match_num": 10, "winner_name": "E. Pridankina", "score": "62 60"},
           {"round": 1, "match_num": 11, "winner_name": "L. Pigato", "score": "76(4) 67(4) 64"},
+          {"round": 1, "match_num": 12, "winner_name": "O. Dodin", "score": "61 63"},
+          {"round": 1, "match_num": 13, "winner_name": "M. Hodzic", "score": "63 62"},
           {"round": 1, "match_num": 14, "winner_name": "S. Iliev", "score": "61 64"},
           {"round": 1, "match_num": 15, "winner_name": "S. Zhang", "score": "62 62"}
         ],
@@ -232,7 +239,17 @@
           {"pos": 29, "entry": "Q", "name": "LI, Jasmine", "country": "CAN", "itf_id": "800694576", "wtn": "17.01"},
           {"pos": 30, "name": "HERNANDEZ MIRANDA, Judith", "country": "ESP", "itf_id": "800531639", "wtn": "16.36"},
           {"pos": 31, "name": "BOYDEN, Melissa", "country": "GBR", "itf_id": "800478425", "wtn": "16.78"},
-          {"pos": 32, "seed": "2", "name": "RODRIGUEZ, Victoria", "country": "MEX", "itf_id": "800303120", "wtn": "12.36"}
+          {"pos": 32, "seed": "2", "name": "RODRIGUEZ, Victoria", "country": "MEX", "itf_id": "800303120", "wtn": "12.34"}
+        ],
+        "matches": [
+          {"round": 1, "match_num": 0, "winner_name": "L. Moyano", "score": "60 64"},
+          {"round": 1, "match_num": 1, "winner_name": "M. Zharkikh", "score": "64 62"},
+          {"round": 1, "match_num": 4, "winner_name": "I. Barrera Aguirre", "score": "60 60"},
+          {"round": 1, "match_num": 5, "winner_name": "D. Hayashida", "score": "64 64"},
+          {"round": 1, "match_num": 6, "winner_name": "K. Gibbs", "score": "64 62"},
+          {"round": 1, "match_num": 7, "winner_name": "s. pumar", "score": "26 64 61"},
+          {"round": 1, "match_num": 8, "winner_name": "Y. Lizarazo", "score": "63 61"},
+          {"round": 1, "match_num": 9, "winner_name": "A. Ocampo", "score": "60 61"}
         ],
         "round_labels": [
           "Round of 32",
@@ -242,7 +259,7 @@
           "Final"
         ],
         "num_rounds": 5,
-        "wtn_gm": 19.6555
+        "wtn_gm": 19.6545
       }
     }
   },
@@ -275,38 +292,50 @@
           {"pos": 4, "name": "PIGOSSI, Laura", "country": "BRA", "wtn": "10.83"},
           {"pos": 5, "entry": "Q", "name": "VOGT, Marie", "country": "GER", "wtn": "12.61"},
           {"pos": 6, "name": "ROMERO, Camila", "country": "ECU", "wtn": "14.55"},
-          {"pos": 7, "name": "TONA, Miriana", "country": "ITA", "wtn": "11.89"},
+          {"pos": 7, "name": "TONA, Miriana", "country": "ITA", "wtn": "12.22"},
           {"pos": 8, "seed": "7", "entry": "WC", "name": "PAPAMICHAIL, Despina", "country": "GRE", "wtn": "12.25"},
           {"pos": 9, "seed": "3", "name": "RIERA, Julia", "country": "ARG", "wtn": "9.94"},
           {"pos": 10, "name": "GONZALEZ DANIELE, Justina", "country": "ARG", "wtn": "13.41"},
           {"pos": 11, "name": "TEIXIDO GARCIA, Aran", "country": "ESP", "wtn": "12.32"},
-          {"pos": 12, "name": "ALVES, Carolina", "country": "BRA", "wtn": "12.04"},
-          {"pos": 13, "name": "OZ, Ipek", "country": "TUR", "wtn": "10.43"},
+          {"pos": 12, "name": "ALVES, Carolina", "country": "BRA", "wtn": "12.22"},
+          {"pos": 13, "name": "OZ, Ipek", "country": "TUR", "wtn": "10.46"},
           {"pos": 14, "entry": "WC", "name": "FERNANDEZ, Bianca", "country": "CAN", "wtn": "15.06"},
           {"pos": 15, "name": "MA, Lea", "country": "USA", "wtn": "10.72"},
-          {"pos": 16, "seed": "5", "name": "HERCOG, Polona", "country": "SLO", "wtn": "10.19"},
+          {"pos": 16, "seed": "5", "name": "HERCOG, Polona", "country": "SLO", "wtn": "10.23"},
           {"pos": 17, "seed": "6", "name": "LEPCHENKO, Varvara", "country": "USA", "wtn": "10.78"},
           {"pos": 18, "entry": "Q", "name": "RENCHELI, Abigail", "country": "USA", "wtn": "14.55"},
           {"pos": 19, "name": "AKLI, Ayana", "country": "USA", "wtn": "10.91"},
-          {"pos": 20, "name": "CHERUBINI, Diletta", "country": "ITA", "wtn": "11.48"},
+          {"pos": 20, "name": "CHERUBINI, Diletta", "country": "ITA", "wtn": "11.6"},
           {"pos": 21, "entry": "Q", "name": "LABRANA, Fernanda", "country": "CHI", "wtn": "13.15"},
           {"pos": 22, "name": "AYALA, Lourdes", "country": "ARG", "wtn": "15.39"},
           {"pos": 23, "name": "EGOROVA, Daria", "wtn": "10.23"},
           {"pos": 24, "seed": "4", "name": "SEMENISTAJA, Darja", "country": "LAT", "wtn": "10.87"},
           {"pos": 25, "seed": "8", "name": "WOLFF, Vivian", "country": "USA", "wtn": "11.94"},
-          {"pos": 26, "name": "STRAKHOVA, Valeriya", "country": "UKR", "wtn": "11.26"},
+          {"pos": 26, "name": "STRAKHOVA, Valeriya", "country": "UKR", "wtn": "10.84"},
           {"pos": 27, "name": "REASCO GONZALEZ, Mell", "country": "ECU", "wtn": "12.06"},
           {"pos": 28, "entry": "Q", "name": "OSBORNE, Alexandra", "country": "AUS", "wtn": "15.08"},
           {"pos": 29, "name": "KULAMBAYEVA, Zhibek", "country": "KAZ", "wtn": "11.21"},
-          {"pos": 30, "name": "COLMEGNA, Martina", "country": "ITA", "wtn": "12.71"},
+          {"pos": 30, "name": "COLMEGNA, Martina", "country": "ITA", "wtn": "13.51"},
           {"pos": 31, "name": "ZOLOTAREVA, Anastasia", "wtn": "11.93"},
-          {"pos": 32, "seed": "2", "name": "SAMSON, Laura", "country": "CZE", "wtn": "9.84"}
+          {"pos": 32, "seed": "2", "name": "SAMSON, Laura", "country": "CZE", "wtn": "9.95"}
         ],
         "matches": [
+          {"round": 1, "match_num": 0, "winner_name": "T. Maria", "score": "75 61"},
           {"round": 1, "match_num": 1, "winner_name": "L. Pigossi", "score": "60 63"},
+          {"round": 1, "match_num": 2, "winner_name": "M. Vogt", "score": "63 62"},
+          {"round": 1, "match_num": 3, "winner_name": "M. Tona", "score": "62 64"},
+          {"round": 1, "match_num": 4, "winner_name": "J. Riera", "score": "61 61"},
           {"round": 1, "match_num": 5, "winner_name": "C. Alves", "score": "62 62"},
+          {"round": 1, "match_num": 6, "winner_name": "I. Oz", "score": "62 61"},
           {"round": 1, "match_num": 7, "winner_name": "P. Hercog", "score": "63 62"},
-          {"round": 1, "match_num": 14, "winner_name": "Z. Kulambayeva", "score": "61 67(3) 75"}
+          {"round": 1, "match_num": 8, "winner_name": "A. Rencheli", "score": "62 62"},
+          {"round": 1, "match_num": 9, "winner_name": "D. Cherubini", "score": "62 67(3) 62"},
+          {"round": 1, "match_num": 10, "winner_name": "F. Labrana", "score": "46 62 62"},
+          {"round": 1, "match_num": 11, "winner_name": "D. Semenistaja", "score": "67(6) 63 63"},
+          {"round": 1, "match_num": 12, "winner_name": "V. Strakhova", "score": "75 36 64"},
+          {"round": 1, "match_num": 13, "winner_name": "M. Reasco Gonzalez", "score": "46 63 63"},
+          {"round": 1, "match_num": 14, "winner_name": "Z. Kulambayeva", "score": "61 67(3) 75"},
+          {"round": 1, "match_num": 15, "winner_name": "A. Zolotareva", "score": "16 76(5) 31 RET"}
         ],
         "round_labels": [
           "Round of 32",
@@ -316,7 +345,7 @@
           "Final"
         ],
         "num_rounds": 5,
-        "wtn_gm": 12.2531
+        "wtn_gm": 12.289
       },
       "QS":
       {
@@ -348,6 +377,32 @@
           "Qualifier"
         ],
         "num_rounds": 2
+      },
+      "MDD":
+      {
+        "tournament_name": "Quito Open",
+        "location": "QUITO, ECU",
+        "dates": "November 30 - December 6 2026",
+        "prize": "$ 115,000",
+        "surface": "Clay",
+        "draw_type": "DOUBLES MAIN DRAW",
+        "draw_size": 8,
+        "players": [
+          {"pos": 1, "seed": "1", "name": "KULAMBAYEVA, Zhibek / STRAKHOVA, Valeriya", "country": "KAZ", "members": [{"name": "KULAMBAYEVA, Zhibek", "country": "KAZ", "wtn": "11.21"}, {"name": "STRAKHOVA, Valeriya", "country": "UKR", "wtn": "10.84"}]},
+          {"pos": 2, "entry": "WC", "name": "REASCO GONZALEZ, Mell / ROMERO, Camila", "country": "ECU", "members": [{"name": "REASCO GONZALEZ, Mell", "country": "ECU", "wtn": "12.06"}, {"name": "ROMERO, Camila", "country": "ECU", "wtn": "14.55"}]},
+          {"pos": 3, "name": "EGOROVA, Daria / RIERA, Julia", "members": [{"name": "EGOROVA, Daria", "wtn": "10.23"}, {"name": "RIERA, Julia", "country": "ARG", "wtn": "9.94"}]},
+          {"pos": 4, "name": "LEPCHENKO, Varvara / ZOLOTAREVA, Anastasia", "country": "USA", "members": [{"name": "LEPCHENKO, Varvara", "country": "USA", "wtn": "10.78"}, {"name": "ZOLOTAREVA, Anastasia", "wtn": "11.93"}]},
+          {"pos": 5, "name": "AKLI, Ayana / RENCHELI, Abigail", "country": "USA", "members": [{"name": "AKLI, Ayana", "country": "USA", "wtn": "10.91"}, {"name": "RENCHELI, Abigail", "country": "USA", "wtn": "14.55"}]},
+          {"pos": 6, "name": "OZ, Ipek / PAPAMICHAIL, Despina", "country": "TUR", "members": [{"name": "OZ, Ipek", "country": "TUR", "wtn": "10.46"}, {"name": "PAPAMICHAIL, Despina", "country": "GRE", "wtn": "12.25"}]},
+          {"pos": 7, "name": "MCGIFFIN, Tenika / OSBORNE, Alexandra", "country": "AUS", "members": [{"name": "MCGIFFIN, Tenika", "country": "AUS", "wtn": "-"}, {"name": "OSBORNE, Alexandra", "country": "AUS", "wtn": "15.08"}]},
+          {"pos": 8, "seed": "2", "name": "PIGOSSI, Laura / SEMENISTAJA, Darja", "country": "BRA", "members": [{"name": "PIGOSSI, Laura", "country": "BRA", "wtn": "10.83"}, {"name": "SEMENISTAJA, Darja", "country": "LAT", "wtn": "10.87"}]}
+        ],
+        "round_labels": [
+          "Quarterfinals",
+          "Semifinals",
+          "Final"
+        ],
+        "num_rounds": 3
       }
     }
   },
@@ -384,7 +439,7 @@
           {"pos": 14, "entry": "WC", "name": "BALKAN, Zumra", "country": "TUR", "itf_id": "800636913", "wtn": "17.67"},
           {"pos": 15, "name": "LUESCHER, Sophie", "country": "SUI", "itf_id": "800440790", "wtn": "13.03"},
           {"pos": 16, "seed": "7", "name": "TREVISAN, Federica", "country": "ITA", "itf_id": "800425167", "wtn": "14.41"},
-          {"pos": 17, "seed": "5", "name": "YORUK, Ilay", "country": "TUR", "itf_id": "800394109", "wtn": "13.11"},
+          {"pos": 17, "seed": "5", "name": "YORUK, Ilay", "country": "TUR", "itf_id": "800394109", "wtn": "13.46"},
           {"pos": 18, "name": "SEVCIKOVA, Linda", "country": "CZE", "itf_id": "800397759", "wtn": "15.9"},
           {"pos": 19, "name": "KARTSEVA, Anna", "country": "RUS", "itf_id": "800587831", "wtn": "14.72"},
           {"pos": 20, "name": "BOEHNER, Laura", "country": "GER", "itf_id": "800401434", "wtn": "14.91"},
@@ -403,6 +458,7 @@
         ],
         "matches": [
           {"round": 1, "match_num": 3, "winner_name": "S. Tsujioka", "score": "60 61"},
+          {"round": 1, "match_num": 6, "winner_name": "C. Diaz Adrover", "score": "60 60"},
           {"round": 1, "match_num": 7, "winner_name": "F. Trevisan", "score": "60 61"},
           {"round": 1, "match_num": 8, "winner_name": "I. Yoruk", "score": "62 46 62"},
           {"round": 1, "match_num": 14, "winner_name": "A. Oana", "score": "62 64"}
@@ -415,7 +471,7 @@
           "Final"
         ],
         "num_rounds": 5,
-        "wtn_gm": 15.735
+        "wtn_gm": 15.7479
       }
     }
   }
