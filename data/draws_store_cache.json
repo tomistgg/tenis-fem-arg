@@ -80,6 +80,34 @@
         ],
         "num_rounds": 5,
         "wtn_gm": 10.4299
+      },
+      "MDD":
+      {
+        "tournament_name": "Open Angers Loire Trelaze",
+        "location": "ANGERS, FRA",
+        "dates": "November 30- December 6 2026",
+        "prize": "€ 100,000",
+        "surface": "Hard, Indoor",
+        "draw_type": "DOUBLES MAIN DRAW",
+        "draw_size": 8,
+        "players": [
+          {"pos": 1, "seed": "1", "name": "CASCINO, Estelle / FOSSA HUERGO, Nicole", "country": "FRA", "members": [{"name": "CASCINO, Estelle", "country": "FRA", "wtn": "-"}, {"name": "FOSSA HUERGO, Nicole", "country": "ARG", "wtn": "-"}]},
+          {"pos": 3, "name": "ILIEV, Sarah / LIM, Jenny", "country": "FRA", "members": [{"name": "ILIEV, Sarah", "country": "FRA", "wtn": "12.81"}, {"name": "LIM, Jenny", "country": "FRA", "wtn": "12.19"}]},
+          {"pos": 4, "name": "CIRIC BAGARIC, Lucija / MORATELLI, Angelica", "country": "CRO", "members": [{"name": "CIRIC BAGARIC, Lucija", "country": "CRO", "wtn": "11.17"}, {"name": "MORATELLI, Angelica", "country": "ITA", "wtn": "15.05"}]},
+          {"pos": 5, "name": "FALKOWSKA, Weronika / NAHIMANA, Sada", "country": "POL", "members": [{"name": "FALKOWSKA, Weronika", "country": "POL", "wtn": "11.06"}, {"name": "NAHIMANA, Sada", "country": "BDI", "wtn": "11.83"}]},
+          {"pos": 6, "name": "BROOKS, Madeleine / HEWITT, Dalayna", "country": "GBR", "members": [{"name": "BROOKS, Madeleine", "country": "GBR", "wtn": "-"}, {"name": "HEWITT, Dalayna", "country": "USA", "wtn": "10.71"}]},
+          {"pos": 7, "name": "HODZIC, Mina / LIU, Min", "country": "GER", "members": [{"name": "HODZIC, Mina", "country": "GER", "wtn": "12.17"}, {"name": "LIU, Min", "country": "CHN", "wtn": "15.7"}]},
+          {"pos": 8, "seed": "2", "name": "PRIDANKINA, Elena / SALDEN, Lara", "members": [{"name": "PRIDANKINA, Elena", "wtn": "9.76"}, {"name": "SALDEN, Lara", "country": "BEL", "wtn": "-"}]}
+        ],
+        "byes": [
+          2
+        ],
+        "round_labels": [
+          "Quarterfinals",
+          "Semifinals",
+          "Final"
+        ],
+        "num_rounds": 3
       }
     }
   },
@@ -457,11 +485,22 @@
           {"pos": 32, "seed": "2", "name": "PETKOVIC, Anna", "country": "GER", "itf_id": "800508954", "wtn": "12.35"}
         ],
         "matches": [
+          {"round": 1, "match_num": 0, "winner_name": "C. Todoni", "score": "62 63"},
+          {"round": 1, "match_num": 1, "winner_name": "M. Jankovic", "score": "61 61"},
+          {"round": 1, "match_num": 2, "winner_name": "A. Safta", "score": "46 63 62"},
           {"round": 1, "match_num": 3, "winner_name": "S. Tsujioka", "score": "60 61"},
+          {"round": 1, "match_num": 4, "winner_name": "S. Noguchi", "score": "57 62 62"},
+          {"round": 1, "match_num": 5, "winner_name": "V. Bruno", "score": "76(3) 16 75"},
           {"round": 1, "match_num": 6, "winner_name": "C. Diaz Adrover", "score": "60 60"},
           {"round": 1, "match_num": 7, "winner_name": "F. Trevisan", "score": "60 61"},
           {"round": 1, "match_num": 8, "winner_name": "I. Yoruk", "score": "62 46 62"},
-          {"round": 1, "match_num": 14, "winner_name": "A. Oana", "score": "62 64"}
+          {"round": 1, "match_num": 9, "winner_name": "L. Boehner", "score": "36 76(4) 60"},
+          {"round": 1, "match_num": 10, "winner_name": "F. Marino", "score": "63 61"},
+          {"round": 1, "match_num": 11, "winner_name": "A. Lacinova", "score": "36 63 61"},
+          {"round": 1, "match_num": 12, "winner_name": "A. Amiraghyan", "score": "61 60"},
+          {"round": 1, "match_num": 13, "winner_name": "K. Vaja", "score": "64 64"},
+          {"round": 1, "match_num": 14, "winner_name": "A. Oana", "score": "62 64"},
+          {"round": 1, "match_num": 15, "winner_name": "A. Petkovic", "score": "60 76(4)"}
         ],
         "round_labels": [
           "Round of 32",
