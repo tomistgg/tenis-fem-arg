@@ -1,18 +1,18 @@
 {
   "files": {
     "wta_full_calendar_cache.json": {
-      "from": "2026-11-04",
+      "from": "2026-11-05",
       "to": "2027-12-31",
-      "fetchedAt": "2026-12-02T18:49:27Z",
-      "lastAttemptAt": "2026-12-02T18:49:27Z",
-      "fetchedRunId": "20261202T184852Z-dc858e0146",
-      "lastAttemptRunId": "20261202T184852Z-dc858e0146"
+      "fetchedAt": "2026-12-03T07:41:44Z",
+      "lastAttemptAt": "2026-12-03T07:41:44Z",
+      "fetchedRunId": "20261203T074112Z-5f22208378",
+      "lastAttemptRunId": "20261203T074112Z-5f22208378"
     },
     "itf_calendar_cache.json": {
       "year": 2026,
-      "count": 723,
-      "fetchedAt": "2026-12-02T18:50:10Z",
-      "lastAttemptAt": "2026-12-02T18:50:10Z",
+      "count": 726,
+      "fetchedAt": "2026-12-03T07:45:11Z",
+      "lastAttemptAt": "2026-12-03T07:45:11Z",
       "endYear": 2027
     }
   },
@@ -1294,16 +1294,16 @@
         "completedAt": "2026-11-30T05:55:23Z"
       },
       "https://www.wtatennis.com/tournaments/2056/angers-125/2026/player-list": {
-        "fetchedAt": "2026-12-02T18:50:16Z"
+        "fetchedAt": "2026-12-03T08:02:36Z"
       },
       "w-itf-per-2026-001": {
-        "fetchedAt": "2026-12-02T18:50:36Z"
+        "fetchedAt": "2026-12-03T08:03:03Z"
       },
       "https://www.wtatennis.com/tournaments/1118/quito-125/2026/player-list": {
-        "fetchedAt": "2026-12-02T18:50:16Z"
+        "fetchedAt": "2026-12-03T08:02:36Z"
       },
       "w-itf-tur-2026-031": {
-        "fetchedAt": "2026-12-02T18:50:16Z"
+        "fetchedAt": "2026-12-03T08:02:36Z"
       }
     }
   }
