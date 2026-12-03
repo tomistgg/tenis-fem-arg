@@ -126,6 +126,7 @@
       ["wta_tour","north_central_america","WTA 250 Austin","WTA 250","Hard","USA","2027-02-22","2027-02-28","WTA","",2082,"wta:2082:2027"],
       ["wta_125","europe","WTA 125 Les Sables D'Olonne","WTA 125","Hard","FRA","2027-02-22","2027-02-27","WTA","",1157,"wta:1157:2027"],
       ["wta_125","europe","WTA 125 Antalya 1","WTA 125","Clay","TUR","2027-02-23","2027-02-28","WTA","",1124,"wta:1124:2027"],
+      ["itf","south_america","W15 Lima","W15","Clay","PER","2027-02-22","2027-02-28","ITF","w-itf-per-2027-002","","itf:w-itf-per-2027-002"],
       ["itf","north_central_america","W35 Arcadia, CA","W35","Hard","USA","2027-02-22","2027-02-28","ITF","w-itf-usa-2027-013","","itf:w-itf-usa-2027-013"],
       ["itf","north_central_america","W15 Port St. Lucie","W15","Hard","USA","2027-02-22","2027-02-28","ITF","w-itf-usa-2027-012","","itf:w-itf-usa-2027-012"],
       ["itf","europe","W75 Porto 3","W75","Hard","POR","2027-02-22","2027-02-28","ITF","w-itf-por-2027-003","","itf:w-itf-por-2027-003"],
@@ -176,7 +177,8 @@
       ["itf","europe","W15 Antalya 9","W15","Clay","TUR","2027-03-29","2027-04-04","ITF","w-itf-tur-2027-013","","itf:w-itf-tur-2027-013"]
     ],
     "Week of April 5": [
-      ["wta_tour","europe","WTA 500 Linz","WTA 500","Clay","AUT","2027-04-05","2027-04-11","WTA","",528,"wta:528:2027"]
+      ["wta_tour","europe","WTA 500 Linz","WTA 500","Clay","AUT","2027-04-05","2027-04-11","WTA","",528,"wta:528:2027"],
+      ["itf","europe","W100 Calvi","W100","Hard","FRA","2027-04-05","2027-04-11","ITF","w-itf-fra-2027-007","","itf:w-itf-fra-2027-007"]
     ],
     "Week of April 12": [
       ["wta_tour","europe","WTA 500 Stuttgart","WTA 500","Clay","GER","2027-04-12","2027-04-18","WTA","",1051,"wta:1051:2027"],
@@ -184,6 +186,7 @@
     ],
     "Week of April 19": [
       ["wta_tour","europe","WTA 1000 Madrid","WTA 1000","Clay","ESP","2027-04-20","2027-05-02","WTA","",1038,"wta:1038:2027"],
+      ["itf","europe","W50 Nice","W50","Clay","FRA","2027-04-19","2027-04-25","ITF","w-itf-fra-2027-014","","itf:w-itf-fra-2027-014"],
       ["itf","europe","W50 Roehampton","W50","Hard","GBR","2027-04-19","2027-04-24","ITF","w-itf-gbr-2027-003","","itf:w-itf-gbr-2027-003"]
     ],
     "Week of April 26": [
