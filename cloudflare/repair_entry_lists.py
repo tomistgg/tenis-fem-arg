@@ -24,7 +24,7 @@ def repair_entry_lists(keys: list[str]) -> None:
         create_driver,
         process_tournaments,
     )
-    from populate_data.itf_load_new import update_csv_smart
+    from populate_data.itf_load_new import _load_cached_tournament_ids, update_csv_smart
     from site_renderer import _tournament_inputs
     from utils import (
         dumps_entry_lists_cache,
@@ -41,8 +41,12 @@ def repair_entry_lists(keys: list[str]) -> None:
     if keys:
         groups, weeks = _tournament_inputs(data)
         today = madrid_today().isoformat()
+        tournament_ids = _load_cached_tournament_ids()
         selected = {
-            week: {key: event for key, event in tournaments.items() if key in keys and event["endDate"] >= today}
+            week: {
+                key: {**event, "tournamentId": tournament_ids.get(key)}
+                for key, event in tournaments.items() if key in keys and event["endDate"] >= today
+            }
             for week, tournaments in groups.items()
         }
         selected = {week: tournaments for week, tournaments in selected.items() if tournaments}

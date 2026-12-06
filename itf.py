@@ -715,7 +715,7 @@ def _lookup_acceptance_url_from_calendar(tournament_key):
     if not key_norm:
         return None
 
-    for item in _itf_calendar_raw or []:
+    for item in _itf_calendar_raw or _load_itf_calendar_disk_cache():
         item_key = (item.get("tournamentKey") or "").strip().lower()
         item_link = (item.get("tournamentLink") or "").strip()
         link_key = item_link.rstrip("/").split("/")[-1].lower() if item_link else ""
