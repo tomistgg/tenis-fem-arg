@@ -230,7 +230,7 @@ def test_itf_acceptance_polls_first_run_and_madrid_noon_every_day(monkeypatch, d
 
 
 @pytest.mark.parametrize("day", ["2026-01-07", "2026-07-08"])
-def test_cloudflare_itf_acceptance_polls_each_madrid_morning_slot_once(monkeypatch, day):
+def test_cloudflare_itf_acceptance_polls_madrid_slots_with_same_day_catch_up(monkeypatch, day):
     start = datetime.fromisoformat(day).replace(tzinfo=main.MADRID)
     tournament_start = (start + timedelta(days=14 - start.weekday())).date().isoformat()
     key = "w-itf-arg-2026-fixture"
@@ -260,7 +260,12 @@ def test_cloudflare_itf_acceptance_polls_each_madrid_morning_slot_once(monkeypat
         (0, 11, 59, 3),
         (0, 12, 0, 3),
         (0, 20, 0, 3),
-        (1, 6, 0, 4),
+        (1, 8, 0, 4),
+        (1, 12, 0, 5),
+        (1, 14, 0, 5),
+        (2, 5, 59, 5),
+        (2, 13, 0, 6),
+        (2, 20, 0, 6),
     ]:
         current_time = (start + timedelta(days=day_offset)).replace(hour=hour, minute=minute)
         _, cache = main.process_tournaments(None, groups, {tournament_start: "Week"}, cache)
@@ -268,7 +273,7 @@ def test_cloudflare_itf_acceptance_polls_each_madrid_morning_slot_once(monkeypat
         assert cache[key][0]["name"] == player["name"]
         assert cache[key][0]["pos"] == player["pos"]
         if calls:
-            last_slot = calls[-1].replace(hour=calls[-1].hour // 2 * 2, minute=0)
+            last_slot = calls[-1].replace(hour=min(calls[-1].hour // 2 * 2, 10), minute=0)
             assert state[key]["last_cloudflare_poll_slot"] == last_slot.strftime("%Y-%m-%dT%H:%M")
 
 

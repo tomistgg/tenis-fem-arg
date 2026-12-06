@@ -1248,9 +1248,10 @@ def process_tournaments(
     _past_noon_spain = _now.hour >= 12
     cloudflare_collection = os.getenv("WTARG_CLOUDFLARE_PACING") == "1"
     itf_poll_slot = None
-    if cloudflare_collection and 6 <= _now.hour < 12:
-        # A delayed scheduled run can fill the current Madrid polling window once.
-        itf_poll_slot = f"{today_str}T{_now.hour // 2 * 2:02d}:00"
+    if cloudflare_collection and _now.hour >= 6:
+        # A later run can fill a missed final morning check once that day.
+        slot_hour = min(_now.hour // 2 * 2, 10)
+        itf_poll_slot = f"{today_str}T{slot_hour:02d}:00"
     current_monday_str = (_now - timedelta(days=_now.weekday())).strftime("%Y-%m-%d")
     acceptance_state = _load_acceptance_state()
     acceptance_state_dirty = False

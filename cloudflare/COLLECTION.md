@@ -21,6 +21,9 @@ are disabled unless `WTARG_CLOUDFLARE_ENABLED=true`, and collection is restricte
 the repository's default branch. It shares the legacy workflow's concurrency group. The legacy
 workflow continues unchanged by default; it gates off when the new collector is enabled.
 
+ITF acceptance lists and withdrawals use the 06:00, 08:00 and 10:00 Madrid polling slots.
+If the 10:00 slot is missed, a later collection can fill it once before Madrid midnight.
+
 This workflow updates data, not website code. The separate manual website-code workflow is
 prepared in `.github/workflows/cloudflare-website.yml`; see [WEBSITE.md](WEBSITE.md). It remains
 gated off and requires a matching accepted code/data generation before publishing. Complete its
