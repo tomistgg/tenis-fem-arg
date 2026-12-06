@@ -114,7 +114,8 @@ test('activation applies data, every fragment and identities together while pres
     assert.equal(result.context.WTARG_DATA.tournaments.new.length, 0);
     assert.equal(result.context.__WTA_PLAYER_MAPPING__[0].name, 'Player');
     assert.deepEqual(result.slot.childNodes.map(item => item.text), ['fixed', 'remote']);
-    assert.match(result.status.textContent, /Saved data loaded/);
+    assert.equal(result.status.hidden, true);
+    assert.equal(result.status.textContent, '');
 });
 
 for (const multiple of [false, true]) {

@@ -37,8 +37,8 @@ Use this order after the remaining migration gates are approved:
    code. Keep the existing website available throughout this preparation.
 3. Dispatch `Publish Cloudflare-backed Website` from the default branch only after the API and
    reviewed code have matching application versions.
-4. Verify the deployed website's API loading, fallback, refresh status and cooldown before retiring
-   the old website publishing path.
+4. Verify the deployed website's API loading, fallback and automatic adoption of compatible
+   releases before retiring the old website publishing path.
 
 The old website can temporarily use its static fallback while the newly accepted API generation
 targets the new code. A successful new website build does not itself publish a data generation or

@@ -8,40 +8,34 @@ const oldRelease = 'a'.repeat(64), newRelease = 'b'.repeat(64), version = 'c'.re
 const settle = async () => { for (let index = 0; index < 6; index++) await new Promise(setImmediate); };
 
 async function fixture(options = {}) {
-    const baseState = {enabled: true, jobId: null, state: 'idle', progress: '', nextRefreshAt: 0,
-        nextCollectionAt: 0, currentReleaseId: oldRelease, lastSuccessAt: null, serverNow: 1000000, error: null};
+    const baseState = {enabled: true, state: 'idle', progress: '', currentReleaseId: oldRelease, error: null};
     const f = {now: 1000000, requests: [], timers: new Map(), events: {}, documentEvents: {},
         reloads: 0, syncs: 0, storage: options.storage || new Map(),
         manifest: {schemaVersion: 1, releaseId: newRelease, applicationVersion: version}, ...options,
         state: {...baseState, ...options.state}};
-    const element = () => ({hidden: true, disabled: false, textContent: '', dataset: {}, listeners: {},
-        addEventListener(name, callback) { this.listeners[name] = callback; }});
-    f.menu = element(); f.button = element(); f.progress = element();
-    const elements = {'wtarg-refresh-menu': f.menu, 'wtarg-refresh-button': f.button, 'wtarg-refresh-status': f.progress};
-    class Clock extends Date { static now() { return f.now; } }
+    f.progress = {hidden: true, textContent: '', dataset: {}};
     let sequence = 0;
     const document = {visibilityState: 'visible',
-        getElementById: id => elements[id],
+        getElementById: id => id === 'wtarg-refresh-status' ? f.progress : null,
         querySelector: selector => ({content: selector.includes('wtarg-api') ? f.config ?? '/' : version}),
         addEventListener: (name, callback) => { f.documentEvents[name] = callback; }};
-    const context = {document, Date: Clock, URL, AbortController, TextDecoder, Uint8Array,
+    const context = {document, URL, AbortController, TextDecoder, Uint8Array,
         location: {origin: 'http://127.0.0.1:8766', reload() { f.reloads++; }},
         sessionStorage: {getItem: key => f.storage.get(key), setItem: (key, value) => f.storage.set(key, value)},
-        __WTARG_APP_READY__: Promise.resolve(), WTARG_READ_API: {releaseId: oldRelease},
+        __WTARG_APP_READY__: Promise.resolve(), WTARG_READ_API: options.fallback ? undefined : {releaseId: oldRelease},
         syncUrlStateForTab() { f.syncs++; },
         addEventListener: (name, callback) => { f.events[name] = callback; },
         setTimeout(callback, delay) { const id = ++sequence; f.timers.set(id, {callback, at: f.now + delay}); return id; },
         clearTimeout(id) { f.timers.delete(id); },
         async fetch(url, init) {
             f.requests.push({url, init});
+            assert.equal(init.method, 'GET');
             if (url.endsWith('/manifest')) return Response.json(f.manifest);
-            if (init.method === 'POST' && f.pendingPost) return f.pendingPost;
-            return Response.json(f.state, {status: init.method === 'POST' ? f.postCode || 202 : f.getCode || 200});
+            return Response.json(f.state, {status: f.getCode || 200});
         }};
     context.window = context; f.context = context; f.document = document;
     vm.runInNewContext(source, context);
     await settle();
-    f.click = async () => { f.button.listeners.click(); await settle(); };
     f.advance = async milliseconds => {
         f.now += milliseconds;
         while (true) {
@@ -57,56 +51,44 @@ test('static builds and invalid API configuration make no refresh requests', asy
     for (const config of ['', 'javascript:alert(1)', 'https://example.com/private']) {
         const f = await fixture({config});
         assert.deepEqual(f.requests, []);
-        assert.equal(f.menu.hidden, true);
+        assert.equal(f.progress.hidden, true);
     }
 });
 
-test('server-clock cooldown counts down locally without repeated network reads', async () => {
-    const f = await fixture({now: 1000, state: {serverNow: 1000000, nextRefreshAt: 1120000}});
-    assert.equal(f.button.textContent, 'Refresh (2:00)');
-    assert.equal(f.button.disabled, true);
-    await f.advance(60000);
-    assert.equal(f.button.textContent, 'Refresh (1:00)');
-    await f.advance(60000);
-    assert.equal(f.button.disabled, false);
+test('a visible idle page adopts a new scheduled release without user input', async () => {
+    const f = await fixture();
+    f.state = {...f.state, state: 'complete', currentReleaseId: newRelease};
+    await f.advance(299999);
     assert.equal(f.requests.length, 1);
+    await f.advance(1);
+    assert.deepEqual(f.requests.map(({url}) => new URL(url).pathname), [
+        '/wtarg/v1/status', '/wtarg/v1/status', '/wtarg/v1/manifest',
+    ]);
+    assert.equal(f.reloads, 1);
+    assert.equal(f.syncs, 1);
 });
 
 test('disabled collection and failed status preserve the current release', async () => {
     const disabled = await fixture({state: {enabled: false}});
-    assert.equal(disabled.button.disabled, true);
     assert.match(disabled.progress.textContent, /not enabled/);
     const unavailable = await fixture({getCode: 503});
     assert.match(unavailable.progress.textContent, /status is unavailable/);
     assert.equal(unavailable.context.WTARG_READ_API.releaseId, oldRelease);
     assert.equal(unavailable.reloads, 0);
-    unavailable.postCode = 401;
-    await unavailable.click();
-    assert.match(unavailable.progress.textContent, /could not be requested/);
-    assert.equal(unavailable.reloads, 0);
 });
 
-test('Refresh sends one empty POST and reports a queue without claiming live collection', async () => {
-    const f = await fixture();
-    let resolvePost;
-    f.pendingPost = new Promise(resolve => { resolvePost = resolve; });
-    f.button.listeners.click(); f.button.listeners.click();
-    await settle();
-    assert.equal(f.requests.filter(request => request.init.method === 'POST').length, 1);
-    const post = f.requests.find(request => request.init.method === 'POST');
-    assert.equal(post.url, 'http://127.0.0.1:8766/wtarg/v1/refresh');
-    assert.equal(post.init.body, undefined);
-    assert.equal(post.init.credentials, 'omit');
-    resolvePost(Response.json({...f.state, jobId: 'job', state: 'queued', nextCollectionAt: f.now + 7200000}));
-    await settle();
-    assert.equal(f.button.textContent, 'Update queued');
-    assert.match(f.progress.textContent, /waiting for the collector/);
-    assert.match(f.progress.textContent, /every two hours/);
-    assert.doesNotMatch(f.progress.textContent, /live/i);
+test('idle and legacy queued states stay quiet and do not start a fast poll', async () => {
+    for (const state of ['idle', 'queued']) {
+        const f = await fixture({state: {state, progress: 'Queued for the scheduled collector.'}});
+        assert.equal(f.progress.hidden, true);
+        assert.equal(f.progress.textContent, '');
+        await f.advance(15000);
+        assert.equal(f.requests.length, 1);
+    }
 });
 
 test('active polling pauses in a hidden page and visibility/focus requests coalesce', async () => {
-    const f = await fixture({state: {state: 'queued', jobId: 'job'}});
+    const f = await fixture({state: {state: 'collecting'}});
     await f.advance(15000);
     assert.equal(f.requests.length, 2);
     f.document.visibilityState = 'hidden'; f.documentEvents.visibilitychange();
@@ -139,37 +121,35 @@ test('a completed observed job synchronizes URL state and reloads one compatible
     assert.equal(again.reloads, 0);
 });
 
-test('initial terminal status never causes fallback reload loops; a user request can adopt it', async () => {
-    const f = await fixture({state: {state: 'complete', currentReleaseId: newRelease}});
-    delete f.context.WTARG_READ_API;
+test('initial terminal status leaves the static fallback in place until new collection is observed', async () => {
+    const f = await fixture({fallback: true, state: {state: 'complete', currentReleaseId: newRelease}});
     f.events.focus(); await settle();
     assert.equal(f.reloads, 0);
     assert.equal(f.requests.some(request => request.url.endsWith('/manifest')), false);
-    await f.click();
+    f.state.state = 'collecting';
+    await f.advance(300000);
+    f.state.state = 'complete';
+    await f.advance(15000);
     assert.equal(f.reloads, 1);
 });
 
 test('incompatible releases and invalid status never replace current data', async () => {
-    const f = await fixture({state: {state: 'queued', jobId: 'job'}});
+    const f = await fixture({state: {state: 'collecting'}});
     f.state = {...f.state, state: 'partial', currentReleaseId: newRelease};
     f.manifest.applicationVersion = 'd'.repeat(64);
     await f.advance(15000);
     assert.equal(f.reloads, 0);
     assert.match(f.progress.textContent, /newer website version/);
     assert.equal(f.context.WTARG_READ_API.releaseId, oldRelease);
-    const malformed = await fixture({state: {nextRefreshAt: -1}});
+    const malformed = await fixture({state: {currentReleaseId: [oldRelease]}});
     assert.match(malformed.progress.textContent, /status is unavailable/);
     assert.equal(malformed.reloads, 0);
 });
 
-test('server errors and progress are displayed as text and cooldown responses are authoritative', async () => {
+test('server errors and progress are displayed as text', async () => {
     const f = await fixture();
-    f.state = {...f.state, state: 'failed', progress: '<strong>Saved</strong>', error: '<img src=x onerror=alert(1)>',
-        nextRefreshAt: f.now + 120000};
-    f.postCode = 429;
-    await f.click();
-    assert.equal(f.button.disabled, true);
-    assert.equal(f.button.textContent, 'Refresh (2:00)');
+    f.state = {...f.state, state: 'failed', progress: '<strong>Saved</strong>', error: '<img src=x onerror=alert(1)>'};
+    f.events.focus(); await settle();
     assert.match(f.progress.textContent, /<img src=x onerror=alert\(1\)>/);
     assert.equal(f.progress.innerHTML, undefined);
     assert.equal(f.reloads, 0);

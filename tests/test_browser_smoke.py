@@ -277,8 +277,10 @@ def test_generated_site_loads_rankings_bundle_offline(offline_generated_site):
                     for (const select of [historySelect, roadSelect]) {
                         select.add(new Option('Fixture Player', 'Fixture Player'));
                     }
-                    if (!historySelect.querySelector('option[value="__ALL__"]')) {
-                        historySelect.add(new Option('All Players', '__ALL__'));
+                    for (const value of ['', '__ALL__']) {
+                        if (!historySelect.querySelector(`option[value="${value}"][data-wtarg-static]`)) {
+                            throw new Error('Match History is missing a fixed player option');
+                        }
                     }
                     historyData = [];
 

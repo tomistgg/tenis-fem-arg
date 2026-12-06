@@ -313,8 +313,8 @@ unaccepted state; a zero-row update alone is not treated as transaction failure.
    collection gates together. Verify one real collector run, its pacing, saved checkpoint,
    publication outcome and recovery evidence before treating the new collector as operational.
 4. Publish the matching website through the manual workflow in [WEBSITE.md](WEBSITE.md). Verify
-   API loading, static fallback, historical views, current selections, Refresh progress and the
-   shared two-minute cooldown. ITF collection keeps its two-hour interval.
+   API loading, static fallback, historical views, current selections and automatic adoption of
+   new releases. ITF collection keeps its two-hour interval.
 5. Keep the old site artifact, final legacy snapshot and complete recovery evidence until the new
    path is accepted. Retire the old workflow only after review; never delete the retained history.
 

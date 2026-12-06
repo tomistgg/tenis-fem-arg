@@ -108,9 +108,9 @@ All 96 focused Python/browser checks, 36 subtests and 14 Node client integrity c
 
 ## Remaining work
 
-[Step 5](COLLECTION.md) adds authenticated collection, durable progress, pacing/cooldowns,
-failure reporting and the agreed two-hour active ITF interval. Use its collector-enabled preview
-to check the Refresh control; the Step 4 command above deliberately keeps collection disabled.
+[Step 5](COLLECTION.md) adds authenticated collection, durable progress, provider pacing,
+failure reporting and the agreed two-hour active ITF interval. Its collector-enabled preview
+can verify the website's automatic update checks.
 The existing browser/PDF collector remains necessary according to Step 2.
 
 Before publication, measure actual account quota/storage and Worker CPU, validate the native static

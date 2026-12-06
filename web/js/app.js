@@ -1520,6 +1520,7 @@
                     const option = document.createElement('option');
                     option.value = value;
                     option.textContent = text;
+                    if (value === '' || value === '__ALL__') option.setAttribute('data-wtarg-static', '');
                     fragment.appendChild(option);
                 }
 

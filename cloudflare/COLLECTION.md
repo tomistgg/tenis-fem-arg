@@ -9,11 +9,9 @@ service was enabled. Daily import continuation is not scheduled.
 
 ## Collection behavior
 
-The public Refresh button requests one shared update. It shows queued, collecting, saving,
-completed and failed states, with a server-controlled two-minute cooldown. It joins existing work
-instead of starting another browser session. The full WTA/ITF cycle retains the two-hour ITF gate;
-clicking Refresh cannot turn that into two-minute ITF polling. A queued request waits for the
-scheduled external runner. The button does not dispatch a separate GitHub workflow.
+The scheduled collector saves shared WTA and ITF updates. The full cycle retains the two-hour ITF
+gate. The website checks for new saved releases while the page is visible and automatically loads
+a compatible update while preserving the current view.
 
 The GitHub workflow is `.github/workflows/cloudflare-collector.yml`. It is scheduled at minute 17
 of each even hour in Madrid, outside GitHub's top-of-hour peak. Its schedule and manual trigger
@@ -124,11 +122,11 @@ periods and backoff remain in place. HTTP redirects/retries and browser fallback
 blocked responses persist backoff so a new process cannot reset the protection. Private pacing
 failures stop the opted-in collector rather than falling back to an uncoordinated request.
 
-The default collector write reserve is 60,000 modeled writes/day, with a maximum of 60,000; the
-initial planning assumption leaves 40,000 for other account activity. This is not measured account
-headroom or a billing guarantee. Removing the duplicate WTA SQL ranking working set avoids its
-earlier per-player rollover write cost. The local delta planner also checks its own allowance. The undo journal has a
-20 MiB ceiling, and storage/body/response bounds fail closed before acceptance.
+The collector reserves up to 80,000 modeled writes per UTC day. Cloudflare counts actual D1 writes
+across the account. Before writing normalized rows, the collector checks that the full publication
+fits its remaining reserve, including new source chunks, public parts and commit overhead. The
+local delta planner also checks its own allowance. The undo journal has a 20 MiB ceiling, and
+storage, body and response limits apply before acceptance.
 
 Cleanup is bounded and restricted to this collector's snapshot namespaces. It preserves current
 and previous accepted generations, static backing proofs, active staging, pending undo and verified
@@ -191,8 +189,8 @@ summaries, not those diagnostics. No email is sent by the local rehearsal.
 ## Reviewed authored corrections
 
 The active configuration/manual files remain Git-authored. Replacing their saved content requires
-`WTARG_AUTHORED_REVISION` to match the explicitly approved Git revision; public Refresh accepts no
-configuration body. Normal collection cannot approve its own authored changes.
+`WTARG_AUTHORED_REVISION` to match the explicitly approved Git revision. Normal collection cannot
+approve its own authored changes.
 
 The identity registry contains both authored corrections and automatic discoveries. A changed Git
 identity directory must be accompanied by an explicit `--identity-patch`; replacing the entire saved

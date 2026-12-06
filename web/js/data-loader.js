@@ -293,10 +293,7 @@
             delete global.WTARG_READ_API;
             throw error;
         }
-        const old = Date.now() - Date.parse(manifest.sourceFrozenAt) > 2 * 60 * 60 * 1000;
-        const saved = new Date(manifest.sourceFrozenAt).toLocaleString();
-        status(`Saved data loaded. Snapshot: ${saved}.${old ? ' This snapshot is over two hours old.' : ''}`,
-            old ? 'stale' : 'ready');
+        status('', 'ready');
     }
 
     function loadScript(source, integrity) {

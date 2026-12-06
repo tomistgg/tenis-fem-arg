@@ -4,6 +4,7 @@ from datetime import date
 from pathlib import Path
 
 import fitz
+import pandas as pd
 import pytest
 
 from draws import _parse_page, parse_draw_pdf
@@ -40,6 +41,29 @@ def test_saved_itf_drawsheet_response_parser(monkeypatch):
     assert parsed[0]["date"] == "2026-07-22"
     assert parsed[0]["winnerName"] == "Julia Riera"
     assert parsed[0]["result"] == "6-3 7-6(4)"
+
+
+def test_itf_history_corrects_saved_and_new_lima_matches(tmp_path, monkeypatch):
+    monkeypatch.setattr(itf_load_new, "DATA_DIR", str(tmp_path))
+    path = tmp_path / "itf_matches_arg.csv"
+    zharkikh = {"tournamentId": "1100204846", "matchId": "1183802540", "date": "2026-12-05", "winnerSeed": "1.0"}
+    leslie = {**zharkikh, "matchId": "1183802536", "winnerSeed": "1"}
+    other_event = {**zharkikh, "tournamentId": "1100200000", "winnerSeed": "2"}
+    pd.DataFrame([zharkikh, other_event]).to_csv(path, index=False)
+
+    itf_load_new.update_csv_smart(path.name, pd.DataFrame())
+    assert pd.read_csv(path, dtype=str).to_dict("records") == [
+        {**zharkikh, "date": "2026-12-03"}, other_event,
+    ]
+
+    incoming = pd.DataFrame([zharkikh, leslie])
+    itf_load_new.update_csv_smart(path.name, incoming)
+    expected = [{**zharkikh, "date": "2026-12-03", "winnerSeed": "1"}, other_event, {**leslie, "date": "2026-12-04"}]
+    assert pd.read_csv(path, dtype=str).to_dict("records") == expected
+
+    corrected = path.read_bytes()
+    itf_load_new.update_csv_smart(path.name, incoming)
+    assert path.read_bytes() == corrected
 
 
 def test_saved_bjkc_tie_response_parser():

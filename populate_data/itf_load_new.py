@@ -17,7 +17,7 @@ _REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if _REPO_ROOT not in sys.path:
     sys.path.insert(0, _REPO_ROOT)
 
-from canonical_data import source_match_key, sync_itf_players
+from canonical_data import normalized_identifier, source_match_key, sync_itf_players
 from config import ITF_CALENDAR_CACHE_FILE
 from draws import _draw_is_complete, _drawsheet_has_arg_in_round1
 from http_client import get_with_retry
@@ -68,6 +68,13 @@ ITF_SCRIPT_TIMEOUT_SECONDS = 30
 ITF_DRAWSHEET_REQUEST_INTERVAL_SECONDS = 13.0
 ITF_DRAWSHEET_BLOCK_COOLDOWN_SECONDS = 30.0
 _LAST_ITF_DRAWSHEET_REQUEST_AT = 0.0
+
+# Date corrections keyed by ITF tournament and match ID.
+ITF_MATCH_DATES = {
+    ("1100204846", "1183802540"): "2026-12-03",
+    ("1100204846", "1183802536"): "2026-12-04",
+    ("1100205168", "1183800930"): "2026-12-03",
+}
 
 
 def _quit_driver(driver, operation="quit browser"):
@@ -1020,7 +1027,10 @@ def update_csv_smart(filename, new_data_df, reset_if_not_current_week=False, cur
             existing_df = pd.DataFrame()
 
     # Logic 2: Deduplication (Add only what doesn't exist)
-    if not existing_df.empty:
+    has_new_matches = not new_data_df.empty
+    if not has_new_matches:
+        final_df = existing_df
+    elif not existing_df.empty:
         existing_ids = set(existing_df.apply(lambda row: source_match_key(row.to_dict(), "itf"), axis=1))
         new_data_df = new_data_df.copy()
         new_data_df["_canonical_key"] = new_data_df.apply(lambda row: source_match_key(row.to_dict(), "itf"), axis=1)
@@ -1029,15 +1039,25 @@ def update_csv_smart(filename, new_data_df, reset_if_not_current_week=False, cur
         )
         unique_new_rows = unique_new_rows.drop(columns=["_canonical_key"])
 
-        if unique_new_rows.empty:
-            return
-
-        final_df = pd.concat([existing_df, unique_new_rows], ignore_index=True)
+        has_new_matches = not unique_new_rows.empty
+        final_df = pd.concat([existing_df, unique_new_rows], ignore_index=True) if has_new_matches else existing_df
     else:
         final_df = new_data_df.copy()
         final_df["_canonical_key"] = final_df.apply(lambda row: source_match_key(row.to_dict(), "itf"), axis=1)
         final_df = final_df.drop_duplicates(subset=["_canonical_key"], keep="last")
         final_df = final_df.drop(columns=["_canonical_key"])
+
+    corrected = False
+    if filename == "itf_matches_arg.csv" and not final_df.empty:
+        tournament_ids = final_df["tournamentId"].map(normalized_identifier)
+        match_ids = final_df["matchId"].map(normalized_identifier)
+        for (tournament_id, match_id), match_date in ITF_MATCH_DATES.items():
+            changed = tournament_ids.eq(tournament_id) & match_ids.eq(match_id) & final_df["date"].ne(match_date)
+            if changed.any():
+                final_df.loc[changed, "date"] = match_date
+                corrected = True
+    if not has_new_matches and not corrected:
+        return
 
     def _normalize_seed(value):
         if value is None or (hasattr(pd, "isna") and pd.isna(value)):
@@ -1054,9 +1074,10 @@ def update_csv_smart(filename, new_data_df, reset_if_not_current_week=False, cur
             return s
         return s
 
-    for col in ("winnerSeed", "loserSeed"):
-        if col in final_df.columns:
-            final_df[col] = final_df[col].map(_normalize_seed)
+    if has_new_matches:
+        for col in ("winnerSeed", "loserSeed"):
+            if col in final_df.columns:
+                final_df[col] = final_df[col].map(_normalize_seed)
 
     atomic_write_dataframe(final_df, file_path, index=False, encoding="utf-8-sig")
 
@@ -1131,6 +1152,7 @@ if __name__ == "__main__":
     if not transaction_is_active():
         raise SystemExit(run_current_script_transaction(__file__))
 
+    update_csv_smart("itf_matches_arg.csv", pd.DataFrame())
     week_start, week_end = get_week_start_end()
     # Day-of-week tapered window: early-week keeps last week in scope for
     # late-arriving results, mid-week narrows to just this week, late-week
