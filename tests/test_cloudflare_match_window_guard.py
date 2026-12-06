@@ -61,6 +61,25 @@ def test_success_advances_to_native_start_while_degraded_retains_unfinished_boun
     assert runner.next_match_history_since(source, {**state, "status": "degraded"}) == source["matchHistorySince"]
 
 
+def test_missing_singles_wtns_do_not_hold_back_completed_match_history(monkeypatch):
+    clock(monkeypatch, "2026-12-07T10:00:00+00:00")
+    source = {"matchHistorySince": "2026-12-03T07:37:29Z"}
+    warnings = [
+        {"component": "itf-wtn", "operation": "refresh active singles draw WTNs", "severity": "degraded"},
+        {"component": "main-draw-wtn", "operation": "calculate main-draw GMs", "severity": "degraded"},
+    ]
+    state = {"status": "degraded", "started_at": "2026-12-07T09:00:00Z", "issues": warnings}
+    boundary = runner.next_match_history_since(source, state)
+    assert boundary == state["started_at"]
+    clock(monkeypatch, "2026-12-09T10:00:00+00:00")
+    assert runner.match_history_window({"matchHistorySince": boundary})["itfWindowStart"] == "2026-12-07"
+
+    match_issue = {"component": "itf-loader", "operation": "fetch drawsheet", "severity": "degraded"}
+    unresolved = {**state, "issues": [*warnings, match_issue]}
+    assert runner.next_match_history_since(source, unresolved) == source["matchHistorySince"]
+    assert runner.next_match_history_since(source, {**state, "status": "partial"}) == source["matchHistorySince"]
+
+
 @pytest.mark.parametrize("started", [None, 123, "invalid", "2026-11-18T09:00:00",
                                       "2026-11-17T09:00:00Z", "2026-11-18T12:00:00Z"])
 def test_success_cannot_advance_from_missing_naive_backwards_or_future_start(monkeypatch, started):

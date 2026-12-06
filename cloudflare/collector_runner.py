@@ -35,6 +35,10 @@ SUMMARY = ROOT / ".run_state/cloudflare-latest.json"
 PENDING = ROOT / ".run_state/cloudflare-wtn-pending.json"
 EMAIL = ROOT / ".run_snapshot/cloudflare_email_report.md"
 WORK_ROOT = ROOT / "cloudflare/.local/collector-runs"
+WTN_COVERAGE_WARNINGS = (
+    ("itf-wtn", "refresh active singles draw WTNs"),
+    ("main-draw-wtn", "calculate main-draw GMs"),
+)
 
 
 def timestamp() -> str:
@@ -71,10 +75,17 @@ def match_history_window(source: dict) -> dict:
 
 
 def next_match_history_since(source: dict, state: dict) -> str:
-    """Keep unresolved degraded work in scope; success advances only to its start."""
+    """Keep unresolved match collection in scope and advance only to a validated run's start."""
     previous = source["matchHistorySince"]
     if state["status"] != "success":
-        return previous
+        issues = state.get("issues")
+        if state["status"] != "degraded" or not isinstance(issues, list) or not issues or any(
+            not isinstance(issue, dict)
+            or issue.get("severity") != "degraded"
+            or (issue.get("component"), issue.get("operation")) not in WTN_COVERAGE_WARNINGS
+            for issue in issues
+        ):
+            return previous
     try:
         started_text = state.get("started_at")
         if not isinstance(started_text, str):

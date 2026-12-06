@@ -63,8 +63,9 @@ New accepted checkpoints also carry `matchHistorySince`, the earliest collection
 still requiring reconciliation. Production sealing seeds it from the independently verified legacy
 producer job's start, not the later snapshot capture. Before provider/profile work, the runner
 refuses a boundary whose Madrid week falls outside either native match loader's current window.
-A degraded run retains the old boundary; only a successful native transaction can advance it to
-that transaction's start. Historical checkpoints without this metadata remain restorable, but
+A successful native transaction advances the boundary to its start. The collector also advances
+it when the only warnings concern missing singles WTN coverage. Other degraded runs keep the
+previous boundary. Historical checkpoints without this metadata remain restorable, but
 cannot start Cloudflare collection until a reviewed boundary is supplied by production sealing.
 
 This is a necessary stale-gap check, not proof that every match is complete. It does not backfill
