@@ -177,6 +177,11 @@ export async function advanceEntryJob(job, io) {
                 continue;
             }
             const tournament = job.tournaments[job.entry_index], group = tournament.tournamentGroup;
+            // United Cup publishes team rosters rather than a WTA singles player list.
+            if (String(group.id) === "2084") {
+                job.entry_index++;
+                continue;
+            }
             const path = `/site/tournaments/${group.id}/${slug(group.name)}/${tournament.year}/player-list`;
             const parsed = await parseWorkerEntryList(await io.fetchHTML(path), tournament);
             requests++;

@@ -113,10 +113,12 @@ test("Madrid date boundaries and weekend tournament weeks use the same four-week
         calendarPages: [page([{ ...tournament, startDate: "2026-11-15" },
             { ...tournament, tournamentGroup: { id: 2, name: "CURRENT WEEK" }, startDate: "2026-11-09" },
             { ...tournament, tournamentGroup: { id: 3, name: "CANCELLED", metadata: { cancelledSeasons: "2026" } }, startDate: "2026-11-16" },
-            { ...tournament, tournamentGroup: { id: 4, name: "ITF" }, level: "ITF W75", startDate: "2026-11-16" }])] });
+            { ...tournament, tournamentGroup: { id: 4, name: "ITF" }, level: "ITF W75", startDate: "2026-11-16" },
+            { ...tournament, tournamentGroup: { id: 2084, name: "UNITED CUP" }, level: "WTA 500", startDate: "2026-11-16" }])] });
     assert.equal(result.status, 200);
     const completed = await run({ job: result.job });
     assert.equal(completed.done, true);
+    assert.deepEqual(completed.calls, [], "a resumed job skips the United Cup team event without requesting its page");
     assert.equal(completed.models.length, 1);
     assert.equal(completed.models[0].week, "2026-11-16");
     assert.equal(completed.models[0].dates.main, "2026-10-19");

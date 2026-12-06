@@ -658,6 +658,10 @@ async function advanceEntryJob(job, io) {
         continue;
       }
       const tournament2 = job.tournaments[job.entry_index], group = tournament2.tournamentGroup;
+      if (String(group.id) === "2084") {
+        job.entry_index++;
+        continue;
+      }
       const path = `/site/tournaments/${group.id}/${slug(group.name)}/${tournament2.year}/player-list`;
       const parsed2 = await parseWorkerEntryList(await io.fetchHTML(path), tournament2);
       requests++;
