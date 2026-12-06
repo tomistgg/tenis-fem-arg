@@ -1,4 +1,4 @@
-# NOTE: This script runs after main.py in CI (see hourly-update.yml).
+# This script compares snapshots from a completed refresh.
 # It imports from config and utils — keep those modules free of heavy
 # runtime dependencies (Selenium, pandas, etc.) so this script stays lightweight.
 import argparse

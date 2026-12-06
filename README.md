@@ -223,8 +223,8 @@ Verified profile values are checkpointed after every successful lookup. If
 another part of the run is rejected or fails, only these validated profile
 observations are merged into the production WTN cache; entry lists, draws,
 historical GMs and website files keep their previously accepted versions.
-GitHub Actions saves recovered profile updates on the data-state branch so
-the next execution can reuse them even when website publication was blocked.
+The Cloudflare collector keeps a GitHub Actions recovery artifact so the next
+execution can reuse verified observations when publication was blocked.
 
 `data/main_draw_wtn_errors.json` records players whose profiles could not provide
 a valid current WTN, including unresolved ITF IDs and blocked requests. The
@@ -300,28 +300,16 @@ changes and the audit result before merging.
 - `Quality` runs for pushes and pull requests. It compares data with the PR base
   commit, runs the blocking gate, Ruff, mypy, pytest, pre-commit, and
   `pip-audit`.
-- `Refresh and Deploy` is the only publishing workflow. On pushes to `main`, on
-  its two-hour schedule, or when manually started, it checks out the triggering
-  source revision and never rebases it. It restores the last validated snapshot
-  from the dedicated `data-state` branch, overlays data files changed by a
-  source push, runs the complete blocking gate (data validation, Ruff, mypy,
-  pytest, pre-commit, and `pip-audit`), then runs extract, transform, refreshed
-  data validation, one `.site` build, exact-artifact validation, artifact upload,
-  data publication, and Pages deployment in that order. This keeps the validated
-  snapshot as refresh state without discarding pushed match, entry-list, or
-  tracker data, and prevents a revision from deploying while its quality checks
-  fail.
-- The uploaded Pages artifact is the same immutable `.site` directory validated
-  by the refresh transaction; Pages does not rebuild it. A successful run saves
-  only canonical `data/` to `data-state` and mirrors that validated source-data
-  tree in a new commit on `main`, so a normal `git pull` receives ranking and
-  history updates without committing their redundant browser-bundle copies.
+- `Collect Cloudflare Data` runs every two hours and publishes validated data
+  to Cloudflare. It also publishes the ranking archive when its content changes.
+- `Publish Cloudflare-backed Website` is started manually from `main`. It
+  restores the accepted Cloudflare checkpoint, builds `.site` offline, and
+  deploys the validated artifact to GitHub Pages.
+- `Publish Reviewed Cutover Rankings` is the manual migration workflow for
+  publishing a ranking archive from a frozen legacy snapshot.
 
-The workflow uses GitHub's short-lived `GITHUB_TOKEN`: `contents: write` is
-limited to the refresh job for updating `data-state` and `main`, while the deploy
-job gets only `pages: write` and `id-token: write`. Pushes made with that token do
-not recursively start another workflow run. No PAT or ImageKit secrets are
-needed.
+The legacy `data-state` branch preserves the last Git snapshot for migration
+records and recovery.
 
 Parser tests use saved WTA, ITF, BJKC, and PDF-text fixtures and never call the
 network. Browser tests skip locally when Chrome or `chromedriver` is absent; CI
