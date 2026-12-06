@@ -321,6 +321,7 @@ export async function scheduledSharedRefresh(env, ioFactory = createSharedIO) {
         await pruneSharedData(db);
         const now = Date.now();
         const inflight = await db.prepare("SELECT kind, scope, job_expires_at FROM wta_refresh_state WHERE job_json IS NOT NULL " +
+            "AND kind IN ('calendar', 'matches', 'players', 'player_form') " +
             "AND lease_until <= ? AND job_expires_at > ?").bind(now, now).all();
         // Job expiry is renewed after each stage; subtracting its lifetime gives the last stage's turn.
         const candidates = inflight.results.map(row => ({ route: { kind: row.kind, scope: row.scope,

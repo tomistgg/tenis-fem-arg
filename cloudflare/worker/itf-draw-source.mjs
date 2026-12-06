@@ -164,7 +164,7 @@ export async function scheduledItfDrawSource(env, { now = Date.now(), fetcher = 
             if (await collectDrawsheet(db, env, queue, fetcher, started)) return;
         }
     } finally {
-        if (queue) await db.prepare("UPDATE wta_refresh_state SET job_json=?,next_refresh_at=?,lease_token=NULL,lease_until=0 " +
+        if (queue) await db.prepare("UPDATE wta_refresh_state SET job_json=?,next_refresh_at=?,lease_token=NULL,lease_until=0,error=NULL " +
             "WHERE kind=? AND scope='global' AND lease_token=?")
             .bind(queue.length ? JSON.stringify(queue) : null, slot + SLOT, JOB, token).run();
         else await db.prepare("UPDATE wta_refresh_state SET lease_token=NULL,lease_until=0 " +

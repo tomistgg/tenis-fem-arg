@@ -2299,7 +2299,7 @@ async function scheduledSharedRefresh(env, ioFactory = createSharedIO) {
   try {
     await pruneSharedData(db);
     const now = Date.now();
-    const inflight = await db.prepare("SELECT kind, scope, job_expires_at FROM wta_refresh_state WHERE job_json IS NOT NULL AND lease_until <= ? AND job_expires_at > ?").bind(now, now).all();
+    const inflight = await db.prepare("SELECT kind, scope, job_expires_at FROM wta_refresh_state WHERE job_json IS NOT NULL AND kind IN ('calendar', 'matches', 'players', 'player_form') AND lease_until <= ? AND job_expires_at > ?").bind(now, now).all();
     const candidates = inflight.results.map((row) => ({ route: {
       kind: row.kind,
       scope: row.scope,
@@ -2978,7 +2978,7 @@ async function scheduledItfDrawSource(env, {
       if (await collectDrawsheet(db, env, queue, fetcher, started)) return;
     }
   } finally {
-    if (queue) await db.prepare("UPDATE wta_refresh_state SET job_json=?,next_refresh_at=?,lease_token=NULL,lease_until=0 WHERE kind=? AND scope='global' AND lease_token=?").bind(queue.length ? JSON.stringify(queue) : null, slot + SLOT, JOB, token).run();
+    if (queue) await db.prepare("UPDATE wta_refresh_state SET job_json=?,next_refresh_at=?,lease_token=NULL,lease_until=0,error=NULL WHERE kind=? AND scope='global' AND lease_token=?").bind(queue.length ? JSON.stringify(queue) : null, slot + SLOT, JOB, token).run();
     else await db.prepare("UPDATE wta_refresh_state SET lease_token=NULL,lease_until=0 WHERE kind=? AND scope='global' AND lease_token=?").bind(JOB, token).run();
   }
 }

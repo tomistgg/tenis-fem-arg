@@ -425,6 +425,17 @@ test("overdue weekly rankings run between stages of a slow match job", async t =
     assert.equal((await db.prepare("SELECT job_json FROM wta_refresh_state WHERE kind = 'matches'").first()).job_json, null);
 });
 
+test("the WTA scheduler leaves an active ITF drawsheet queue available for its retry", async t => {
+    const { db } = await setup(t);
+    const job = JSON.stringify([{ id: "100", code: "Q", week: 0, retried: true }]);
+    await db.prepare("INSERT INTO wta_refresh_state (kind, scope, job_json, job_expires_at) " +
+        "VALUES ('itf_drawsheet_source', 'global', ?, ?)").bind(job, now + 60000).run();
+    assert.equal(await scheduledSharedRefresh({ ENTRY_LISTS_DB: db }, () => io()), true);
+    const saved = await db.prepare("SELECT job_json, error FROM wta_refresh_state " +
+        "WHERE kind = 'itf_drawsheet_source' AND scope = 'global'").first();
+    assert.deepEqual(saved, { job_json: job, error: null });
+});
+
 test("queued player forms share scheduler turns with overdue global feeds and each other", async t => {
     let current = now;
     const { db } = await setup(t, () => current);
