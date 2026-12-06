@@ -260,8 +260,11 @@
             }});
         try {
             for (const item of staged) {
+                const currentValue = item.slot.dataset.wtargPreserveSelection === undefined ? null : item.slot.value;
                 item.slot.replaceChildren(...item.children);
-                restoreSelection(item.slot, item.selection);
+                const currentIndex = currentValue === null ? -1 :
+                    Array.from(item.slot.options).findIndex(option => option.value === currentValue);
+                restoreSelection(item.slot, currentIndex === -1 ? item.selection : [currentIndex]);
             }
             global.WTARG_DATA = Object.freeze(payload.data);
             global.__WTA_PLAYER_MAPPING__ = identities;

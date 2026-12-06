@@ -38,6 +38,7 @@ class SelectSlot extends Slot {
             ({value, selected: selected.includes(index)}));
     }
     get options() { return this.childNodes; }
+    get value() { return this.options[this.selectedIndex]?.value ?? ''; }
     get selectedIndex() { return this.options.findIndex(option => option.selected); }
     set selectedIndex(index) { this.options.forEach((option, position) => { option.selected = position === index; }); }
     cloneNode() { return new SelectSlot([], this.multiple); }
@@ -138,6 +139,16 @@ for (const multiple of [false, true]) {
             multiple ? ['2026', '1983'] : ['2025']);
     });
 }
+
+test('activation retains an opted-in player selection when replacing the options', async () => {
+    const result = await boot({slotFactory: () => {
+        const slot = new SelectSlot([1]);
+        slot.dataset.wtargPreserveSelection = '';
+        return slot;
+    }});
+    assert.equal(result.context.WTARG_READ_API.releaseId, release);
+    assert.equal(result.slot.value, '2025');
+});
 
 for (const [name, mutate] of [
     ['incompatible code version', f => { f.manifest.applicationVersion = 'd'.repeat(64); }],
