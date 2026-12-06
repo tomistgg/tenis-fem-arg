@@ -366,9 +366,9 @@
                 const cutoffSelect = document.getElementById('roadtogs-cutoff-select');
                 const cutoff = params.get('cutoff') || 'live';
                 if (cutoffSelect) setSelectValueFromSlug(cutoffSelect, cutoff);
-                if (!params.has('player')) return;
                 const select = document.getElementById('roadtogsPlayerSelect');
-                if (!select || !setSelectValueFromSlug(select, params.get('player'))) return;
+                if (!select) return;
+                if (!setSelectValueFromSlug(select, params.get('player') || '')) setSelectValueFromSlug(select, '');
                 return renderRoadToGS();
             }
 
@@ -446,16 +446,13 @@
             }
 
             async function restoreHistoryUrlState(params) {
-                const playerSlug = params.get('player');
+                const playerSlug = params.get('player') || '';
                 const select = document.getElementById('playerHistorySelect');
-                if (playerSlug && select) {
-                    let value = playerSlug.toLowerCase() === 'all' ? '__ALL__' : findSelectValueBySlug(select, playerSlug);
-                    if (value) {
-                        select.value = value;
-                        if (window.jQuery && $(select).data('select2')) $(select).val(value).trigger('change.select2');
-                        await filterHistoryByPlayer();
-                    }
-                }
+                if (!select) return;
+                const value = playerSlug.toLowerCase() === 'all' ? '__ALL__' : findSelectValueBySlug(select, playerSlug);
+                select.value = value;
+                if (window.jQuery && $(select).data('select2')) $(select).val(value).trigger('change.select2');
+                await filterHistoryByPlayer();
                 if (!getNormalizedPlayerSelection('playerHistorySelect')) return;
 
                 HISTORY_URL_MULTI_FILTERS.forEach(([paramName, filterId]) => {
@@ -1520,11 +1517,12 @@
                     const option = document.createElement('option');
                     option.value = value;
                     option.textContent = text;
+                    if (value === '') option.defaultSelected = true;
                     if (value === '' || value === '__ALL__') option.setAttribute('data-wtarg-static', '');
                     fragment.appendChild(option);
                 }
 
-                appendOption('', 'Select Player...');
+                appendOption('', 'Select Player');
                 appendOption('__ALL__', 'ALL PLAYERS');
 
                 Array.from(select.options).forEach(option => {
@@ -1564,7 +1562,7 @@
                 normalizeHistoryPlayerSelect();
 
                 $('#playerHistorySelect').select2({
-                    placeholder: 'Select a player...',
+                    placeholder: 'Select Player',
                     allowClear: true,
                     width: '100%'
                 });
@@ -2372,8 +2370,6 @@
                 headHtml += '</tr>';
                 thead.innerHTML = headHtml;
 
-                // Set initial placeholder message
-                tbody.innerHTML = `<tr><td colspan="${displayColumns.length}" class="cell-state-info">Select a player to view their matches</td></tr>`;
                 _historyTableInitialized = true;
             }
 
@@ -3124,7 +3120,9 @@
                         }
                         oppSelect.innerHTML = '<option value="">All Opponents</option>';
                     }
-                    tbody.innerHTML = `<tr><td colspan="${displayColumns.length}" class="cell-state-error">Select a player...</td></tr>`;
+                    tbody.replaceChildren();
+                    _historyPagedMatches = [];
+                    _updateHistoryPagination(0, 1, 1);
                     updateHistoryCounter([], '');
                     updateHistoryMobileFilterButton();
                     syncUrlStateForTab('history');

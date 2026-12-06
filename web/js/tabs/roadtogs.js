@@ -483,7 +483,7 @@
                 if (!select) return;
                 if (select.dataset.rtgsInit === '1') return;
                 select.dataset.rtgsInit = '1';
-                $(select).select2({ placeholder: 'Select Player...', allowClear: true, width: '100%' });
+                $(select).select2({ placeholder: 'Select Player', allowClear: true, width: '100%' });
                 $(select).on('change', renderRoadToGS);
                 const cutoffSelect = document.getElementById('roadtogs-cutoff-select');
                 if (cutoffSelect) {
@@ -508,7 +508,7 @@
                 const tbody = document.getElementById('roadtogs-body');
 
                 if (!selectedPlayer) {
-                    tbody.innerHTML = '<tr><td colspan="5" class="cell-state-info">Select a player to view their results</td></tr>';
+                    tbody.replaceChildren();
                     document.getElementById('roadtogs-points-total').textContent = 'Points: 0';
                     updateGSCutoffTables('');
                     syncUrlStateForTab('roadtogs');

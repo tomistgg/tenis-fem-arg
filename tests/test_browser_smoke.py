@@ -265,6 +265,28 @@ def test_generated_site_loads_rankings_bundle_offline(offline_generated_site):
 
         driver.get(f'http://127.0.0.1:{server.server_port}/app.html#history')
         wait.until(expected_conditions.presence_of_element_located((By.ID, 'playerHistorySelect')))
+        driver.execute_script("WTARG_I18N.setLanguage('en');")
+        for tab, player_id, body_id in (
+            ("history", "playerHistorySelect", "history-body"),
+            ("roadtogs", "roadtogsPlayerSelect", "roadtogs-body"),
+        ):
+            driver.execute_script("switchTab(arguments[0]);", tab)
+            wait.until(lambda current, player_id=player_id, body_id=body_id: current.execute_script("""
+                const select = document.getElementById(arguments[0]);
+                return select.value === '' &&
+                    select.nextElementSibling?.querySelector('.select2-selection__placeholder')?.textContent ===
+                        'Select Player' && document.getElementById(arguments[1]).rows.length === 0;
+            """, player_id, body_id))
+            assert driver.execute_script("""
+                const select = document.getElementById(arguments[0]);
+                // Simulate the browser's selection when an API fragment adds the first player.
+                const staged = select.cloneNode(false);
+                staged.innerHTML = '<option value="Fixture Player">Fixture Player</option>';
+                staged.prepend(...Array.from(select.children)
+                    .filter(child => child.hasAttribute('data-wtarg-static'))
+                    .map(child => child.cloneNode(true)));
+                return staged.value;
+            """, player_id) == ''
         race_results = driver.execute_async_script('''
             const done = arguments[arguments.length - 1];
             (async () => {
@@ -330,8 +352,8 @@ def test_generated_site_loads_rankings_bundle_offline(offline_generated_site):
         assert 'error' not in race_results, race_results
         for outcome in race_results.values():
             assert outcome['cleared'] == outcome['afterLoad']
-            assert 'Select a player' in outcome['cleared']['history']
-            assert 'Select a player' in outcome['cleared']['road']
+            assert outcome['cleared']['history'] == ''
+            assert outcome['cleared']['road'] == ''
             assert outcome['cleared']['points'] == 'Points: 0'
 
         messages = "\n".join(entry["message"] for entry in driver.get_log("browser"))

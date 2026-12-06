@@ -335,7 +335,7 @@
                                     <div class="history-header-actions history-header-actions-player">
                                         <div class="player-select-container">
                                             <select id="playerHistorySelect" data-wtarg-fragment="HISTORY_PLAYER_OPTIONS">
-                                                <option data-wtarg-static value="">Select Player...</option>
+                                                <option data-wtarg-static value="" selected>Select Player</option>
                                                 <option data-wtarg-static value="__ALL__">ALL PLAYERS</option>
                                                 @@WTARG_HISTORY_PLAYER_OPTIONS@@
                                             </select>
@@ -353,9 +353,7 @@
                                     <div class="table-wrapper">
                                         <table id="history-table">
                                             <thead id="history-head"></thead>
-                                            <tbody id="history-body">
-                                                <tr><td colspan="100%" class="cell-state-info">Select a player to view their matches</td></tr>
-                                            </tbody>
+                                            <tbody id="history-body"></tbody>
                                         </table>
                                     </div>
                                     <div id="history-pagination" style="display:none; justify-content:center; align-items:center; gap:12px; padding:12px; font-size:0.85rem;"></div>
@@ -523,7 +521,7 @@
                     <div class="roadtogs-controls">
                         <div class="player-select-container">
                             <select id="roadtogsPlayerSelect" data-wtarg-fragment="ROADTOGS_PLAYER_OPTIONS">
-                                <option data-wtarg-static value="">Select Player...</option>
+                                <option data-wtarg-static value="" selected>Select Player</option>
                                 @@WTARG_ROADTOGS_PLAYER_OPTIONS@@
                             </select>
                         </div>
@@ -572,9 +570,7 @@
                                         <th>Drop Date</th>
                                     </tr>
                                 </thead>
-                                <tbody id="roadtogs-body">
-                                    <tr><td colspan="5" class="cell-state-info">Select a player to view their results</td></tr>
-                                </tbody>
+                                <tbody id="roadtogs-body"></tbody>
                             </table>
                         </div>
                     </div>

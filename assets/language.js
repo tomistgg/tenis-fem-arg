@@ -96,8 +96,8 @@
         const owner = selection ? selection.id : result && result.parentElement.id;
         if (owner && nameSelect.test(owner)) {
             const key = element.textContent.trim();
-            return !['Select Player...', 'Select a player...', 'All Tournaments', 'All Opponents',
-                'ALL PLAYERS', 'Seleccionar jugadora...', 'Seleccionar una jugadora...',
+            return !['Select Player', 'Select Player...', 'Select a player...', 'All Tournaments', 'All Opponents',
+                'ALL PLAYERS', 'Seleccionar jugadora', 'Seleccionar jugadora...', 'Seleccionar una jugadora...',
                 'Todos los torneos', 'Todas las rivales', 'TODAS LAS JUGADORAS'].includes(key);
         }
         return false;
