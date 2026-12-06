@@ -2096,17 +2096,6 @@ def expand_tstrength_cache(payload):
     return rows
 
 
-_ITF_RANKING_FIELDS = ("Player", "Rank", "Country", "Key")
-
-
-def compress_itf_rankings_cache(payload):
-    return compress_row_mapping_cache(payload, _ITF_RANKING_FIELDS)
-
-
-def expand_itf_rankings_cache(payload):
-    return expand_row_mapping_cache(payload, _ITF_RANKING_FIELDS)
-
-
 def save_json_file(path, payload, formatter=None):
     dump_func = formatter or dumps_readable
     text = dump_func(payload, ensure_ascii=False) + "\n"

@@ -61,12 +61,13 @@ def test_success_advances_to_native_start_while_degraded_retains_unfinished_boun
     assert runner.next_match_history_since(source, {**state, "status": "degraded"}) == source["matchHistorySince"]
 
 
-def test_missing_singles_wtns_do_not_hold_back_completed_match_history(monkeypatch):
+def test_independent_collection_warnings_do_not_hold_back_completed_match_history(monkeypatch):
     clock(monkeypatch, "2026-12-07T10:00:00+00:00")
     source = {"matchHistorySince": "2026-12-03T07:37:29Z"}
     warnings = [
         {"component": "itf-wtn", "operation": "refresh active singles draw WTNs", "severity": "degraded"},
         {"component": "main-draw-wtn", "operation": "calculate main-draw GMs", "severity": "degraded"},
+        {"component": "bjkc-tie", "operation": "HTTP GET", "severity": "degraded"},
     ]
     state = {"status": "degraded", "started_at": "2026-12-07T09:00:00Z", "issues": warnings}
     boundary = runner.next_match_history_since(source, state)

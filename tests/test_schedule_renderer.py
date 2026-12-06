@@ -64,14 +64,6 @@ def test_schedule_includes_unranked_players_only_from_entry_lists(tmp_path: Path
         "2026-09-14,2,,0,WTA Unranked,ARG,2000-01-01\n",
         encoding="utf-8",
     )
-    (tmp_path / "itf_rankings_cache.json").write_text(
-        json.dumps({"2026-09-14": [
-            {"Player": "ITF With Entry", "Rank": "ITF 10", "Country": "ARG", "Key": "ITF WITH ENTRY"},
-            {"Player": "ITF No Entry", "Rank": "ITF 20", "Country": "ARG", "Key": "ITF NO ENTRY"},
-        ]}),
-        encoding="utf-8",
-    )
-
     players, _ = _ranking_inputs(tmp_path, {"ITF WITH ENTRY", "ENTRY ONLY"})
 
     assert {player["Player"] for player in players} == {"WTA RANKED", "ITF WITH ENTRY", "ENTRY ONLY"}

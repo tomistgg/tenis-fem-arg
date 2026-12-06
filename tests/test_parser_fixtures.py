@@ -10,7 +10,7 @@ import pytest
 from draws import _parse_page, parse_draw_pdf
 from itf import parse_itf_entry_list
 from itf_wtn import propagate_wtn
-from populate_data import itf_load_new
+from populate_data import bjkc_load_new, itf_load_new
 from populate_data.bjkc_load_new import parse_tie_matches
 from populate_data.wta_load_new import parse_match
 
@@ -68,12 +68,34 @@ def test_itf_history_corrects_saved_and_new_lima_matches(tmp_path, monkeypatch):
 
 def test_saved_bjkc_tie_response_parser():
     fixture = load_fixture("bjkc_tie_response.json")
+    finished = fixture["tie"]["matches"][0]
+    fixture["tie"]["matches"].append({**finished, "id": "scheduled", "winnerSideId": None})
     parsed = parse_tie_matches(fixture["tie"], fixture["tie_id"], current_year=2026)
     assert len(parsed) == 1
     assert parsed[0]["matchId"] == "fixture-match-1"
     assert parsed[0]["winnerName"] == "Solana Sierra"
     assert parsed[0]["winnerCountry"] == "ARG"
     assert parsed[0]["result"] == "7-6(5) 6-2"
+
+
+def test_bjkc_seasonal_refresh_retries_until_success_then_skips_the_same_madrid_day(monkeypatch):
+    dates = iter([date(2027, 3, 31), date(2027, 4, 1), date(2027, 4, 1), date(2027, 4, 1), date(2027, 11, 1)])
+    results = iter([False, True, True])
+    meta = {}
+    calls = []
+
+    def collect(*, failure_status):
+        calls.append(failure_status)
+        return next(results)
+
+    monkeypatch.setattr(bjkc_load_new, "run_madrid_date", lambda: next(dates))
+    monkeypatch.setattr(bjkc_load_new, "main", collect)
+    monkeypatch.setattr(bjkc_load_new, "get_cache_file_meta", lambda _: meta)
+    monkeypatch.setattr(bjkc_load_new, "set_cache_file_meta", lambda _, **updates: meta.update(updates))
+    for _ in range(5):
+        bjkc_load_new.refresh_seasonal()
+    assert calls == ["degraded"] * 3
+    assert meta["madridDate"] == "2027-11-01"
 
 
 def test_saved_pdf_fixture_parser():

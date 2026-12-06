@@ -27,9 +27,10 @@ def staged(tmp_path, monkeypatch):
     directory.mkdir()
     (directory / "history.csv").write_bytes(b"unchanged historical source\r\n")
     (directory / "settings.json").write_bytes(b'{"fresh":true}\n')
+    (directory / checkpoint.ITF_RANKING_FILE).write_bytes(b"{}\n")
     old_directory = tmp_path / "old"
     shutil.copytree(directory, old_directory)
-    for name in checkpoint.RETIRED_FILES:
+    for name in checkpoint.AO_FILES:
         (old_directory / name).write_bytes(b'{"old":true}\r\n')
     source, _ = checkpoint.checkpoint_sources(old_directory, "a" * 40, normalized_at=STAMP, captured_at=STAMP)
     baseline = tmp_path / "production-rehearsals/baseline.sqlite"
@@ -88,7 +89,7 @@ def test_plan_proves_all_canonical_tables_without_promoting_local_rehearsal_to_r
     assert set(result["verifiedTableCounts"]) == set(catchup.TABLES) and len(catchup.TABLES) == 19
     assert result["protectedHistoryKeys"] == {"wtarg_matches": 1, "wtarg_match_participants": 1,
                                               "wtarg_tournament_metrics": 1}
-    assert result["inventoryVersion"] == 2 and result["sourceFiles"] == 2
+    assert result["inventoryVersion"] == 2 and result["sourceFiles"] == 3
     assert result["delta"]["operations"] == 0 and result["delta"]["planningAllowance"] == 40000
     assert captured["stamp"] == STAMP and captured["raw"] == b'{"fresh":true}\n'
     assert captured["data"].is_relative_to(Path(result["output"]))

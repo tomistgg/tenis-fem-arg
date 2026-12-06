@@ -31,7 +31,7 @@ const historyInstant = value => BigInt(Date.parse(value)) * 1000n +
 const safeMessage = value => typeof value === "string" ? value.replace(/[\x00-\x1f]/g, " ").slice(0, 240) : "";
 
 const FILES = new Set(["player_aliases_wta_itf.json", "wta_rankings_83_99.csv", "wta_rankings_00_09.csv",
-    "wta_rankings_10_19.csv", "wta_rankings_20_29.csv", "wta_ranking_refresh_status.json", "itf_rankings_cache.json",
+    "wta_rankings_10_19.csv", "wta_rankings_20_29.csv", "wta_ranking_refresh_status.json",
     "wta_matches_arg.csv", "itf_matches_arg.csv", "gs_matches_arg.csv", "bjkc_matches_arg.csv", "og_matches_arg.csv",
     "united_cup_matches_arg.csv", "manually_added_matches.csv", "calendar_snapshot.json", "wta_full_calendar_cache.json",
     "itf_calendar_cache.json", "wta_pre_2016.json", "wta_missing_tournaments.json", "current_gs.json", "olympic_games.json",
@@ -39,11 +39,15 @@ const FILES = new Set(["player_aliases_wta_itf.json", "wta_rankings_83_99.csv", 
     "entry_withdrawals.json", "itf_acceptance_state.json", "itf_event_filters_cache.json", "draws_store_cache.json",
     "draws_snapshot.json", "itf_drawsheets_cache.json", "itf_wtn_cache.json", "itf_wtn_entry_lists_seen.json",
     "wtn_singles_draw_history.json", "main_draw_wtn_gm.json", "tstrength_cache.json", "tournament_draw_sizes.json",
-    "itf_player_details.json", "ao27_md_race.json", "ao27_q_race.json", "points_distribution.json",
+    "itf_player_details.json", "points_distribution.json",
     "points_distribution_history.json", "captains.csv", "national_team_order.csv", "cache_state.json",
     "draw_fetch_errors.json", "itf_blocked_responses.json", "main_draw_wtn_errors.json"]);
-const RETIRED_FILES = new Set(["ao27_md_race.json", "ao27_q_race.json"]);
-const ACTIVE_FILES = new Set([...FILES].filter(name => !RETIRED_FILES.has(name)));
+const VERSION_2_FILES = new Set([...FILES, "itf_rankings_cache.json"]);
+const SOURCE_INVENTORIES = new Map([
+    [1, new Set([...VERSION_2_FILES, "ao27_md_race.json", "ao27_q_race.json"])],
+    [2, VERSION_2_FILES],
+    [3, FILES],
+]);
 const PROTECTED = new Set(["manually_added_matches.csv", "current_gs.json", "olympic_games.json", "manual_calendar_entries.json",
     "ao27_md_race.json", "ao27_q_race.json", "points_distribution.json", "points_distribution_history.json", "captains.csv",
     "national_team_order.csv"]);
@@ -245,9 +249,9 @@ function validTournamentHistory(history) {
 
 async function validateSource(manifest) {
     const inventoryVersion = manifest?.inventoryVersion === undefined ? 1 : manifest.inventoryVersion;
-    const files = inventoryVersion === 2 ? ACTIVE_FILES : FILES;
+    const files = SOURCE_INVENTORIES.get(inventoryVersion);
     if (!object(manifest) || manifest.schemaVersion !== 1 || !HASH.test(manifest.sourceVersion) ||
-        ![1, 2].includes(inventoryVersion) || !/^[a-f0-9]{40}$/.test(manifest.sourceRevision || "") ||
+        !files || !/^[a-f0-9]{40}$/.test(manifest.sourceRevision || "") ||
         !Array.isArray(manifest.files) || manifest.files.length !== files.size ||
         manifest.normalizedAt !== undefined && !timestamp(manifest.normalizedAt) ||
         manifest.capturedAt !== undefined && !timestamp(manifest.capturedAt) ||
@@ -308,7 +312,7 @@ async function validateReleasePlan(db, env, body, source, state) {
     }
     const sourceManifest = await validateSource(body.sourceManifest);
     if (body.manifest.sourceVersion !== sourceManifest.sourceVersion) fail("Public release and source checkpoint differ.");
-    if (source.inventoryVersion === 2 && sourceManifest.inventoryVersion !== 2) {
+    if ((sourceManifest.inventoryVersion ?? 1) < (source.inventoryVersion ?? 1)) {
         fail("Retired source files cannot be reintroduced by a collector update.", 409);
     }
     if (sourceManifest.identityPatchRevision && env.WTARG_AUTHORED_REVISION !== sourceManifest.identityPatchRevision) {

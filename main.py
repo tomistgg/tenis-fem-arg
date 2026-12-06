@@ -265,6 +265,13 @@ def _run_hourly_preflight():
             env=_subprocess_env(),
             timeout=timeout_seconds,
         )
+    if run_madrid_date().month in {4, 11}:
+        subprocess.run(
+            [sys.executable, os.path.join(BASE_DIR, "populate_data", "bjkc_load_new.py"), "--seasonal"],
+            check=True,
+            env=_subprocess_env(),
+            timeout=timeout_seconds,
+        )
 
 
 # ITF draw-fetch pacing — anti-bot recovery strategy.

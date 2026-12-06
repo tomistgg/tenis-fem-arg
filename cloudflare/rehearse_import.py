@@ -427,9 +427,11 @@ def rehearse(snapshot: Path, recent_weeks: int = 8, stop_after_batches: int | No
         raise ValueError("Immutable source snapshot no longer matches its manifest.")
     if sha(json_text(source_manifest["sources"]).encode("utf-8")) != source_manifest["source_sha256"]:
         raise ValueError("The source snapshot content identity does not match its manifest.")
-    mapping = read_json(ROOT / "cloudflare/import-map.json")
+    from cloudflare.source_checkpoint import inventory_names
+
+    active = set(read_json(ROOT / "cloudflare/import-map.json")["sources"])
     names = {item["name"] for item in source_manifest["sources"]}
-    if names not in (set(mapping["sources"]), set(mapping["sources"]) | set(mapping.get("retired_sources", {}))):
+    if all(names != inventory_names(version, active=active) for version in (1, 2, 3)):
         raise ValueError("The complete current source inventory must have an explicit import mapping.")
     contract_hashes = contracts()
     identity = {"source_sha256": source_manifest["source_sha256"], "contracts": contract_hashes,

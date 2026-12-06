@@ -11,7 +11,6 @@ from utils import (
     compress_entry_lists_cache,
     compress_itf_calendar_cache,
     compress_itf_drawsheet_cache,
-    compress_itf_rankings_cache,
     compress_points_distribution,
     compress_tournament_draw_sizes,
     compress_tournament_snapshot,
@@ -24,7 +23,6 @@ from utils import (
     expand_entry_lists_cache,
     expand_itf_calendar_cache,
     expand_itf_drawsheet_cache,
-    expand_itf_rankings_cache,
     expand_points_distribution,
     expand_tournament_draw_sizes,
     expand_tournament_snapshot,
@@ -234,11 +232,9 @@ def test_fixed_row_cache_round_trips():
         "year": 2026, "draw": 32, "participantsLocked": True, "rankings": [1, 2],
         "hm": 1.0, "gm": 2.0, "playerCount": 2, "drawComplete": True,
     }]
-    itf_rankings = {"2026-07-20": [{"Player": "Julia Riera", "Rank": 1, "Country": "ARG", "Key": "8001"}]}
     assert_round_trip(points, compress_points_distribution, expand_points_distribution)
     assert_round_trip(draw_sizes, compress_tournament_draw_sizes, expand_tournament_draw_sizes)
     assert_round_trip(strength, compress_tstrength_cache, expand_tstrength_cache)
-    assert_round_trip(itf_rankings, compress_itf_rankings_cache, expand_itf_rankings_cache)
 
 
 def test_draw_store_round_trip():

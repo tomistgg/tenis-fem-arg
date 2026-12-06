@@ -2830,7 +2830,6 @@ var FILES = /* @__PURE__ */ new Set([
   "wta_rankings_10_19.csv",
   "wta_rankings_20_29.csv",
   "wta_ranking_refresh_status.json",
-  "itf_rankings_cache.json",
   "wta_matches_arg.csv",
   "itf_matches_arg.csv",
   "gs_matches_arg.csv",
@@ -2862,8 +2861,6 @@ var FILES = /* @__PURE__ */ new Set([
   "tstrength_cache.json",
   "tournament_draw_sizes.json",
   "itf_player_details.json",
-  "ao27_md_race.json",
-  "ao27_q_race.json",
   "points_distribution.json",
   "points_distribution_history.json",
   "captains.csv",
@@ -2873,8 +2870,12 @@ var FILES = /* @__PURE__ */ new Set([
   "itf_blocked_responses.json",
   "main_draw_wtn_errors.json"
 ]);
-var RETIRED_FILES = /* @__PURE__ */ new Set(["ao27_md_race.json", "ao27_q_race.json"]);
-var ACTIVE_FILES = new Set([...FILES].filter((name) => !RETIRED_FILES.has(name)));
+var VERSION_2_FILES = /* @__PURE__ */ new Set([...FILES, "itf_rankings_cache.json"]);
+var SOURCE_INVENTORIES = /* @__PURE__ */ new Map([
+  [1, /* @__PURE__ */ new Set([...VERSION_2_FILES, "ao27_md_race.json", "ao27_q_race.json"])],
+  [2, VERSION_2_FILES],
+  [3, FILES]
+]);
 var PROTECTED = /* @__PURE__ */ new Set([
   "manually_added_matches.csv",
   "current_gs.json",
@@ -3107,8 +3108,8 @@ function validTournamentHistory(history) {
 }
 async function validateSource(manifest) {
   const inventoryVersion = manifest?.inventoryVersion === void 0 ? 1 : manifest.inventoryVersion;
-  const files = inventoryVersion === 2 ? ACTIVE_FILES : FILES;
-  if (!object5(manifest) || manifest.schemaVersion !== 1 || !HASH2.test(manifest.sourceVersion) || ![1, 2].includes(inventoryVersion) || !/^[a-f0-9]{40}$/.test(manifest.sourceRevision || "") || !Array.isArray(manifest.files) || manifest.files.length !== files.size || manifest.normalizedAt !== void 0 && !timestamp(manifest.normalizedAt) || manifest.capturedAt !== void 0 && !timestamp(manifest.capturedAt) || manifest.matchHistorySince !== void 0 && (!historyTimestamp(manifest.matchHistorySince) || !historyTimestamp(manifest.capturedAt) || historyInstant(manifest.matchHistorySince) > historyInstant(manifest.capturedAt)) || manifest.gitIdentityHash !== void 0 && !HASH2.test(manifest.gitIdentityHash) || manifest.tournamentHistory !== void 0 && !validTournamentHistory(manifest.tournamentHistory) || manifest.rankingAssets !== void 0 && !validRankingAssetRef(manifest.rankingAssets) || manifest.identityPatchRevision !== void 0 && (!/^[a-f0-9]{40}$/.test(manifest.identityPatchRevision) || manifest.identityPatchRevision !== manifest.sourceRevision) || manifest.canonicalKeyOverrides !== void 0 && (!object5(manifest.canonicalKeyOverrides) || Object.keys(manifest.canonicalKeyOverrides).length > 1e4 || Object.entries(manifest.canonicalKeyOverrides).some(([key, value]) => !key.length || key.length > 200 || /[\x00-\x1f]/.test(key) || typeof value !== "string" || !value.length || value.length > 200 || /[\x00-\x1f]/.test(value))) || manifest.rankingCheckpointWeeks !== void 0 && (!object5(manifest.rankingCheckpointWeeks) || Object.keys(manifest.rankingCheckpointWeeks).length > 1e4 || Object.entries(manifest.rankingCheckpointWeeks).some(([key, value]) => !day2(key) || !HASH2.test(value)))) {
+  const files = SOURCE_INVENTORIES.get(inventoryVersion);
+  if (!object5(manifest) || manifest.schemaVersion !== 1 || !HASH2.test(manifest.sourceVersion) || !files || !/^[a-f0-9]{40}$/.test(manifest.sourceRevision || "") || !Array.isArray(manifest.files) || manifest.files.length !== files.size || manifest.normalizedAt !== void 0 && !timestamp(manifest.normalizedAt) || manifest.capturedAt !== void 0 && !timestamp(manifest.capturedAt) || manifest.matchHistorySince !== void 0 && (!historyTimestamp(manifest.matchHistorySince) || !historyTimestamp(manifest.capturedAt) || historyInstant(manifest.matchHistorySince) > historyInstant(manifest.capturedAt)) || manifest.gitIdentityHash !== void 0 && !HASH2.test(manifest.gitIdentityHash) || manifest.tournamentHistory !== void 0 && !validTournamentHistory(manifest.tournamentHistory) || manifest.rankingAssets !== void 0 && !validRankingAssetRef(manifest.rankingAssets) || manifest.identityPatchRevision !== void 0 && (!/^[a-f0-9]{40}$/.test(manifest.identityPatchRevision) || manifest.identityPatchRevision !== manifest.sourceRevision) || manifest.canonicalKeyOverrides !== void 0 && (!object5(manifest.canonicalKeyOverrides) || Object.keys(manifest.canonicalKeyOverrides).length > 1e4 || Object.entries(manifest.canonicalKeyOverrides).some(([key, value]) => !key.length || key.length > 200 || /[\x00-\x1f]/.test(key) || typeof value !== "string" || !value.length || value.length > 200 || /[\x00-\x1f]/.test(value))) || manifest.rankingCheckpointWeeks !== void 0 && (!object5(manifest.rankingCheckpointWeeks) || Object.keys(manifest.rankingCheckpointWeeks).length > 1e4 || Object.entries(manifest.rankingCheckpointWeeks).some(([key, value]) => !day2(key) || !HASH2.test(value)))) {
     fail2("Invalid collector source manifest.");
   }
   const overrides = new Map(Object.entries(manifest.canonicalKeyOverrides || {})), complete = /* @__PURE__ */ new Set();
@@ -3145,7 +3146,7 @@ async function validateReleasePlan(db, env, body, source, state) {
   }
   const sourceManifest = await validateSource(body.sourceManifest);
   if (body.manifest.sourceVersion !== sourceManifest.sourceVersion) fail2("Public release and source checkpoint differ.");
-  if (source.inventoryVersion === 2 && sourceManifest.inventoryVersion !== 2) {
+  if ((sourceManifest.inventoryVersion ?? 1) < (source.inventoryVersion ?? 1)) {
     fail2("Retired source files cannot be reintroduced by a collector update.", 409);
   }
   if (sourceManifest.identityPatchRevision && env.WTARG_AUTHORED_REVISION !== sourceManifest.identityPatchRevision) {

@@ -15,7 +15,6 @@ from zoneinfo import ZoneInfo
 from canonical_data import RANKING_FILENAMES, PlayerIdentityIndex
 from cloudflare.assess_import import ARCHIVE_FIELDS, json_text, ranking_weeks, read_json
 from tournament_snapshot import expand_tournament_snapshot
-from utils import expand_itf_rankings_cache
 
 ARCHIVE_PREFIX = "ranking-assets:wta_singles:"
 
@@ -145,7 +144,7 @@ def prepare_rankings(data_dir: Path, identities: PlayerIdentityIndex, output_dir
         selected_dates[requested] = selected
         if selected:
             working.add(selected)
-    weeks, rankings = [], []
+    weeks = []
     checked_at = _utc_instant(publication.get("last_checked_at"))
     for item in index:
         week = item["week_date"]
@@ -165,34 +164,10 @@ def prepare_rankings(data_dir: Path, identities: PlayerIdentityIndex, output_dir
     counts["wta_working_weeks"] = 0
     counts["wta_working_rows"] = 0
     counts["wta_reference_weeks"] = len(working)
-    itf = expand_itf_rankings_cache(read_json(data_dir / "itf_rankings_cache.json"))
-    for week, rows in itf.items():
-        if date.fromisoformat(week).isoformat() != week:
-            raise ValueError(f"Invalid ITF ranking date: {week}")
-        weeks.append({"series": "itf_singles", "week_date": week, "status": "imported", "row_count": len(rows)})
-        resolved = set()
-        for position, row in enumerate(rows):
-            player = identities.resolve("itf", name=row.get("Player") or row.get("Key"))
-            if player and player.player_key in resolved:
-                raise ValueError(f"Repeated canonical ITF ranking identity: {week}, {player.player_key}")
-            if player:
-                resolved.add(player.player_key)
-            label = str(row.get("Rank") or "")
-            rankings.append({
-                "series": "itf_singles", "week_date": week, "row_key": f"row:{position}",
-                "player_key": player.player_key if player else None,
-                "source_player_id": player.itf_id or None if player else None,
-                "rank": int(label) if label.isdigit() and int(label) > 0 else None,
-                "rank_label": label, "points": None, "name": row.get("Player") or "",
-                "country": row.get("Country") or "", "payload_json": json_text(row),
-            })
-            counts["unresolved_itf_ranking_rows"] += player is None
-        counts["itf_ranking_rows"] += len(rows)
-    counts["itf_ranking_weeks"] = len(itf)
     archive = {"schema_version": 1, "series": "wta_singles", "archives": index,
                "working_week_dates": sorted(working), "requested_week_selection": selected_dates,
                "csv_sources": sources}
     write_immutable(output_dir / "ranking-index.json", json_text(archive).encode("utf-8"))
-    return {"tables": {"wtarg_ranking_weeks": weeks, "wtarg_rankings": rankings}, "archive_index": index,
+    return {"tables": {"wtarg_ranking_weeks": weeks, "wtarg_rankings": []}, "archive_index": index,
             "csv_sources": sources, "counts": dict(counts), "warnings": warnings,
             "working_week_dates": sorted(working), "requested_week_selection": selected_dates}

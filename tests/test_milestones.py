@@ -54,7 +54,7 @@ def test_active_names_include_recent_singles_and_current_entries_and_draws():
         "old": {"endDate": "2026-10-04", "draws": {"MDS": {"players": [{"name": "Past Draw", "country": "ARG"}]}}},
     }
 
-    names = _milestone_active_names([], [], history, entries, draws, date(2026, 10, 5))
+    names = _milestone_active_names(history, entries, draws, date(2026, 10, 5))
 
     assert "Recent Player" in names
     assert "Entry Player" in names
@@ -62,7 +62,7 @@ def test_active_names_include_recent_singles_and_current_entries_and_draws():
     assert not {"Old Player", "Bye Player", "A / B", "Doubles Player", "Past Draw"} & set(names)
 
 
-def test_active_players_include_current_wta_and_keep_career_details(tmp_path):
+def test_active_players_keep_career_details_without_adding_ranking_only_players(tmp_path):
     (tmp_path / "points_distribution_history.json").write_text(
         (PROJECT_ROOT / "data" / "points_distribution_history.json").read_text(encoding="utf-8"),
         encoding="utf-8",
@@ -83,13 +83,13 @@ def test_active_players_include_current_wta_and_keep_career_details(tmp_path):
     result = build_milestones_data(
         history=history,
         ranking_weeks=rankings,
-        active_names=["Test Player", "Ranked Player", "Entry Player"],
+        active_names=["Test Player", "Entry Player"],
         draw_sizes=[],
         data_dir=tmp_path,
         today=date(2026, 1, 1),
     )
 
-    assert [player["name"] for player in result["active"]] == ["Entry Player", "Ranked Player", "Test Player"]
+    assert [player["name"] for player in result["active"]] == ["Entry Player", "Test Player"]
     test_player = next(player for player in result["active"] if player["name"] == "Test Player")
     assert test_player["lastRankedWeek"] == "2025-01-06"
     assert test_player["totalEverPoints"] == 1

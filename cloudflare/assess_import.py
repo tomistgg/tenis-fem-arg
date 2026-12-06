@@ -248,12 +248,6 @@ def source_reconciliation(directory: Path, identities: PlayerIdentityIndex) -> d
     totals["withdrawal_editions"] = len(withdrawals)
     totals["withdrawal_records"] = sum(len(record.get("withdrawals", [])) for record in withdrawals.values())
     totals["withdrawal_last_seen_records"] = sum(len(record.get("last_seen", {})) for record in withdrawals.values())
-    itf_rankings = read_json(directory / "itf_rankings_cache.json")
-    totals["itf_ranking_weeks"] = len(itf_rankings)
-    for rows in itf_rankings.values():
-        for row in rows:
-            totals["itf_ranking_rows"] += 1
-            totals["unresolved_itf_ranking_names"] += identities.resolve("itf", name=row[0]) is None
     return dict(totals)
 
 
@@ -290,7 +284,7 @@ def measure_capacity(schema: str, directory: Path, identities: PlayerIdentityInd
         data_rows = sum(table["rows"] for table in tables.values())
         return {
             "model": "Actual draft SQLite schema; canonical identity/history and selected WTA ranks only",
-            "not_measured": ["Existing shared/Tracker data", "ITF rankings and operational/cache/curated rows",
+            "not_measured": ["Existing shared/Tracker data", "Operational/cache/curated rows",
                              "Publication staging/rollback copies", "D1 system overhead and actual account usage"],
             "tables": tables, "history": history,
             "bytes": db.execute("PRAGMA page_size").fetchone()[0] * db.execute("PRAGMA page_count").fetchone()[0],

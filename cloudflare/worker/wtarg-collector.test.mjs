@@ -450,6 +450,21 @@ test("new collector updates cannot resurrect the retired inventory after an appr
     assert.equal(response.status, 409); assert.match(response.data.error, /reintroduced/);
 });
 
+test("version 3 retires the ITF ranking file from a version 2 checkpoint", async t => {
+    const f = await setup(t), version2 = retireAo(f.source);
+    await f.save("wtarg:source_manifest", version2.sourceVersion, version2);
+    await f.save("wtarg:source_current", "global", { schemaVersion: 1, sourceVersion: version2.sourceVersion });
+    const lease = await f.claim();
+    const active = resealSource({ ...version2, inventoryVersion: 3,
+        files: version2.files.filter(file => file.name !== "itf_rankings_cache.json") });
+    const release = { ...f.manifest(), sourceVersion: active.sourceVersion };
+    await f.preflight(lease, [], release, active);
+    await f.stage(lease, [], f.texts, active);
+    await f.upload(lease);
+    assert.equal((await f.call("commit", lease)).status, 200);
+    assert.deepEqual((await f.call("source")).data.manifest, active);
+});
+
 for (const invalid of ["missing-version", "legacy-version", "legacy-files", "missing-active", "unknown-file", "string-version"]) {
     test(`checkpoint inventories reject ${invalid} during retirement`, async t => {
         const f = await setup(t), lease = await f.claim();

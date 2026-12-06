@@ -26,13 +26,14 @@ def final_state(tmp_path, monkeypatch):
     snapshot = local / "snapshot/data"
     snapshot.mkdir(parents=True)
     state_sources = {"player_aliases_wta_itf.json": b'[{"automatic_discovery":true}]\n',
-                     "history.csv": b"match,date\noriginal,2026-11-14\n", "settings.json": b'{"reviewed":false}\n'}
+                     "history.csv": b"match,date\noriginal,2026-11-14\n", "settings.json": b'{"reviewed":false}\n',
+                     checkpoint.ITF_RANKING_FILE: b"{}\n"}
     reviewed_registry = b"[]\n"
     for name, body in state_sources.items():
         (snapshot / name).write_bytes(b'{"reviewed":true}\n' if name == "settings.json" else body)
     monkeypatch.setattr(legacy, "LOCAL", local)
     monkeypatch.setattr(provenance, "ROOT", root)
-    monkeypatch.setattr(checkpoint, "source_names", lambda: set(state_sources))
+    monkeypatch.setattr(checkpoint, "source_names", lambda: set(state_sources) - {checkpoint.ITF_RANKING_FILE})
     monkeypatch.setattr(provenance, "authored_names", lambda: {"settings.json"})
     (root / "run.py").write_bytes(b"reviewed executable\n")
     contracts = {"repo/run.py": digest((root / "run.py").read_bytes())}

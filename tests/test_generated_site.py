@@ -242,10 +242,6 @@ class GeneratedSiteTests(unittest.TestCase):
 
         generated_data = (GENERATED_SITE_DIR / "assets/js/generated-data.js").read_text(encoding="utf-8-sig")
         payload = json.loads(generated_data.split("=", 1)[1].strip().rstrip(";"))
-        marchesini = next(
-            player for player in payload["milestones"]["active"] if player["name"] == "Victoria Marchesini"
-        )
-        self.assertEqual(marchesini["lastRankedWeek"], "2025-11-24")
         cohort_2009 = next(row for row in payload["milestones"]["historical"] if row["year"] == 2009)
         mia_point = next(player for player in cohort_2009["point"] if player["name"] == "Mía Brayotta")
         self.assertEqual((mia_point["position"], mia_point["date"]), (1, "2025-09-15"))

@@ -18,7 +18,8 @@ the historical rankings, ITF entry lists and WTA events outside the shared entry
 | ITF acceptance lists and withdrawals | The native collector uses 06:00, 08:00 and 10:00 Madrid slots with the existing missed-morning recovery and Wednesday withdrawal boundary. |
 | ITF calendar, WTN profiles and ITF player details | The native collector still handles these checks. The requested 06:00/18:00 calendar slots, five singles profiles every ten minutes and 02:00 player details are pending a separate ITF collection path. |
 | Main-draw WTN averages, draw sizes and WTA tournament strength | Calculations use saved data where available. Tournament strength still has a provider fallback when the native inputs are incomplete. |
-| BJK Cup, Grand Slams, Olympics and United Cup | The existing BJK Cup seasonal checks and manual historical runs stay separate from the shared WTA refresh. |
+| BJK Cup match results | The native collector checks Argentina's current season once per Madrid day in April and November. Failed checks are retried on a later collector run. |
+| Grand Slam, Olympic and United Cup history | Manual imports. |
 
 The Worker uses the existing Free-plan D1 database. The shared archive stores one compact row per
 tournament edition and skips writes when the saved results are identical. It stops adding archive
@@ -68,16 +69,17 @@ JavaScript WTA source cache. Provider changes require their own parity evidence.
 
 Each run claims a private lease before requesting providers. It restores the complete accepted
 source checkpoint into a new isolated directory and verifies every compressed/raw hash and size.
-The active inventory has 46 files and declares `inventoryVersion: 2`; legacy checkpoints contain
-48 files and omit that field or declare version 1. After restoring a legacy checkpoint, the runner
-retires the two AO race files only from its isolated working copy, applies reviewed authored inputs,
-and runs the existing transactional collector there. The before copy and historical import stay intact.
+The active inventory has 45 files and declares `inventoryVersion: 3`. Version 2 has 46 files,
+including the retired ITF rankings cache. Version 1 has 48 files, including the two retired AO race
+files. After restoring a legacy checkpoint, the runner drops retired files from its isolated working
+copy, applies reviewed authored inputs, and runs the transactional collector there.
 Repository `data/`, local authored edits and the deployed site are not its working directory.
 
-Inventory retirement requires the exact reviewed `WTARG_AUTHORED_REVISION`. Subsequent collections
-cannot resurrect the legacy inventory. Current/previous checkpoint cleanup preserves referenced
-parts, not every generation forever; Git history and the immutable initial package retain the retired
-AO bytes for older recovery. The transition was rehearsed with zero canonical row changes.
+Retiring the authored AO files requires the exact reviewed `WTARG_AUTHORED_REVISION`. Deploy the
+Worker with version 3 support before enabling a runner that publishes version 3. Use
+[`retire-itf-rankings.sql`](worker/retire-itf-rankings.sql) after version 3 is accepted and while no
+collector owns the publication lease. This removes only the retired series' normalized rows and week
+metadata. Older recovery checkpoints and the immutable initial import retain their original bytes.
 
 Source files use deterministic gzip and bounded, content-addressed chunks. The four WTA ranking CSVs
 use binary static files outside D1; other sources retain bounded base64 D1 chunks. Unchanged files
@@ -101,7 +103,7 @@ before enabling collection; changing a capture timestamp cannot substitute for t
 
 Only changed normalized rows are sent to the 19 `wtarg_*` tables. WTA player ranking rows are not
 duplicated in SQL: week metadata, publication status and checksums reference the complete immutable
-weekly files. ITF ranking rows retain their existing contract. Mechanical normalization
+weekly files. Mechanical normalization
 timestamps do not cause a complete reimport. Fixed table/column allowlists, exact before-images,
 foreign keys, consecutive batch IDs and immutable batch hashes protect those updates. Runtime
 coordination records cannot be overwritten through this path.

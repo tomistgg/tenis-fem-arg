@@ -65,7 +65,6 @@ class AssessmentTests(unittest.TestCase):
             "800999999": {"wtn": 11}, "800999998": {"no_wtn_checked_at": "2026-11-01"},
         })
         self.save("entry_withdrawals.json", {"event": {"withdrawals": [{}], "last_seen": {"1": {}}}})
-        self.save("itf_rankings_cache.json", {"2026-11-09": [["Unlisted", "ITF 1", "ARG", "Unlisted"]]})
         self.mapping.write_text(json.dumps({"schema_version": 1, "sources": {
             path.name: {"family": "test", "destinations": [], "mode": "normalize", "retention": "test"}
             for path in self.data.iterdir()
@@ -113,7 +112,7 @@ class AssessmentTests(unittest.TestCase):
         self.assertEqual(recent["tables"]["wtarg_matches"]["rows"], 2)
         self.assertEqual(recent["tables"]["wtarg_match_participants"]["rows"], 6)
         self.assertEqual(recent["tables"]["wtarg_entries"]["rows"], 0)
-        self.assertIn("operational", " ".join(recent["not_measured"]))
+        self.assertIn("operational", " ".join(recent["not_measured"]).lower())
         self.assertGreaterEqual(recent["write_budget"]["model_with_index_entries"], recent["data_rows"])
         self.assertGreater(report["remaining_input_budget"]["planning_allowance_bytes"], 0)
 

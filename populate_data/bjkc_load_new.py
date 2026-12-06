@@ -13,14 +13,16 @@ if REPO_ROOT not in sys.path:
 from canonical_data import source_match_key
 from http_client import get_with_retry
 from pipeline_errors import PipelineError
-from run_state import report_run_issue
+from run_state import report_run_issue, run_madrid_date
 from runtime_logging import get_logger
 from runtime_paths import DATA_DIR as RUNTIME_DATA_DIR
-from time_utils import madrid_today
+from time_utils import madrid_today, utc_timestamp
 from transactional_io import atomic_write_dataframe
+from utils import get_cache_file_meta, set_cache_file_meta
 
 logger = get_logger("bjkc-loader")
 DATA_DIR = str(RUNTIME_DATA_DIR)
+MATCH_FILE = "bjkc_matches_arg.csv"
 
 # --- CONFIGURATION ---
 _CURRENT_YEAR = madrid_today().year
@@ -124,6 +126,8 @@ def parse_tie_matches(tie_data, tie_id, current_year=None):
             continue
         winner_side_id = match.get("winnerSideId")
         side1, side2 = sides[0], sides[1]
+        if not winner_side_id or winner_side_id not in {side1.get("id"), side2.get("id")}:
+            continue
         winner_is_side1 = side1.get("id") == winner_side_id
         winner, loser = (side1, side2) if winner_is_side1 else (side2, side1)
         parsed.append(
@@ -155,8 +159,9 @@ def parse_tie_matches(tie_data, tie_id, current_year=None):
     return parsed
 
 
-def main():
+def main(*, failure_status="partial"):
     all_ties = []
+    complete = True
     logger.info(f"--- Phase 1: Fetching Draws {START_YEAR} to {END_YEAR} (Argentina Filter) ---")
 
     for year in range(START_YEAR, END_YEAR + 1):
@@ -166,11 +171,12 @@ def main():
                 f"{SERIES_BASE_URL}{year}",
                 component="bjkc-series",
                 headers=HEADERS,
+                failure_status=failure_status,
             )
-            if response.status_code != 200:
-                continue
 
-            data = response.json().get("data", [])
+            data = response.json()["data"]
+            if not isinstance(data, list):
+                raise ValueError("Unexpected BJK Cup series response.")
             for block in data:
                 for event in block.get("events", []):
                     base_info = {"year": year, "eventName": event.get("name")}
@@ -204,20 +210,22 @@ def main():
                                             {**draw_info, "tieId": tie.get("id"), "roundName": tie.get("round")}
                                         )
         except PipelineError as e:
+            complete = False
             logger.error(f"Error fetching {year}: {e}")
         except Exception as e:
+            complete = False
             report_run_issue(
                 "bjkc-series",
                 "parse series",
                 e,
-                severity="partial",
+                severity=failure_status,
                 context={"year": year},
             )
             logger.debug(f"Error parsing {year}: {e}")
 
     if not all_ties:
         logger.info("No ties found for Argentina.")
-        return
+        return complete
 
     df_ties = pd.DataFrame(all_ties).drop_duplicates(subset=["tieId"])
     unique_ids = df_ties["tieId"].dropna().unique().tolist()
@@ -231,20 +239,21 @@ def main():
                 f"{TIE_BASE_URL}{tid}",
                 component="bjkc-tie",
                 headers=HEADERS,
+                failure_status=failure_status,
             )
-            if r.status_code != 200:
-                continue
-            tie_data = r.json().get("data", {}).get("tie", {})
+            tie_data = r.json()["data"]["tie"]
 
             match_results.extend(parse_tie_matches(tie_data, tid))
         except PipelineError:
+            complete = False
             continue
         except Exception as exc:
+            complete = False
             report_run_issue(
                 "bjkc-tie",
                 "parse tie",
                 exc,
-                severity="partial",
+                severity=failure_status,
                 context={"tie_id": str(tid)},
             )
             continue
@@ -252,7 +261,7 @@ def main():
     # Phase 3: Final Merge and Column Order
     if not match_results:
         logger.info("No match results found.")
-        return
+        return complete
 
     final_df = pd.merge(df_ties, pd.DataFrame(match_results), on="tieId", how="inner")
     final_df = final_df.rename(columns={"eventName": "tournamentName", "drawName": "draw"})
@@ -288,7 +297,7 @@ def main():
     final_df = final_df[cols].copy()
     final_df["matchOrder"] = pd.to_numeric(final_df["matchOrder"], errors="coerce").astype("Int64")
 
-    csv_filename = os.path.join(DATA_DIR, "bjkc_matches_arg.csv")
+    csv_filename = os.path.join(DATA_DIR, MATCH_FILE)
     final_df["_canonical_key"] = final_df.apply(lambda row: source_match_key(row.to_dict(), "bjkc"), axis=1)
     final_df = final_df.drop_duplicates(subset=["_canonical_key"], keep="last")
 
@@ -337,12 +346,24 @@ def main():
             lineterminator="\r\n",
         )
         logger.info(f"Saved {len(final_df)} rows to a new file '{csv_filename}'.")
+    return complete
+
+
+def refresh_seasonal():
+    today = run_madrid_date()
+    if today.month not in {4, 11} or get_cache_file_meta(MATCH_FILE).get("madridDate") == today.isoformat():
+        return
+    if main(failure_status="degraded"):
+        set_cache_file_meta(MATCH_FILE, fetchedAt=utc_timestamp(), madridDate=today.isoformat())
 
 
 if __name__ == "__main__":
     from pipeline_transaction import run_current_script_transaction, transaction_is_active
 
     if transaction_is_active():
-        main()
+        if sys.argv[1:] == ["--seasonal"]:
+            refresh_seasonal()
+        else:
+            main()
     else:
         raise SystemExit(run_current_script_transaction(__file__))

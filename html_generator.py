@@ -42,7 +42,6 @@ from utils import (
     dumps_history_data,
     dumps_readable,
     dumps_wta_rankings_bundle,
-    expand_itf_rankings_cache,
     expand_points_distribution,
     expand_tournament_draw_sizes,
     expand_wta_calendar_cache,
@@ -823,13 +822,8 @@ def _player_display_name(raw_name):
     return format_player_name(mapped)
 
 
-def _milestone_active_names(players_data, itf_players, history, tournament_store, draws_data, today):
-    names = [_player_display_name(player.get("Player", "")) for player in players_data]
-    names.extend(
-        _player_display_name(player.get("Player", ""))
-        for player in itf_players
-        if isinstance(player, dict) and str(player.get("Country", "")).upper() == "ARG"
-    )
+def _milestone_active_names(history, tournament_store, draws_data, today):
+    names = []
 
     cutoff = (today - timedelta(weeks=52)).isoformat()
     for match in history:
@@ -1789,21 +1783,8 @@ def generate_html(
         ]
         for week in _all_dates
     }
-    # Milestones keeps ITF-ranked names from the saved cache without putting them in Schedule.
-    try:
-        with open(os.path.join(source_data_dir, "itf_rankings_cache.json"), encoding="utf-8-sig") as source:
-            _itf_rankings_by_date = expand_itf_rankings_cache(json.load(source)) or {}
-    except (OSError, UnicodeError, json.JSONDecodeError, KeyError, TypeError, ValueError):
-        _itf_rankings_by_date = {}
-    _latest_itf_players = (
-        _itf_rankings_by_date.get(max(_itf_rankings_by_date), [])
-        if isinstance(_itf_rankings_by_date, dict) and _itf_rankings_by_date
-        else []
-    )
     _today = madrid_today()
-    _active_milestone_names = _milestone_active_names(
-        players_data, _latest_itf_players, cleaned_history, tournament_store, draws_data, _today
-    )
+    _active_milestone_names = _milestone_active_names(cleaned_history, tournament_store, draws_data, _today)
     milestones_data = build_milestones_data(
         history=cleaned_history,
         ranking_weeks=_milestone_rankings,

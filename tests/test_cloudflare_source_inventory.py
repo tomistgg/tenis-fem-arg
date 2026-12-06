@@ -21,7 +21,8 @@ def inventories(tmp_path, monkeypatch):
     original.mkdir()
     raw = {"history.csv": b"id,name\r\n1,Original\r\n", "settings.json": b'{"points":null}\r\n',
            "ao27_md_race.json": b'\xef\xbb\xbf{"players":["Original MD"]}\r\n',
-           "ao27_q_race.json": b'{"players":["Original Q"]}\n'}
+           "ao27_q_race.json": b'{"players":["Original Q"]}\n',
+           checkpoint.ITF_RANKING_FILE: b'{"2026-11-09":[]}\n'}
     for name, value in raw.items():
         (original / name).write_bytes(value)
     manifest, blobs = checkpoint.checkpoint_sources(original, REVISION, normalized_at=STAMP, captured_at=STAMP)
@@ -45,7 +46,7 @@ def test_legacy_checkpoint_keeps_exact_ao_bytes_and_unchanged_manifest_contract(
     assert checkpoint.validate_manifest(explicit) is explicit
 
 
-def test_active_checkpoint_explicitly_retires_only_ao_and_reuses_remaining_blobs(inventories, tmp_path):
+def test_active_checkpoint_retires_only_listed_files_and_reuses_remaining_blobs(inventories, tmp_path):
     original, legacy, blobs, raw = inventories
     work = tmp_path / "cloudflare/.local/collector-runs" / ("b" * 32)
     shutil.copytree(original, work / "before")
@@ -54,7 +55,7 @@ def test_active_checkpoint_explicitly_retires_only_ao_and_reuses_remaining_blobs
     assert checkpoint.retire_sources(work / "data", legacy) == []
     active, changes = checkpoint.checkpoint_sources(work / "data", REVISION, previous=legacy,
                                                    normalized_at=STAMP, captured_at=STAMP)
-    assert active["inventoryVersion"] == 2 and changes == {}
+    assert active["inventoryVersion"] == 3 and changes == {}
     assert {item["name"] for item in active["files"]} == ACTIVE
     checkpoint.unpack_sources(active, tmp_path / "active-restored", blobs.__getitem__)
     assert bytes_in(tmp_path / "active-restored") == {name: raw[name] for name in ACTIVE}
@@ -65,7 +66,7 @@ def test_active_checkpoint_explicitly_retires_only_ao_and_reuses_remaining_blobs
                                       normalized_at=STAMP, captured_at=STAMP)
 
 
-@pytest.mark.parametrize("version", [0, 3, "2", True, None])
+@pytest.mark.parametrize("version", [0, 4, "2", True, None])
 def test_unknown_inventory_versions_are_not_interpreted_as_current(inventories, version):
     _, manifest, _, _ = inventories
     with pytest.raises(ValueError, match="inventory version"):

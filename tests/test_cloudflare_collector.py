@@ -448,7 +448,7 @@ def test_runtime_ranking_archive_uri_reconstructs_exact_nullable_week(tmp_path):
         if index == 3:
             body += "2026-11-09,1,001,,Example,ARG,\n"
         (data / name).write_text(body, encoding="utf-8")
-    for name, value in (("tournament_snapshot.json", {}), ("itf_rankings_cache.json", {}),
+    for name, value in (("tournament_snapshot.json", {}),
                         ("wta_ranking_refresh_status.json", {"requested_date": "2026-11-09"})):
         (data / name).write_text(json.dumps(value), encoding="utf-8")
     archives = prepare_rankings(data, PlayerIdentityIndex([identity]), tmp_path / "archives", STAMP)

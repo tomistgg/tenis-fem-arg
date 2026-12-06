@@ -21,7 +21,9 @@ MAX_FILE_BYTES = 128 * 1024 * 1024
 MAX_TOTAL_BYTES = 256 * 1024 * 1024
 MAX_GZIP_BYTES = 96 * 1024 * 1024
 HASH = re.compile(r"^[a-f0-9]{64}$")
-RETIRED_FILES = frozenset({"ao27_md_race.json", "ao27_q_race.json"})
+AO_FILES = frozenset({"ao27_md_race.json", "ao27_q_race.json"})
+ITF_RANKING_FILE = "itf_rankings_cache.json"
+RETIRED_FILES = AO_FILES | {ITF_RANKING_FILE}
 
 
 def validate_ranking_reference(value: dict, project: str | None = None) -> dict:
@@ -52,10 +54,15 @@ def source_names() -> set[str]:
     return set(read_json(ROOT / "cloudflare/import-map.json")["sources"])
 
 
-def inventory_names(version: int) -> set[str]:
-    if type(version) is not int or version not in (1, 2):
+def inventory_names(version: int, *, active: set[str] | None = None) -> set[str]:
+    if type(version) is not int or version not in (1, 2, 3):
         raise ValueError("Unknown source inventory version.")
-    return source_names() | RETIRED_FILES if version == 1 else source_names()
+    active = source_names() if active is None else active
+    if version == 1:
+        return active | RETIRED_FILES
+    if version == 2:
+        return active | {ITF_RANKING_FILE}
+    return active
 
 
 def validate_manifest(manifest: dict) -> dict:
@@ -132,14 +139,11 @@ def checkpoint_sources(directory: Path, source_revision: str, *, previous: dict 
         raise ValueError("External ranking storage must be explicitly enabled or disabled.")
     before = fingerprints(directory)
     names = {item["name"] for item in before}
-    if names == inventory_names(2):
-        inventory_version = 2
-    elif names == inventory_names(1):
-        inventory_version = 1
-    else:
+    inventory_version = next((version for version in (3, 2, 1) if names == inventory_names(version)), None)
+    if inventory_version is None:
         raise ValueError("Collector sources differ from the reviewed import map.")
     old = {item["name"]: item for item in validate_manifest(previous)["files"]} if previous else {}
-    if previous and previous.get("inventoryVersion", 1) == 2 and inventory_version == 1:
+    if previous and inventory_version < previous.get("inventoryVersion", 1):
         raise ValueError("Retired source documents cannot return to an active collector checkpoint.")
     files, blobs = [], {}
     for item in before:
@@ -173,8 +177,8 @@ def checkpoint_sources(directory: Path, source_revision: str, *, previous: dict 
         "files": files, "totalRawBytes": sum(item["rawBytes"] for item in files),
         "totalGzipBytes": sum(item["gzipBytes"] for item in files),
     }
-    if inventory_version == 2:
-        manifest["inventoryVersion"] = 2
+    if inventory_version != 1:
+        manifest["inventoryVersion"] = inventory_version
     external_files = [item for item in files if item.get("storage") == "ranking-assets"]
     if (external_files and previous and previous.get("rankingAssets")
             and all(old.get(item["name"]) == item for item in external_files)):

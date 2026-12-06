@@ -47,10 +47,6 @@ class ImportRankingsTests(unittest.TestCase):
             "requested_date": "2026-11-09", "previous_date": "2026-11-02", "status": "confirmed_changed",
             "last_checked_at": "2026-11-13T12:51:38+01:00",
         })
-        self.save("itf_rankings_cache.json", {"2026-11-09": [
-            ["Alice", "ITF 72", "ARG", "Alice"], ["Shared", "ITF 76", "ARG", "Shared"],
-            ["Unknown", "Unranked", "ARG", "Unknown"],
-        ]})
 
     def save(self, filename, value):
         (self.data / filename).write_text(json.dumps(value), encoding="utf-8")
@@ -99,24 +95,23 @@ class ImportRankingsTests(unittest.TestCase):
         for week, metadata in weeks.items():
             self.assertEqual(metadata["archive_path"], ranking_archive_reference(week, metadata["content_hash"]))
 
-    def test_name_only_itf_rankings_retain_ambiguous_and_unknown_rows_without_guessed_ids(self):
-        result = self.prepare()
-        rows = [row for row in result["tables"]["wtarg_rankings"] if row["series"] == "itf_singles"]
-        self.assertEqual([row["rank_label"] for row in rows], ["ITF 72", "ITF 76", "Unranked"])
-        self.assertEqual(rows[0]["source_player_id"], "800111")
-        self.assertTrue(all(row["player_key"] is None and row["source_player_id"] is None for row in rows[1:]))
-        self.assertTrue(all(row["points"] is None for row in rows))
-        self.assertEqual(len({row["row_key"] for row in rows}), len(rows))
+    def test_legacy_itf_rankings_are_excluded_and_removable_without_touching_wta_weeks(self):
+        self.save("itf_rankings_cache.json", {"2026-11-09": [["Alice", "ITF 72", "ARG", "Alice"]]})
+        tables = self.prepare()["tables"]
+        self.assertEqual(tables["wtarg_rankings"], [])
+        self.assertTrue(all(row["series"] == "wta_singles" for row in tables["wtarg_ranking_weeks"]))
         with sqlite3.connect(":memory:") as db:
             db.execute("PRAGMA foreign_keys=ON")
             db.executescript((ROOT / "cloudflare/schema.sql").read_text(encoding="utf-8"))
-            for record in self.identities.records:
-                db.execute("INSERT INTO wtarg_players(player_key,display_name,name_key,updated_at) VALUES(?,?,?,?)",
-                           (record.player_key, record.display_name, record.display_name.lower(), STAMP))
-            for table, values in result["tables"].items():
-                for row in values:
-                    db.execute(f"INSERT INTO {table} ({','.join(row)}) VALUES ({','.join('?' for _ in row)})",
-                               tuple(row.values()))
+            db.execute("INSERT INTO wtarg_ranking_weeks(series,week_date,status) VALUES"
+                       "('wta_singles','2026-11-09','imported'),('itf_singles','2026-11-09','imported')")
+            db.execute("INSERT INTO wtarg_rankings(series,week_date,row_key) "
+                       "VALUES ('itf_singles','2026-11-09','row:1')")
+            cleanup = (ROOT / "cloudflare/worker/retire-itf-rankings.sql").read_text(encoding="utf-8")
+            db.executescript(cleanup)
+            db.executescript(cleanup)
+            self.assertEqual(db.execute("SELECT series FROM wtarg_ranking_weeks").fetchall(), [("wta_singles",)])
+            self.assertEqual(db.execute("SELECT * FROM wtarg_rankings").fetchall(), [])
             self.assertEqual(db.execute("PRAGMA foreign_key_check").fetchall(), [])
 
     def test_missing_deadline_uses_explicit_previous_published_week_and_no_invented_publication(self):
