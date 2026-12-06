@@ -15,8 +15,9 @@ instead of starting another browser session. The full WTA/ITF cycle retains the 
 clicking Refresh cannot turn that into two-minute ITF polling. A queued request waits for the
 scheduled external runner. The button does not dispatch a separate GitHub workflow.
 
-The new GitHub workflow is `.github/workflows/cloudflare-collector.yml`. Its two-hour schedule and
-manual trigger are disabled unless `WTARG_CLOUDFLARE_ENABLED=true`, and collection is restricted to
+The GitHub workflow is `.github/workflows/cloudflare-collector.yml`. It is scheduled at minute 17
+of each even hour in Madrid, outside GitHub's top-of-hour peak. Its schedule and manual trigger
+are disabled unless `WTARG_CLOUDFLARE_ENABLED=true`, and collection is restricted to
 the repository's default branch. It shares the legacy workflow's concurrency group. The legacy
 workflow continues unchanged by default; it gates off when the new collector is enabled.
 
