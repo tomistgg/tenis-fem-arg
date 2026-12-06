@@ -54,8 +54,9 @@ async function fetchDrawsheet(job, fetcher) {
     const url = new URL("https://www.world.tennis/tennis/api/TournamentApi/GetDrawsheet");
     url.search = new URLSearchParams({ eventClassificationCode: job.code, matchTypeCode: "S", tourType: "N",
         tournamentId: job.id, weekNumber: String(job.week) });
-    const response = await fetcher(url, { headers: { Accept: "application/json" }, redirect: "error",
+    const response = await fetcher(url, { headers: { Accept: "application/json" }, redirect: "manual",
         signal: AbortSignal.timeout(15000), cache: "no-store" });
+    if (response.status >= 300 && response.status < 400) return { outcome: "redirects" };
     if ([403, 429].includes(response.status)) return { blocked: true, outcome: `http_${response.status}` };
     if (!response.ok) return { outcome: "other_http_errors" };
     if (!response.body) return { outcome: "invalid_payloads" };
@@ -195,11 +196,12 @@ async function collectDrawsheet(db, env, queue, fetcher, now) {
                 .bind(KIND, key, payload, iso(now), now + 14 * DAY).run();
             if (saved.meta?.changes) counts.draws_saved = 1;
             if (job.retried) counts.recovered_after_block = 1;
-        } else if (result.blocked) {
+        } else if (result.outcome !== "unpublished_draws") {
             await db.prepare(`INSERT INTO wta_snapshots(kind,scope,payload_json,fetched_at,expires_at) VALUES(?,?,'{}',?,?)
                 ON CONFLICT(kind,scope) DO UPDATE SET fetched_at=excluded.fetched_at,expires_at=excluded.expires_at`)
                 .bind(FAILED, key, iso(now), now + 2 * SLOT).run();
-            counts.blocked_after_retry = 1;
+            counts.fallback_eligible = 1;
+            if (result.blocked) counts.blocked_after_retry = 1;
         }
         queue.shift();
         counts.draws_checked = 1;

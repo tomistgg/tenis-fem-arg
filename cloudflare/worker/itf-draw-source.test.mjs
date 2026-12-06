@@ -76,6 +76,28 @@ test("a blocked response waits before its one retry and keeps the last good draw
     assert.equal(kept.fetched_at, new Date(now).toISOString());
 });
 
+test("redirects and network errors allow native fallback without following redirects", async t => {
+    const env = await setup(t);
+    await scheduledItfDrawSource(env, { now, fetcher: async (_url, options) => {
+        assert.equal(options.redirect, "manual");
+        return Response.redirect("https://example.net/drawsheet");
+    } });
+    const nextMinute = now + 60000;
+    await scheduledItfDrawSource(env, { now: nextMinute, fetcher: async () => {
+        throw new TypeError("Network connection failed");
+    } });
+    for (const code of ["M", "Q"]) {
+        const result = await readItfDrawSource(env.ENTRY_LISTS_DB, env, `100_${code}_0`, nextMinute);
+        assert.equal(result.retry, true);
+    }
+    const daily = await env.ENTRY_LISTS_DB.prepare("SELECT payload_json FROM wta_snapshots " +
+        "WHERE kind='wtarg:itf_drawsheet_daily' AND scope='2026-11-12'").first();
+    assert.deepEqual(JSON.parse(daily.payload_json), {
+        slots_started: 1, draws_queued: 2, requests: 2, redirects: 1, network_errors: 1,
+        fallback_eligible: 2, draws_checked: 2,
+    });
+});
+
 test("busy slots use a second request only after the shared 13-second delay", async t => {
     const env = await setup(t);
     for (let id = 300; id < 317; id++) await env.add(String(id), "2026-11-09", "2026-11-15");

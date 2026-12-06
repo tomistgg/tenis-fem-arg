@@ -2860,10 +2860,11 @@ async function fetchDrawsheet(job, fetcher) {
   });
   const response = await fetcher(url, {
     headers: { Accept: "application/json" },
-    redirect: "error",
+    redirect: "manual",
     signal: AbortSignal.timeout(15e3),
     cache: "no-store"
   });
+  if (response.status >= 300 && response.status < 400) return { outcome: "redirects" };
   if ([403, 429].includes(response.status)) return { blocked: true, outcome: `http_${response.status}` };
   if (!response.ok) return { outcome: "other_http_errors" };
   if (!response.body) return { outcome: "invalid_payloads" };
@@ -3007,10 +3008,11 @@ async function collectDrawsheet(db, env, queue, fetcher, now) {
                 fetched_at=excluded.fetched_at,expires_at=excluded.expires_at WHERE fetched_at<=excluded.fetched_at`).bind(KIND2, key, payload, iso2(now), now + 14 * DAY5).run();
       if (saved.meta?.changes) counts.draws_saved = 1;
       if (job.retried) counts.recovered_after_block = 1;
-    } else if (result.blocked) {
+    } else if (result.outcome !== "unpublished_draws") {
       await db.prepare(`INSERT INTO wta_snapshots(kind,scope,payload_json,fetched_at,expires_at) VALUES(?,?,'{}',?,?)
                 ON CONFLICT(kind,scope) DO UPDATE SET fetched_at=excluded.fetched_at,expires_at=excluded.expires_at`).bind(FAILED, key, iso2(now), now + 2 * SLOT).run();
-      counts.blocked_after_retry = 1;
+      counts.fallback_eligible = 1;
+      if (result.blocked) counts.blocked_after_retry = 1;
     }
     queue.shift();
     counts.draws_checked = 1;

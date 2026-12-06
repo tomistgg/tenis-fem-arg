@@ -47,7 +47,7 @@ The production Worker config enables `WTARG_ITF_DRAW_SOURCE_ENABLED`. This flag 
 direct Cloudflare fetches and the private read endpoint together. Set it to `false` and deploy
 the Worker to return to the native drawsheet source. Cloudflare uses the same durable ITF pacing
 gate as the native collector and tries a challenged drawsheet at most twice. The native collector
-consumes the saved response and can make its normal fallback request after a terminal ITF block.
+consumes the saved response and can make its normal fallback request after a failed Worker fetch.
 Keep the existing publication runs while checking that draw, match-date and retention behavior
 matches the native baseline.
 
@@ -55,10 +55,9 @@ matches the native baseline.
 
 The Worker keeps one counter record per Madrid day for 35 days. It counts provider attempts,
 including retries, and distinguishes HTTP 403, HTTP 429 and HTML block pages from unpublished
-draws, invalid data, timeouts and other errors. A successful fetch and a saved response are
-tracked separately. A draw remaining blocked after its retry can be picked up by native fallback.
-The counters cover Worker requests. They report the handoff to GitHub without counting requests
-made by that fallback.
+draws, invalid data, redirects, timeouts and other errors. A successful fetch and a saved response
+are tracked separately. Failed draws are eligible for native fallback once the Worker finishes
+trying. The counters record that eligibility and count the Worker's requests.
 
 Run this read-only query on the shared D1 database for the December 7–13, 2026 rollout week.
 Each row represents one Madrid day. A day with no counter record is labeled `no data`.
@@ -80,8 +79,10 @@ WITH RECURSIVE days(day) AS (
         coalesce(json_extract(payload_json, '$.retries'), 0) AS retries,
         coalesce(json_extract(payload_json, '$.recovered_after_block'), 0) AS recovered_after_block,
         coalesce(json_extract(payload_json, '$.blocked_after_retry'), 0) AS blocked_after_retry,
+        coalesce(json_extract(payload_json, '$.fallback_eligible'), 0) AS fallback_eligible,
         coalesce(json_extract(payload_json, '$.unpublished_draws'), 0) AS unpublished_draws,
         coalesce(json_extract(payload_json, '$.invalid_payloads'), 0) AS invalid_payloads,
+        coalesce(json_extract(payload_json, '$.redirects'), 0) AS redirects,
         coalesce(json_extract(payload_json, '$.timeouts'), 0) AS timeouts,
         coalesce(json_extract(payload_json, '$.network_errors'), 0) AS network_errors,
         coalesce(json_extract(payload_json, '$.other_http_errors'), 0) AS other_http_errors,
