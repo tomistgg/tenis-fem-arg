@@ -100,13 +100,9 @@ Keep the complete WTARG migration disabled until these remaining checks are comp
 3. Finish the shared Worker/site deployment, rollback and live-provider checks. Then enable
    `WTARG_CLOUDFLARE_ENABLED` after review. It remains disabled by this work.
 
-Changed ranking inputs at the final freeze have a separate bootstrap path:
-`cloudflare-cutover-rankings.yml` (`Publish Reviewed Cutover Rankings`) is manual-only and uses the
-existing Cloudflare Pages token stored in GitHub while collection remains disabled. It reconstructs the exact
-reviewed Git/data-state sources, checks the expected source and ranking-bundle hashes before
-publishing, and hands off only the public reference/full-verification metadata. It does not need an
-accepted D1 checkpoint, fetch providers or enable collection. The workflow is prepared locally and
-has not been dispatched. See [CUTOVER.md](CUTOVER.md) for the sealing and acceptance order.
+The December 1 cutover published rankings from a frozen Git snapshot. `Collect Cloudflare Data`
+now publishes changed ranking archives during its regular collection runs. The retired bootstrap
+workflow is recorded in the [December 1 run](https://github.com/tomistgg/tenis-fem-arg/actions/runs/46635354374).
 
 The existing Wrangler OAuth login has Worker/D1 permissions but lacks Pages permissions. The
 Pages-only token was used for the initial upload and is configured for future GitHub uploads. Its

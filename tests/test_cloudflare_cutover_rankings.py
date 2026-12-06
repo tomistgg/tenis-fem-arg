@@ -5,7 +5,6 @@ import sys
 from pathlib import Path
 
 import pytest
-import yaml
 
 from cloudflare import bootstrap_cutover_rankings as bootstrap
 from cloudflare import rehearse_import as legacy
@@ -189,24 +188,3 @@ def test_default_cli_does_not_publish(frozen, monkeypatch, capsys):
     monkeypatch.setattr(sys, "argv", argv)
     bootstrap.main()
     assert json.loads(capsys.readouterr().out)["published"] is False and calls["publisher"] == 0
-
-
-def test_manual_workflow_keeps_publishing_independent_and_exposes_only_public_metadata():
-    path = Path(__file__).resolve().parents[1] / ".github/workflows/cloudflare-cutover-rankings.yml"
-    workflow = yaml.safe_load(path.read_text(encoding="utf-8"))
-    triggers = workflow.get("on", workflow.get(True))
-    assert set(triggers) == {"workflow_dispatch"}
-    assert workflow["permissions"] == {"contents": "read"}
-    assert workflow["concurrency"]["group"] == "refresh-and-deploy-pages"
-    job = workflow["jobs"]["publish"]
-    assert "default_branch" in job["if"] and "github.sha == inputs.revision" in job["if"]
-    assert "WTARG_CLOUDFLARE_ENABLED" not in job["if"]
-    publishing = [step for step in job["steps"] if "CLOUDFLARE_API_TOKEN" in step.get("env", {})]
-    assert len(publishing) == 1 and "--publish" in publishing[0]["run"]
-    assert "secrets.CLOUDFLARE_PAGES_API_TOKEN" in publishing[0]["env"]["CLOUDFLARE_API_TOKEN"]
-    artifact = next(step for step in job["steps"] if step.get("uses", "").startswith("actions/upload-artifact@"))
-    assert artifact["with"]["path"].splitlines() == [
-        "cloudflare/.local/bootstrap-run/publication/ranking-production-reference.json",
-        "cloudflare/.local/bootstrap-run/publication/ranking-deployment-verification.json",
-    ]
-    assert "WTARG_COLLECTOR_TOKEN" not in path.read_text() and "schedule:" not in path.read_text()

@@ -305,8 +305,6 @@ changes and the audit result before merging.
 - `Publish Cloudflare-backed Website` is started manually from `main`. It
   restores the accepted Cloudflare checkpoint, builds `.site` offline, and
   deploys the validated artifact to GitHub Pages.
-- `Publish Reviewed Cutover Rankings` is the manual migration workflow for
-  publishing a ranking archive from a frozen legacy snapshot.
 
 The legacy `data-state` branch preserves the last Git snapshot for migration
 records and recovery.
