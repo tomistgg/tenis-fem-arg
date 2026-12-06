@@ -17,12 +17,10 @@
     }
 
     function validateState(value) {
-        const text = item => typeof item === 'string' && item.length <= 2000;
         if (!value || typeof value !== 'object' || Array.isArray(value) || typeof value.enabled !== 'boolean' ||
-            !STATES.has(value.state) || !text(value.progress) ||
+            !STATES.has(value.state) ||
             value.currentReleaseId !== null &&
-                (typeof value.currentReleaseId !== 'string' || !HASH.test(value.currentReleaseId)) ||
-            value.error !== null && !text(value.error)) {
+                (typeof value.currentReleaseId !== 'string' || !HASH.test(value.currentReleaseId))) {
             throw new Error('Invalid refresh status.');
         }
         return value;
@@ -64,8 +62,7 @@
 
     function initialize() {
         const config = meta('wtarg-api');
-        const progress = document.getElementById('wtarg-refresh-status');
-        if (!config || !progress) return;
+        if (!config) return;
         let origin;
         try { origin = apiOrigin(config); }
         catch { return; }
@@ -73,37 +70,11 @@
         let pollTimer;
         const reloads = new Set();
         const visible = () => document.visibilityState !== 'hidden';
-        const message = (text, phase) => {
-            progress.hidden = !text;
-            progress.textContent = text;
-            progress.dataset.state = phase;
-        };
-
         function schedulePoll() {
             clearTimeout(pollTimer);
             if (!reloading && visible()) {
                 pollTimer = setTimeout(refreshStatus, ACTIVE.has(state?.state) ? 15000 : 300000);
             }
-        }
-
-        function showState() {
-            if (!state.enabled) {
-                message('Data collection is not enabled yet. The current saved data is still available.', 'disabled');
-                return;
-            }
-            if (state.state === 'idle' || state.state === 'queued') {
-                message('', state.state);
-                return;
-            }
-            let text;
-            if (state.state === 'collecting') text = 'Updating data…';
-            else if (state.state === 'publishing') text = 'Saving the update…';
-            else if (state.state === 'complete') text = 'Update finished.';
-            else if (state.state === 'partial') text = 'Update finished with some unavailable sources.';
-            else text = 'Update failed. The previous saved data is still shown.';
-            if (state.progress) text += ' ' + state.progress;
-            if (state.error) text += ' ' + state.error;
-            message(text, state.state);
         }
 
         async function loadAcceptedUpdate() {
@@ -113,10 +84,7 @@
             const manifest = await readJson(origin, '/wtarg/v1/manifest', 256 * 1024);
             const applicationVersion = meta('wtarg-application-version');
             if (manifest?.schemaVersion !== 1 || !HASH.test(manifest.releaseId) || !HASH.test(applicationVersion) ||
-                manifest.applicationVersion !== applicationVersion) {
-                message('The data update needs a newer website version. Reload after the website is updated.', 'error');
-                return;
-            }
+                manifest.applicationVersion !== applicationVersion) return;
             if (manifest.releaseId === global.WTARG_READ_API?.releaseId) return;
             const key = 'wtarg:refresh-reloaded:' + manifest.releaseId;
             let attempted = reloads.has(key);
@@ -127,7 +95,6 @@
             try { global.sessionStorage.setItem(key, '1'); } catch { /* The in-page guard remains active. */ }
             try { global.syncUrlStateForTab?.(); } catch { /* Keep the existing URL when optional filter sync fails. */ }
             reloading = true;
-            message('Update finished. Loading the saved data…', 'complete');
             global.location.reload();
         }
 
@@ -138,12 +105,10 @@
             try {
                 state = validateState(await readJson(origin, '/wtarg/v1/status'));
                 observedActive ||= ACTIVE.has(state.state);
-                showState();
-                try { await loadAcceptedUpdate(); }
-                catch { message('The update finished, but its saved data could not be checked. Reload to retry.', 'error'); }
+                await loadAcceptedUpdate().catch(() => {});
                 if (!ACTIVE.has(state.state)) observedActive = false;
             } catch {
-                message('Update status is unavailable. The current data is still shown.', 'error');
+                // A failed check leaves the current release available until the next poll.
             } finally {
                 busy = false;
                 schedulePoll();

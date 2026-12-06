@@ -70,9 +70,9 @@ test('a visible idle page adopts a new scheduled release without user input', as
 
 test('disabled collection and failed status preserve the current release', async () => {
     const disabled = await fixture({state: {enabled: false}});
-    assert.match(disabled.progress.textContent, /not enabled/);
+    assert.equal(disabled.progress.hidden, true);
     const unavailable = await fixture({getCode: 503});
-    assert.match(unavailable.progress.textContent, /status is unavailable/);
+    assert.equal(unavailable.progress.hidden, true);
     assert.equal(unavailable.context.WTARG_READ_API.releaseId, oldRelease);
     assert.equal(unavailable.reloads, 0);
 });
@@ -97,12 +97,12 @@ test('active polling pauses in a hidden page and visibility/focus requests coale
     f.state.state = 'collecting'; f.document.visibilityState = 'visible';
     f.documentEvents.visibilitychange(); f.events.focus(); await settle();
     assert.equal(f.requests.length, 3);
-    assert.match(f.progress.textContent, /Updating data/);
+    assert.equal(f.progress.hidden, true);
     f.state.state = 'failed'; await f.advance(15000);
     const count = f.requests.length;
     await f.advance(60000);
     assert.equal(f.requests.length, count);
-    assert.match(f.progress.textContent, /previous saved data/);
+    assert.equal(f.progress.hidden, true);
 });
 
 test('a completed observed job synchronizes URL state and reloads one compatible release', async () => {
@@ -111,6 +111,7 @@ test('a completed observed job synchronizes URL state and reloads one compatible
     await f.advance(15000);
     assert.equal(f.syncs, 1);
     assert.equal(f.reloads, 1);
+    assert.equal(f.progress.hidden, true);
     assert.equal(f.storage.get('wtarg:refresh-reloaded:' + newRelease), '1');
     assert.equal(f.context.WTARG_READ_API.releaseId, oldRelease);
     await f.advance(60000); f.events.focus(); await settle();
@@ -139,18 +140,19 @@ test('incompatible releases and invalid status never replace current data', asyn
     f.manifest.applicationVersion = 'd'.repeat(64);
     await f.advance(15000);
     assert.equal(f.reloads, 0);
-    assert.match(f.progress.textContent, /newer website version/);
+    assert.equal(f.progress.hidden, true);
     assert.equal(f.context.WTARG_READ_API.releaseId, oldRelease);
     const malformed = await fixture({state: {currentReleaseId: [oldRelease]}});
-    assert.match(malformed.progress.textContent, /status is unavailable/);
+    assert.equal(malformed.progress.hidden, true);
     assert.equal(malformed.reloads, 0);
 });
 
-test('server errors and progress are displayed as text', async () => {
+test('server errors and progress remain invisible', async () => {
     const f = await fixture();
     f.state = {...f.state, state: 'failed', progress: '<strong>Saved</strong>', error: '<img src=x onerror=alert(1)>'};
     f.events.focus(); await settle();
-    assert.match(f.progress.textContent, /<img src=x onerror=alert\(1\)>/);
+    assert.equal(f.progress.hidden, true);
+    assert.equal(f.progress.textContent, '');
     assert.equal(f.progress.innerHTML, undefined);
     assert.equal(f.reloads, 0);
 });

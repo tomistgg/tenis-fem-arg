@@ -2,12 +2,7 @@
     'use strict';
     const baseline = global.__WTARG_GENERATED_DATA__;
     if (!baseline || baseline.schemaVersion !== 1) {
-        const element = document.getElementById('wtarg-data-status');
-        if (element) {
-            element.hidden = false;
-            element.textContent = 'The saved page could not be verified. Reload to try again.';
-            element.dataset.state = 'error';
-        }
+        console.error('The bundled WTARG page data is invalid.');
         document.documentElement.classList.remove('app-booting');
         global.__WTARG_APP_READY__ = Promise.resolve(false);
         return;
@@ -17,13 +12,6 @@
     const HASH = /^[a-f0-9]{64}$/;
     const MAX_BYTES = 32 * 1024 * 1024;
     const meta = name => document.querySelector(`meta[name="${name}"]`)?.content || '';
-    const status = (message, state) => {
-        const element = document.getElementById('wtarg-data-status');
-        if (!element) return;
-        element.hidden = !message;
-        element.textContent = message;
-        element.dataset.state = state;
-    };
     const record = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 
     async function digest(bytes) {
@@ -264,16 +252,11 @@
                     if (!match) throw new Error('Unknown saved-data bundle.');
                     resource = `rankings-${match[1]}`; name = `__WTA_RANKINGS_${match[1]}__`;
                 }
-                try {
-                    const value = await read(resource);
-                    if (resource === 'history' && !Array.isArray(value)) {
-                        throw new Error('The saved bundle is incompatible.');
-                    }
-                    global[name] = resource === 'history' ? value : expandRankings(value);
-                } catch (error) {
-                    status('Some saved data could not be loaded. Reload to retry.', 'error');
-                    throw error;
+                const value = await read(resource);
+                if (resource === 'history' && !Array.isArray(value)) {
+                    throw new Error('The saved bundle is incompatible.');
                 }
+                global[name] = resource === 'history' ? value : expandRankings(value);
             }});
         try {
             for (const item of staged) {
@@ -293,7 +276,6 @@
             delete global.WTARG_READ_API;
             throw error;
         }
-        status('', 'ready');
     }
 
     function loadScript(source, integrity) {
@@ -313,12 +295,10 @@
     async function start() {
         const config = meta('wtarg-api');
         if (config) {
-            status('Loading saved data…', 'loading');
             try {
                 await activateRemote(config);
             } catch (error) {
                 console.warn('Saved-data release was not activated:', error);
-                status('Saved data could not be loaded. Showing the bundled snapshot.', 'error');
             }
         }
         for (const tag of document.querySelectorAll('script[type="application/wtarg-script"]')) {
@@ -332,7 +312,7 @@
         if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', resolve, {once: true});
         else resolve();
     }).then(start).catch(error => {
-        status('Website code could not be loaded. Reload to retry.', 'error');
+        console.error('WTARG could not initialize:', error);
         document.documentElement.classList.remove('app-booting');
         throw error;
     });

@@ -82,7 +82,7 @@ async function boot({configure = '/', mutate = () => {}, fail = '', corrupt = ''
         head: {appendChild(element) { scripts.push(element.src); element.onload(); }},
         createElement: () => ({}),
     };
-    const context = {document, location: {origin: 'http://127.0.0.1:8765'}, console: {warn() {}},
+    const context = {document, location: {origin: 'http://127.0.0.1:8765'}, console: {warn() {}, error() {}},
         crypto: webcrypto, TextEncoder, TextDecoder, AbortController, URL, setTimeout, clearTimeout,
         __WTARG_GENERATED_DATA__: structuredClone(original),
         async fetch(url) {
@@ -156,7 +156,8 @@ for (const [name, mutate] of [
         assert.equal(result.context.WTARG_READ_API, undefined);
         assert.deepEqual(result.context.WTARG_DATA, original);
         assert.equal(result.slot.childNodes[0].text, 'baseline');
-        assert.equal(result.status.dataset.state, 'error');
+        assert.equal(result.status.hidden, true);
+        assert.equal(result.status.textContent, '');
     });
 }
 
@@ -207,7 +208,8 @@ test('a lazy failure keeps the accepted release and never loads a static data sc
     assert.equal(result.context.WTARG_READ_API.releaseId, release);
     assert.equal(result.context.__WTA_HISTORY_DATA__, undefined);
     assert.deepEqual(result.scripts, []);
-    assert.equal(result.status.dataset.state, 'error');
+    assert.equal(result.status.hidden, true);
+    assert.equal(result.status.textContent, '');
     await assert.rejects(result.context.WTARG_READ_API.loadBundle('data/not-allowed.js'));
 });
 
