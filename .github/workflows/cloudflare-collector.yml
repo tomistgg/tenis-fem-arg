@@ -2,7 +2,21 @@ name: Collect Cloudflare Data
 
 on:
   schedule:
-    - cron: "17 */2 * * *"
+    - cron: "15 */2 * * *"
+      timezone: "Europe/Madrid"
+    - cron: "15 1-23/2 * * *"
+      timezone: "Europe/Madrid"
+    - cron: "45 * * * *"
+      timezone: "Europe/Madrid"
+    - cron: "0 6 * * *"
+      timezone: "Europe/Madrid"
+    - cron: "0 8 * * *"
+      timezone: "Europe/Madrid"
+    - cron: "0 10 * * *"
+      timezone: "Europe/Madrid"
+    - cron: "0 7,19 * * *"
+      timezone: "Europe/Madrid"
+    - cron: "0 2 * * *"
       timezone: "Europe/Madrid"
   workflow_dispatch:
     inputs:
@@ -16,7 +30,7 @@ permissions:
 
 concurrency:
   group: refresh-and-deploy-pages
-  cancel-in-progress: false
+  queue: max
 
 jobs:
   collect:
@@ -81,6 +95,7 @@ jobs:
           CHROME_BINARY: ${{ steps.chrome.outputs.chrome-path }}
           CHROMEDRIVER: ${{ steps.chrome.outputs.chromedriver-path }}
           REPAIR_ITF_ENTRIES: ${{ inputs.repair_itf_entries }}
+          TRIGGER_SCHEDULE: ${{ github.event.schedule }}
         run: |
           test -n "$WTARG_API_URL"
           test -n "$WTARG_COLLECTOR_TOKEN"
@@ -91,6 +106,17 @@ jobs:
           if [[ -n "$REPAIR_ITF_ENTRIES" ]]; then
             args+=("--repair-itf-entries=$REPAIR_ITF_ENTRIES")
           fi
+          case "$TRIGGER_SCHEDULE" in
+            '15 */2 * * *') args+=(--scheduled-itf-job=full) ;;
+            '15 1-23/2 * * *'|'45 * * * *') args+=(--scheduled-itf-job=draws) ;;
+            '0 6 * * *') args+=(--scheduled-itf-job=entries06) ;;
+            '0 8 * * *') args+=(--scheduled-itf-job=entries08) ;;
+            '0 10 * * *') args+=(--scheduled-itf-job=entries10) ;;
+            '0 7,19 * * *') args+=(--scheduled-itf-job=calendar) ;;
+            '0 2 * * *') args+=(--scheduled-itf-job=details) ;;
+            '') ;;
+            *) exit 2 ;;
+          esac
           python -B -m cloudflare.collector_runner "${args[@]}"
 
       - name: Record the private collector outcome

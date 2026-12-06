@@ -11,6 +11,8 @@ cron fires two hours later.
 """
 import json
 import os
+import re
+from functools import lru_cache
 
 from pipeline_errors import DataValidationError
 from runtime_paths import DATA_DIR
@@ -310,7 +312,40 @@ def tournament_ids_with_definitive_no_nationality(
     }
 
 
-def save_drawsheet(tournament_id, classification, week_number, data):
+@lru_cache(maxsize=256)
+def cloudflare_drawsheet(tournament_id, classification, week_number):
+    """Use the Worker's result first and fall back only after a failed scheduled attempt."""
+    if os.getenv("WTARG_ITF_DRAW_SOURCE_ENABLED") != "1":
+        return None, True
+    key = _cache_key(tournament_id, classification, week_number)
+    if not re.fullmatch(r"\d{1,15}_[MQ]_[012]", key):
+        return None, True
+    from cloudflare.collector_client import CollectorError
+    from cloudflare.provider_pacing import collector_client
+
+    try:
+        shared = collector_client().call("GET", "/itf-drawsheet/" + key)
+    except CollectorError as exc:
+        if exc.status == 404:
+            return None, True
+        return get_cached_drawsheet(tournament_id, classification, week_number, allow_stale=True), False
+    if shared.get("enabled") is not True:
+        return None, True
+    data = shared.get("data")
+    stamp = _parse_ts(shared.get("fetched_at"))
+    if stamp and stamp <= utc_now() and isinstance(data, dict) and data.get("koGroups"):
+        cache = _load_raw_cache()
+        local_stamp = _parse_ts(get_cache_timestamp(_CACHE_FILE, key, cache.get(key, {})))
+        if local_stamp is None or stamp > local_stamp:
+            save_drawsheet(tournament_id, classification, week_number, data, fetched_at=stamp)
+        if not shared.get("retry"):
+            return get_cached_drawsheet(tournament_id, classification, week_number, allow_stale=True), False
+    if shared.get("retry") is True:
+        return None, True
+    return get_cached_drawsheet(tournament_id, classification, week_number, allow_stale=True), False
+
+
+def save_drawsheet(tournament_id, classification, week_number, data, *, fetched_at=None):
     """Persist a successful drawsheet response for same-run reuse.
 
     Evicts only very old entries on save so blocked runs can still fall back to
@@ -320,7 +355,7 @@ def save_drawsheet(tournament_id, classification, week_number, data):
         return
     cache = _load_raw_cache()
     now_utc = utc_now()
-    now_ts = utc_timestamp(now_utc)
+    now_ts = utc_timestamp(fetched_at or now_utc)
     fresh = {}
     for k, v in cache.items():
         if not isinstance(v, dict):

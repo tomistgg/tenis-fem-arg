@@ -2799,8 +2799,244 @@ async function rollbackDelta(db, body, now = Date.now()) {
   return { rolledBack: true, batchId: last.batchId, remaining: last.batchId };
 }
 
+// itf-draw-source.mjs
+var KIND2 = "wtarg:itf_drawsheet";
+var FAILED = "wtarg:itf_drawsheet_failed";
+var JOB = "itf_drawsheet_source";
+var DAILY = "wtarg:itf_drawsheet_daily";
+var SLOT = 30 * 60 * 1e3;
+var DAY5 = 24 * 60 * 60 * 1e3;
+var DELAY = 13e3;
+var BACKOFF2 = 6e4;
+var MAX_DRAW_BYTES = 5e5;
+var dateInMadrid = new Intl.DateTimeFormat("en-CA", {
+  timeZone: "Europe/Madrid",
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit"
+});
+var iso2 = (now) => new Date(now).toISOString();
+var drawKey = ({ id, code, week }) => `${id}_${code}_${week}`;
+var itfDrawSourceEnabled = (env) => env.WTARG_ITF_DRAW_SOURCE_ENABLED === "true";
+async function recordDay(db, now, counts) {
+  try {
+    await db.prepare(`INSERT INTO wta_snapshots(kind,scope,payload_json,fetched_at,expires_at) VALUES(?,?,?,?,?)
+            ON CONFLICT(kind,scope) DO UPDATE SET fetched_at=max(fetched_at,excluded.fetched_at),payload_json=(
+                SELECT json_group_object(key,total) FROM (
+                    SELECT key,sum(value) AS total FROM (
+                        SELECT key,value FROM json_each(wta_snapshots.payload_json)
+                        UNION ALL SELECT key,value FROM json_each(excluded.payload_json)
+                    ) GROUP BY key
+                )
+            )`).bind(DAILY, dateInMadrid.format(new Date(now)), JSON.stringify(counts), iso2(now), now + 35 * DAY5).run();
+  } catch {
+    console.warn("ITF drawsheet daily counters could not be saved.");
+  }
+}
+function parseDrawsheet(body) {
+  const data = JSON.parse(body);
+  if (!Array.isArray(data?.koGroups)) throw new Error("Missing ITF draw groups");
+  if (!data.koGroups.length) return null;
+  const rounds = data.koGroups.flatMap((group) => {
+    if (!Array.isArray(group?.rounds) || !group.rounds.length) throw new Error("Invalid ITF rounds");
+    return group.rounds;
+  });
+  for (const round of rounds) {
+    if (!Array.isArray(round?.matches) || !round.matches.every((match) => match && typeof match === "object" && Array.isArray(match.teams) && match.teams.every((team) => team && typeof team === "object"))) {
+      throw new Error("Invalid ITF matches");
+    }
+  }
+  if (!rounds.some((round) => round.matches.some((match) => match.teams.some((team) => team.players?.length)))) return null;
+  return data;
+}
+async function fetchDrawsheet(job, fetcher) {
+  const url = new URL("https://www.world.tennis/tennis/api/TournamentApi/GetDrawsheet");
+  url.search = new URLSearchParams({
+    eventClassificationCode: job.code,
+    matchTypeCode: "S",
+    tourType: "N",
+    tournamentId: job.id,
+    weekNumber: String(job.week)
+  });
+  const response = await fetcher(url, {
+    headers: { Accept: "application/json" },
+    redirect: "error",
+    signal: AbortSignal.timeout(15e3),
+    cache: "no-store"
+  });
+  if ([403, 429].includes(response.status)) return { blocked: true, outcome: `http_${response.status}` };
+  if (!response.ok) return { outcome: "other_http_errors" };
+  if (!response.body) return { outcome: "invalid_payloads" };
+  const reader = response.body.getReader(), chunks = [];
+  let length = 0;
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    length += value.length;
+    if (length > MAX_DRAW_BYTES) {
+      await reader.cancel();
+      return { outcome: "invalid_payloads" };
+    }
+    chunks.push(value);
+  }
+  const raw = new Uint8Array(length);
+  let offset = 0;
+  for (const chunk of chunks) {
+    raw.set(chunk, offset);
+    offset += chunk.length;
+  }
+  try {
+    const text = new TextDecoder("utf-8", { fatal: true }).decode(raw).trim();
+    if (text.startsWith("<")) return { blocked: true, outcome: "html_blocks" };
+    const data = parseDrawsheet(text);
+    return data ? { data, outcome: "valid_draws" } : { outcome: "unpublished_draws" };
+  } catch {
+    return { outcome: "invalid_payloads" };
+  }
+}
+async function buildQueue(db, now) {
+  const localDate = dateInMadrid.format(new Date(now));
+  const date2 = Date.parse(localDate + "T00:00:00Z");
+  const weekday = (new Date(date2).getUTCDay() + 6) % 7;
+  const from = iso2(date2 - (weekday <= 1 ? 7 : 0) * DAY5).slice(0, 10);
+  const next = iso2(date2 + 2 * DAY5).slice(0, 10);
+  const { results } = await db.prepare(`SELECT t.tournament_key, t.start_date, s.event_id,
+        EXISTS(SELECT 1 FROM json_each(t.payload_json,'$.catalog_records')
+            WHERE instr(lower(json_extract(value,'$.category')),'multi-week')>0) AS multi_week,
+        EXISTS(SELECT 1 FROM wtarg_draws d WHERE d.tournament_key=t.tournament_key AND d.draw_code='MDS' AND d.is_complete=1)
+            AS main_complete,
+        EXISTS(SELECT 1 FROM wtarg_draws d WHERE d.tournament_key=t.tournament_key AND d.draw_code='QS' AND d.is_complete=1)
+            AS qual_complete
+        FROM wtarg_tournaments t INDEXED BY wtarg_tournaments_by_start
+        CROSS JOIN wtarg_tournament_sources s INDEXED BY wtarg_tournament_source_lookup ON s.tournament_key=t.tournament_key
+        WHERE t.source='itf' AND s.source='itf' AND s.source_event_key GLOB 'w-itf-*'
+        AND s.event_id IS NOT NULL AND t.start_date<=? AND COALESCE(t.end_date,t.start_date)>=?
+        AND t.start_date>=? AND instr(lower(t.name),'cancel')=0
+        AND NOT EXISTS(SELECT 1 FROM wtarg_entry_lists l WHERE l.tournament_key=t.tournament_key
+            AND l.source='itf' AND l.is_complete=1 AND l.discipline='S' AND l.is_open=1
+            AND EXISTS(SELECT 1 FROM wtarg_entries e WHERE e.list_key=l.list_key AND e.list_version=l.version)
+            AND NOT EXISTS(SELECT 1 FROM wtarg_entries e WHERE e.list_key=l.list_key AND e.list_version=l.version
+                AND upper(e.country) IN ('ARG','')))
+        ORDER BY t.start_date, s.event_id LIMIT 160`).bind(next, from, iso2(date2 - 21 * DAY5).slice(0, 10)).all();
+  const queue = /* @__PURE__ */ new Map();
+  for (const event of results) {
+    if (!/^\d{1,15}$/.test(event.event_id) || event.main_complete) continue;
+    const weeks = event.multi_week ? [1, 2] : [0];
+    for (const week of weeks) for (const code of event.qual_complete ? ["M"] : ["Q", "M"]) {
+      const job = { id: event.event_id, code, week };
+      queue.set(drawKey(job), job);
+    }
+  }
+  return [...queue.values()];
+}
+async function reserveItf(db, now) {
+  return db.prepare(`INSERT INTO wtarg_source_state(source,scope,not_before,last_checked_at)
+        VALUES('wtarg:pace','itf',?,?) ON CONFLICT(source,scope) DO UPDATE
+        SET not_before=excluded.not_before,last_checked_at=excluded.last_checked_at
+        WHERE not_before<=? AND backoff_until<=? AND (last_checked_at IS NULL OR last_checked_at<=?)
+        RETURNING not_before`).bind(now + DELAY, iso2(now), now, now, iso2(now - DELAY)).first();
+}
+async function scheduledItfDrawSource(env, {
+  now = Date.now(),
+  fetcher = fetch,
+  clock = Date.now,
+  wait = (delay) => new Promise((resolve) => setTimeout(resolve, delay))
+} = {}) {
+  const db = env.ENTRY_LISTS_DB;
+  if (!db || !itfDrawSourceEnabled(env)) return;
+  const slot = Math.floor((now - SLOT / 2) / SLOT) * SLOT + SLOT / 2;
+  const state = await db.prepare("SELECT job_json,next_refresh_at,lease_until FROM wta_refresh_state WHERE kind=? AND scope='global'").bind(JOB).first();
+  if (!state && now - slot >= 6e4) return;
+  if (state?.lease_until > now || !state?.job_json && state?.next_refresh_at > now) return;
+  if (await db.prepare("SELECT 1 FROM wta_snapshots WHERE kind='wtarg:admin_lock' AND scope='global'").first()) return;
+  const token = crypto.randomUUID();
+  const lease = await db.prepare(`INSERT INTO wta_refresh_state(kind,scope,lease_token,lease_until,job_expires_at)
+        VALUES(?,'global',?,?,?) ON CONFLICT(kind,scope) DO UPDATE SET lease_token=excluded.lease_token,
+        lease_until=excluded.lease_until,job_expires_at=excluded.job_expires_at
+        WHERE lease_until<=? AND (job_json IS NOT NULL OR next_refresh_at<=?)
+        RETURNING job_json,next_refresh_at`).bind(JOB, token, now + 9e4, now + 2 * SLOT, now, now).first();
+  if (!lease) return;
+  let queue;
+  try {
+    if (lease.job_json && lease.next_refresh_at >= slot - SLOT) {
+      queue = JSON.parse(lease.job_json);
+    } else {
+      queue = await buildQueue(db, now);
+      await recordDay(db, now, { slots_started: 1, draws_queued: queue.length });
+    }
+    const remainingTicks = Math.ceil((slot + SLOT - now) / 6e4);
+    const steps = queue.length > remainingTicks ? 2 : 1;
+    let started = now;
+    for (let step = 0; step < steps && queue.length; step++) {
+      if (step) {
+        await wait(Math.max(0, started + DELAY - clock()));
+        started = clock();
+        if (started >= slot + SLOT) return;
+      }
+      if (!await reserveItf(db, started)) return;
+      if (await collectDrawsheet(db, env, queue, fetcher, started)) return;
+    }
+  } finally {
+    if (queue) await db.prepare("UPDATE wta_refresh_state SET job_json=?,next_refresh_at=?,lease_token=NULL,lease_until=0 WHERE kind=? AND scope='global' AND lease_token=?").bind(queue.length ? JSON.stringify(queue) : null, slot + SLOT, JOB, token).run();
+    else await db.prepare("UPDATE wta_refresh_state SET lease_token=NULL,lease_until=0 WHERE kind=? AND scope='global' AND lease_token=?").bind(JOB, token).run();
+  }
+}
+async function collectDrawsheet(db, env, queue, fetcher, now) {
+  const job = queue[0], key = drawKey(job);
+  let result;
+  try {
+    result = await fetchDrawsheet(job, fetcher);
+  } catch (error) {
+    result = { outcome: error?.name === "TimeoutError" ? "timeouts" : "network_errors" };
+  }
+  const counts = { requests: 1, [result.outcome]: 1 };
+  if (job.retried) counts.retries = 1;
+  try {
+    if (result.blocked) {
+      await db.prepare("UPDATE wtarg_source_state SET backoff_until=max(backoff_until,?) WHERE source='wtarg:pace' AND scope='itf'").bind(now + BACKOFF2).run();
+      if (!job.retried) {
+        job.retried = true;
+        return true;
+      }
+    }
+    if (result.data) {
+      const payload = JSON.stringify(result.data);
+      await requireWtargStorage(db, env, storageCharge(payloadBytes(payload)));
+      const saved = await db.prepare(`INSERT INTO wta_snapshots(kind,scope,payload_json,fetched_at,expires_at) VALUES(?,?,?,?,?)
+                ON CONFLICT(kind,scope) DO UPDATE SET payload_json=excluded.payload_json,
+                fetched_at=excluded.fetched_at,expires_at=excluded.expires_at WHERE fetched_at<=excluded.fetched_at`).bind(KIND2, key, payload, iso2(now), now + 14 * DAY5).run();
+      if (saved.meta?.changes) counts.draws_saved = 1;
+      if (job.retried) counts.recovered_after_block = 1;
+    } else if (result.blocked) {
+      await db.prepare(`INSERT INTO wta_snapshots(kind,scope,payload_json,fetched_at,expires_at) VALUES(?,?,'{}',?,?)
+                ON CONFLICT(kind,scope) DO UPDATE SET fetched_at=excluded.fetched_at,expires_at=excluded.expires_at`).bind(FAILED, key, iso2(now), now + 2 * SLOT).run();
+      counts.blocked_after_retry = 1;
+    }
+    queue.shift();
+    counts.draws_checked = 1;
+    return Boolean(result.blocked);
+  } catch (error) {
+    counts.storage_errors = 1;
+    throw error;
+  } finally {
+    await recordDay(db, now, counts);
+  }
+}
+async function readItfDrawSource(db, env, key, now) {
+  if (!itfDrawSourceEnabled(env)) return { enabled: false };
+  const { results } = await db.prepare("SELECT kind, payload_json, fetched_at FROM wta_snapshots WHERE kind IN (?,?) AND scope=? AND expires_at>?").bind(KIND2, FAILED, key, now).all();
+  const good = results.find((row) => row.kind === KIND2);
+  const failed = results.find((row) => row.kind === FAILED);
+  return {
+    enabled: true,
+    retry: Boolean(failed && (!good || failed.fetched_at > good.fetched_at)),
+    fetched_at: good?.fetched_at ?? null,
+    data: good ? JSON.parse(good.payload_json) : null
+  };
+}
+
 // wtarg-collector.mjs
-var JOB = "wtarg:collector:global";
+var JOB2 = "wtarg:collector:global";
 var CONTROL = "wtarg:collector";
 var NO_ADMIN = "NOT EXISTS (SELECT 1 FROM wta_snapshots WHERE kind='wtarg:admin_lock' AND scope='global')";
 var INTERVAL = 2 * 60 * 60 * 1e3;
@@ -2812,7 +3048,7 @@ var HASH2 = /^[a-f0-9]{64}$/;
 var JOB_ID = /^[a-f0-9-]{36}$/;
 var encoder4 = new TextEncoder();
 var object5 = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
-var iso2 = (now) => new Date(now).toISOString();
+var iso3 = (now) => new Date(now).toISOString();
 var bytes2 = (value) => encoder4.encode(value).length;
 var hash3 = async (value) => Array.from(new Uint8Array(await crypto.subtle.digest(
   "SHA-256",
@@ -2900,7 +3136,7 @@ function json2(value) {
 }
 var snapshot = (db, kind, scope = "global") => db.prepare("SELECT payload_json FROM wta_snapshots WHERE kind=? AND scope=?").bind(kind, scope).first();
 var parsed = (row) => row ? JSON.parse(row.payload_json) : null;
-var jobRow = (db) => db.prepare("SELECT * FROM wtarg_jobs WHERE job_key=?").bind(JOB).first();
+var jobRow = (db) => db.prepare("SELECT * FROM wtarg_jobs WHERE job_key=?").bind(JOB2).first();
 var gateRow = (db) => db.prepare("SELECT * FROM wtarg_source_state WHERE source=? AND scope='global'").bind(CONTROL).first();
 var fence2 = "EXISTS (SELECT 1 FROM wtarg_jobs WHERE job_key='wtarg:collector:global' AND lease_token=? AND lease_until>? AND job_expires_at>? AND json_extract(payload_json,'$.jobId')=?) AND " + NO_ADMIN;
 var fenceValues2 = (body, now) => [body.leaseToken, now, now, body.jobId];
@@ -2913,7 +3149,7 @@ function put(db, kind, scope, value, body, now, expiry = null) {
     kind,
     scope,
     json2(value),
-    iso2(now),
+    iso3(now),
     expiry,
     ...fenceValues2(body, now),
     ...fenceValues2(body, now)
@@ -2926,13 +3162,15 @@ async function immutablePut(db, kind, scope, value, body, now) {
     if (existing.payload_json !== text) fail2("Immutable collector content already has different bytes.", 409);
     return false;
   }
-  await db.prepare("INSERT INTO wta_snapshots(kind,scope,payload_json,fetched_at,expires_at) SELECT ?,?,?,?,NULL WHERE " + fence2 + " ON CONFLICT(kind,scope) DO NOTHING").bind(kind, scope, text, iso2(now), ...fenceValues2(body, now)).run();
+  await db.prepare("INSERT INTO wta_snapshots(kind,scope,payload_json,fetched_at,expires_at) SELECT ?,?,?,?,NULL WHERE " + fence2 + " ON CONFLICT(kind,scope) DO NOTHING").bind(kind, scope, text, iso3(now), ...fenceValues2(body, now)).run();
   const saved = await snapshot(db, kind, scope);
   if (!saved || saved.payload_json !== text) fail2("The collector lease changed while saving content.", 409);
   return true;
 }
 function getWtargCollectorRoute(pathname) {
   if (pathname === "/wtarg/v1/status") return { operation: "status", method: "GET", public: true };
+  const draw = /^\/wtarg\/internal\/v1\/itf-drawsheet\/(\d{1,15}_[MQ]_[012])$/.exec(pathname);
+  if (draw) return { operation: "itf-drawsheet", key: draw[1], method: "GET", public: false };
   const match = /^\/wtarg\/internal\/v1\/(claim|heartbeat|preflight|storage|stage|part|delta|rollback|commit|finish|pace|wtn|wtn-page|gc|source(?:\/blobs\/([a-f0-9]{64}))?)$/.exec(pathname);
   if (!match) return null;
   return {
@@ -3021,7 +3259,7 @@ async function statusState(db, env, now) {
 }
 async function initialize(db) {
   await db.batch([
-    db.prepare("INSERT OR IGNORE INTO wtarg_jobs(job_key,source,kind,scope,payload_json) SELECT ?,?,?,?,? WHERE " + NO_ADMIN).bind(JOB, "wtarg", "collector_cycle", "global", "{}"),
+    db.prepare("INSERT OR IGNORE INTO wtarg_jobs(job_key,source,kind,scope,payload_json) SELECT ?,?,?,?,? WHERE " + NO_ADMIN).bind(JOB2, "wtarg", "collector_cycle", "global", "{}"),
     db.prepare("INSERT OR IGNORE INTO wtarg_source_state(source,scope) SELECT ?,'global' WHERE " + NO_ADMIN).bind(CONTROL)
   ]);
 }
@@ -3046,14 +3284,14 @@ function deltaWriteReservation(operations, batches) {
 }
 async function reserveWrites(db, body, count, env, now, required = count) {
   const limit = collectorWriteBudget(env);
-  const scope = "write-budget:" + iso2(now).slice(0, 10);
+  const scope = "write-budget:" + iso3(now).slice(0, 10);
   await db.prepare("INSERT OR IGNORE INTO wtarg_source_state(source,scope,payload_json) SELECT ?,?,? WHERE " + fence2).bind(CONTROL, scope, '{"reserved":0}', ...fenceValues2(body, now)).run();
   const reserved = await db.prepare("UPDATE wtarg_source_state SET payload_json=json_set(payload_json,'$.reserved',COALESCE(json_extract(payload_json,'$.reserved'),0)+?) WHERE source=? AND scope=? AND COALESCE(json_extract(payload_json,'$.reserved'),0)+?<=? AND " + fence2 + " RETURNING payload_json").bind(count, CONTROL, scope, required, limit, ...fenceValues2(body, now)).first();
   if (!reserved) fail2("The collector's daily write reserve is exhausted; saved data was kept.", 429);
 }
 async function claim(db, env, body, now) {
   if (!(await statusState(db, env, now)).enabled) fail2("An approved source checkpoint and enabled collector are required.", 409);
-  if (body.websiteOnly !== void 0 && typeof body.websiteOnly !== "boolean") fail2("Invalid collection purpose.");
+  if ([body.websiteOnly, body.itfOnly].some((value) => value !== void 0 && typeof value !== "boolean") || body.websiteOnly && body.itfOnly) fail2("Invalid collection purpose.");
   await initialize(db);
   const [row, gate, source, current, sourcePointer] = await Promise.all([
     jobRow(db),
@@ -3066,8 +3304,8 @@ async function claim(db, env, body, now) {
   if (row.lease_until > now) return { jobId: null, nextCollectionAt: gate.not_before, sourceManifest: null };
   const pending = await journalState(db, old.jobId);
   const repairing = pending.remaining > 0;
-  const startsProviderWork = !repairing && !body.websiteOnly;
-  if (startsProviderWork && gate.not_before > now) {
+  const startsFullCollection = !repairing && !body.websiteOnly && !body.itfOnly;
+  if (startsFullCollection && gate.not_before > now) {
     return { jobId: null, nextCollectionAt: gate.not_before, sourceManifest: null };
   }
   const jobId = repairing ? old.jobId : row.status === "queued" && old.jobId ? old.jobId : crypto.randomUUID();
@@ -3077,13 +3315,14 @@ async function claim(db, env, body, now) {
     phase: "collecting",
     progress: body.websiteOnly ? "Starting the website publication." : "Starting the scheduled collector.",
     ...body.websiteOnly ? { websiteOnly: true } : {},
+    ...body.itfOnly ? { itfOnly: true } : {},
     baseSourceVersion: source.sourceVersion,
     baseCheckpointId: parsed(sourcePointer)?.checkpointId || source.sourceVersion,
     baseReleaseId: parsed(current)?.releaseId || null
   };
-  const sourceGuard = startsProviderWork ? "EXISTS (SELECT 1 FROM wtarg_source_state WHERE source='wtarg:collector' AND scope='global' AND not_before<=?)" : "1";
-  const statements = [db.prepare("UPDATE wtarg_jobs SET status='running',lease_token=?,lease_until=?,job_expires_at=?,attempt_count=attempt_count+1,payload_json=?,error=NULL WHERE job_key=? AND payload_json=? AND lease_until<=? AND " + sourceGuard + " AND " + NO_ADMIN).bind(token, now + LEASE3, now + INTERVAL, json2(next), JOB, row.payload_json, now, ...startsProviderWork ? [now] : [])];
-  if (startsProviderWork) statements.push(db.prepare("UPDATE wtarg_source_state SET not_before=?,last_checked_at=? WHERE source=? AND scope='global' AND EXISTS(SELECT 1 FROM wtarg_jobs WHERE job_key=? AND lease_token=?) AND " + NO_ADMIN).bind(now + INTERVAL, iso2(now), CONTROL, JOB, token));
+  const sourceGuard = startsFullCollection ? "EXISTS (SELECT 1 FROM wtarg_source_state WHERE source='wtarg:collector' AND scope='global' AND not_before<=?)" : "1";
+  const statements = [db.prepare("UPDATE wtarg_jobs SET status='running',lease_token=?,lease_until=?,job_expires_at=?,attempt_count=attempt_count+1,payload_json=?,error=NULL WHERE job_key=? AND payload_json=? AND lease_until<=? AND " + sourceGuard + " AND " + NO_ADMIN).bind(token, now + LEASE3, now + INTERVAL, json2(next), JOB2, row.payload_json, now, ...startsFullCollection ? [now] : [])];
+  if (startsFullCollection) statements.push(db.prepare("UPDATE wtarg_source_state SET not_before=?,last_checked_at=? WHERE source=? AND scope='global' AND EXISTS(SELECT 1 FROM wtarg_jobs WHERE job_key=? AND lease_token=?) AND " + NO_ADMIN).bind(now + INTERVAL, iso3(now), CONTROL, JOB2, token));
   await db.batch(statements);
   const claimed = await jobRow(db);
   if (claimed.lease_token !== token) return { jobId: null, nextCollectionAt: (await gateRow(db)).not_before, sourceManifest: null };
@@ -3095,7 +3334,8 @@ async function claim(db, env, body, now) {
     baseReleaseId: next.baseReleaseId,
     sourceManifest: source,
     repairing,
-    nextCollectionAt: startsProviderWork ? now + INTERVAL : gate.not_before
+    itfDrawSourceEnabled: itfDrawSourceEnabled(env),
+    nextCollectionAt: startsFullCollection ? now + INTERVAL : gate.not_before
   };
 }
 function validTournamentHistory(history) {
@@ -3349,7 +3589,7 @@ async function pace(db, body, now) {
     previous?.last_checked_at ? Date.parse(previous.last_checked_at) + interval : 0
   );
   if (available > now) return { granted: false, waitMs: available - now };
-  const granted = await db.prepare("UPDATE wtarg_source_state SET not_before=?,last_checked_at=? WHERE source=? AND scope=? AND last_checked_at IS ? AND not_before<=? AND backoff_until<=? AND " + fence2 + " RETURNING not_before").bind(now + interval, iso2(now), source, scope, previous?.last_checked_at || null, now, now, ...fenceValues2(body, now)).first();
+  const granted = await db.prepare("UPDATE wtarg_source_state SET not_before=?,last_checked_at=? WHERE source=? AND scope=? AND last_checked_at IS ? AND not_before<=? AND backoff_until<=? AND " + fence2 + " RETURNING not_before").bind(now + interval, iso3(now), source, scope, previous?.last_checked_at || null, now, now, ...fenceValues2(body, now)).first();
   if (granted) return { granted: true, waitMs: 0 };
   const row = await db.prepare("SELECT not_before,backoff_until FROM wtarg_source_state WHERE source=? AND scope=?").bind(source, scope).first();
   return { granted: false, waitMs: Math.max(1, Math.max(row?.not_before || 0, row?.backoff_until || 0) - now) };
@@ -3408,7 +3648,7 @@ async function verifiedWtn(db, env, body, now) {
       merged.last_profile_url = observation.profile_url;
     }
     if (json2(merged) === json2(previous)) continue;
-    const valueToSave = { playerId: item.playerId, observation: merged, verifiedAt: iso2(now), jobId: body.jobId };
+    const valueToSave = { playerId: item.playerId, observation: merged, verifiedAt: iso3(now), jobId: body.jobId };
     await requireWtargStorage(db, env, storageCharge(payloadBytes(valueToSave)));
     await db.batch([put(db, "wtarg:verified_wtn", item.playerId, valueToSave, body, now)]);
     saved++;
@@ -3419,12 +3659,19 @@ async function heartbeat(db, body, now) {
   const { row, state } = await activeJob(db, body, now, true);
   if (body.state !== void 0 && !["collecting", "publishing"].includes(body.state)) fail2("Unknown collector progress state.");
   const progress = safeMessage(body.progress) || state.progress || "";
-  const renewed = await db.prepare("UPDATE wtarg_jobs SET lease_until=?,payload_json=json_set(payload_json,'$.phase',CASE WHEN json_extract(payload_json,'$.phase')='repairing' THEN 'repairing' ELSE ? END,'$.progress',?) WHERE job_key=? AND " + fence2 + " RETURNING lease_until").bind(Math.min(now + LEASE3, row.job_expires_at), body.state || state.phase, progress, JOB, ...fenceValues2(body, now)).first();
+  const renewed = await db.prepare("UPDATE wtarg_jobs SET lease_until=?,payload_json=json_set(payload_json,'$.phase',CASE WHEN json_extract(payload_json,'$.phase')='repairing' THEN 'repairing' ELSE ? END,'$.progress',?) WHERE job_key=? AND " + fence2 + " RETURNING lease_until").bind(Math.min(now + LEASE3, row.job_expires_at), body.state || state.phase, progress, JOB2, ...fenceValues2(body, now)).first();
   if (!renewed) fail2("Collector lease expired or changed.", 409);
   return { leaseUntil: renewed.lease_until };
 }
 async function finish(db, body, now) {
   const { state } = await activeJob(db, body, now, true);
+  if (body.state === "unchanged" && state.itfOnly) {
+    if ((await journalState(db, body.jobId)).remaining) fail2("Unpublished changes require rollback.", 409);
+    const next2 = { ...state, phase: "complete", progress: "Saved data is current." };
+    const closed = await db.prepare("UPDATE wtarg_jobs SET status='complete',payload_json=?,error=NULL,lease_token=NULL,lease_until=0 WHERE job_key=? AND " + fence2 + " RETURNING status").bind(json2(next2), JOB2, ...fenceValues2(body, now)).first();
+    if (!closed) fail2("Collector lease expired or changed.", 409);
+    return { needsRollback: false };
+  }
   if (!["failed", "partial"].includes(body.state)) fail2("Only a failed or partial collector is finished without publication.");
   const journal = await journalState(db, body.jobId);
   const needsRollback = journal.remaining > 0;
@@ -3441,7 +3688,7 @@ async function finish(db, body, now) {
     error,
     needsRollback ? body.leaseToken : null,
     needsRollback ? Math.min(now + LEASE3, now + INTERVAL) : 0,
-    JOB,
+    JOB2,
     ...fenceValues2(body, now)
   )];
   if (body.details !== void 0) {
@@ -3465,7 +3712,7 @@ async function rollback(db, body, now) {
   const journal = await journalState(db, body.jobId);
   if (!journal.remaining) {
     const next = { ...state, phase: state.failedState || "failed", progress: "The previous saved data was restored." };
-    await db.prepare("UPDATE wtarg_jobs SET status='failed',lease_token=NULL,lease_until=0,payload_json=? WHERE job_key=? AND " + fence2).bind(json2(next), JOB, ...fenceValues2(body, now)).run();
+    await db.prepare("UPDATE wtarg_jobs SET status='failed',lease_token=NULL,lease_until=0,payload_json=? WHERE job_key=? AND " + fence2).bind(json2(next), JOB2, ...fenceValues2(body, now)).run();
   }
   return { ...result, remaining: journal.remaining, complete: journal.remaining === 0 };
 }
@@ -3522,7 +3769,7 @@ async function commit(db, env, body, now) {
     ...fenceValues2(body, now),
     state.baseSourceVersion,
     state.baseCheckpointId || state.baseSourceVersion,
-    iso2(now)
+    iso3(now)
   );
   await db.batch([
     guard,
@@ -3554,8 +3801,8 @@ async function commit(db, env, body, now) {
     db.prepare("DELETE FROM wta_snapshots WHERE kind='wtarg:delta_journal' AND scope>=? AND scope<? AND " + fence2).bind(body.jobId + ":", body.jobId + ";", ...fenceValues2(body, now)),
     db.prepare("DELETE FROM wta_snapshots WHERE kind='wtarg:delta_totals' AND scope=? AND " + fence2).bind(body.jobId, ...fenceValues2(body, now)),
     db.prepare("DELETE FROM wta_snapshots WHERE kind='wtarg:publish_guard' AND scope=?").bind(guardScope),
-    db.prepare("UPDATE wtarg_source_state SET last_success_at=? WHERE source=? AND scope='global' AND " + fence2).bind(iso2(now), CONTROL, ...fenceValues2(body, now)),
-    db.prepare("UPDATE wtarg_jobs SET status='complete',lease_token=NULL,lease_until=0,last_success_at=?,error=NULL,payload_json=? WHERE job_key=? AND " + fence2).bind(iso2(now), json2(next), JOB, ...fenceValues2(body, now))
+    db.prepare("UPDATE wtarg_source_state SET last_success_at=? WHERE source=? AND scope='global' AND " + fence2).bind(iso3(now), CONTROL, ...fenceValues2(body, now)),
+    db.prepare("UPDATE wtarg_jobs SET status='complete',lease_token=NULL,lease_until=0,last_success_at=?,error=NULL,payload_json=? WHERE job_key=? AND " + fence2).bind(iso3(now), json2(next), JOB2, ...fenceValues2(body, now))
   ]);
   return { committed: true, releaseId: manifest.releaseId, sourceVersion: staged.sourceManifest.sourceVersion, outcome };
 }
@@ -3701,20 +3948,20 @@ async function garbageCollect(db, env, body, now) {
     ...pointerGuards.flatMap(([kind, scope, saved]) => [kind, scope, saved?.payload_json || null])
   ];
   const budgetLimit = collectorWriteBudget(env);
-  const budgetScope = "write-budget:" + iso2(now).slice(0, 10);
+  const budgetScope = "write-budget:" + iso3(now).slice(0, 10);
   const oldBudget = await db.prepare("SELECT payload_json FROM wtarg_source_state WHERE source=? AND scope=?").bind(CONTROL, budgetScope).first();
   const reserved = parsed(oldBudget)?.reserved || 0;
   const charge = deletions.length * 2 + 12;
   if (!Number.isSafeInteger(reserved) || reserved < 0 || reserved + charge > budgetLimit) {
     fail2("The collector cleanup write reserve is exhausted; collection remains stopped.", 429);
   }
-  const guard = db.prepare("INSERT INTO wta_snapshots(kind,scope,payload_json,fetched_at,expires_at) VALUES('wtarg:collector_gc_guard','global',CASE WHEN " + unchanged + " AND (SELECT payload_json FROM wtarg_source_state WHERE source=? AND scope=?) IS ? THEN '{}' ELSE '[' END,?,NULL)").bind(...values, CONTROL, budgetScope, oldBudget?.payload_json || null, iso2(now));
+  const guard = db.prepare("INSERT INTO wta_snapshots(kind,scope,payload_json,fetched_at,expires_at) VALUES('wtarg:collector_gc_guard','global',CASE WHEN " + unchanged + " AND (SELECT payload_json FROM wtarg_source_state WHERE source=? AND scope=?) IS ? THEN '{}' ELSE '[' END,?,NULL)").bind(...values, CONTROL, budgetScope, oldBudget?.payload_json || null, iso3(now));
   try {
     const results = await db.batch([
       guard,
       db.prepare("INSERT INTO wtarg_source_state(source,scope,payload_json) VALUES(?,?,?) ON CONFLICT(source,scope) DO UPDATE SET payload_json=excluded.payload_json").bind(CONTROL, budgetScope, json2({ reserved: reserved + charge })),
       db.prepare("DELETE FROM wta_snapshots WHERE (kind,scope,fetched_at) IN (SELECT json_extract(value,'$.kind'),json_extract(value,'$.scope'),json_extract(value,'$.fetched_at') FROM json_each(?))").bind(json2(deletions)),
-      db.prepare("INSERT INTO wta_snapshots(kind,scope,payload_json,fetched_at,expires_at) VALUES('wtarg:collector_gc','global',?,?,NULL) ON CONFLICT(kind,scope) DO UPDATE SET payload_json=excluded.payload_json,fetched_at=excluded.fetched_at").bind(json2(marker), iso2(now)),
+      db.prepare("INSERT INTO wta_snapshots(kind,scope,payload_json,fetched_at,expires_at) VALUES('wtarg:collector_gc','global',?,?,NULL) ON CONFLICT(kind,scope) DO UPDATE SET payload_json=excluded.payload_json,fetched_at=excluded.fetched_at").bind(json2(marker), iso3(now)),
       db.prepare("DELETE FROM wta_snapshots WHERE kind='wtarg:collector_gc_guard' AND scope='global'")
     ]);
     return { scanned: rows.results.length, deleted: results[2].meta?.changes || 0, continuation, complete: !continuation };
@@ -3740,6 +3987,7 @@ async function wtargCollectorResponse(request, env, headers = {}, now = Date.now
       fail2("WTARG migration maintenance is active. Saved data remains available.", 409);
     }
     if (route.operation === "storage") return reply(await wtargStorage(db, env));
+    if (route.operation === "itf-drawsheet") return reply(await readItfDrawSource(db, env, route.key, now));
     if (route.operation === "source" && request.method === "GET") return reply(await privateSource(db, env, route, request));
     const body = await readBody(request);
     if (route.operation === "claim") return reply(await claim(db, env, body, now));
@@ -4031,6 +4279,9 @@ var worker_source_default = {
     }
   },
   async scheduled(controller, env, ctx) {
+    ctx.waitUntil(scheduledItfDrawSource(env).catch(() => {
+      console.error("The ITF drawsheet source could not advance its scheduled job.");
+    }));
     ctx.waitUntil((async () => {
       await scheduledSharedRefresh(env);
       await scheduledEntryRefresh(env);

@@ -45,7 +45,7 @@ from utils import (
     make_data_status,
     utc_now_iso,
 )
-from wta_calendar_cache import get_shared_wta_calendar
+from wta_calendar_cache import _load_calendar_payload, get_shared_wta_calendar
 
 logger = get_logger("wta")
 _wta_tournaments_raw: list[dict[str, Any]] | None = None
@@ -235,7 +235,7 @@ def get_draws_tournament_list():
     return result
 
 
-def get_full_wta_calendar():
+def get_full_wta_calendar(*, cached_only=False):
     """Get published upcoming WTA tournaments for the calendar view."""
     today = madrid_today()
     today_str = today.strftime("%Y-%m-%d")
@@ -243,7 +243,12 @@ def get_full_wta_calendar():
     # Calendar is the authoritative future schedule. Refresh it once per build
     # so tournaments removed from the WTA calendar disappear promptly instead
     # of surviving inside the TTL-based cache.
-    raw_tournaments = _fetch_wta_tournaments_raw(force_refresh=True)
+    if cached_only:
+        raw_tournaments = _load_calendar_payload().get("items")
+        if not raw_tournaments:
+            raise ValueError("An accepted WTA calendar is required before rebuilding the combined calendar.")
+    else:
+        raw_tournaments = _fetch_wta_tournaments_raw(force_refresh=True)
 
     tournaments = []
     for t in raw_tournaments:

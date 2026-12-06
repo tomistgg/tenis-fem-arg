@@ -24,6 +24,7 @@ from http_client import get_with_retry
 from itf import ITF_BASE_URL, ITF_CALENDAR_PAGE_URL
 from itf import _is_cancelled_itf_calendar_item as _is_cancelled_tournament
 from itf_drawsheet_cache import (
+    cloudflare_drawsheet,
     drawsheet_is_complete,
     drawsheet_is_complete_for_nationality,
     get_cached_drawsheet,
@@ -563,6 +564,9 @@ def merge_ids_with_pandas(calendar_df, json_ids_string):
 
 
 def fetch_api_data(tId, classification, week_number=0, driver=None, tournament_name=""):
+    shared, allow_direct = cloudflare_drawsheet(tId, classification, week_number)
+    if shared is not None or not allow_direct:
+        return shared
     cached = get_cached_drawsheet(tId, classification, week_number)
     if cached is not None:
         return cached
@@ -1182,7 +1186,7 @@ if __name__ == "__main__":
         # first run on a fresh checkout).
         logger.info(f"  ITF calendar window ({window_label}): {window_start} -> {window_end}")
         cached_items = _load_cached_calendar_tournaments(window_start, window_end)
-        if not cached_items:
+        if not cached_items and os.getenv("WTARG_ITF_CALENDAR_MODE") != "saved":
             logger.warning("[!] No cached calendar available; falling back to live GetCalendar fetch.")
             live_items = get_itf_calendar_for_range(
                 window_start.strftime("%Y-%m-%d"), window_end.strftime("%Y-%m-%d"), driver=driver

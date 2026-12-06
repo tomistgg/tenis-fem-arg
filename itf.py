@@ -952,12 +952,18 @@ def _fetch_itf_calendar_raw(driver):
     date_from = f"{current_year}-01-01"
     date_to = f"{current_year + 1}-12-31"
     cached_items = _load_itf_calendar_disk_cache(target_year=current_year)
+    scheduled_calendar_mode = os.getenv("WTARG_ITF_CALENDAR_MODE")
+    if scheduled_calendar_mode == "saved":
+        if not cached_items:
+            raise DataValidationError("itf", "reuse scheduled calendar", "An accepted ITF calendar is required.")
+        _itf_calendar_raw = cached_items
+        return _itf_calendar_raw
 
     # Use the disk cache when it was written within the last 3 hours — itf_load_new.py
     # runs before main.py and populates this cache, so the live paginated fetch is
     # almost always redundant on the same cron run.
     fresh_items = _load_itf_calendar_disk_cache(target_year=current_year, max_age_seconds=_ITF_CALENDAR_CACHE_TTL)
-    if fresh_items:
+    if fresh_items and scheduled_calendar_mode != "refresh":
         logger.debug(f"  Using fresh ITF calendar disk cache ({len(fresh_items)} items).")
         live_items, _, _ = _fetch_itf_calendar_range(
             driver,
@@ -992,6 +998,15 @@ def _fetch_itf_calendar_raw(driver):
     if fetch_complete:
         _itf_calendar_raw = all_items
         _save_itf_calendar_disk_cache(all_items, current_year, complete=True)
+        return _itf_calendar_raw
+
+    if scheduled_calendar_mode == "refresh":
+        if not cached_items:
+            raise DataValidationError(
+                "itf", "refresh scheduled calendar", "ITF calendar is incomplete and no saved calendar exists."
+            )
+        logger.warning("Scheduled ITF calendar was incomplete; retaining all %d saved items.", len(cached_items))
+        _itf_calendar_raw = cached_items
         return _itf_calendar_raw
 
     # Partial or empty fetch — prefer disk cache to avoid overwriting complete data

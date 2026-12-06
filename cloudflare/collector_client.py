@@ -38,6 +38,7 @@ class CollectorClient:
         self.origin, self._token = origin.rstrip("/"), token
         self._requester = requester or requests.request
         self.job_id = self.lease_token = None
+        self.itf_draw_source_enabled = False
 
     @classmethod
     def from_environment(cls):
@@ -86,13 +87,14 @@ class CollectorClient:
             # Never include HTTP headers or request bodies in diagnostics.
             raise CollectorError("Collector service could not be reached.") from None
 
-    def claim(self, *, website_only: bool = False):
-        body = {"websiteOnly": True} if website_only else None
-        result = self.call("POST", "/claim", body, fenced=False)
+    def claim(self, *, website_only: bool = False, itf_only: bool = False):
+        body = {key: True for key, enabled in (("websiteOnly", website_only), ("itfOnly", itf_only)) if enabled}
+        result = self.call("POST", "/claim", body or None, fenced=False)
         if result.get("jobId"):
             if not isinstance(result.get("leaseToken"), str) or len(result["leaseToken"]) < 16:
                 raise CollectorError("Collector service returned an invalid lease.")
             self.job_id, self.lease_token = result["jobId"], result["leaseToken"]
+            self.itf_draw_source_enabled = result.get("itfDrawSourceEnabled") is True
         return result
 
     def heartbeat(self, state: str, progress: str):

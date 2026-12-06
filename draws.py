@@ -7,7 +7,7 @@ from datetime import date
 import fitz  # type: ignore[import-untyped]
 import requests
 
-from itf_drawsheet_cache import get_cached_drawsheet, save_drawsheet
+from itf_drawsheet_cache import cloudflare_drawsheet, get_cached_drawsheet, save_drawsheet
 from runtime_logging import get_logger
 from time_utils import madrid_today
 from utils import normalize_player_name
@@ -1305,8 +1305,10 @@ def fetch_itf_tournament_draws(
             # Reuse any drawsheet already fetched earlier in this workflow run by
             # populate_data/itf_load_new.py - avoids duplicate calls to the same
             # GetDrawsheet endpoint.
-            raw = get_cached_drawsheet(tournament_id, classification, week_number)
-            if not (raw and raw.get("koGroups")):
+            raw, allow_direct = cloudflare_drawsheet(tournament_id, classification, week_number)
+            if raw is None:
+                raw = get_cached_drawsheet(tournament_id, classification, week_number)
+            if allow_direct and not (raw and raw.get("koGroups")):
                 # ITF API is highly sensitive to bot-rate patterns. Use only the
                 # paced direct GET; loading the protected print page in Selenium
                 # makes the API request inherit an Incapsula-blocked context.

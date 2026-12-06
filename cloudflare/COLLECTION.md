@@ -14,9 +14,11 @@ the historical rankings, ITF entry lists and WTA events outside the shared entry
 | WTA results, draws and titles | The shared live feed keeps its five-minute cadence. Completed singles results from observed WTA editions go to a separate durable archive. WTARG history and draw projections that require the native parser keep their existing collector. |
 | WTA entry lists and changes | Shared Cloudflare refresh every 30 minutes. WTARG can show verified pre-draw withdrawals from that snapshot alongside its saved records. |
 | WTA calendar and changes | Cloudflare refreshes at 10:00 and 20:00 Madrid time. The native collector combines it with WTARG's ITF and manual calendar data. |
-| ITF match history and draws | The 30-minute schedule still requires an ITF collector that can validate the existing browser results. The native collector retains its two-hour schedule, completed-draw rules and participation filters. Active drawsheets can be reused for 30 minutes. |
-| ITF acceptance lists and withdrawals | The native collector uses 06:00, 08:00 and 10:00 Madrid slots with the existing missed-morning recovery and Wednesday withdrawal boundary. |
-| ITF calendar, WTN profiles and ITF player details | The native collector still handles these checks. The requested 06:00/18:00 calendar slots, five singles profiles every ten minutes and 02:00 player details are pending a separate ITF collection path. |
+| ITF match history and singles draws | The Cloudflare drawsheet source starts at :15 and :45 every Madrid hour when enabled. The native collector reuses its saved responses for both history and brackets, and publishes them on the same cadence during rollout. |
+| ITF acceptance lists and withdrawals | Native collector at 06:00, 08:00 and 10:00 Madrid time, with the existing Wednesday withdrawal boundary. |
+| ITF calendar and changes | Native collector at 07:00 and 19:00 Madrid time. Replace the saved calendar after validating the complete provider response. |
+| ITF player details | Native collector at 02:00 Madrid time with the existing profile retry rules. |
+| Singles WTN profiles | Part of the two-hour full cycle at :15 of even Madrid hours. Entry-list jobs can reuse published singles WTN values without requesting player profiles. |
 | Main-draw WTN averages, draw sizes and WTA tournament strength | Calculations use saved data where available. Tournament strength still has a provider fallback when the native inputs are incomplete. |
 | BJK Cup match results | The native collector checks Argentina's current season once per Madrid day in April and November. Failed checks are retried on a later collector run. |
 | Grand Slam, Olympic and United Cup history | Manual imports. |
@@ -32,13 +34,63 @@ The scheduled collector saves shared WTA and ITF updates. The full cycle retains
 gate. The website checks for new saved releases while the page is visible and automatically loads
 a compatible update while preserving the current view.
 
-The GitHub workflow is `.github/workflows/cloudflare-collector.yml`. It is scheduled at minute 17
-of each even hour in Madrid, outside GitHub's top-of-hour peak. Its schedule and manual trigger
-are disabled unless `WTARG_CLOUDFLARE_ENABLED=true`, and collection is restricted to
-the repository's default branch. It shares a concurrency group with the website publishing workflow.
+GitHub Actions starts the native publication jobs, and the Cloudflare Worker coordinates request pacing
+and publishes accepted releases. The ITF-only jobs share the publication lease and preserve the
+two-hour full-collection gate. The full job also covers the draw/history slot at even hours.
+If an ITF-only run gets the same saved data for the current site version, it releases the lease
+without publishing another copy.
+The jobs share a concurrency queue with website publishing. GitHub can delay a scheduled start.
+Deploy the Worker that accepts ITF-only claims before enabling the updated workflow on `main`.
+Both scheduled and manual runs require `WTARG_CLOUDFLARE_ENABLED=true` on the default branch.
 
-ITF acceptance lists and withdrawals use the 06:00, 08:00 and 10:00 Madrid polling slots.
-If the 10:00 slot is missed, a later collection can fill it once before Madrid midnight.
+The production Worker config enables `WTARG_ITF_DRAW_SOURCE_ENABLED`. This flag controls the
+direct Cloudflare fetches and the private read endpoint together. Set it to `false` and deploy
+the Worker to return to the native drawsheet source. Cloudflare uses the same durable ITF pacing
+gate as the native collector and tries a challenged drawsheet at most twice. The native collector
+consumes the saved response and can make its normal fallback request after a terminal ITF block.
+Keep the existing publication runs while checking that draw, match-date and retention behavior
+matches the native baseline.
+
+### Daily ITF drawsheet report
+
+The Worker keeps one counter record per Madrid day for 35 days. It counts provider attempts,
+including retries, and distinguishes HTTP 403, HTTP 429 and HTML block pages from unpublished
+draws, invalid data, timeouts and other errors. A successful fetch and a saved response are
+tracked separately. A draw remaining blocked after its retry can be picked up by native fallback.
+The counters cover Worker requests. They report the handoff to GitHub without counting requests
+made by that fallback.
+
+Run this read-only query on the shared D1 database for the December 7–13, 2026 rollout week.
+Each row represents one Madrid day. A day with no counter record is labeled `no data`.
+
+```sql
+WITH RECURSIVE days(day) AS (
+    VALUES('2026-12-07') UNION ALL SELECT date(day, '+1 day') FROM days WHERE day < '2026-12-13'
+), daily AS (
+    SELECT day, CASE WHEN scope IS NULL THEN 'no data' ELSE 'recorded' END AS status,
+        json_extract(payload_json, '$.slots_started') AS slots_started,
+        json_extract(payload_json, '$.draws_queued') AS draws_queued,
+        json_extract(payload_json, '$.draws_checked') AS draws_checked,
+        coalesce(json_extract(payload_json, '$.requests'), 0) AS requests,
+        coalesce(json_extract(payload_json, '$.valid_draws'), 0) AS valid_draws,
+        coalesce(json_extract(payload_json, '$.draws_saved'), 0) AS draws_saved,
+        coalesce(json_extract(payload_json, '$.http_403'), 0) AS http_403,
+        coalesce(json_extract(payload_json, '$.http_429'), 0) AS http_429,
+        coalesce(json_extract(payload_json, '$.html_blocks'), 0) AS html_blocks,
+        coalesce(json_extract(payload_json, '$.retries'), 0) AS retries,
+        coalesce(json_extract(payload_json, '$.recovered_after_block'), 0) AS recovered_after_block,
+        coalesce(json_extract(payload_json, '$.blocked_after_retry'), 0) AS blocked_after_retry,
+        coalesce(json_extract(payload_json, '$.unpublished_draws'), 0) AS unpublished_draws,
+        coalesce(json_extract(payload_json, '$.invalid_payloads'), 0) AS invalid_payloads,
+        coalesce(json_extract(payload_json, '$.timeouts'), 0) AS timeouts,
+        coalesce(json_extract(payload_json, '$.network_errors'), 0) AS network_errors,
+        coalesce(json_extract(payload_json, '$.other_http_errors'), 0) AS other_http_errors,
+        coalesce(json_extract(payload_json, '$.storage_errors'), 0) AS storage_errors
+    FROM days LEFT JOIN wta_snapshots ON kind = 'wtarg:itf_drawsheet_daily' AND scope = day
+)
+SELECT *, round(100.0 * (http_403 + http_429 + html_blocks) / nullif(requests, 0), 1) AS blocked_percent
+FROM daily ORDER BY day;
+```
 
 For a limited manual repair, pass up to three active tournament keys in the collector's
 `repair_itf_entries` input. Use `website` to apply the reviewed match-date corrections and build

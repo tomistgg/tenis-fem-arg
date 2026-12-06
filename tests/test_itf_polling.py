@@ -277,6 +277,29 @@ def test_cloudflare_itf_acceptance_polls_madrid_slots_with_same_day_catch_up(mon
             assert state[key]["last_cloudflare_poll_slot"] == last_slot.strftime("%Y-%m-%dT%H:%M")
 
 
+def test_scheduled_itf_entries_keep_their_slot_when_the_runner_is_delayed(monkeypatch):
+    now = datetime(2026, 12, 6, 8, 20, tzinfo=main.MADRID)
+    key = "w-itf-arg-2026-fixture"
+    start = "2026-12-14"
+    groups = {"Week": {key: {"name": "W15 Example", "level": "W15", "startDate": start}}}
+    state = {}
+    calls = []
+    monkeypatch.setenv("WTARG_CLOUDFLARE_PACING", "1")
+    monkeypatch.setattr(main, "utc_now", lambda: now.astimezone(UTC))
+    monkeypatch.setattr(main, "_load_acceptance_state", lambda: state)
+    monkeypatch.setattr(main, "_save_acceptance_state", lambda state: None)
+    monkeypatch.setattr(main, "get_itf_players", lambda key, driver: calls.append(key) or [])
+
+    main.process_tournaments(None, groups, {start: "Week"}, {}, use_saved_itf_entries=True)
+    assert calls == []
+    for hour, expected in ((6, 1), (6, 1), (8, 2), (6, 2), (10, 3)):
+        if hour == 10:
+            now = now.replace(hour=10)
+        main.process_tournaments(None, groups, {start: "Week"}, {}, scheduled_itf_entry_hour=hour)
+        assert len(calls) == expected
+    assert state[key]["last_cloudflare_poll_slot"] == "2026-12-06T10:00"
+
+
 def test_current_week_acceptance_is_refetched_and_withdrawal_removed(monkeypatch):
     tournament_key = "w-itf-bra-2026-010"
     week = "Week of August 10"
@@ -1315,6 +1338,31 @@ def test_itf_calendar_refresh_uses_cached_items_as_degraded_fallback(monkeypatch
 
     assert itf._fetch_itf_calendar_raw(None) == cached_items
     assert refresh_calls[0]["failure_severity"] == "degraded"
+
+
+@pytest.mark.parametrize("mode,complete,expected_calls", [
+    ("saved", True, 0), ("refresh", False, 1), ("refresh", True, 1),
+])
+def test_scheduled_calendar_uses_saved_or_complete_provider_data(monkeypatch, mode, complete, expected_calls):
+    saved = [{"tournamentKey": "saved"}]
+    live = [{"tournamentKey": "current"}]
+    calls = []
+    saves = []
+    monkeypatch.setenv("WTARG_ITF_CALENDAR_MODE", mode)
+    monkeypatch.setattr(itf, "_itf_calendar_raw", None)
+    monkeypatch.setattr(itf, "madrid_today", lambda: date(2026, 12, 6))
+    monkeypatch.setattr(itf, "_load_itf_calendar_disk_cache", lambda *args, **kwargs: saved)
+
+    def fetch(_driver, date_from, date_to, **kwargs):
+        calls.append((date_from, date_to))
+        return live, 1, complete
+
+    monkeypatch.setattr(itf, "_fetch_itf_calendar_range", fetch)
+    monkeypatch.setattr(itf, "_save_itf_calendar_disk_cache", lambda *args, **kwargs: saves.append(args))
+    expected = live if mode == "refresh" and complete else saved
+    assert itf._fetch_itf_calendar_raw(None) == expected
+    assert calls == [("2026-01-01", "2027-12-31")] * expected_calls
+    assert saves == ([(live, 2026)] if expected is live else [])
 
 
 @pytest.mark.parametrize("fresh_cache", [False, True])

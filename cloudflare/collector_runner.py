@@ -168,6 +168,7 @@ def stop_owned_process(process: subprocess.Popen) -> None:
 
 def run_pipeline(
     work: Path, client: CollectorClient, heartbeat: Heartbeat, *, repair_keys: list[str] | None = None,
+    scheduled_itf_job: str | None = None,
 ) -> dict:
     environment = dict(os.environ)
     environment.pop("WTARG_TRANSACTION_ACTIVE", None)
@@ -180,6 +181,7 @@ def run_pipeline(
         "WTARG_TRANSACTION_STATE_PARENT": str(work / "state"),
         "WTARG_COLLECTOR_JOB_ID": client.job_id, "WTARG_COLLECTOR_LEASE_TOKEN": client.lease_token,
         "WTARG_WTN_PENDING_PATH": str(PENDING), "WTARG_CLOUDFLARE_PACING": "1",
+        "WTARG_ITF_DRAW_SOURCE_ENABLED": "1" if client.itf_draw_source_enabled else "0",
         "WTARG_SHARED_WTA_ORIGIN": client.origin,
         "WTARG_DAILY_RANKINGS": "1",
         "WTARG_RUN_TIMEOUT_SECONDS": "6000", "WTARG_SITE_BUILD_TIMEOUT_SECONDS": "900",
@@ -188,7 +190,10 @@ def run_pipeline(
     command = [sys.executable, "-B"]
     if repair_keys is None:
         command.append(str(ROOT / "main.py"))
-        heartbeat.update("Collecting WTA/ITF data using the existing browser/PDF pipeline")
+        if scheduled_itf_job:
+            command.extend(["--scheduled-itf-job", scheduled_itf_job])
+        heartbeat.update("Running the scheduled ITF job" if scheduled_itf_job not in {None, "full"}
+                         else "Collecting WTA/ITF data using the existing browser/PDF pipeline")
     else:
         command.extend(["-m", "cloudflare.repair_entry_lists", *repair_keys])
         heartbeat.update("Preparing the website fixes and selected ITF entry lists")
@@ -363,13 +368,17 @@ def write_private_report(summary: dict) -> None:
 
 def collect(*, client: CollectorClient | None = None, pipeline=run_pipeline, asset_publisher=publish_ranking_assets,
             recovery_status: Path | None = None, seed_data: Path | None = None,
-            identity_patch: Path | None = None, repair_keys: list[str] | None = None) -> dict:
+            identity_patch: Path | None = None, repair_keys: list[str] | None = None,
+            scheduled_itf_job: str | None = None) -> dict:
     summary = {"schemaVersion": 1, "started_at": timestamp(), "finished_at": None,
                "status": "failed", "claimed": False, "skipped": False, "published": False,
                "notification_needed": True, "pending_wtn_observations": {}}
     heartbeat = None
     claim = None
     needs_finish = False
+    scoped_itf_job = scheduled_itf_job not in {None, "full"}
+    if scheduled_itf_job:
+        summary["scheduled_itf_job"] = scheduled_itf_job
     try:
         pending = merge_observations(load_pending(PENDING), load_pending(recovery_status) if recovery_status else {})
         save_pending(PENDING, pending)
@@ -381,6 +390,8 @@ def collect(*, client: CollectorClient | None = None, pipeline=run_pipeline, ass
         verify_source_head(revision, client.origin)
         summary["cleanup_before"] = cleanup(client)
         claim_options = {"website_only": True} if repair_keys == [] else {}
+        if scoped_itf_job:
+            claim_options["itf_only"] = True
         claim = client.claim(**claim_options)
         if not claim.get("jobId"):
             delay = (claim.get("nextCollectionAt", 0) - time.time() * 1000) / 1000
@@ -438,16 +449,16 @@ def collect(*, client: CollectorClient | None = None, pipeline=run_pipeline, ass
                 work / "data", read_json(identity_patch), accepted_source_version=source["sourceVersion"],
                 registry_sha256=identity_source["rawSha256"], source_revision=revision,
             )
-        if repair_keys is None:
+        if repair_keys is None and not scoped_itf_job:
             observations = independent_profiles(client, saved)
             restore_verified_profiles(work / "data", merge_observations(observations, pending), work)
         if pending:
             with suppress(CollectorError):
                 upload_pending(client, PENDING)
-        summary["run_status"] = (
-            pipeline(work, client, heartbeat) if repair_keys is None
-            else pipeline(work, client, heartbeat, repair_keys=repair_keys)
-        )
+        pipeline_options = {} if repair_keys is None else {"repair_keys": repair_keys}
+        if scheduled_itf_job:
+            pipeline_options["scheduled_itf_job"] = scheduled_itf_job
+        summary["run_status"] = pipeline(work, client, heartbeat, **pipeline_options)
         state = summary["run_status"]
         if state["status"] not in {"success", "degraded"} or not state.get("promotion", {}).get("deploy_site_promoted"):
             summary["status"] = state["status"] if state["status"] in {"partial", "failed"} else "failed"
@@ -455,7 +466,8 @@ def collect(*, client: CollectorClient | None = None, pipeline=run_pipeline, ass
         # Native loaders read today's date independently; a run can cross a narrowing weekday boundary.
         match_history_window(source)
         history_since = (
-            source["matchHistorySince"] if repair_keys is not None else next_match_history_since(source, state)
+            source["matchHistorySince"] if repair_keys is not None or scoped_itf_job
+            else next_match_history_since(source, state)
         )
         heartbeat.update("Preparing validated source and normalized changes", state="publishing")
         normalized_at = source.get("normalizedAt")
@@ -472,6 +484,15 @@ def collect(*, client: CollectorClient | None = None, pipeline=run_pipeline, ass
         current = client.call("GET", "/wtarg/v1/manifest", public=True)
         if current["releaseId"] != claim.get("baseReleaseId"):
             raise CollectorError("The public release changed while this collector was running.")
+        if (scoped_itf_job and state["status"] == "success"
+                and updated_source["sourceVersion"] == source["sourceVersion"]):
+            from html_generator import frontend_application_version
+
+            if current.get("applicationVersion") == frontend_application_version():
+                client.call("POST", "/finish", {"state": "unchanged"})
+                needs_finish = False
+                summary.update(status="success", notification_needed=False, unchanged=True)
+                return summary
         before_model = normalized_model(work / "before", work / "models/before", normalized_at,
                                         source.get("rankingCheckpointWeeks", {}))
         from cloudflare.canonical_keys import apply_key_overrides, reconcile_canonical_keys
@@ -590,14 +611,18 @@ def main() -> None:
                         help="Only validates an approved bootstrap seed; never starts an import.")
     parser.add_argument("--identity-patch", type=Path, help="An explicit reviewed per-record identity correction plan.")
     parser.add_argument("--repair-itf-entries", help="Space-separated active ITF keys, or website for site fixes only.")
+    parser.add_argument("--scheduled-itf-job", choices=("full", "draws", "entries06", "entries08", "entries10",
+                                                       "calendar", "details"))
     args = parser.parse_args()
     if args.repair_itf_entries is not None and (args.seed_data or args.identity_patch):
         parser.error("A limited repair cannot be combined with a source seed or identity patch.")
+    if args.scheduled_itf_job and (args.repair_itf_entries is not None or args.seed_data or args.identity_patch):
+        parser.error("The scheduled ITF jobs require the accepted production checkpoint.")
     repair_keys = None
     if args.repair_itf_entries is not None:
         repair_keys = [] if args.repair_itf_entries == "website" else args.repair_itf_entries.split()
     result = collect(recovery_status=args.recovery_status, seed_data=args.seed_data, identity_patch=args.identity_patch,
-                     repair_keys=repair_keys)
+                     repair_keys=repair_keys, scheduled_itf_job=args.scheduled_itf_job)
     print(f"Cloudflare collector: {result['status']}; published={result['published']}. Private report: {SUMMARY}")
     raise SystemExit(0 if result["status"] in {"success", "degraded", "skipped"} else
                      2 if result["status"] == "partial" else 1)

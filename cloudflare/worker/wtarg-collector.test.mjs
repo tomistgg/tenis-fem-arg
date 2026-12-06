@@ -226,6 +226,25 @@ test("a website-only publication keeps the provider schedule and cannot reserve 
     assert.equal((await f.call("claim", {}, time + 1)).data.jobId, null);
 });
 
+test("an ITF-only collector shares the publication lease and pacing without delaying the full cycle", async t => {
+    const f = await setup(t), earlier = await f.claim();
+    assert.equal((await f.call("claim", { itfOnly: true }, now + 500)).data.jobId, null);
+    await f.call("finish", { ...earlier, state: "failed" }, now + 1000);
+    const time = now + 30 * 60 * 1000;
+    assert.equal((await f.call("claim", { itfOnly: true, websiteOnly: true }, time)).status, 400);
+    const result = await f.call("claim", { itfOnly: true }, time);
+    assert.equal(result.status, 200);
+    const lease = result.data;
+    assert.ok(lease.jobId);
+    assert.equal(lease.nextCollectionAt, earlier.nextCollectionAt);
+    assert.equal((await f.call("pace", { ...lease, provider: "itf", kind: "api" }, time)).data.granted, true);
+    const saved = (await f.call("source", undefined, time)).data.manifest;
+    assert.equal((await f.call("finish", { ...lease, state: "unchanged" }, time + 1000)).status, 200);
+    assert.deepEqual((await f.call("source", undefined, time + 1000)).data.manifest, saved);
+    assert.equal((await f.claim(earlier.nextCollectionAt - 1)).jobId, null);
+    assert.ok((await f.claim(earlier.nextCollectionAt)).jobId);
+});
+
 test("provider pacing is durable across request classes and stale workers cannot reserve calls", async t => {
     const f = await setup(t), lease = await f.claim();
     assert.equal((await f.call("pace", { ...lease, provider: "itf", kind: "profile" })).data.granted, true);

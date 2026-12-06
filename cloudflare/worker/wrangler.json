@@ -8,7 +8,8 @@
   "preview_urls": false,
   "keep_vars": true,
   "vars": {
-    "WTARG_DAILY_WRITE_BUDGET": "80000"
+    "WTARG_DAILY_WRITE_BUDGET": "80000",
+    "WTARG_ITF_DRAW_SOURCE_ENABLED": "true"
   },
   "d1_databases": [
     {

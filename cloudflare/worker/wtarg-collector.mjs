@@ -1,6 +1,7 @@
 import { acceptedWtargManifest, validWtargManifest, validateWtargResourceBackings } from "./wtarg-store.mjs";
 import { applyDelta, rollbackDelta, deltaJournal, deltaSummary } from "./wtarg-delta.mjs";
 import { payloadBytes, storageCharge, wtargStorage, requireWtargStorage } from "./wtarg-storage.mjs";
+import { itfDrawSourceEnabled, readItfDrawSource } from "./itf-draw-source.mjs";
 import { RANKING_SOURCE_FILES, rankingSourceBlob, validRankingAssetRef, validateRankingAssets,
     validateRankingWeekIndex } from "./wtarg-ranking-assets.mjs";
 
@@ -95,6 +96,8 @@ async function immutablePut(db, kind, scope, value, body, now) {
 
 export function getWtargCollectorRoute(pathname) {
     if (pathname === "/wtarg/v1/status") return { operation: "status", method: "GET", public: true };
+    const draw = /^\/wtarg\/internal\/v1\/itf-drawsheet\/(\d{1,15}_[MQ]_[012])$/.exec(pathname);
+    if (draw) return { operation: "itf-drawsheet", key: draw[1], method: "GET", public: false };
     const match = /^\/wtarg\/internal\/v1\/(claim|heartbeat|preflight|storage|stage|part|delta|rollback|commit|finish|pace|wtn|wtn-page|gc|source(?:\/blobs\/([a-f0-9]{64}))?)$/.exec(pathname);
     if (!match) return null;
     return { operation: match[1].startsWith("source") ? "source" : match[1], blob: match[2] || null, public: false,
@@ -200,7 +203,8 @@ async function reserveWrites(db, body, count, env, now, required = count) {
 
 async function claim(db, env, body, now) {
     if (!(await statusState(db, env, now)).enabled) fail("An approved source checkpoint and enabled collector are required.", 409);
-    if (body.websiteOnly !== undefined && typeof body.websiteOnly !== "boolean") fail("Invalid collection purpose.");
+    if ([body.websiteOnly, body.itfOnly].some(value => value !== undefined && typeof value !== "boolean") ||
+        body.websiteOnly && body.itfOnly) fail("Invalid collection purpose.");
     await initialize(db);
     const [row, gate, source, current, sourcePointer] = await Promise.all([jobRow(db), gateRow(db), currentSource(db),
         snapshot(db, "wtarg:read_current"), snapshot(db, "wtarg:source_current")]);
@@ -208,8 +212,8 @@ async function claim(db, env, body, now) {
     if (row.lease_until > now) return { jobId: null, nextCollectionAt: gate.not_before, sourceManifest: null };
     const pending = await journalState(db, old.jobId);
     const repairing = pending.remaining > 0;
-    const startsProviderWork = !repairing && !body.websiteOnly;
-    if (startsProviderWork && gate.not_before > now) {
+    const startsFullCollection = !repairing && !body.websiteOnly && !body.itfOnly;
+    if (startsFullCollection && gate.not_before > now) {
         return { jobId: null, nextCollectionAt: gate.not_before, sourceManifest: null };
     }
     const jobId = repairing ? old.jobId : row.status === "queued" && old.jobId ? old.jobId : crypto.randomUUID();
@@ -217,22 +221,24 @@ async function claim(db, env, body, now) {
     const next = repairing ? { ...old, phase: "repairing", progress: "Restoring an interrupted normalized update." }
         : { jobId, phase: "collecting", progress: body.websiteOnly ? "Starting the website publication." : "Starting the scheduled collector.",
             ...(body.websiteOnly ? { websiteOnly: true } : {}),
+            ...(body.itfOnly ? { itfOnly: true } : {}),
             baseSourceVersion: source.sourceVersion,
             baseCheckpointId: parsed(sourcePointer)?.checkpointId || source.sourceVersion,
             baseReleaseId: parsed(current)?.releaseId || null };
-    const sourceGuard = startsProviderWork
+    const sourceGuard = startsFullCollection
         ? "EXISTS (SELECT 1 FROM wtarg_source_state WHERE source='wtarg:collector' AND scope='global' AND not_before<=?)" : "1";
     const statements = [db.prepare("UPDATE wtarg_jobs SET status='running',lease_token=?,lease_until=?,job_expires_at=?," +
         "attempt_count=attempt_count+1,payload_json=?,error=NULL WHERE job_key=? AND payload_json=? AND lease_until<=? AND " + sourceGuard + " AND " + NO_ADMIN)
-        .bind(token, now + LEASE, now + INTERVAL, json(next), JOB, row.payload_json, now, ...(startsProviderWork ? [now] : []))];
-    if (startsProviderWork) statements.push(db.prepare("UPDATE wtarg_source_state SET not_before=?,last_checked_at=? WHERE source=? AND scope='global' " +
+        .bind(token, now + LEASE, now + INTERVAL, json(next), JOB, row.payload_json, now, ...(startsFullCollection ? [now] : []))];
+    if (startsFullCollection) statements.push(db.prepare("UPDATE wtarg_source_state SET not_before=?,last_checked_at=? WHERE source=? AND scope='global' " +
         "AND EXISTS(SELECT 1 FROM wtarg_jobs WHERE job_key=? AND lease_token=?) AND " + NO_ADMIN).bind(now + INTERVAL, iso(now), CONTROL, JOB, token));
     await db.batch(statements);
     const claimed = await jobRow(db);
     if (claimed.lease_token !== token) return { jobId: null, nextCollectionAt: (await gateRow(db)).not_before, sourceManifest: null };
     return { jobId, leaseToken: token, leaseUntil: now + LEASE, baseSourceVersion: next.baseSourceVersion,
         baseReleaseId: next.baseReleaseId, sourceManifest: source, repairing,
-        nextCollectionAt: startsProviderWork ? now + INTERVAL : gate.not_before };
+        itfDrawSourceEnabled: itfDrawSourceEnabled(env),
+        nextCollectionAt: startsFullCollection ? now + INTERVAL : gate.not_before };
 }
 
 function validTournamentHistory(history) {
@@ -593,6 +599,15 @@ async function heartbeat(db, body, now) {
 
 async function finish(db, body, now) {
     const { state } = await activeJob(db, body, now, true);
+    if (body.state === "unchanged" && state.itfOnly) {
+        if ((await journalState(db, body.jobId)).remaining) fail("Unpublished changes require rollback.", 409);
+        const next = { ...state, phase: "complete", progress: "Saved data is current." };
+        const closed = await db.prepare("UPDATE wtarg_jobs SET status='complete',payload_json=?,error=NULL," +
+            "lease_token=NULL,lease_until=0 WHERE job_key=? AND " + fence + " RETURNING status")
+            .bind(json(next), JOB, ...fenceValues(body, now)).first();
+        if (!closed) fail("Collector lease expired or changed.", 409);
+        return { needsRollback: false };
+    }
     if (!["failed", "partial"].includes(body.state)) fail("Only a failed or partial collector is finished without publication.");
     const journal = await journalState(db, body.jobId);
     const needsRollback = journal.remaining > 0;
@@ -874,6 +889,7 @@ export async function wtargCollectorResponse(request, env, headers = {}, now = D
             fail("WTARG migration maintenance is active. Saved data remains available.", 409);
         }
         if (route.operation === "storage") return reply(await wtargStorage(db, env));
+        if (route.operation === "itf-drawsheet") return reply(await readItfDrawSource(db, env, route.key, now));
         if (route.operation === "source" && request.method === "GET") return reply(await privateSource(db, env, route, request));
         const body = await readBody(request);
         if (route.operation === "claim") return reply(await claim(db, env, body, now));

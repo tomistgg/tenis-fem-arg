@@ -2,6 +2,7 @@ import { entryListResponse, scheduledEntryRefresh } from "./entry-store.mjs";
 import { getSharedRoute, sharedDataResponse, scheduledSharedRefresh } from "./shared-store.mjs";
 import { getWtargRoute, wtargDataResponse } from "./wtarg-store.mjs";
 import { getWtargCollectorRoute, wtargCollectorResponse } from "./wtarg-collector.mjs";
+import { scheduledItfDrawSource } from "./itf-draw-source.mjs";
 
 // Both GitHub Pages websites share this origin, even though their paths differ.
 const ALLOWED_ORIGIN = "https://tomistgg.github.io";
@@ -243,6 +244,9 @@ export default {
         }
     },
     async scheduled(controller, env, ctx) {
+        ctx.waitUntil(scheduledItfDrawSource(env).catch(() => {
+            console.error("The ITF drawsheet source could not advance its scheduled job.");
+        }));
         ctx.waitUntil((async () => {
             await scheduledSharedRefresh(env);
             await scheduledEntryRefresh(env);

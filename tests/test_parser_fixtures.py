@@ -7,6 +7,7 @@ import fitz
 import pandas as pd
 import pytest
 
+import draws
 from draws import _parse_page, parse_draw_pdf
 from itf import parse_itf_entry_list
 from itf_wtn import propagate_wtn
@@ -41,6 +42,25 @@ def test_saved_itf_drawsheet_response_parser(monkeypatch):
     assert parsed[0]["date"] == "2026-07-22"
     assert parsed[0]["winnerName"] == "Julia Riera"
     assert parsed[0]["result"] == "6-3 7-6(4)"
+
+
+def test_history_and_bracket_use_the_shared_itf_drawsheet_without_fetching_it_again(monkeypatch):
+    fixture = load_fixture("itf_drawsheet_response.json")
+    raw = fixture["drawsheet"]
+    monkeypatch.setattr(itf_load_new, "cloudflare_drawsheet", lambda *args: (raw, False))
+    monkeypatch.setattr(draws, "cloudflare_drawsheet", lambda *args: (raw, False))
+
+    def unexpected_request(*args, **kwargs):
+        pytest.fail("a saved Cloudflare drawsheet should be reused")
+
+    monkeypatch.setattr(itf_load_new.requests, "get", unexpected_request)
+    monkeypatch.setattr(draws, "_fetch_itf_drawsheet", unexpected_request)
+    monkeypatch.setattr(itf_load_new, "new_york_today", lambda: date(2026, 7, 22))
+    result = itf_load_new.fetch_api_data("1100209999", "M")
+    history = itf_load_new.parse_drawsheet(result, fixture["tournament"], "M")
+    bracket = draws.fetch_itf_tournament_draws("1100209999", draw_types=["MDS"])
+    assert history[0]["winnerName"] == "Julia Riera"
+    assert bracket["MDS"]["matches"][0]["winner_name"] == "J. Riera"
 
 
 def test_itf_history_corrects_saved_and_new_lima_matches(tmp_path, monkeypatch):
