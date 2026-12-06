@@ -162,7 +162,9 @@ def stop_owned_process(process: subprocess.Popen) -> None:
         process.wait(timeout=10)
 
 
-def run_pipeline(work: Path, client: CollectorClient, heartbeat: Heartbeat) -> dict:
+def run_pipeline(
+    work: Path, client: CollectorClient, heartbeat: Heartbeat, *, repair_keys: list[str] | None = None,
+) -> dict:
     environment = dict(os.environ)
     environment.pop("WTARG_TRANSACTION_ACTIVE", None)
     environment.pop("CLOUDFLARE_API_TOKEN", None)
@@ -178,12 +180,18 @@ def run_pipeline(work: Path, client: CollectorClient, heartbeat: Heartbeat) -> d
         "WTARG_RUN_TIMEOUT_SECONDS": "6000", "WTARG_SITE_BUILD_TIMEOUT_SECONDS": "900",
         "PYTHONDONTWRITEBYTECODE": "1", "PYTHONUTF8": "1", "PYTHONIOENCODING": "utf-8",
     })
-    heartbeat.update("Collecting WTA/ITF data using the existing browser/PDF pipeline")
+    command = [sys.executable, "-B"]
+    if repair_keys is None:
+        command.append(str(ROOT / "main.py"))
+        heartbeat.update("Collecting WTA/ITF data using the existing browser/PDF pipeline")
+    else:
+        command.extend(["-m", "cloudflare.repair_entry_lists", *repair_keys])
+        heartbeat.update("Preparing the website fixes and selected ITF entry lists")
     with (work / "collector.log").open("x", encoding="utf-8") as log:
         options = {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP} if os.name == "nt" else {
             "start_new_session": True,
         }
-        process = subprocess.Popen([sys.executable, "-B", str(ROOT / "main.py")], cwd=ROOT, env=environment,
+        process = subprocess.Popen(command, cwd=ROOT, env=environment,
                                    stdin=subprocess.DEVNULL, stdout=log, stderr=log, **options)
         started = time.monotonic()
         try:
@@ -195,6 +203,14 @@ def run_pipeline(work: Path, client: CollectorClient, heartbeat: Heartbeat) -> d
         except BaseException:
             stop_owned_process(process)
             raise
+    if repair_keys is not None:
+        if process.returncode:
+            raise CollectorError("The limited entry-list and history repair failed. See the private collector log.")
+        from cloudflare.build_website import _render
+
+        heartbeat.update("Building the website from the saved data and validated corrections")
+        _render(work / "data", work / "site", timestamp(), client.origin)
+        return {"status": "success", "finished_at": timestamp(), "promotion": {"deploy_site_promoted": True}}
     status_path = work / "state/latest.json"
     if not status_path.exists():
         raise CollectorError("The transactional collector did not create a final status.")
@@ -342,7 +358,7 @@ def write_private_report(summary: dict) -> None:
 
 def collect(*, client: CollectorClient | None = None, pipeline=run_pipeline, asset_publisher=publish_ranking_assets,
             recovery_status: Path | None = None, seed_data: Path | None = None,
-            identity_patch: Path | None = None) -> dict:
+            identity_patch: Path | None = None, repair_keys: list[str] | None = None) -> dict:
     summary = {"schemaVersion": 1, "started_at": timestamp(), "finished_at": None,
                "status": "failed", "claimed": False, "skipped": False, "published": False,
                "notification_needed": True, "pending_wtn_observations": {}}
@@ -416,19 +432,25 @@ def collect(*, client: CollectorClient | None = None, pipeline=run_pipeline, ass
                 work / "data", read_json(identity_patch), accepted_source_version=source["sourceVersion"],
                 registry_sha256=identity_source["rawSha256"], source_revision=revision,
             )
-        observations = independent_profiles(client, saved)
-        restore_verified_profiles(work / "data", merge_observations(observations, pending), work)
+        if repair_keys is None:
+            observations = independent_profiles(client, saved)
+            restore_verified_profiles(work / "data", merge_observations(observations, pending), work)
         if pending:
             with suppress(CollectorError):
                 upload_pending(client, PENDING)
-        summary["run_status"] = pipeline(work, client, heartbeat)
+        summary["run_status"] = (
+            pipeline(work, client, heartbeat) if repair_keys is None
+            else pipeline(work, client, heartbeat, repair_keys=repair_keys)
+        )
         state = summary["run_status"]
         if state["status"] not in {"success", "degraded"} or not state.get("promotion", {}).get("deploy_site_promoted"):
             summary["status"] = state["status"] if state["status"] in {"partial", "failed"} else "failed"
             raise CollectorError("The collector transaction was not promotable; the saved release was retained.")
         # Native loaders read today's date independently; a run can cross a narrowing weekday boundary.
         match_history_window(source)
-        history_since = next_match_history_since(source, state)
+        history_since = (
+            source["matchHistorySince"] if repair_keys is not None else next_match_history_since(source, state)
+        )
         heartbeat.update("Preparing validated source and normalized changes", state="publishing")
         normalized_at = source.get("normalizedAt")
         if not normalized_at:
@@ -561,8 +583,15 @@ def main() -> None:
     parser.add_argument("--seed-data", type=Path,
                         help="Only validates an approved bootstrap seed; never starts an import.")
     parser.add_argument("--identity-patch", type=Path, help="An explicit reviewed per-record identity correction plan.")
+    parser.add_argument("--repair-itf-entries", help="Space-separated active ITF keys, or website for site fixes only.")
     args = parser.parse_args()
-    result = collect(recovery_status=args.recovery_status, seed_data=args.seed_data, identity_patch=args.identity_patch)
+    if args.repair_itf_entries is not None and (args.seed_data or args.identity_patch):
+        parser.error("A limited repair cannot be combined with a source seed or identity patch.")
+    repair_keys = None
+    if args.repair_itf_entries is not None:
+        repair_keys = [] if args.repair_itf_entries == "website" else args.repair_itf_entries.split()
+    result = collect(recovery_status=args.recovery_status, seed_data=args.seed_data, identity_patch=args.identity_patch,
+                     repair_keys=repair_keys)
     print(f"Cloudflare collector: {result['status']}; published={result['published']}. Private report: {SUMMARY}")
     raise SystemExit(0 if result["status"] in {"success", "degraded", "skipped"} else
                      2 if result["status"] == "partial" else 1)
