@@ -3,6 +3,7 @@ import test from "node:test";
 import { build } from "esbuild";
 import { Miniflare } from "miniflare";
 import { createEntryJob } from "./entry-collector.mjs";
+import { rankingDates, slug } from "./entry-utils.mjs";
 
 const tournament = { tournamentGroup: { id: 1, name: "EXAMPLE" }, year: 2026, level: "WTA 125",
     startDate: "2026-11-09", endDate: "2026-11-15", city: "EXAMPLE" };
@@ -48,6 +49,13 @@ async function run(input) {
     const response = await runtime.dispatchFetch("https://collector.test/", { method: "POST", body: JSON.stringify(input) });
     return { status: response.status, ...await response.json() };
 }
+
+test("source deadlines and tournament slugs match the official entry-list paths", () => {
+    assert.equal(rankingDates("2026-11-09", "2026-11-05").main, "2026-10-12");
+    assert.equal(rankingDates("2026-11-07", "2026-11-05").main, "2026-10-12");
+    assert.equal(rankingDates("2026-12-28", "2026-11-05").main, "2026-11-02");
+    assert.equal(slug("La Bisbal D'Empordá #2"), "la-bisbal-d-emporda-2");
+});
 
 test("native Worker parser isolates Singles and Qualifying, preserves accents and reads matching event metadata", async () => {
     const structured = `<script type="application/ld+json">{bad JSON}</script>
