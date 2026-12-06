@@ -375,12 +375,13 @@ def collect(*, client: CollectorClient | None = None, pipeline=run_pipeline, ass
         revision = source_revision()
         verify_source_head(revision, client.origin)
         summary["cleanup_before"] = cleanup(client)
-        claim = client.claim()
+        claim_options = {"website_only": True} if repair_keys == [] else {}
+        claim = client.claim(**claim_options)
         if not claim.get("jobId"):
             delay = (claim.get("nextCollectionAt", 0) - time.time() * 1000) / 1000
             if 0 < delay <= 300:
                 time.sleep(delay + 1)
-                claim = client.claim()
+                claim = client.claim(**claim_options)
         if not claim.get("jobId"):
             summary.update(status="skipped", skipped=True, notification_needed=False)
             return summary

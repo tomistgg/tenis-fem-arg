@@ -86,8 +86,9 @@ class CollectorClient:
             # Never include HTTP headers or request bodies in diagnostics.
             raise CollectorError("Collector service could not be reached.") from None
 
-    def claim(self):
-        result = self.call("POST", "/claim", fenced=False)
+    def claim(self, *, website_only: bool = False):
+        body = {"websiteOnly": True} if website_only else None
+        result = self.call("POST", "/claim", body, fenced=False)
         if result.get("jobId"):
             if not isinstance(result.get("leaseToken"), str) or len(result["leaseToken"]) < 16:
                 raise CollectorError("Collector service returned an invalid lease.")

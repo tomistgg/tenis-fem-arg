@@ -26,6 +26,8 @@ For a limited manual repair, pass up to three active tournament keys in the coll
 `repair_itf_entries` input. Use `website` to apply the reviewed match-date corrections and build
 the current website from the saved data. These runs leave the match-history catch-up boundary in
 place and use the same release validation and write reserve as the full collector.
+The `website` mode works from saved data and can publish during the provider cooldown. It keeps
+the current provider schedule and rejects provider pacing requests.
 
 This workflow updates data, not website code. The separate manual website-code workflow is
 prepared in `.github/workflows/cloudflare-website.yml`; see [WEBSITE.md](WEBSITE.md). It remains
