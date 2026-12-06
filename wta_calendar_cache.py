@@ -7,6 +7,7 @@ import os
 import re
 from datetime import date, timedelta
 
+from cloudflare.shared_wta import shared_wta_snapshot
 from http_client import get_with_retry
 from pipeline_errors import PipelineError
 from run_state import report_run_issue
@@ -258,8 +259,13 @@ def get_shared_wta_calendar(
         )
 
     logger.info(f"Refreshing shared WTA calendar ({fetch_from} to {fetch_to})...")
+    shared = shared_wta_snapshot("calendar")
+    shared_items = shared.get("items")
+    if (shared.get("schema_version") != 2 or not isinstance(shared_items, list) or not shared_items
+            or not _payload_covers(shared, fetch_from, fetch_to)):
+        shared_items = None
     try:
-        items = _fetch_calendar_once(fetch_from, fetch_to, component)
+        items = shared_items or _fetch_calendar_once(fetch_from, fetch_to, component)
     except Exception as exc:
         payload = _record_failed_attempt(payload, fetch_from, fetch_to)
         cached_items = payload.get("items") if isinstance(payload.get("items"), list) else []
@@ -288,13 +294,14 @@ def get_shared_wta_calendar(
             exclude_levels=exclude_levels,
         )
 
-    fetched_at = utc_timestamp()
+    attempted_at = utc_timestamp()
+    fetched_at = shared.get("fetched_at", attempted_at) if shared_items else attempted_at
     run_id = os.environ.get("WTARG_RUN_ID", "").strip()
     payload = {
         "from": fetch_from,
         "to": fetch_to,
         "fetchedAt": fetched_at,
-        "lastAttemptAt": fetched_at,
+        "lastAttemptAt": attempted_at,
         "items": items,
     }
     if run_id:
@@ -304,7 +311,7 @@ def get_shared_wta_calendar(
     set_cache_file_meta(
         WTA_CALENDAR_CACHE_FILE,
         fetchedAt=fetched_at,
-        lastAttemptAt=fetched_at,
+        lastAttemptAt=attempted_at,
         fetchedRunId=run_id or None,
         lastAttemptRunId=run_id or None,
         **{"from": fetch_from, "to": fetch_to},

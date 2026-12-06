@@ -99,6 +99,20 @@
         return parsed.origin;
     }
 
+    const sharedReads = new Map();
+    global.readSharedWtaSnapshot = function readSharedWtaSnapshot(resource) {
+        const path = { entries: '/entry-lists', rankings: '/data/rankings', calendar: '/data/wta-calendar' }[resource];
+        const config = meta('wtarg-api');
+        if (!path || !config) return Promise.resolve(null);
+        const previous = sharedReads.get(resource);
+        if (previous && Date.now() - previous.started < 120000) return previous.pending;
+        const pending = Promise.resolve().then(() => fetchJson(`${apiOrigin(config)}${path}`, 2 * 1024 * 1024, 6000))
+            .then(response => record(response?.snapshot) ? response.snapshot : null)
+            .catch(() => null);
+        sharedReads.set(resource, {pending, started: Date.now()});
+        return pending;
+    };
+
     function releaseReader(origin, manifest) {
         const pending = new Map();
         const waiting = [];

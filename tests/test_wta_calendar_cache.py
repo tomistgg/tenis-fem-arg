@@ -137,6 +137,19 @@ def test_fresh_disk_calendar_is_used_before_any_live_request(monkeypatch, tmp_pa
     assert wta_calendar_cache.get_shared_wta_calendar(component="wta") == payload["items"]
 
 
+def test_native_collector_reuses_covered_cloudflare_calendar_with_original_timestamp(monkeypatch, tmp_path):
+    cache_file = _isolate_cache(monkeypatch, tmp_path)
+    cloudflare = {"schema_version": 2, "from": "2026-01-01", "to": "2027-12-31",
+                  "fetched_at": "2026-08-19T13:00:00Z", "items": [_tournament(10, "2026-09-07")]}
+    monkeypatch.setattr(wta_calendar_cache, "shared_wta_snapshot", lambda _resource: cloudflare)
+    monkeypatch.setattr(wta_calendar_cache, "_fetch_calendar_once", lambda *_args: pytest.fail("WTA was fetched again"))
+
+    assert wta_calendar_cache.get_shared_wta_calendar() == cloudflare["items"]
+    saved = json.loads(cache_file.read_text(encoding="utf-8"))
+    assert saved["fetchedAt"] == cloudflare["fetched_at"]
+    assert saved["lastAttemptAt"] == "2026-08-19T16:00:00Z"
+
+
 def test_force_refresh_ignores_fresh_disk_calendar(monkeypatch, tmp_path):
     cache_file = _isolate_cache(monkeypatch, tmp_path)
     payload = {

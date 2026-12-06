@@ -271,7 +271,11 @@
                 return state;
             }
 
-            function restoreEntryListUrlState(params) {
+            async function restoreEntryListUrlState(params) {
+                const snapshot = await window.readSharedWtaSnapshot?.('entries');
+                if (snapshot) await window.__WTARG_APP_READY__;
+                if (_currentTabName !== 'entrylists') return;
+                if (snapshot) applySharedWtaEntries(snapshot);
                 _entryWtnVisible = params.has('wtn');
                 const tSlug = params.get('t');
                 if (tSlug) {
@@ -328,7 +332,11 @@
                 return state;
             }
 
-            function restoreRankingsUrlState(params) {
+            async function restoreRankingsUrlState(params) {
+                const snapshot = await window.readSharedWtaSnapshot?.('rankings');
+                if (snapshot) await window.__WTARG_APP_READY__;
+                if (_currentTabName !== 'rankings') return;
+                if (snapshot) useSharedRankings(snapshot);
                 const search = document.getElementById('rankings-search');
                 if (search && params.has('q')) search.value = deslugSearchValue(params.get('q'));
                 if (params.has('scope')) {
@@ -338,7 +346,7 @@
                     if (btn) btn.innerHTML = showArgOnly ? 'Show ALL' : 'Show <img class="btn-flag-icon" src="assets/argentina.png" alt="ARG">';
                     if (view) view.classList.toggle('rankings-show-all', !showArgOnly);
                 }
-                const date = params.get('date') || '';
+                const date = params.get('date') || _sharedRanking?.date || '';
                 if (date.length === 10) {
                     const parts = date.split('-');
                     const year = parts[0], month = parseInt(parts[1], 10), day = parseInt(parts[2], 10);
@@ -346,8 +354,13 @@
                         const ySel = document.getElementById('rankings-year-select');
                         if (ySel) ySel.value = year;
                         _populateRankingMonths(year, month, day);
+                        _rankingsInitialized = true;
                         return switchRankingWeek(date);
                     }
+                }
+                if (!_rankingsInitialized) {
+                    _rankingsInitialized = true;
+                    return applyRankingSelection();
                 }
                 filterRankings();
             }
@@ -544,7 +557,7 @@
                 try {
                     switch (tabName) {
                         case 'upcoming': restoreUpcomingUrlState(params); break;
-                        case 'entrylists': restoreEntryListUrlState(params); break;
+                        case 'entrylists': await restoreEntryListUrlState(params); break;
                         case 'draws': restoreDrawsUrlState(params); break;
                         case 'calendar': restoreCalendarUrlState(params); break;
                         case 'rankings': await restoreRankingsUrlState(params); break;
@@ -1032,7 +1045,6 @@
                 }
                 if (tabName === 'draws') updateDraw();
                 if (tabName === 'calendar') initCalendarFilters();
-                if (tabName === 'rankings') initRankingsIfEmpty();
                 if (tabName === 'roadtogs') initRoadToGS();
                 if (tabName === 'information') initInformationPage();
                 if (tabName === 'planner') initPlanner();
@@ -1632,6 +1644,22 @@
             const _rankingBundleCaches = {};
             const _rankingBundlePromises = {};
             const _rankingsLatestDate = window.WTARG_DATA.rankingsLatestDate;
+            let _sharedRanking = null;
+            function useSharedRankings(snapshot) {
+                const {date, rows} = snapshot;
+                if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || date < _rankingsLatestDate ||
+                    !Array.isArray(rows) || rows.length < 1000 || rows.length > 4000 ||
+                    rows.some(row => !Number.isInteger(row?.rank) || !Number.isInteger(row.points) ||
+                        typeof row.name !== 'string' || typeof row.country !== 'string' || typeof row.dob !== 'string')) return;
+                _sharedRanking = {date, players: rows.map(row => ({r: row.rank, pts: row.points,
+                    n: getDisplayNameForIdentity('wta', row.id, row.name), c: row.country, d: row.dob}))};
+                const [year, month, day] = date.split('-');
+                const monthIndex = (_rankingsDatesIndex[year] ||= {});
+                const days = (monthIndex[Number(month)] ||= []);
+                if (!days.includes(Number(day))) days.push(Number(day));
+                const years = document.getElementById('rankings-year-select');
+                if (![...years.options].some(option => option.value === year)) years.add(new Option(year, year), 0);
+            }
             function _rankingBundleForDate(dateStr) {
                 if (dateStr === _rankingsLatestDate) {
                     return { file: 'data/wta_rankings_latest_bundle.js', globalName: '__WTA_RANKINGS_LATEST__' };
@@ -1643,6 +1671,7 @@
                 };
             }
             function _loadRankingDataForDate(dateStr) {
+                if (_sharedRanking?.date === dateStr) return Promise.resolve({[dateStr]: _sharedRanking.players});
                 const info = _rankingBundleForDate(dateStr);
                 const file = info.file;
                 if (_rankingBundleCaches[file]) return Promise.resolve(_rankingBundleCaches[file]);
@@ -1716,7 +1745,7 @@
                 if (!year || !month || !day) return;
                 const mm = month.toString().padStart(2,'0');
                 const dd = day.toString().padStart(2,'0');
-                switchRankingWeek(`${year}-${mm}-${dd}`);
+                return switchRankingWeek(`${year}-${mm}-${dd}`);
             }
             function _renderRankingSkeleton(rowCount) {
                 const tbody = document.getElementById('rankings-body');
@@ -1754,11 +1783,6 @@
                     });
             }
             let _rankingsInitialized = false;
-            function initRankingsIfEmpty() {
-                if (_rankingsInitialized) return;
-                _rankingsInitialized = true;
-                applyRankingSelection();
-            }
             _populateRankingMonths(window.WTARG_DATA.rankingsLatestYear, window.WTARG_DATA.rankingsLatestMonth, window.WTARG_DATA.rankingsLatestDay);
             function filterNational() {
                 const q = document.getElementById('national-search').value.toLowerCase();
@@ -2012,7 +2036,7 @@
                 const rows = [];
                 items.forEach(item => {
                     const key = item.getAttribute('data-key') || '';
-                    const players = tournamentData[key];
+                    const players = entryPlayers(key);
                     if (!players) return;
                     const isITF = !key.startsWith('http');
                     const qualPlayers = players.filter(p => p && p.type === 'QUAL').sort(entryByPos);
@@ -2086,6 +2110,123 @@
             let _prioFilterActive = false;
             let _entryWithdrawalsActive = false;
             let _entrySelectedKey = '';
+            let _sharedEntryPlayers = new Map();
+            let _sharedWithdrawals = new Map();
+            let _sharedEntriesSavedAt = '';
+
+            function entryPlayers(key) {
+                return _sharedEntryPlayers.get(key) || window.WTARG_DATA.tournaments?.[key] || tournamentData[key];
+            }
+
+            function applySharedWtaEntries(snapshot) {
+                const age = Date.now() - Date.parse(snapshot.saved_at);
+                if (!(age >= 0 && age < 2 * 3600000) || !Array.isArray(snapshot.models)) return;
+                const menu = document.querySelector('#view-entrylists .entry-menu');
+                if (!menu) return;
+                const saved = window.WTARG_DATA.tournaments || tournamentData;
+                const edition = key => /^https:\/\/www\.wtatennis\.com\/tournaments\/(\d+)\/[a-z\d-]+\/(\d{4})\/player-list$/i.exec(key)
+                    ?.slice(1).join(':');
+                const keys = new Map(Object.keys(saved).filter(key => edition(key)).map(key => [edition(key), key]));
+                const visible = new Set([...menu.querySelectorAll('.entry-menu-item')].map(item => item.dataset.key));
+                const weekFormat = new Intl.DateTimeFormat('en-US', {month: 'long', day: 'numeric', timeZone: 'UTC'});
+                const next = new Map();
+                const withdrawals = new Map();
+                for (const model of snapshot.models) {
+                    const sourceKey = `https://www.wtatennis.com${model?.player_list_path || ''}`;
+                    const id = edition(sourceKey);
+                    const week = Date.parse(model?.week + 'T00:00:00Z');
+                    if (!id || !Number.isFinite(week) || typeof model.name !== 'string' || typeof model.level !== 'string' ||
+                        !Array.isArray(model.main) || !Array.isArray(model.qualifying)) continue;
+                    const key = keys.get(id) || sourceKey;
+                    const previous = saved[key] || [];
+                    const previousById = new Map(previous.map(player => [String(player.player_id || ''), player]));
+                    const players = [['MAIN', model.main], ['QUAL', model.qualifying]].flatMap(([type, list]) => {
+                        if (!list.length || list.some(player => !/^\d+$/.test(player?.id) || typeof player.name !== 'string')) {
+                            return previous.filter(player => player.type === type);
+                        }
+                        return list.map((player, index) => ({...previousById.get(player.id),
+                            player_id: player.id, name: getDisplayNameForIdentity('wta', player.id, player.name),
+                            country: String(player.country || '-'), rank: player.rank ?? '-', type,
+                            pos: String(index + 1), pos_num: index + 1}));
+                    });
+                    if (!players.length) continue;
+                    next.set(key, [...players, ...previous.filter(player => !['MAIN', 'QUAL'].includes(player.type))]);
+                    const cutoff = new Date(week - 2 * 86400000).toISOString().slice(0, 10);
+                    const current = new Set(players.map(player => String(player.player_id)));
+                    const seen = new Set();
+                    const removals = [];
+                    for (const change of Array.isArray(model.changes) ? model.changes : []) {
+                        if (!change || !/^\d+$/.test(change.player_id) || seen.has(change.player_id)) continue;
+                        seen.add(change.player_id);
+                        if (change.action !== 'removed' || change.confirmed !== true || current.has(change.player_id) ||
+                            !/^\d{4}-\d{2}-\d{2}$/.test(change.date) || change.date >= cutoff || typeof change.name !== 'string') continue;
+                        const draw = change.draw === 'main' ? 'MD' : 'Q';
+                        removals.push({date: change.date, name: getDisplayNameForIdentity('wta', change.player_id, change.name),
+                            country: String(change.country || '-'), rank: change.rank ?? '-',
+                            position: Number.isInteger(change.pos) ? `${change.pos}-${draw}` : '—'});
+                    }
+                    if (removals.length) withdrawals.set(key, removals);
+                    if (visible.has(key)) continue;
+                    const title = weekFormat.format(week).toUpperCase();
+                    let heading = [...menu.querySelectorAll('.entry-menu-week')].find(item => item.textContent.trim() === title);
+                    if (!heading) {
+                        heading = document.createElement('div');
+                        heading.className = 'entry-menu-week';
+                        heading.dataset.sharedWtaWeek = '';
+                        heading.textContent = title;
+                        menu.append(heading);
+                    }
+                    const item = document.createElement('div');
+                    item.dataset.sharedWta = '';
+                    item.className = 'entry-menu-item';
+                    item.dataset.key = key;
+                    item.dataset.level = model.level;
+                    const country = typeof model.country === 'string' ? model.country : '';
+                    item.dataset.country = country;
+                    item.innerHTML = `<div class="entry-menu-top"><span class="entry-menu-level">${escapeHtml(model.level)}</span>` +
+                        `<span class="entry-menu-flag">${countryFlag(country, false)}</span></div>` +
+                        `<div class="entry-menu-name">${escapeHtml(model.label || model.name)}</div>`;
+                    let last = heading;
+                    while (last.nextElementSibling?.classList.contains('entry-menu-item')) last = last.nextElementSibling;
+                    last.after(item);
+                    visible.add(key);
+                }
+                for (const item of menu.querySelectorAll('[data-shared-wta]')) {
+                    if (!next.has(item.dataset.key)) item.remove();
+                }
+                for (const heading of menu.querySelectorAll('[data-shared-wta-week]')) {
+                    if (!heading.nextElementSibling?.classList.contains('entry-menu-item')) heading.remove();
+                }
+                _sharedEntryPlayers = next;
+                _sharedWithdrawals = withdrawals;
+                _sharedEntriesSavedAt = snapshot.saved_at;
+                if (!menu.querySelector('.entry-menu-item.active')) menu.querySelector('.entry-menu-item')?.classList.add('active');
+            }
+
+            let _sharedViewCheckedAt = 0;
+            window.refreshSharedWtaView = async function refreshSharedWtaView() {
+                const tab = _currentTabName;
+                if (_urlStateApplying || !['entrylists', 'rankings'].includes(tab) ||
+                    Date.now() - _sharedViewCheckedAt < 300000) return;
+                _sharedViewCheckedAt = Date.now();
+                const snapshot = await window.readSharedWtaSnapshot?.(tab === 'entrylists' ? 'entries' : 'rankings');
+                if (!snapshot || _currentTabName !== tab) return;
+                if (tab === 'entrylists' && snapshot.saved_at !== _sharedEntriesSavedAt) {
+                    applySharedWtaEntries(snapshot);
+                    updateEntryList();
+                } else if (tab === 'rankings') {
+                    const selected = collectRankingsUrlState().date;
+                    const latest = _sharedRanking?.date || _rankingsLatestDate;
+                    if (selected === latest && snapshot.date >= latest) {
+                        useSharedRankings(snapshot);
+                        if (!_sharedRanking) return;
+                        const [year, month, day] = _sharedRanking.date.split('-');
+                        document.getElementById('rankings-year-select').value = year;
+                        _populateRankingMonths(year, Number(month), Number(day));
+                        await switchRankingWeek(_sharedRanking.date);
+                    }
+                }
+            };
 
             function entryWithdrawalsAvailable(key) {
                 if (key.startsWith('http')) return true;
@@ -2121,7 +2262,11 @@
             }
 
             function renderEntryWithdrawals(key, body) {
-                const rows = window.WTARG_DATA?.entryWithdrawals?.[key]?.rows || [];
+                const rows = [...(window.WTARG_DATA?.entryWithdrawals?.[key]?.rows || [])];
+                for (const row of _sharedWithdrawals.get(key) || []) {
+                    if (!rows.some(saved => saved.name === row.name && saved.date === row.date)) rows.push(row);
+                }
+                rows.sort((a, b) => b.date.localeCompare(a.date));
                 body.replaceChildren();
                 if (!rows.length) {
                     const cell = body.insertRow().insertCell();
@@ -2170,7 +2315,7 @@
             }
 
             function entryListTableMarkup(key) {
-                const players = tournamentData[key];
+                const players = entryPlayers(key);
                 if (!players?.length) return '<p class="op-card-note">No entry list available yet.</p>';
                 const isITF = !key.startsWith('http');
                 const showSeed = players.some(player => Number.isInteger(player.seed));
@@ -2209,8 +2354,8 @@
                     _entrySelectedKey = key;
                 }
                 document.getElementById('entry-title').textContent = name || 'Entry List';
-                if (!tournamentData[key]) return;
-                const players = tournamentData[key];
+                const players = entryPlayers(key);
+                if (!players) return;
                 const isITF = !key.startsWith('http');
                 const withdrawalsAvailable = entryWithdrawalsAvailable(key);
                 if (withdrawalsAvailable) _prioFilterActive = false;

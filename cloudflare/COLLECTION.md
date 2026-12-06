@@ -1,11 +1,28 @@
 # WTARG collection and Refresh
 
-Step 5 connects the existing Python/browser/PDF collector to the shared Worker. That integration
-remains local and disabled. The standalone ranking host and GitHub publishing credentials are now
-configured, with all initial files verified; see [RANKING_FILES.md](RANKING_FILES.md).
-The additive WTARG schema and partial hidden import are now staged in D1. The existing updater,
-Worker, website and collection schedule are unchanged. No Git changes were pushed, and no paid
-service was enabled. Daily import continuation is not scheduled.
+## Shared WTA collection
+
+WTA Tracker, Haute Cadence and WTARG use the same Cloudflare Worker. WTARG's Entry Lists and Rankings
+pages read the saved shared WTA snapshots directly. The native WTARG collector also reuses the saved
+WTA calendar and ranking when they cover the required window. Saved WTARG data remains available for
+the historical rankings, ITF entry lists and WTA events outside the shared entry-list window.
+
+| Data | Schedule and execution path |
+| --- | --- |
+| WTA singles rankings | Cloudflare starts Monday at 10:00 Madrid time and retries hourly until a complete ranking is accepted. Thursday at 20:00 is a single correction check. The native collector can use the accepted snapshot for WTARG history. |
+| WTA results, draws and titles | The shared live feed keeps its five-minute cadence. Completed singles results from observed WTA editions go to a separate durable archive. WTARG history and draw projections that require the native parser keep their existing collector. |
+| WTA entry lists and changes | Shared Cloudflare refresh every 30 minutes. WTARG can show verified pre-draw withdrawals from that snapshot alongside its saved records. |
+| WTA calendar and changes | Cloudflare refreshes at 10:00 and 20:00 Madrid time. The native collector combines it with WTARG's ITF and manual calendar data. |
+| ITF match history and draws | The 30-minute schedule still requires an ITF collector that can validate the existing browser results. The native collector retains its two-hour schedule, completed-draw rules and participation filters. Active drawsheets can be reused for 30 minutes. |
+| ITF acceptance lists and withdrawals | The native collector uses 06:00, 08:00 and 10:00 Madrid slots with the existing missed-morning recovery and Wednesday withdrawal boundary. |
+| ITF calendar, WTN profiles and ITF player details | The native collector still handles these checks. The requested 06:00/18:00 calendar slots, five singles profiles every ten minutes and 02:00 player details are pending a separate ITF collection path. |
+| Main-draw WTN averages, draw sizes and WTA tournament strength | Calculations use saved data where available. Tournament strength still has a provider fallback when the native inputs are incomplete. |
+| BJK Cup, Grand Slams, Olympics and United Cup | The existing BJK Cup seasonal checks and manual historical runs stay separate from the shared WTA refresh. |
+
+The Worker uses the existing Free-plan D1 database. The shared archive stores one compact row per
+tournament edition and skips writes when the saved results are identical. It stops adding archive
+data before the existing 400 MB storage ceiling and preserves the 32 MiB recovery reserve. Historical
+WTA backfill and a separate all-player ITF singles archive are outside this first shared collection path.
 
 ## Collection behavior
 
@@ -16,8 +33,7 @@ a compatible update while preserving the current view.
 The GitHub workflow is `.github/workflows/cloudflare-collector.yml`. It is scheduled at minute 17
 of each even hour in Madrid, outside GitHub's top-of-hour peak. Its schedule and manual trigger
 are disabled unless `WTARG_CLOUDFLARE_ENABLED=true`, and collection is restricted to
-the repository's default branch. It shares the legacy workflow's concurrency group. The legacy
-workflow continues unchanged by default; it gates off when the new collector is enabled.
+the repository's default branch. It shares a concurrency group with the website publishing workflow.
 
 ITF acceptance lists and withdrawals use the 06:00, 08:00 and 10:00 Madrid polling slots.
 If the 10:00 slot is missed, a later collection can fill it once before Madrid midnight.

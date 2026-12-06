@@ -176,6 +176,7 @@ def run_pipeline(
         "WTARG_TRANSACTION_STATE_PARENT": str(work / "state"),
         "WTARG_COLLECTOR_JOB_ID": client.job_id, "WTARG_COLLECTOR_LEASE_TOKEN": client.lease_token,
         "WTARG_WTN_PENDING_PATH": str(PENDING), "WTARG_CLOUDFLARE_PACING": "1",
+        "WTARG_SHARED_WTA_ORIGIN": client.origin,
         "WTARG_DAILY_RANKINGS": "1",
         "WTARG_RUN_TIMEOUT_SECONDS": "6000", "WTARG_SITE_BUILD_TIMEOUT_SECONDS": "900",
         "PYTHONDONTWRITEBYTECODE": "1", "PYTHONUTF8": "1", "PYTHONIOENCODING": "utf-8",

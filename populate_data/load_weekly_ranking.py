@@ -9,6 +9,7 @@ from pathlib import Path
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 from canonical_data import sync_wta_players
+from cloudflare.shared_wta import shared_wta_snapshot
 from config import PLAYER_ALIASES_WTA_ITF_FILE, WTA_RANKINGS_CSV
 from pipeline_errors import PipelineError
 from ranking_publication import (
@@ -23,7 +24,7 @@ from runtime_logging import get_logger
 from time_utils import madrid_now
 from transactional_io import atomic_write_csv
 from utils import save_json_file
-from wta import get_rankings
+from wta import _normalize_country_code, get_rankings
 
 logger = get_logger("weekly-ranking")
 RANKINGS_CSV = WTA_RANKINGS_CSV
@@ -106,6 +107,16 @@ def rewrite_csv(by_date):
 
 
 def fetch_from_api(date_str):
+    snapshot = shared_wta_snapshot("rankings")
+    if snapshot.get("date") == date_str and isinstance(snapshot.get("rows"), list):
+        shared_rows = [
+            {"week_date": date_str, "id": row.get("id"), "rank": row.get("rank"), "points": row.get("points"),
+             "player": row.get("name", ""), "country": _normalize_country_code(row.get("country", "")),
+             "dob": row.get("dob")}
+            for row in snapshot["rows"] if isinstance(row, dict)
+        ]
+        if ranking_is_valid(shared_rows):
+            return shared_rows
     """Fetch rankings from API and return as CSV-format row dicts."""
     logger.debug(f"  Fetching from API for {date_str}...")
     try:

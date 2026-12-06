@@ -102,6 +102,7 @@
             if (!visible() || busy || reloading) return;
             busy = true;
             clearTimeout(pollTimer);
+            global.refreshSharedWtaView?.().catch(() => {});
             try {
                 state = validateState(await readJson(origin, '/wtarg/v1/status'));
                 observedActive ||= ACTIVE.has(state.state);

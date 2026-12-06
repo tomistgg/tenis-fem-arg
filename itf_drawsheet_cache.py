@@ -25,7 +25,7 @@ from utils import (
 )
 
 _CACHE_FILE = os.path.join(DATA_DIR, "itf_drawsheets_cache.json")
-_CACHE_TTL_SECONDS = 60 * 60  # 1 hour
+_CACHE_TTL_SECONDS = 30 * 60
 _STALE_RETENTION_SECONDS = 14 * 24 * 60 * 60  # 14 days
 
 

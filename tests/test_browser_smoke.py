@@ -75,6 +75,30 @@ def test_generated_site_loads_rankings_bundle_offline(offline_generated_site):
         body_text = driver.find_element(By.TAG_NAME, "body").text
         assert "Failed to load local rankings data" not in body_text
 
+        driver.execute_script('''
+            window.readSharedWtaSnapshot = async resource => resource === 'rankings' ? {
+                date: window.WTARG_DATA.rankingsLatestDate,
+                rows: Array.from({length: 1000}, (_, index) => ({
+                    id: String(80000 + index), rank: index + 1, points: 1000 - index,
+                    name: 'Cloudflare Ranked Player', dob: '2000-01-01', country: 'ARG',
+                })),
+            } : resource === 'entries' ? {
+                saved_at: new Date().toISOString(), models: [{
+                    player_list_path: '/tournaments/90111/shared-test/2026/player-list',
+                    week: '2080-11-18', name: 'Cloudflare Entry Event', level: 'WTA 250', country: 'ARG',
+                    main: [{id: '90123', name: 'Shared Entry Player', country: 'ARG', rank: 17}], qualifying: [],
+                }],
+            } : null;
+            switchTab('rankings');
+        ''')
+        wait.until(lambda current: 'Cloudflare Ranked Player' in current.find_element(By.ID, 'rankings-body').text)
+        driver.execute_script("switchTab('entrylists')")
+        shared_entry = wait.until(expected_conditions.visibility_of_element_located(
+            (By.CSS_SELECTOR, '[data-shared-wta][data-key*="/90111/"]')
+        ))
+        shared_entry.click()
+        wait.until(lambda current: 'Shared Entry Player' in current.find_element(By.ID, 'entry-body').text)
+
         driver.execute_script("switchTab('calendar')")
         changes_toggle = wait.until(
             expected_conditions.visibility_of_element_located((By.ID, "calendar-changes-toggle"))
