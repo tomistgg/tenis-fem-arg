@@ -38,7 +38,7 @@ def _file(root: Path, relative: str) -> Path:
 def _layouts() -> tuple[dict, dict]:
     layouts, costs = {}, {}
     with closing(sqlite3.connect(":memory:")) as db:
-        db.executescript((ROOT.parent / "wta-tracker/cloudflare/shared-schema.sql").read_text(encoding="utf-8"))
+        db.executescript((ROOT / "cloudflare/worker/shared-schema.sql").read_text(encoding="utf-8"))
         db.executescript((ROOT / "cloudflare/schema.sql").read_text(encoding="utf-8"))
         for table in (*TABLES, "wta_snapshots"):
             fields = db.execute(f'PRAGMA table_info("{table}")').fetchall()

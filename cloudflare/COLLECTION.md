@@ -2,7 +2,8 @@
 
 ## Shared WTA collection
 
-WTA Tracker, Haute Cadence and WTARG use the same Cloudflare Worker. WTARG's Entry Lists and Rankings
+WTA Tracker, Haute Cadence and WTARG use the same Cloudflare Worker, maintained in [WTARG](worker/DEPLOY.md).
+WTARG's Entry Lists and Rankings
 pages read the saved shared WTA snapshots directly. The native WTARG collector also reuses the saved
 WTA calendar and ranking when they cover the required window. Saved WTARG data remains available for
 the historical rankings, ITF entry lists and WTA events outside the shared entry-list window.
@@ -241,7 +242,7 @@ From `wta-tracker`:
 
 ```powershell
 $preview = Get-Content '../tenis-fem-arg/cloudflare/.local/step5-latest.json' -Raw | ConvertFrom-Json
-node cloudflare/preview-wtarg.mjs --release $preview.output --site $preview.site --collector-seed $preview.output --port 8766
+node cloudflare/worker/preview-wtarg.mjs --release $preview.output --site $preview.site --collector-seed $preview.output --port 8766
 ```
 
 Open `http://127.0.0.1:8766/` and choose a section. The local Worker has isolated D1, a temporary

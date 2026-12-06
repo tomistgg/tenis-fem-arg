@@ -59,7 +59,7 @@ working-set policy. Changing a source or transform creates a different rehearsal
 | `cloudflare/.local/step3-latest.json` | Pointer to the most recent reconciled baseline. |
 
 These are local artifacts, not files to commit or a remote SQL upload. The shared schema is read
-from the existing `../wta-tracker/cloudflare/` source rather than copied into a second backend.
+from the shared Worker in `cloudflare/worker/`.
 
 ## Data integrity rules
 

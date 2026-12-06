@@ -84,8 +84,7 @@ capacity evidence; actual D1 billing and CPU limits need a later Cloudflare meas
 
 ## Shared and WTARG-owned storage
 
-The shared backend source currently lives in `../wta-tracker/cloudflare/`. Do not copy its Worker or
-shared schema into a second independently maintained backend.
+WTARG owns the [shared Worker and schema](worker/DEPLOY.md) used by all three sites.
 
 | Existing table | WTARG relationship |
 | --- | --- |

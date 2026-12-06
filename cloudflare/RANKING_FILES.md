@@ -72,7 +72,7 @@ From `wta-tracker`, start the complete website:
 
 ```powershell
 $preview = Get-Content '../tenis-fem-arg/cloudflare/.local/step5-latest.json' -Raw | ConvertFrom-Json
-node cloudflare/preview-wtarg.mjs --release $preview.output --site $preview.site --collector-seed $preview.output --port 8766
+node cloudflare/worker/preview-wtarg.mjs --release $preview.output --site $preview.site --collector-seed $preview.output --port 8766
 ```
 
 Open `http://127.0.0.1:8766/`; stop the terminal with Ctrl+C after review. Provider requests are

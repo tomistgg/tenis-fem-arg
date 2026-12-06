@@ -6,7 +6,7 @@ two-hour ITF workflow remain in place.
 
 ## What the website reads
 
-The shared Worker source remains in `../wta-tracker/cloudflare/`. Its additional read-only routes are:
+The shared Worker source lives in [WTARG's worker directory](worker/DEPLOY.md). Its WTARG read-only routes are:
 
 | Route | Purpose |
 | --- | --- |
@@ -84,7 +84,7 @@ From `wta-tracker`, read that pointer and start the preview:
 
 ```powershell
 $preview = Get-Content '../tenis-fem-arg/cloudflare/.local/step4-latest.json' -Raw | ConvertFrom-Json
-node cloudflare/preview-wtarg.mjs --release $preview.output --site $preview.site --port 8766
+node cloudflare/worker/preview-wtarg.mjs --release $preview.output --site $preview.site --port 8766
 ```
 
 Open **http://127.0.0.1:8766/**. Keep the terminal running; press Ctrl+C to stop it.

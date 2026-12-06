@@ -18,6 +18,8 @@ __pycache__/
 .quality-baseline/
 .quality-report.json
 /cloudflare/.local/
+/cloudflare/worker/node_modules/
+/cloudflare/worker/.wrangler/
 /.wrangler/
 
 # Browser/deployment output: rebuild it into .site with build_deploy_site.py.

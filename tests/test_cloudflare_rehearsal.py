@@ -31,7 +31,7 @@ class RehearsalTests(unittest.TestCase):
         self.backend.mkdir()
         shutil.copy2(REPO / "cloudflare/schema.sql", self.root / "cloudflare/schema.sql")
         for name in ("schema.sql", "shared-schema.sql"):
-            shutil.copy2(REPO.parent / "wta-tracker/cloudflare" / name, self.backend / name)
+            shutil.copy2(REPO / "cloudflare/worker" / name, self.backend / name)
         for module, attribute, value in (
             (rehearsal, "ROOT", self.root), (rehearsal, "LOCAL", self.local),
             (rehearsal, "BACKEND", self.backend), (assess_import, "ROOT", self.root),

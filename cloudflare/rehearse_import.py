@@ -19,7 +19,7 @@ from cloudflare.assess_import import ROOT, fingerprints, insert, json_text, popu
 from time_utils import utc_now
 
 LOCAL = ROOT / "cloudflare" / ".local"
-BACKEND = ROOT.parent / "wta-tracker" / "cloudflare"
+BACKEND = ROOT / "cloudflare" / "worker"
 TABLE_ORDER = (
     "wtarg_players", "wtarg_player_ids", "wtarg_player_aliases", "wtarg_tournaments",
     "wtarg_tournament_sources", "wtarg_ranking_weeks", "wtarg_rankings", "wtarg_matches",
