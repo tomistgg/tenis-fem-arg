@@ -1246,6 +1246,11 @@ def process_tournaments(
     _now = _utc_now.astimezone(MADRID)
     today_str = _now.strftime("%Y-%m-%d")
     _past_noon_spain = _now.hour >= 12
+    cloudflare_collection = os.getenv("WTARG_CLOUDFLARE_PACING") == "1"
+    itf_poll_slot = None
+    if cloudflare_collection and 6 <= _now.hour < 12:
+        # A delayed scheduled run can fill the current Madrid polling window once.
+        itf_poll_slot = f"{today_str}T{_now.hour // 2 * 2:02d}:00"
     current_monday_str = (_now - timedelta(days=_now.weekday())).strftime("%Y-%m-%d")
     acceptance_state = _load_acceptance_state()
     acceptance_state_dirty = False
@@ -1462,6 +1467,14 @@ def process_tournaments(
                     deadline is not None and today_str >= deadline.isoformat()
                     and withdrawal_state.get(key, {}).get("last_checked_date") != today_str
                 )
+                if cloudflare_collection:
+                    poll_due = (
+                        itf_poll_slot is not None and state_entry.get("last_cloudflare_poll_slot") != itf_poll_slot
+                    )
+                else:
+                    poll_due = withdrawals_need_refresh or not fetched_today or (
+                        _past_noon_spain and not midday_already_fetched
+                    )
                 fresh_players = []
                 itf_entries = []
 
@@ -1475,13 +1488,8 @@ def process_tournaments(
                     # showing the last cached list until the main draw replaces it.
                     logger.debug(f"  ITF qualifying draw published, acceptance list closed: {t_name}")
                     tourney_players_list = list(cached_players)
-                elif (
-                    not force_itf_acceptance
-                    and not withdrawals_need_refresh
-                    and fetched_today
-                    and (not _past_noon_spain or midday_already_fetched)
-                ):
-                    logger.debug(f"  ITF acceptance list already checked in this daily polling window: {t_name}")
+                elif not force_itf_acceptance and not poll_due:
+                    logger.debug(f"  Using saved ITF acceptance list outside its next polling window: {t_name}")
                     tourney_players_list = list(cached_players)
                 elif not list_available:
                     # Entry list not published yet (before Friday 3 weeks prior)
@@ -1497,6 +1505,9 @@ def process_tournaments(
                         fresh_itf_entry_lists[key] = copy.deepcopy(fresh_players)
                     # Record attempts so each daily polling window runs once, even without changes.
                     state_entry = acceptance_state.setdefault(store_key, {})
+                    if itf_poll_slot and state_entry.get("last_cloudflare_poll_slot") != itf_poll_slot:
+                        state_entry["last_cloudflare_poll_slot"] = itf_poll_slot
+                        acceptance_state_dirty = True
                     if state_entry.get("last_fetched_date") != today_str:
                         state_entry["last_fetched_date"] = today_str
                         acceptance_state_dirty = True

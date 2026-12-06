@@ -229,6 +229,49 @@ def test_itf_acceptance_polls_first_run_and_madrid_noon_every_day(monkeypatch, d
             assert acceptance_state[key]["last_fetched_midday_date"] == current_time.date().isoformat()
 
 
+@pytest.mark.parametrize("day", ["2026-01-07", "2026-07-08"])
+def test_cloudflare_itf_acceptance_polls_each_madrid_morning_slot_once(monkeypatch, day):
+    start = datetime.fromisoformat(day).replace(tzinfo=main.MADRID)
+    tournament_start = (start + timedelta(days=14 - start.weekday())).date().isoformat()
+    key = "w-itf-arg-2026-fixture"
+    player = {"name": "CARLA MARKUS", "country": "ARG", "type": "MAIN", "pos": "1", "pos_num": 1}
+    cache = {key: [player]}
+    state = {key: {"last_fetched_date": day}}
+    calls = []
+    current_time = start
+    monkeypatch.setenv("WTARG_CLOUDFLARE_PACING", "1")
+    monkeypatch.setattr(main, "utc_now", lambda: current_time.astimezone(UTC))
+    monkeypatch.setattr(main, "_load_acceptance_state", lambda: state)
+    monkeypatch.setattr(main, "_save_acceptance_state", lambda state: None)
+    monkeypatch.setattr(main, "get_wta_rankings_cached", lambda *args, **kwargs: [])
+
+    def blocked_fetch(key, driver):
+        calls.append(current_time)
+        return []
+
+    monkeypatch.setattr(main, "get_itf_players", blocked_fetch)
+    groups = {"Week": {key: {"name": "W15 Example", "level": "W15", "startDate": tournament_start}}}
+    for day_offset, hour, minute, expected_fetches in [
+        (0, 5, 59, 0),
+        (0, 6, 0, 1),
+        (0, 7, 59, 1),
+        (0, 8, 0, 2),
+        (0, 10, 40, 3),
+        (0, 11, 59, 3),
+        (0, 12, 0, 3),
+        (0, 20, 0, 3),
+        (1, 6, 0, 4),
+    ]:
+        current_time = (start + timedelta(days=day_offset)).replace(hour=hour, minute=minute)
+        _, cache = main.process_tournaments(None, groups, {tournament_start: "Week"}, cache)
+        assert len(calls) == expected_fetches
+        assert cache[key][0]["name"] == player["name"]
+        assert cache[key][0]["pos"] == player["pos"]
+        if calls:
+            last_slot = calls[-1].replace(hour=calls[-1].hour // 2 * 2, minute=0)
+            assert state[key]["last_cloudflare_poll_slot"] == last_slot.strftime("%Y-%m-%dT%H:%M")
+
+
 def test_current_week_acceptance_is_refetched_and_withdrawal_removed(monkeypatch):
     tournament_key = "w-itf-bra-2026-010"
     week = "Week of August 10"
