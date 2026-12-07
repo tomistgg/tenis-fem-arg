@@ -3,6 +3,8 @@ import { mergeCalendar } from "./shared-models.mjs";
 import { CALENDAR_TTL, createSharedIO } from "./shared-io.mjs";
 import { calendarDue, nextRankingAttempt, rankingDue } from "./wta-schedule.mjs";
 import { DEFAULT_WTARG_STORAGE_LIMIT, storageCharge, WTARG_RECOVERY_RESERVE } from "./wtarg-storage.mjs";
+import { changedHistory, wtaHistoryEvents } from "./wtarg-live-history.mjs";
+import { updateWtaCalendarChanges } from "./wta-calendar-changes.mjs";
 
 const DAY = 86400000;
 const COOLDOWN = 120000;
@@ -10,6 +12,7 @@ const LEASE = 90000;
 const JOB_LIFETIME = 900000;
 const BACKOFF = 15000;
 const MAX_FORM_JOBS = 4;
+const RANKING_WEEK = "wtarg:wta_ranking_week";
 const encoder = new TextEncoder();
 const iso = value => new Date(value).toISOString();
 const today = value => iso(value).slice(0, 10);
@@ -23,6 +26,11 @@ function jsonText(value) {
 
 export function getSharedRoute(pathname) {
     if (pathname === "/data/rankings") return { kind: "players", scope: "global", view: "rankings_public", refresh: false };
+    if (pathname === "/data/rankings/weeks") return { kind: "players", scope: "global", view: "ranking_weeks", refresh: false };
+    const ranking = /^\/data\/rankings\/(\d{4}-\d{2}-\d{2})$/.exec(pathname);
+    if (ranking && Number.isFinite(Date.parse(ranking[1])) && today(Date.parse(ranking[1])) === ranking[1]) {
+        return { kind: "players", scope: ranking[1], view: RANKING_WEEK, refresh: false };
+    }
     if (pathname === "/data/wta-calendar") {
         return { kind: "calendar", scope: "global", view: "calendar_source", refresh: false };
     }
@@ -83,6 +91,11 @@ async function readChampions(db) {
 async function readSnapshot(db, route, now = Date.now()) {
     if (route.view === "players") return readPlayers(db);
     if (route.view === "champions") return readChampions(db);
+    if (route.view === "ranking_weeks") {
+        const { results } = await db.prepare("SELECT scope FROM wta_snapshots WHERE kind=? ORDER BY scope DESC")
+            .bind(RANKING_WEEK).all();
+        return { dates: results.map(row => row.scope) };
+    }
     const row = await snapshotRow(db, route.view, route.scope);
     if (!row || row.expires_at !== null && row.expires_at <= now) return null;
     const payload = JSON.parse(row.payload_json);
@@ -113,18 +126,20 @@ async function singlesArchiveUpdates(db, route, token, events, fetchedAt) {
         scope: `${tournament.tournamentGroup.id}:${tournament.year}`, tournament,
         finals: matches.filter(match => match.MatchState === "F" && match.MatchID && match.PlayerIDA && match.PlayerIDB),
     })).filter(event => event.finals.length);
-    if (!active.length) return [];
-    const existing = await db.prepare("SELECT scope, payload_json FROM wta_snapshots WHERE kind = 'wta_singles_archive' " +
-        "AND scope IN (SELECT value FROM json_each(?))").bind(JSON.stringify(active.map(event => event.scope))).all();
+    const updates = await changedHistory(db, wtaHistoryEvents(events));
+    if (!active.length && !updates.length) return [];
+    const existing = active.length ? await db.prepare("SELECT scope, payload_json FROM wta_snapshots " +
+        "WHERE kind = 'wta_singles_archive' AND scope IN (SELECT value FROM json_each(?))")
+        .bind(JSON.stringify(active.map(event => event.scope))).all() : { results: [] };
     const archives = new Map(existing.results.map(row => [row.scope, row.payload_json]));
-    const updates = [];
     for (const { scope, tournament, finals } of active) {
         const old = archives.get(scope);
         const merged = new Map((old ? JSON.parse(old).matches : []).map(match => [match.MatchID, match]));
         for (const match of finals) merged.set(match.MatchID, match);
         const payload = { tournament, matches: [...merged.values()].sort((a, b) => String(a.MatchID).localeCompare(String(b.MatchID))) };
         const json = jsonText(payload);
-        if (json !== old) updates.push({ scope, payload, charge: storageCharge(encoder.encode(json).length) });
+        if (json !== old) updates.push({ kind: "wta_singles_archive", scope, payload,
+            charge: storageCharge(encoder.encode(json).length) });
     }
     if (!updates.length) return [];
     const measurement = await db.prepare("SELECT 1 AS archive_storage_probe").run();
@@ -133,8 +148,7 @@ async function singlesArchiveUpdates(db, route, token, events, fetchedAt) {
     if (!Number.isSafeInteger(bytes) || bytes < 1 || bytes + growth + WTARG_RECOVERY_RESERVE > DEFAULT_WTARG_STORAGE_LIMIT) {
         return [];
     }
-    return updates.map(({ scope, payload }) => snapshotStatement(db, route, token,
-        "wta_singles_archive", scope, payload, fetchedAt));
+    return updates.map(({ kind, scope, payload }) => snapshotStatement(db, route, token, kind, scope, payload, fetchedAt));
 }
 
 function playerUpdates(previous, rankings, rankingDate, previousDate, nameIndex) {
@@ -167,9 +181,13 @@ async function publishResult(db, route, token, result, job, now) {
     const add = (kind, scope, payload, expiry = null) => statements.push(snapshotStatement(
         db, route, token, kind, scope, payload, fetchedAt, expiry));
     if (route.kind === "calendar") {
-        const old = await snapshotRow(db, "calendar");
-        add("calendar_source", "global", result.calendar_source, now + CALENDAR_TTL);
-        add("calendar", "global", mergeCalendar(old ? JSON.parse(old.payload_json) : null, result.calendar_source));
+        const [old, previous] = await Promise.all([snapshotRow(db, "calendar"), snapshotRow(db, "wtarg:calendar_previous")]);
+        const fallback = previous || await snapshotRow(db, "calendar_source");
+        const calendar = { ...result.calendar_source, changes: updateWtaCalendarChanges(
+            fallback ? JSON.parse(fallback.payload_json) : null, result.calendar_source, now) };
+        add("calendar_source", "global", calendar, now + CALENDAR_TTL);
+        add("wtarg:calendar_previous", "global", calendar);
+        add("calendar", "global", mergeCalendar(old ? JSON.parse(old.payload_json) : null, calendar));
     } else if (route.kind === "players") {
         const [old, metadata, names, previousRanking] = await Promise.all([
             db.prepare("SELECT profile_json FROM wta_players").all(), snapshotRow(db, "players", "metadata"), snapshotRow(db, "player_names"),
@@ -191,7 +209,23 @@ async function publishResult(db, route, token, result, job, now) {
             "WHERE wta_players.profile_json IS NOT excluded.profile_json")
             .bind(fetchedAt, jsonText(profiles), ...stateKey(route), token));
         add("players", "metadata", { snapshot_date: result.ranking_date, complete });
-        if (complete) add("rankings_public", "global", { date: result.ranking_date, rows: result.rankings });
+        if (complete) {
+            const current = { date: result.ranking_date, rows: result.rankings };
+            const weeks = savedRanks && savedRanks.date < current.date ? [savedRanks, current] : [current];
+            const { results } = await db.prepare("SELECT scope,payload_json FROM wta_snapshots WHERE kind=? " +
+                "AND scope IN (SELECT value FROM json_each(?))").bind(RANKING_WEEK, JSON.stringify(weeks.map(week => week.date))).all();
+            const saved = new Map(results.map(row => [row.scope, row.payload_json]));
+            const changes = weeks.filter(week => saved.get(week.date) !== jsonText(week));
+            if (changes.length) {
+                const { meta } = await db.prepare("SELECT 1 AS ranking_archive_storage").run();
+                const growth = changes.reduce((sum, week) => sum + storageCharge(encoder.encode(jsonText(week)).length), 0);
+                if (Number.isSafeInteger(meta?.size_after) && meta.size_after > 0 &&
+                    meta.size_after + growth + WTARG_RECOVERY_RESERVE <= DEFAULT_WTARG_STORAGE_LIMIT) {
+                    for (const week of changes) add(RANKING_WEEK, week.date, week);
+                }
+            }
+            add("rankings_public", "global", current);
+        }
         add("rankings", "singles:" + result.ranking_date, result.rankings.map(row =>
             ({ id: String(row.id), name: row.name, country: row.country || "-", rank: row.rank })), now + DAY);
     } else if (route.kind === "matches") {
@@ -275,13 +309,26 @@ async function advanceRefresh(db, route, ioFactory, now = Date.now(), automatic 
     }
 }
 
-export async function sharedDataResponse(request, env, headers = {}, ioFactory = createSharedIO) {
+export async function sharedDataResponse(request, env, headers = {}, ioFactory = createSharedIO, ctx) {
     const json = (payload, status = 200) => Response.json(payload, { status, headers });
     const route = getSharedRoute(new URL(request.url).pathname);
     if (!route) return json({ error: "Unknown shared data endpoint." }, 404);
     if (request.method !== (route.refresh ? "POST" : "GET")) return json({ error: "Method not allowed." }, 405);
     if (!env.ENTRY_LISTS_DB) return json({ error: "Shared data storage is not configured." }, 503);
     try {
+        if (route.view === RANKING_WEEK || route.view === "ranking_weeks") {
+            const { origin, pathname } = new URL(request.url);
+            const key = new Request(origin + pathname);
+            const cache = globalThis.caches?.default;
+            const existing = await cache?.match(key).catch(() => undefined);
+            if (existing) return new Response(existing.body, { headers: { ...headers, "Content-Type": "application/json" } });
+            const snapshot = await readSnapshot(env.ENTRY_LISTS_DB, route);
+            const response = json({ snapshot });
+            if (cache && ctx && snapshot) ctx.waitUntil(cache.put(key, new Response(response.clone().body, {
+                headers: { "Content-Type": "application/json", "Cache-Control": "public, max-age=60" },
+            })).catch(() => {}));
+            return response;
+        }
         if (!route.refresh) return json(await publicState(env.ENTRY_LISTS_DB, route));
         const result = await advanceRefresh(env.ENTRY_LISTS_DB, route, ioFactory);
         const response = json(result.state, result.status || (result.failed ? 502 : result.state.refreshing ? 202 : 200));

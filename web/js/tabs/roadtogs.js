@@ -31,6 +31,25 @@
             const _RTGS_ITF_CATS_ALL = ['W100','W75','W60','W50','W40','W35','W25','W15','W10','W80'];
             const _RTGS_ITF_CATS_WITH_POINTS = ['W100','W75','W60','W50','W35','W25','W15'];
             let _rtgs_pointsLookup = null, _rtgs_itfDrawLookup = null, _rtgs_wtaDrawLookup = null;
+            let _rtgsFreezeHistory = null, _rtgsSizeHistory = null;
+            const _rtgsLiveDrawSizes = new Map();
+
+            function _rtgsHistoryRows() {
+                if (typeof historyData === 'undefined') return null;
+                return typeof combinedHistory !== 'undefined' && combinedHistory?.base === historyData
+                    ? combinedHistory.rows : historyData;
+            }
+
+            function _rtgsEditionKey(type, id, date) {
+                return [type, id, date?.slice(0, 4)].join('|');
+            }
+
+            function _rtgsMatchDate(row) {
+                // A late ITF result still counts for its tournament week.
+                const date = row.DATE || '';
+                const end = row._eventEndDate;
+                return row.MATCH_TYPE === 'ITF' && /^\d{4}-\d{2}-\d{2}$/.test(end) && end < date ? end : date;
+            }
 
             function _rtgs_initLookups() {
                 if (!_rtgs_pointsLookup) {
@@ -50,9 +69,25 @@
                     });
                 }
 
-                if (!_rtgs_twoWeekFreezeMondays) {
+                const live = typeof recentHistoryRows !== 'undefined' ? recentHistoryRows : null;
+                if (_rtgsSizeHistory !== live) {
+                    _rtgsSizeHistory = live;
+                    _rtgsLiveDrawSizes.clear();
+                    for (const row of live || []) {
+                        if (!row._mainDrawSize && !row._qualifyingDrawSize) continue;
+                        const key = _rtgsEditionKey(row.MATCH_TYPE, row.TOURNAMENT_ID, _rtgsMatchDate(row));
+                        const sizes = _rtgsLiveDrawSizes.get(key) || {};
+                        if (row._mainDrawSize) sizes.main = Math.max(sizes.main || 0, row._mainDrawSize);
+                        if (row._qualifyingDrawSize) sizes.qual = Math.max(sizes.qual || 0, row._qualifyingDrawSize);
+                        _rtgsLiveDrawSizes.set(key, sizes);
+                    }
+                }
+
+                const history = _rtgsHistoryRows();
+                if (!_rtgs_twoWeekFreezeMondays || _rtgsFreezeHistory !== history) {
+                    _rtgsFreezeHistory = history;
                     const s = new Set();
-                    (Array.isArray(historyData) ? historyData : []).forEach(r => {
+                    (Array.isArray(history) ? history : []).forEach(r => {
                         const tName = r['TOURNAMENT'] || '';
                         const draw = (r['DRAW'] || '').toUpperCase();
                         const cat = (r['CATEGORY'] || '').trim();
@@ -79,6 +114,38 @@
                     });
                     _rtgs_twoWeekFreezeMondays = s;
                 }
+            }
+
+            function _rtgsDrawInfo(t) {
+                const itf = _RTGS_ITF_CATS_WITH_POINTS.includes(t.category);
+                const wta = ['WTA 1000', 'WTA 500', 'WTA 250', 'WTA 125', '125K', '125K Series'].includes(t.category);
+                const id = String(parseInt(t.tournamentId) || t.tournamentId || '');
+                const saved = itf ? _rtgs_itfDrawLookup[t.tournament + '|' + t.date] : wta ? _rtgs_wtaDrawLookup[id] : null;
+                const live = _rtgsLiveDrawSizes.get(_rtgsEditionKey(t.matchType, t.tournamentId, t.date));
+                let description = saved?.description || _rtgs_categoryToDesc[t.category] || '';
+                let size = saved?.mainDrawSize || _rtgs_categoryDrawSize[t.category] || 32;
+                if (itf && live?.main) {
+                    const table = Object.keys(_rtgs_pointsLookup).map(label => {
+                        const match = /^(\w+) \((\d+)M, ([\d/]+)Q\)$/.exec(label);
+                        return match?.[1] === t.category ? { label, main: Number(match[2]),
+                            qual: Math.max(...match[3].split('/').map(Number)) } : null;
+                    }).filter(row => row && row.main >= live.main && row.qual >= (live.qual || 0))
+                        .sort((a, b) => a.main - b.main || a.qual - b.qual)[0];
+                    if (table) {
+                        description = table.label;
+                        size = table.main;
+                    }
+                } else if (wta && live) {
+                    if (live.main) size = live.main;
+                    if (t.category === 'WTA 1000' && live.main) {
+                        description = live.main > 64 ? 'WTA 1000 (96M, 48Q)' : 'WTA 1000 (56M, 32Q)';
+                    } else if (t.category === 'WTA 500' && live.main) {
+                        description = live.main >= 48 ? 'WTA 500 (48M, 24Q)' : 'WTA 500 (30/28M, 24/16Q)';
+                    } else if (['WTA 125', '125K', '125K Series'].includes(t.category) && live.qual > 8) {
+                        description = 'WTA 125 (32M, 16Q)';
+                    }
+                }
+                return { description, drawSize: size > 64 ? 128 : size > 32 ? 64 : 32 };
             }
 
             function _rtgs_monday(dateStr) {
@@ -193,18 +260,19 @@
 
             function _rtgsComputeBreakdown(selectedPlayer, windowEndStr) {
                 _rtgs_initLookups();
-                if (!Array.isArray(historyData)) return _rtgsEmptyBreakdown();
+                const history = _rtgsHistoryRows();
+                if (!Array.isArray(history)) return _rtgsEmptyBreakdown();
                 const windowEnd = new Date(windowEndStr);
                 const windowStart = new Date(windowEnd);
                 windowStart.setDate(windowStart.getDate() - 385); // 55 weeks: wide enough for W15/W35 +7 effective date shift
 
-                const matches = historyData.filter(row => {
+                const matches = history.filter(row => {
                     const mt = (row['MATCH_TYPE']||'').trim();
                     if (mt==='Fed/BJK Cup') return false;
                     const wn = getDisplayName((row['_winnerName']||'').toString().toUpperCase()).toUpperCase();
                     const ln = getDisplayName((row['_loserName']||'').toString().toUpperCase()).toUpperCase();
                     if (wn!==selectedPlayer && ln!==selectedPlayer) return false;
-                    const ds = row['DATE']||''; if (!ds) return false;
+                    const ds = _rtgsMatchDate(row); if (!ds) return false;
                     const md = new Date(ds);
                     return md>=windowStart && md<=windowEnd;
                 });
@@ -212,7 +280,7 @@
 
                 const tMap = new Map();
                 matches.forEach(row => {
-                    const tName=row['TOURNAMENT']||'', ds=row['DATE']||'';
+                    const tName=row['TOURNAMENT']||'', ds=_rtgsMatchDate(row);
                     const mt=(row['MATCH_TYPE']||'').trim(), cat=(row['CATEGORY']||'').trim();
                     const isGS=mt==='GS', isUC=tName.toUpperCase().includes('UNITED CUP');
                     const mon=_rtgs_monday(ds), draw=(row['DRAW']||'').toUpperCase();
@@ -256,7 +324,6 @@
                 });
                 if (!ts.length) return _rtgsEmptyBreakdown();
 
-                const wtaCats=['WTA 1000','WTA 500','WTA 250','WTA 125','125K','125K Series'];
                 ts.forEach(t => {
                     if (t.isUnitedCup) {
                         const uc=_rtgs_pointsLookup['United Cup']; t.points=0;
@@ -269,18 +336,8 @@
                     } else {
                         const qual=t.bestQualRound&&t.bestQualResult==='W';
                         const ll=t.bestQualRound&&t.bestQualResult==='L'&&!!t.bestMainRound;
-                        let desc,drawSize;
-                        if (_RTGS_ITF_CATS_WITH_POINTS.includes(t.category)) {
-                            const di=_rtgs_itfDrawLookup[t.tournament+'|'+t.date];
-                            if(di){desc=di.description;drawSize=di.mainDrawSize>32?64:32;}
-                            else{desc=_rtgs_categoryToDesc[t.category]||'';drawSize=_rtgs_categoryDrawSize[t.category]||32;}
-                        } else {
-                            const nid=t.tournamentId?String(parseInt(t.tournamentId)||t.tournamentId):'';
-                            const wi=(wtaCats.includes(t.category)&&nid)?_rtgs_wtaDrawLookup[nid]:null;
-                            if(wi){desc=wi.description;drawSize=wi.mainDrawSize>64?128:wi.mainDrawSize>32?64:32;}
-                            else{desc=_rtgs_categoryToDesc[t.category]||'';drawSize=_rtgs_categoryDrawSize[t.category]||32;}
-                        }
-                        const pt=_rtgs_pointsLookup[desc]; t.points=0;
+                        const { description, drawSize } = _rtgsDrawInfo(t);
+                        const pt=_rtgs_pointsLookup[description]; t.points=0;
                         if (pt) {
                             if (t.bestMainRound) {
                                 const qfl=qual&&t.bestMainRound==='1st Round'&&t.bestMainResult==='L';
@@ -502,7 +559,7 @@
             }
 
             let _rtgsRenderRequestSeq = 0;
-            async function renderRoadToGS() {
+            async function renderRoadToGS(quiet = false) {
                 const requestSeq = ++_rtgsRenderRequestSeq;
                 const selectedPlayer = getNormalizedPlayerSelection('roadtogsPlayerSelect');
                 const tbody = document.getElementById('roadtogs-body');
@@ -515,11 +572,11 @@
                     return;
                 }
 
-                tbody.innerHTML = '<tr><td colspan="5" class="cell-state-info">Loading match history...</td></tr>';
+                if (quiet !== true) tbody.innerHTML = '<tr><td colspan="5" class="cell-state-info">Loading match history...</td></tr>';
                 try {
-                    await ensureHistoryDataLoaded();
+                    await loadMatchHistory();
                 } catch (err) {
-                    if (requestSeq !== _rtgsRenderRequestSeq) return;
+                    if (quiet === true || requestSeq !== _rtgsRenderRequestSeq) return;
                     console.error('Failed to load match history:', err);
                     tbody.innerHTML = '<tr><td colspan="5" class="cell-state-error">Failed to load match history. Please refresh and try again.</td></tr>';
                     document.getElementById('roadtogs-points-total').textContent = 'Points: 0';
@@ -546,56 +603,6 @@
                 const now = new Date();
                 const prefilterStart = new Date(now);
                 prefilterStart.setDate(prefilterStart.getDate() - 385); // 55 weeks
-
-                // Category to points distribution description mapping (use lower M draw size)
-                const categoryToDesc = {
-                    'GS': 'Grand Slam',
-                    'WTA 1000': 'WTA 1000 (56M, 32Q)',
-                    'WTA 500': 'WTA 500 (30/28M, 24/16Q)',
-                    'WTA 250': 'WTA 250 (32M, 24/16Q)',
-                    'WTA 125': 'WTA 125 (32M, 8Q)',
-                    '125K': 'WTA 125 (32M, 8Q)',
-                    '125K Series': 'WTA 125 (32M, 8Q)',
-                    'W100': 'W100 (32M, 32Q)',
-                    'W75': 'W75 (32M, 32Q)',
-                    'W50': 'W50 (32M, 32Q)',
-                    'W35': 'W35 (32M, 64/48/32/24Q)',
-                    'W15': 'W15 (32M, 64/48/32/24Q)'
-                };
-
-                // Build points lookup: description -> { W, F, SF, ... }
-                const pointsLookup = {};
-                pointsDistribution.forEach(p => { pointsLookup[p.Description] = p; });
-
-                // Build ITF draw size lookup: "name|date" -> { description, mainDrawSize }
-                const itfDrawLookup = {};
-                itfDrawSizes.forEach(t => {
-                    const key = (t.tournamentName || '') + '|' + (t.date || '');
-                    itfDrawLookup[key] = { description: t.description, mainDrawSize: t.mainDrawSize };
-                    // For multi-week entries with "(Week N)", also store with base name
-                    const weekMatch = (t.tournamentName || '').match(/^(.+?)\s*\(Week \d+\)$/);
-                    if (weekMatch) {
-                        const baseKey = weekMatch[1].trim() + '|' + (t.date || '');
-                        itfDrawLookup[baseKey] = { description: t.description, mainDrawSize: t.mainDrawSize };
-                    }
-                });
-
-                // Build WTA draw size lookup by tournament ID (strip leading zeros)
-                const wtaDrawLookup = {};
-                wtaDrawSizes.forEach(t => {
-                    if (!t.description || !t.tournamentId) return;
-                    const normId = String(parseInt(t.tournamentId) || t.tournamentId);
-                    wtaDrawLookup[normId] = { description: t.description, mainDrawSize: t.mainDrawSize };
-                });
-
-                // Draw size per category for mapping round names to point keys
-                // GS=128, WTA 1000 (56M)=64, everything else=32
-                const categoryDrawSize = {
-                    'GS': 128, 'WTA 1000': 64,
-                    'WTA 500': 32, 'WTA 250': 32, 'WTA 125': 32,
-                    '125K': 32, '125K Series': 32,
-                    'W100': 32, 'W75': 32, 'W50': 32, 'W35': 32, 'W15': 32
-                };
 
                 // Map a main draw round name to a point key based on draw size
                 function getMainDrawPointKey(round, result, drawSize) {
@@ -645,7 +652,7 @@
 
                 // Prefilter matches for selected player, exclude Fed/BJK Cup.
                 // Final "what is in the 52-week table" is decided later from tournament effective week.
-                const playerMatches = historyData.filter(row => {
+                const playerMatches = _rtgsHistoryRows().filter(row => {
                     const matchType = (row['MATCH_TYPE'] || '').trim();
                     if (matchType === 'Fed/BJK Cup') return false;
 
@@ -653,7 +660,7 @@
                     const lName = getDisplayName((row['_loserName'] || '').toString().toUpperCase()).toUpperCase();
                     if (wName !== selectedPlayer && lName !== selectedPlayer) return false;
 
-                    const dateStr = row['DATE'] || '';
+                    const dateStr = _rtgsMatchDate(row);
                     if (!dateStr) return false;
                     const matchDate = new Date(dateStr);
                     return matchDate >= prefilterStart && matchDate <= now;
@@ -675,7 +682,7 @@
                 const tournamentMap = new Map();
                 playerMatches.forEach(row => {
                     const tName = row['TOURNAMENT'] || '';
-                    const dateStr = row['DATE'] || '';
+                    const dateStr = _rtgsMatchDate(row);
                     const matchType = (row['MATCH_TYPE'] || '').trim();
                     const category = (row['CATEGORY'] || '').trim();
                     const isGS = matchType === 'GS';
@@ -787,7 +794,7 @@
                 tournaments.forEach(t => {
                     // United Cup: special win-count based points
                     if (t.isUnitedCup) {
-                        const ucTable = pointsLookup['United Cup'];
+                        const ucTable = _rtgs_pointsLookup['United Cup'];
                         t.roundDisplay = t.ucWins + 'W-' + (t.ucTotal - t.ucWins) + 'L';
                         t.points = 0;
                         if (ucTable) {
@@ -804,35 +811,8 @@
                         }
                     } else {
 
-                    // Determine draw size and points table first (needed to identify final qualifying round)
-                    let desc, drawSize;
-                    if (_RTGS_ITF_CATS_WITH_POINTS.includes(t.category)) {
-                        const dsInfo = itfDrawLookup[t.tournament + '|' + t.date];
-                        if (dsInfo) {
-                            desc = dsInfo.description;
-                            drawSize = dsInfo.mainDrawSize > 32 ? 64 : 32;
-                        } else {
-                            console.debug(`[Road to GS] ITF draw size fallback: "${t.tournament}" (${t.date}) not found in itfDrawSizes, using default`);
-                            desc = categoryToDesc[t.category] || '';
-                            drawSize = categoryDrawSize[t.category] || 32;
-                        }
-                    } else {
-                        // For WTA tournaments, look up actual draw size description by tournament ID
-                        const wtaCategories = ['WTA 1000','WTA 500','WTA 250','WTA 125','125K','125K Series'];
-                        const wtaNormId = t.tournamentId ? String(parseInt(t.tournamentId) || t.tournamentId) : '';
-                        const wtaInfo = (wtaCategories.includes(t.category) && wtaNormId) ? wtaDrawLookup[wtaNormId] : null;
-                        if (wtaInfo) {
-                            desc = wtaInfo.description;
-                            drawSize = wtaInfo.mainDrawSize > 64 ? 128 : (wtaInfo.mainDrawSize > 32 ? 64 : 32);
-                        } else {
-                            if (wtaCategories.includes(t.category)) {
-                                console.debug(`[Road to GS] WTA draw size fallback: "${t.tournament}" (${t.date}) not found in wtaDrawSizes, using default`);
-                            }
-                            desc = categoryToDesc[t.category] || '';
-                            drawSize = categoryDrawSize[t.category] || 32;
-                        }
-                    }
-                    const pTable = pointsLookup[desc];
+                    const { description, drawSize } = _rtgsDrawInfo(t);
+                    const pTable = _rtgs_pointsLookup[description];
 
                     // Final qualifying round = highest QR key with non-null points (GS has QR3; WTA/ITF end at QR2 or QR1)
                     const finalQualRound = pTable ? (pTable['QR3'] != null ? 'QR3' : (pTable['QR2'] != null ? 'QR2' : 'QR1')) : null;

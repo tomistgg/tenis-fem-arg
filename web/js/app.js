@@ -333,9 +333,11 @@
             }
 
             async function restoreRankingsUrlState(params) {
-                const snapshot = await window.readSharedWtaSnapshot?.('rankings');
-                if (snapshot) await window.__WTARG_APP_READY__;
+                const [snapshot, weeks] = await Promise.all(['rankings', 'rankingWeeks']
+                    .map(resource => window.readSharedWtaSnapshot?.(resource)));
+                await window.__WTARG_APP_READY__;
                 if (_currentTabName !== 'rankings') return;
+                addRankingWeeks(weeks);
                 if (snapshot) useSharedRankings(snapshot);
                 const search = document.getElementById('rankings-search');
                 if (search && params.has('q')) search.value = deslugSearchValue(params.get('q'));
@@ -346,7 +348,7 @@
                     if (btn) btn.innerHTML = showArgOnly ? 'Show ALL' : 'Show <img class="btn-flag-icon" src="assets/argentina.png" alt="ARG">';
                     if (view) view.classList.toggle('rankings-show-all', !showArgOnly);
                 }
-                const date = params.get('date') || _sharedRanking?.date || '';
+                const date = params.get('date') || latestRankingDate();
                 if (date.length === 10) {
                     const parts = date.split('-');
                     const year = parts[0], month = parseInt(parts[1], 10), day = parseInt(parts[2], 10);
@@ -375,13 +377,18 @@
                 return state;
             }
 
-            function restoreRoadToGSUrlState(params) {
+            async function restoreRoadToGSUrlState(params) {
                 const cutoffSelect = document.getElementById('roadtogs-cutoff-select');
                 const cutoff = params.get('cutoff') || 'live';
                 if (cutoffSelect) setSelectValueFromSlug(cutoffSelect, cutoff);
                 const select = document.getElementById('roadtogsPlayerSelect');
                 if (!select) return;
-                if (!setSelectValueFromSlug(select, params.get('player') || '')) setSelectValueFromSlug(select, '');
+                const player = params.get('player') || '';
+                if (player && !findSelectValueBySlug(select, player)) {
+                    await checkRecentHistory();
+                    if (_currentTabName !== 'roadtogs') return;
+                }
+                if (!setSelectValueFromSlug(select, player)) setSelectValueFromSlug(select, '');
                 return renderRoadToGS();
             }
 
@@ -462,7 +469,12 @@
                 const playerSlug = params.get('player') || '';
                 const select = document.getElementById('playerHistorySelect');
                 if (!select) return;
-                const value = playerSlug.toLowerCase() === 'all' ? '__ALL__' : findSelectValueBySlug(select, playerSlug);
+                let value = playerSlug.toLowerCase() === 'all' ? '__ALL__' : findSelectValueBySlug(select, playerSlug);
+                if (!value && playerSlug && _currentTabName === 'history') {
+                    await checkRecentHistory();
+                    if (_currentTabName !== 'history') return;
+                    value = findSelectValueBySlug(select, playerSlug);
+                }
                 select.value = value;
                 if (window.jQuery && $(select).data('select2')) $(select).val(value).trigger('change.select2');
                 await filterHistoryByPlayer();
@@ -500,12 +512,19 @@
                 return state;
             }
 
-            function restoreDrawsUrlState(params) {
+            async function restoreDrawsUrlState(params) {
                 _drawWtnVisible = params.has('wtn');
                 const select = document.getElementById('draws-tournament-select');
-                let key = params.has('t') && select ? findSelectValueBySlug(select, params.get('t')) : '';
-                if (!key && select && select.value) key = select.value;
+                const tournament = params.get('t');
                 const requestedType = (params.get('type') || '').toUpperCase();
+                let key = findSelectValueBySlug(select, tournament);
+                if (tournament?.startsWith('w-itf-') && (!key || requestedType && !drawTypesFor(key).includes(requestedType))) {
+                    const seq = _urlStateRestoreSeq;
+                    await refreshLiveItfCatalogue();
+                    if (_currentTabName !== 'draws' || seq !== _urlStateRestoreSeq) return;
+                    key = findSelectValueBySlug(select, tournament);
+                }
+                if (!key && select?.value) key = select.value;
                 if (requestedType) currentDrawType = requestedType;
                 if (key) {
                     if (select) select.value = key;
@@ -674,6 +693,79 @@
                     });
                 return _historyDataPromise;
             }
+
+            let recentHistoryCheck = null;
+            let recentHistoryRows = [];
+            let combinedHistory = null;
+
+            function addRecentHistoryPlayers(rows) {
+                const names = new Set();
+                for (const row of rows.map(normalizeHistoryRow)) {
+                    for (const side of ['_winner', '_loser']) {
+                        if (row[side + 'Country'] !== 'ARG') continue;
+                        const name = getDisplayName(String(row[side + 'Name'] || '').toUpperCase());
+                        if (name) names.add(name);
+                    }
+                }
+                for (const id of ['playerHistorySelect', 'roadtogsPlayerSelect']) {
+                    const select = document.getElementById(id);
+                    if (!select) continue;
+                    const known = new Set(Array.from(select.options, option => option.value.toUpperCase()));
+                    for (const name of names) {
+                        if (known.has(name.toUpperCase())) continue;
+                        select.add(new Option(name, name));
+                        known.add(name.toUpperCase());
+                    }
+                }
+            }
+
+            function checkRecentHistory() {
+                if (!window.readLiveMatchHistory) return Promise.resolve(recentHistoryRows);
+                if (!recentHistoryCheck || Date.now() - recentHistoryCheck.started >= 60000) {
+                    recentHistoryCheck = { started: Date.now(), pending: window.readLiveMatchHistory().then(rows => {
+                        if (rows && JSON.stringify(rows) !== JSON.stringify(recentHistoryRows)) {
+                            recentHistoryRows = rows;
+                            addRecentHistoryPlayers(rows);
+                        }
+                        return recentHistoryRows;
+                    }) };
+                }
+                return recentHistoryCheck.pending;
+            }
+
+            async function loadMatchHistory() {
+                const [base, live] = await Promise.all([ensureHistoryDataLoaded(), checkRecentHistory()]);
+                if (!live.length) return base;
+                if (combinedHistory?.base === base && combinedHistory.live === live) return combinedHistory.rows;
+                const matchKey = row => JSON.stringify([row.MATCH_TYPE, row.TOURNAMENT_ID,
+                    row.MATCH_TYPE === 'WTA' ? row.DATE?.slice(0, 4) : '', row._matchId]);
+                const legacyKey = row => JSON.stringify([row.MATCH_TYPE, row.TOURNAMENT_ID,
+                    row.DATE?.slice(0, 4), row.DRAW, row.ROUND, row._winnerId || row._winnerName, row._loserId || row._loserName]);
+                const keys = new Set();
+                const oldKeys = new Set();
+                const editionKey = row => JSON.stringify([row.MATCH_TYPE, row.TOURNAMENT_ID, row.DATE?.slice(0, 4)]);
+                const acceptedNames = new Map();
+                for (const row of base) {
+                    if (row._matchId) keys.add(matchKey(row));
+                    else oldKeys.add(legacyKey(row));
+                    if (row.TOURNAMENT_ID && row.TOURNAMENT && (row.MATCH_TYPE === 'WTA' || row.MATCH_TYPE === 'ITF')) {
+                        const edition = editionKey(row);
+                        if (!acceptedNames.has(edition)) acceptedNames.set(edition, row.TOURNAMENT);
+                        else if (acceptedNames.get(edition) !== row.TOURNAMENT) acceptedNames.set(edition, null);
+                    }
+                }
+                const additions = [];
+                for (const row of live) {
+                    const key = matchKey(row);
+                    if (keys.has(key) || oldKeys.has(legacyKey(row))) continue;
+                    keys.add(key);
+                    additions.push(normalizeHistoryRow({...row, TOURNAMENT: acceptedNames.get(editionKey(row)) || row.TOURNAMENT}));
+                }
+                const rows = additions.length ? [...additions, ...base] : base;
+                combinedHistory = { base, live, rows };
+                return rows;
+            }
+
             const pointsDistribution = window.WTARG_DATA.pointsDistribution;
             const itfDrawSizes = window.WTARG_DATA.itfDrawSizes;
             const wtaDrawSizes = window.WTARG_DATA.wtaDrawSizes;
@@ -1044,7 +1136,12 @@
                     updateEntryList();
                 }
                 if (tabName === 'draws') updateDraw();
-                if (tabName === 'calendar') initCalendarFilters();
+                if (tabName === 'upcoming') void window.refreshSchedule?.();
+                if (tabName === 'history' || tabName === 'roadtogs') void checkRecentHistory();
+                if (tabName === 'calendar') {
+                    initCalendarFilters();
+                    void window.refreshCalendar?.();
+                }
                 if (tabName === 'roadtogs') initRoadToGS();
                 if (tabName === 'information') initInformationPage();
                 if (tabName === 'planner') initPlanner();
@@ -1644,21 +1741,45 @@
             const _rankingBundleCaches = {};
             const _rankingBundlePromises = {};
             const _rankingsLatestDate = window.WTARG_DATA.rankingsLatestDate;
+            const _savedRankingWeeks = new Map();
             let _sharedRanking = null;
-            function useSharedRankings(snapshot) {
+            function rankingPlayers(snapshot) {
                 const {date, rows} = snapshot;
-                if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || date < _rankingsLatestDate ||
+                if (!/^\d{4}-\d{2}-\d{2}$/.test(date) ||
                     !Array.isArray(rows) || rows.length < 1000 || rows.length > 4000 ||
                     rows.some(row => !Number.isInteger(row?.rank) || !Number.isInteger(row.points) ||
-                        typeof row.name !== 'string' || typeof row.country !== 'string' || typeof row.dob !== 'string')) return;
-                _sharedRanking = {date, players: rows.map(row => ({r: row.rank, pts: row.points,
-                    n: getDisplayNameForIdentity('wta', row.id, row.name), c: row.country, d: row.dob}))};
+                        typeof row.name !== 'string' || typeof row.country !== 'string' || typeof row.dob !== 'string')) return null;
+                return rows.map(row => ({r: row.rank, pts: row.points,
+                    n: getDisplayNameForIdentity('wta', row.id, row.name), c: row.country, d: row.dob}));
+            }
+            function registerRankingDate(date) {
                 const [year, month, day] = date.split('-');
                 const monthIndex = (_rankingsDatesIndex[year] ||= {});
                 const days = (monthIndex[Number(month)] ||= []);
                 if (!days.includes(Number(day))) days.push(Number(day));
                 const years = document.getElementById('rankings-year-select');
-                if (![...years.options].some(option => option.value === year)) years.add(new Option(year, year), 0);
+                if (![...years.options].some(option => option.value === year)) {
+                    const following = [...years.options].findIndex(option => option.value < year);
+                    years.add(new Option(year, year), following < 0 ? years.options.length : following);
+                }
+            }
+            function addRankingWeeks(snapshot) {
+                for (const date of Array.isArray(snapshot?.dates) ? snapshot.dates : []) {
+                    if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !Number.isFinite(Date.parse(date))) continue;
+                    if (!_savedRankingWeeks.has(date)) _savedRankingWeeks.set(date, null);
+                    registerRankingDate(date);
+                }
+            }
+            function latestRankingDate() {
+                return [_rankingsLatestDate, _sharedRanking?.date || '', ..._savedRankingWeeks.keys()].sort().at(-1);
+            }
+            function useSharedRankings(snapshot) {
+                if (snapshot.date < (_sharedRanking?.date || _rankingsLatestDate)) return;
+                const players = rankingPlayers(snapshot);
+                if (!players) return;
+                _sharedRanking = {date: snapshot.date, players};
+                if (_savedRankingWeeks.has(snapshot.date)) _savedRankingWeeks.set(snapshot.date, players);
+                registerRankingDate(snapshot.date);
             }
             function _rankingBundleForDate(dateStr) {
                 if (dateStr === _rankingsLatestDate) {
@@ -1670,8 +1791,17 @@
                     globalName: `__WTA_RANKINGS_${year}__`
                 };
             }
-            function _loadRankingDataForDate(dateStr) {
-                if (_sharedRanking?.date === dateStr) return Promise.resolve({[dateStr]: _sharedRanking.players});
+            async function _loadRankingDataForDate(dateStr) {
+                if (_sharedRanking?.date === dateStr) return {[dateStr]: _sharedRanking.players};
+                if (_savedRankingWeeks.has(dateStr)) {
+                    let players = _savedRankingWeeks.get(dateStr);
+                    if (!players) {
+                        const snapshot = await window.readSharedWtaSnapshot?.(dateStr);
+                        if (snapshot?.date === dateStr) players = rankingPlayers(snapshot);
+                        if (players) _savedRankingWeeks.set(dateStr, players);
+                    }
+                    if (players) return {[dateStr]: players};
+                }
                 const info = _rankingBundleForDate(dateStr);
                 const file = info.file;
                 if (_rankingBundleCaches[file]) return Promise.resolve(_rankingBundleCaches[file]);
@@ -1763,21 +1893,26 @@
                 }
                 tbody.innerHTML = html;
             }
+            let _rankingLoadSeq = 0;
             function switchRankingWeek(dateStr) {
+                const loadSeq = ++_rankingLoadSeq;
                 const controls = ['rankings-year-select','rankings-month-select','rankings-day-select','rankings-load-btn'].map(id => document.getElementById(id));
                 controls.forEach(el => { if(el) { el.disabled = true; el.style.opacity = '0.5'; } });
                 _renderRankingSkeleton(15);
                 return _loadRankingDataForDate(dateStr)
                     .then(data => {
+                        if (loadSeq !== _rankingLoadSeq) return;
                         const players = data[dateStr];
                         if (players) _renderRankingRows(players);
                         else document.getElementById('rankings-body').innerHTML = '<tr class="rankings-system-row"><td colspan="4" class="cell-state-info rankings-system-row">No rankings found for the selected date.</td></tr>';
                     })
                     .catch(err => {
+                        if (loadSeq !== _rankingLoadSeq) return;
                         console.error('Failed to load rankings data:', err);
-                        document.getElementById('rankings-body').innerHTML = '<tr class="rankings-system-row"><td colspan="4" class="cell-state-error rankings-system-row">Failed to load local rankings data. Please regenerate the site and reopen it.</td></tr>';
+                        document.getElementById('rankings-body').innerHTML = '<tr class="rankings-system-row"><td colspan="4" class="cell-state-error rankings-system-row">Rankings could not be loaded. Please try again.</td></tr>';
                     })
                     .finally(() => {
+                        if (loadSeq !== _rankingLoadSeq) return;
                         controls.forEach(el => { if(el) { el.disabled = false; el.style.opacity = '1'; } });
                         syncUrlStateForTab('rankings');
                     });
@@ -2209,21 +2344,27 @@
                 if (_urlStateApplying || !['entrylists', 'rankings'].includes(tab) ||
                     Date.now() - _sharedViewCheckedAt < 300000) return;
                 _sharedViewCheckedAt = Date.now();
-                const snapshot = await window.readSharedWtaSnapshot?.(tab === 'entrylists' ? 'entries' : 'rankings');
-                if (!snapshot || _currentTabName !== tab) return;
-                if (tab === 'entrylists' && snapshot.saved_at !== _sharedEntriesSavedAt) {
+                const [snapshot, weeks] = await Promise.all((tab === 'entrylists' ? ['entries'] : ['rankings', 'rankingWeeks'])
+                    .map(resource => window.readSharedWtaSnapshot?.(resource)));
+                if (_currentTabName !== tab) return;
+                if (tab === 'entrylists' && snapshot && snapshot.saved_at !== _sharedEntriesSavedAt) {
                     applySharedWtaEntries(snapshot);
                     updateEntryList();
                 } else if (tab === 'rankings') {
                     const selected = collectRankingsUrlState().date;
-                    const latest = _sharedRanking?.date || _rankingsLatestDate;
-                    if (selected === latest && snapshot.date >= latest) {
-                        useSharedRankings(snapshot);
-                        if (!_sharedRanking) return;
-                        const [year, month, day] = _sharedRanking.date.split('-');
+                    const previous = latestRankingDate();
+                    addRankingWeeks(weeks);
+                    if (snapshot) useSharedRankings(snapshot);
+                    if (!selected || selected === previous) {
+                        const latest = latestRankingDate();
+                        if (!latest) return;
+                        const [year, month, day] = latest.split('-');
                         document.getElementById('rankings-year-select').value = year;
                         _populateRankingMonths(year, Number(month), Number(day));
-                        await switchRankingWeek(_sharedRanking.date);
+                        await switchRankingWeek(latest);
+                    } else {
+                        const [year, month, day] = selected.split('-');
+                        _populateRankingMonths(year, Number(month), Number(day));
                     }
                 }
             };
@@ -3207,34 +3348,11 @@
             }
 
             let _historyFilterRequestSeq = 0;
-            async function filterHistoryByPlayer() {
+            async function filterHistoryByPlayer(quiet = false) {
                 const requestSeq = ++_historyFilterRequestSeq;
                 const selectedPlayer = getNormalizedPlayerSelection('playerHistorySelect');
                 const tbody = document.getElementById('history-body');
                 const displayColumns = ['DATE', 'TOURNAMENT', 'SURFACE', 'RND', 'PLAYER', 'SCORE', 'OPPONENT'];
-
-                if (selectedPlayer === '__ALL__') {
-                    tbody.innerHTML = `<tr><td colspan="${displayColumns.length}" class="cell-state-info">Loading match history...</td></tr>`;
-                    try {
-                        await ensureHistoryDataLoaded();
-                    } catch (err) {
-                        if (requestSeq !== _historyFilterRequestSeq) return;
-                        console.error('Failed to load match history:', err);
-                        tbody.innerHTML = `<tr><td colspan="${displayColumns.length}" class="cell-state-error">Failed to load match history. Please refresh and try again.</td></tr>`;
-                        updateHistoryCounter([], '__ALL__');
-                        return;
-                    }
-                    if (requestSeq !== _historyFilterRequestSeq) return;
-                    const allFiltered = historyData.filter(row => !isDoublesHistoryRow(row));
-                    if (allFiltered.length === 0) {
-                        tbody.innerHTML = `<tr><td colspan="${displayColumns.length}" class="cell-state-error">No matches found.</td></tr>`;
-                        updateHistoryCounter([], '__ALL__');
-                        return;
-                    }
-                    currentPlayerData = allFiltered;
-                    applyHistoryFilters();
-                    return;
-                }
 
                 if (!selectedPlayer) {
                     currentPlayerData = [];
@@ -3274,11 +3392,12 @@
                     return;
                 }
 
-                tbody.innerHTML = `<tr><td colspan="${displayColumns.length}" class="cell-state-info">Loading match history...</td></tr>`;
+                if (!quiet) tbody.innerHTML = `<tr><td colspan="${displayColumns.length}" class="cell-state-info">Loading match history...</td></tr>`;
+                let rows;
                 try {
-                    await ensureHistoryDataLoaded();
+                    rows = await loadMatchHistory();
                 } catch (err) {
-                    if (requestSeq !== _historyFilterRequestSeq) return;
+                    if (quiet || requestSeq !== _historyFilterRequestSeq) return;
                     console.error('Failed to load match history:', err);
                     tbody.innerHTML = `<tr><td colspan="${displayColumns.length}" class="cell-state-error">Failed to load match history. Please refresh and try again.</td></tr>`;
                     updateHistoryCounter([], selectedPlayer);
@@ -3286,8 +3405,9 @@
                 }
                 if (requestSeq !== _historyFilterRequestSeq) return;
 
-                const filtered = historyData.filter(row => {
+                const filtered = rows.filter(row => {
                     if (isDoublesHistoryRow(row)) return false;
+                    if (selectedPlayer === '__ALL__') return true;
                     // For a selected player, only keep rows where she is the rendered PLAYER side.
                     // This guarantees PLAYER remains the ARG-side view and nationality-switch rows
                     // where she appears only as OPPONENT are excluded (but still visible in ALL).
@@ -3299,7 +3419,8 @@
                 });
 
                 if (filtered.length === 0) {
-                    tbody.innerHTML = `<tr><td colspan="${displayColumns.length}" class="cell-state-error">No matches found for this player.</td></tr>`;
+                    const message = selectedPlayer === '__ALL__' ? 'No matches found.' : 'No matches found for this player.';
+                    tbody.innerHTML = `<tr><td colspan="${displayColumns.length}" class="cell-state-error">${message}</td></tr>`;
                     updateHistoryCounter([], selectedPlayer);
                     return;
                 }
@@ -3307,5 +3428,18 @@
                 // Store current player data for filtering
                 currentPlayerData = filtered;
 
+                const page = _historyCurrentPage;
                 applyHistoryFilters();
+                if (quiet && page > 1) _renderHistoryPage(page);
             }
+
+            setInterval(async () => {
+                const tab = _currentTabName;
+                if (!['history', 'roadtogs', 'planner'].includes(tab) || document.visibilityState === 'hidden') return;
+                const previous = recentHistoryRows;
+                await checkRecentHistory();
+                if (previous === recentHistoryRows || _currentTabName !== tab) return;
+                if (tab === 'history' && getNormalizedPlayerSelection('playerHistorySelect')) void filterHistoryByPlayer(true);
+                if (tab === 'roadtogs' && getNormalizedPlayerSelection('roadtogsPlayerSelect')) void renderRoadToGS(true);
+                if (tab === 'planner') void window.initPlanner();
+            }, 60000);

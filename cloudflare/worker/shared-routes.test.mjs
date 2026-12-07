@@ -17,14 +17,16 @@ async function setup(t, shared = true) {
     const currentMonday = new Date(now);
     currentMonday.setUTCDate(currentMonday.getUTCDate() - (currentMonday.getUTCDay() + 6) % 7);
     const current = { tournamentGroup: { id: 100, name: "Current Open" }, year: Number(isoDate(now).slice(0, 4)),
-        level: "WTA 250", title: "Current Open", city: "Current", startDate: isoDate(currentMonday), endDate: isoDate(now + DAY) };
+        level: "WTA 250", title: "Current Open", city: "Current", startDate: isoDate(currentMonday), endDate: isoDate(now + DAY),
+        singlesDrawSize: 32 };
     const future = { ...current, tournamentGroup: { id: 101, name: "Next Open" }, title: "Next Open", city: "Next",
         year: Number(next.slice(0, 4)), startDate: next, endDate: isoDate(Date.parse(next) + 6 * DAY) };
     const requests = [];
     const match = { MatchID: "LS001", DrawMatchType: "S", DrawLevelType: "M", RoundID: "F", MatchState: "F", Winner: "2",
         PlayerIDA: "1", PlayerIDB: "2", PlayerNameFirstA: "Main", PlayerNameLastA: "Player", PlayerCountryA: "ARG",
         PlayerNameFirstB: "Other", PlayerNameLastB: "Player", PlayerCountryB: "FRA",
-        ScoreSet1A: "6", ScoreSet1B: "2", ScoreSet2A: "6", ScoreSet2B: "3",
+        ScoreSet1A: "6", ScoreSet1B: "2", ScoreSet2A: "6", ScoreSet2B: "3", ScoreString: "62,63",
+        EntryTypeA: "Q", SeedB: 4,
         MatchTimeStamp: new Date(now - 3600000).toISOString(), MatchTimeTotal: "00:30:00" };
     const mf = new Miniflare({ scriptPath: "worker.mjs", modules: true, compatibilityDate: "2026-07-30",
         d1Databases: { ENTRY_LISTS_DB: "shared-routes-test" }, outboundService(request) {
@@ -102,6 +104,12 @@ test("one shared match fetch publishes results, draws, titles and the singles ar
     assert.equal(archive.expires_at, null);
     assert.equal(results.next_refresh_at, draws.next_refresh_at);
     const before = requests.length;
+    const history = await call("/wtarg/v1/match-history", "GET", { Origin: "https://wtarg.com" });
+    assert.equal(history.headers.get("Access-Control-Allow-Origin"), "https://wtarg.com");
+    const { rows } = await history.json();
+    assert.ok(rows.some(row => row._matchId === "LS001" && row._winnerEntry === "Q" &&
+        row._loserSeed === "4" && row.SCORE === "6-2 6-3" && row._mainDrawSize === 32));
+    assert.equal(requests.length, before, "history reads require zero upstream requests");
     assert.equal((await call("/data/draws/refresh", "POST")).status, 200);
     assert.equal(requests.length, before, "the cooldown is shared by match-based views");
     for (let step = 0; step < 20; step++) {

@@ -535,9 +535,11 @@
     window.initPlanner = async function () {
         const root = document.getElementById('planner-root');
         if (!root) return;
-        if (typeof ensureHistoryDataLoaded === 'function') {
+        const loadResults = typeof loadMatchHistory === 'function' ? loadMatchHistory
+            : typeof ensureHistoryDataLoaded === 'function' ? ensureHistoryDataLoaded : null;
+        if (loadResults) {
             if (!mounted) root.innerHTML = '<div class="op-panel op-empty" role="status">' + text('Loading player results…') + '</div>';
-            try { await ensureHistoryDataLoaded(); }
+            try { await loadResults(); }
             catch (_) {
                 root.innerHTML = '<div class="op-panel op-empty" role="alert">' + text('Player results could not be loaded. Reload the page to retry.') + '</div>';
                 return false;

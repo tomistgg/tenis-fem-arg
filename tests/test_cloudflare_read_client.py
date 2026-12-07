@@ -69,4 +69,7 @@ def test_generator_exports_pure_json_matching_the_static_frontend_and_all_fragme
     assert set(slots) == bootstrap["fragments"].keys()
     assert all(isinstance(value, str) for value in bootstrap["fragments"].values())
     assert '<meta name="wtarg-api" content="">' in html
-    assert f'<script src="assets/js/refresh.js?v={bootstrap["applicationVersion"]}" integrity="sha256-' in html
+    # These scripts must use the final data and option elements before routing.
+    for path in ("app.js", "refresh.js", "tabs/draws.js", "router.js"):
+        versioned_path = f'assets/js/{path}?v={bootstrap["applicationVersion"]}'
+        assert f'<script type="application/wtarg-script" data-src="{versioned_path}" data-integrity="sha256-' in html

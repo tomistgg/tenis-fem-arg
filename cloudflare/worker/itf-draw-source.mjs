@@ -1,7 +1,10 @@
 import { payloadBytes, requireWtargStorage, storageCharge } from "./wtarg-storage.mjs";
+import { itfDrawRoster } from "./itf-draw-roster.mjs";
+import { changedHistory, itfHistoryEvents } from "./wtarg-live-history.mjs";
 
 const KIND = "wtarg:itf_drawsheet";
 const FAILED = "wtarg:itf_drawsheet_failed";
+export const ITF_DRAW_INDEX = "wtarg:itf_draw_index";
 const JOB = "itf_drawsheet_source";
 const DAILY = "wtarg:itf_drawsheet_daily";
 const SLOT = 30 * 60 * 1000;
@@ -88,7 +91,9 @@ async function buildQueue(db, now) {
     const weekday = (new Date(date).getUTCDay() + 6) % 7;
     const from = iso(date - (weekday <= 1 ? 7 : 0) * DAY).slice(0, 10);
     const next = iso(date + 2 * DAY).slice(0, 10);
-    const { results } = await db.prepare(`SELECT t.tournament_key, t.start_date, s.event_id,
+    const { results } = await db.prepare(`SELECT t.name, t.start_date, t.end_date, t.category, t.surface,
+        json_extract(t.payload_json,'$.catalog_records[0].indoorOrOutDoor')='Indoor' AS indoor,
+        s.source_event_key, s.event_id,
         EXISTS(SELECT 1 FROM json_each(t.payload_json,'$.catalog_records')
             WHERE instr(lower(json_extract(value,'$.category')),'multi-week')>0) AS multi_week,
         EXISTS(SELECT 1 FROM wtarg_draws d WHERE d.tournament_key=t.tournament_key AND d.draw_code='MDS' AND d.is_complete=1)
@@ -111,7 +116,9 @@ async function buildQueue(db, now) {
         if (!/^\d{1,15}$/.test(event.event_id) || event.main_complete) continue;
         const weeks = event.multi_week ? [1, 2] : [0];
         for (const week of weeks) for (const code of (event.qual_complete ? ["M"] : ["Q", "M"])) {
-            const job = { id: event.event_id, code, week };
+            const job = { id: event.event_id, code, week, event: { key: event.source_event_key, name: event.name,
+                start_date: event.start_date, end_date: event.end_date, category: event.category, surface: event.surface,
+                indoor: Boolean(event.indoor) } };
             queue.set(drawKey(job), job);
         }
     }
@@ -172,6 +179,30 @@ export async function scheduledItfDrawSource(env, { now = Date.now(), fetcher = 
     }
 }
 
+function drawIndexStatement(db, job, key, data, now) {
+    const event = job.event;
+    const match = /^w-itf-([a-z]{3})-\d{4}-\d{1,6}$/.exec(event?.key || "");
+    const rosters = data.koGroups.map(group => itfDrawRoster(group.rounds));
+    const ends = Date.parse(event?.end_date + "T00:00:00Z");
+    if (!match || !Number.isFinite(ends) || typeof event.name !== "string" || !rosters.some(Boolean)) return null;
+    const complete = rosters.every(roster => roster && roster.players.length + roster.byes.length === roster.draw_size &&
+        roster.players.every(player => /^[A-Z]{3}$/.test(player.country)));
+    const players = [...new Map(rosters.flatMap(roster => roster?.players || [])
+        .filter(player => player.country === "ARG").map(({ itf_id, name }) => [itf_id, { id: itf_id, name }])).values()];
+    if (!players.length && !complete) return null;
+    const saved = [KIND, key, iso(now)];
+    const fresh = "EXISTS (SELECT 1 FROM wta_snapshots WHERE kind = ? AND scope = ? AND fetched_at = ?)";
+    const index = JSON.stringify({ key: event.key, name: event.name, start_date: event.start_date, end_date: event.end_date,
+        country: match[1].toUpperCase(), type: job.code === "M" ? "MDS" : "QS", complete, players,
+        surface: event.surface || "", level: event.category || "" });
+    return db.prepare(`INSERT INTO wta_snapshots(kind,scope,payload_json,fetched_at,expires_at) SELECT ?,?,?,?,? WHERE ${fresh}
+        ON CONFLICT(kind,scope) DO UPDATE SET payload_json=excluded.payload_json,
+        fetched_at=excluded.fetched_at,expires_at=excluded.expires_at
+        WHERE (wta_snapshots.payload_json<>excluded.payload_json OR wta_snapshots.expires_at<>excluded.expires_at)
+        AND (? OR coalesce(json_extract(wta_snapshots.payload_json, '$.complete'), 0)=0)`)
+        .bind(ITF_DRAW_INDEX, key, index, iso(now), ends + 2 * DAY, ...saved, Number(complete));
+}
+
 async function collectDrawsheet(db, env, queue, fetcher, now) {
     const job = queue[0], key = drawKey(job);
     let result;
@@ -189,11 +220,23 @@ async function collectDrawsheet(db, env, queue, fetcher, now) {
         }
         if (result.data) {
             const payload = JSON.stringify(result.data);
-            await requireWtargStorage(db, env, storageCharge(payloadBytes(payload)));
-            const saved = await db.prepare(`INSERT INTO wta_snapshots(kind,scope,payload_json,fetched_at,expires_at) VALUES(?,?,?,?,?)
+            const index = drawIndexStatement(db, job, key, result.data, now);
+            const storage = await requireWtargStorage(db, env, storageCharge(payloadBytes(payload), index ? 2 : 1));
+            const raw = db.prepare(`INSERT INTO wta_snapshots(kind,scope,payload_json,fetched_at,expires_at) VALUES(?,?,?,?,?)
                 ON CONFLICT(kind,scope) DO UPDATE SET payload_json=excluded.payload_json,
                 fetched_at=excluded.fetched_at,expires_at=excluded.expires_at WHERE fetched_at<=excluded.fetched_at`)
-                .bind(KIND, key, payload, iso(now), now + 14 * DAY).run();
+                .bind(KIND, key, payload, iso(now), now + 14 * DAY);
+            const [history] = await changedHistory(db, itfHistoryEvents(job, result.data, now));
+            const statements = index ? [raw, index] : [raw];
+            if (history && storage.projectedBytes + history.charge <= storage.limitBytes) {
+                statements.push(db.prepare(`INSERT INTO wta_snapshots(kind,scope,payload_json,fetched_at)
+                    SELECT ?,?,?,? WHERE EXISTS (
+                        SELECT 1 FROM wta_snapshots WHERE kind=? AND scope=? AND fetched_at=?)
+                    ON CONFLICT(kind,scope) DO UPDATE SET payload_json=excluded.payload_json,fetched_at=excluded.fetched_at
+                    WHERE wta_snapshots.fetched_at<=excluded.fetched_at AND wta_snapshots.payload_json<>excluded.payload_json`)
+                    .bind(history.kind, history.scope, history.serialized, iso(now), KIND, key, iso(now)));
+            }
+            const saved = statements.length > 1 ? (await db.batch(statements))[0] : await raw.run();
             if (saved.meta?.changes) counts.draws_saved = 1;
             if (job.retried) counts.recovered_after_block = 1;
         } else if (result.outcome !== "unpublished_draws") {

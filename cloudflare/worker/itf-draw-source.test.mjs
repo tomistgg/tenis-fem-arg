@@ -2,9 +2,10 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 import { Miniflare } from "miniflare";
-import { readItfDrawSource, scheduledItfDrawSource } from "./itf-draw-source.mjs";
+import { ITF_DRAW_INDEX, readItfDrawSource, scheduledItfDrawSource } from "./itf-draw-source.mjs";
 import { pruneSharedData } from "./shared-store.mjs";
 import { getWtargCollectorRoute } from "./wtarg-collector.mjs";
+import worker from "./worker-source.mjs";
 
 const now = Date.parse("2026-11-12T12:15:00Z");
 const payload = { koGroups: [{ rounds: [{ matches: [{ teams: [{ players: [{ nationality: "ARG" }] }, {}] }] }] }] };
@@ -54,6 +55,85 @@ test("the Worker fetches eligible singles once per slot and saves the shared res
     assert.deepEqual(JSON.parse(daily.payload_json), {
         slots_started: 1, draws_queued: 2, requests: 2, valid_draws: 2, draws_saved: 2, draws_checked: 2,
     });
+});
+
+test("the public menu and bracket appear from ITF collection before a site release", async t => {
+    const env = await setup(t);
+    let time = Date.parse("2026-11-16T12:15:00Z");
+    t.mock.method(Date, "now", () => time);
+    const db = env.ENTRY_LISTS_DB;
+    const played = { matchId: 900, MatchTypeCode: "S", playStatusCode: "PC", teams: [
+        { isWinner: false, players: [{ playerId: 800, nationality: "ARG", givenName: "Ana", familyName: "Dos" }],
+            scores: [{ score: 6, losingScore: 4 }] },
+        { isWinner: true, players: [{ playerId: 801, nationality: "ITA", givenName: "Bea", familyName: "Uno" }],
+            scores: [{ score: 7 }] },
+    ] };
+    const fetcher = async url => {
+        const match = structuredClone(played);
+        if (url.searchParams.get("eventClassificationCode") === "M") match.matchId++;
+        if (url.searchParams.get("tournamentId") === "200") match.teams[0].players[0].nationality = "ITA";
+        return Response.json({ koGroups: [{ rounds: [{ roundDesc: "Final", matches: [match] }] }] });
+    };
+    const menu = async () => (await (await worker.fetch(new Request("https://relay.example/wtarg/v1/itf-draws"), env)).json())
+        .snapshot.tournaments;
+    assert.deepEqual(await menu(), []);
+    await scheduledItfDrawSource(env, { now: time, fetcher });
+    assert.deepEqual((await menu())[0].types, ["QS"]);
+    time += 60000;
+    await scheduledItfDrawSource(env, { now: time, fetcher });
+    assert.deepEqual(await menu(), [{ key: "w-itf-arg-2026-100", name: "W15 Example", country: "ARG",
+        start_date: "2026-11-09", end_date: "2026-11-15", types: ["MDS", "QS"] }]);
+    const indexRows = () => db.prepare("SELECT scope, fetched_at FROM wta_snapshots WHERE kind = ? AND scope LIKE '100_%' ORDER BY scope")
+        .bind(ITF_DRAW_INDEX).all();
+    const original = (await indexRows()).results;
+    for (const step of [1, 1, 27, 1]) {
+        time += step * 60000;
+        await scheduledItfDrawSource(env, { now: time, fetcher });
+    }
+    assert.deepEqual((await indexRows()).results, original);
+    const schedule = await worker.fetch(new Request("https://relay.example/wtarg/v1/itf-schedule",
+        { headers: { Origin: "https://wtarg.com" } }), env);
+    assert.equal(schedule.headers.get("Access-Control-Allow-Origin"), "https://wtarg.com");
+    const { rosters } = (await schedule.json()).snapshot;
+    assert.ok(rosters.some(draw => draw.key === "w-itf-arg-2026-100" && draw.type === "MDS" &&
+        draw.complete && draw.players[0]?.id === "800"));
+    assert.ok(rosters.some(draw => draw.key === "w-itf-arg-2026-200" && draw.complete && !draw.players.length));
+    assert.ok((await menu()).every(event => event.key !== "w-itf-arg-2026-200"));
+
+    const tournament = { tournamentGroup: { id: 21, name: "Example" }, year: 2026, level: "WTA 125",
+        startDate: "2026-11-09", endDate: "2026-11-15" };
+    const wtaMatch = { MatchID: "LS001", MatchState: "F", DrawLevelType: "M", DrawMatchType: "S", RoundID: "F",
+        LastUpdated: "2026-11-15T18:00:00Z", Winner: "2", PlayerIDA: "20", PlayerIDB: "21",
+        PlayerNameFirstA: "Ana", PlayerNameLastA: "Dos", PlayerNameFirstB: "Bea", PlayerNameLastB: "Uno",
+        ScoreSet1A: 7, ScoreSet1B: 6, ScoreTbSet1: 4 };
+    await db.prepare("INSERT INTO wta_snapshots VALUES('wta_singles_archive','21:2026',?,?,NULL)")
+        .bind(JSON.stringify({ tournament, matches: [wtaMatch] }), "2026-11-15T18:00:00Z").run();
+
+    const call = (path, method = "GET") => worker.fetch(new Request(`https://relay.example/wtarg/v1/draw-results/${path}`,
+        { method, headers: { Origin: "https://wtarg.com" } }), env);
+    const itf = await call("itf/w-itf-arg-2026-100/MDS");
+    assert.equal(itf.headers.get("Access-Control-Allow-Origin"), "https://wtarg.com");
+    const bracket = (await itf.json()).snapshot;
+    assert.deepEqual(bracket?.matches, [{ round: 1, slot: 0, winner: "801", loser: "800", score: "76(4)" }]);
+    assert.deepEqual(bracket.draw.players.map(player => [player.pos, player.name]), [[1, "DOS, Ana"], [2, "UNO, Bea"]]);
+    const wta = await call("wta/21/2026");
+    assert.deepEqual((await wta.json()).snapshot?.matches, [{ node: 1, winner: "Dos, Ana", loser: "Uno, Bea", score: "76(4)" }]);
+    assert.equal((await call("itf/w-itf-arg-2026-100/MDS", "POST")).status, 405);
+    assert.equal((await call("itf/w-itf-arg-2026-100/MDD")).status, 404);
+    time += 86400000;
+    assert.deepEqual(await menu(), []);
+    assert.equal((await (await call("itf/w-itf-arg-2026-100/MDS")).json()).snapshot, null);
+    assert.equal((await (await call("wta/21/2026")).json()).snapshot, null);
+    await pruneSharedData(db, time + 15 * 86400000);
+    const historyUrl = "https://relay.example/wtarg/v1/match-history";
+    const history = await (await worker.fetch(new Request(historyUrl), env)).json();
+    assert.deepEqual(history.rows.map(row => [row._matchId, row.ROUND, row.DATE, row.SCORE]), [
+        ["901", "Final", "2026-11-16", "7-6(4)"], ["900", "QR1", "2026-11-16", "7-6(4)"],
+    ]);
+    assert.ok(history.rows.every(row => row._eventEndDate === "2026-11-15" && row._mainDrawSize === undefined));
+    assert.equal(history.next, null);
+    assert.equal((await worker.fetch(new Request(historyUrl + "?since=2026-11-31"), env)).status, 400);
+    assert.equal((await worker.fetch(new Request(historyUrl, { method: "POST" }), env)).status, 405);
 });
 
 test("a blocked response waits before its one retry and keeps the last good drawsheet", async t => {

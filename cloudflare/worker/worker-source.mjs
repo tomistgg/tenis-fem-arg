@@ -146,11 +146,12 @@ export default {
         const url = new URL(request.url);
         const collectorRoute = getWtargCollectorRoute(url.pathname);
         if (collectorRoute && !collectorRoute.public) return wtargCollectorResponse(request, env);
-        const wtargRead = ["/entry-lists", "/data/rankings", "/data/wta-calendar"].includes(url.pathname);
+        const sharedRoute = getSharedRoute(url.pathname);
+        const wtargRead = ["/entry-lists", "/data/rankings", "/data/wta-calendar"].includes(url.pathname) ||
+            sharedRoute && !sharedRoute.refresh && url.pathname.startsWith("/data/rankings/");
         const allowedOrigin = (url.pathname.startsWith("/wtarg/") || wtargRead) &&
             ["https://wtarg.com", "https://www.wtarg.com"].includes(origin) ? origin : ALLOWED_ORIGIN;
         const entryRoute = ["/entry-lists", "/entry-lists/refresh"].includes(url.pathname);
-        const sharedRoute = getSharedRoute(url.pathname);
         const wtargRoute = getWtargRoute(url.pathname);
         const methods = collectorRoute ? collectorRoute.method + ", OPTIONS" :
             url.pathname === "/entry-lists/refresh" || sharedRoute?.refresh ? "POST, OPTIONS" : "GET, OPTIONS";
@@ -175,7 +176,7 @@ export default {
         }
 
         if (collectorRoute) return wtargCollectorResponse(request, env, headers);
-        if (wtargRoute) return wtargDataResponse(request, env, headers);
+        if (wtargRoute) return wtargDataResponse(request, env, headers, ctx);
 
         if (entryRoute || sharedRoute) {
             if (request.method === "POST" && origin !== ALLOWED_ORIGIN) {
@@ -189,7 +190,7 @@ export default {
                     return json({ error: "Refresh accepts an empty request only." }, 400);
                 }
             }
-            return entryRoute ? entryListResponse(request, env, headers) : sharedDataResponse(request, env, headers);
+            return entryRoute ? entryListResponse(request, env, headers) : sharedDataResponse(request, env, headers, undefined, ctx);
         }
         if (url.pathname === "/health") {
             return json({ ok: true });

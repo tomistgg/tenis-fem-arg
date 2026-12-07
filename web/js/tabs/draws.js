@@ -1,10 +1,16 @@
             // ===== DRAWS =====
             let currentDrawTKey = '';
             let currentDrawType = 'MDS';
+            const liveDraws = new Map();
+            let liveItfEvents = new Map();
+            let liveItfCatalogueCheck = null;
 
             function setDrawTournamentPickerLabel(container, option) {
                 container.replaceChildren();
-                if (!option) return;
+                if (!option) {
+                    container.textContent = window.WTARG_I18N?.translate('Select tournament') || 'Select tournament';
+                    return;
+                }
 
                 const country = (option.dataset.country || '').toUpperCase();
                 const flagSlot = document.createElement('span');
@@ -66,17 +72,27 @@
                     menu.appendChild(item);
                 }
 
-                Array.from(select.children).forEach(group => {
-                    if (group.tagName === 'OPTGROUP') {
-                        const heading = document.createElement('div');
-                        heading.className = 'draws-tournament-week';
-                        heading.textContent = group.label;
-                        menu.appendChild(heading);
-                        Array.from(group.children).forEach(addOption);
-                    } else if (group.tagName === 'OPTION') {
-                        addOption(group);
+                picker._rebuildDrawOptions = () => {
+                    const focused = document.activeElement?._drawOption?.value;
+                    menu.querySelectorAll('.draws-tournament-week, .draws-tournament-option').forEach(item => item.remove());
+                    Array.from(select.children).forEach(group => {
+                        if (group.tagName === 'OPTGROUP') {
+                            const heading = document.createElement('div');
+                            heading.className = 'draws-tournament-week';
+                            heading.textContent = group.label;
+                            menu.appendChild(heading);
+                            Array.from(group.children).forEach(addOption);
+                        } else if (group.tagName === 'OPTION') {
+                            addOption(group);
+                        }
+                    });
+                    if (focused && !menu.hidden) {
+                        const replacement = Array.from(menu.querySelectorAll('.draws-tournament-option'))
+                            .find(item => item._drawOption.value === focused);
+                        (replacement || toggle).focus();
                     }
-                });
+                    syncDrawTournamentPicker();
+                };
 
                 toggle.addEventListener('click', () => {
                     const willOpen = menu.hidden;
@@ -116,7 +132,73 @@
                 });
 
                 picker.dataset.initialized = '1';
-                syncDrawTournamentPicker();
+                picker._rebuildDrawOptions();
+            }
+
+            function applyLiveItfCatalogue(events) {
+                if (JSON.stringify(events) === JSON.stringify([...liveItfEvents.values()])) return;
+                const picker = document.getElementById('draws-tournament-picker');
+                const select = document.getElementById('draws-tournament-select');
+                if (!picker || !select) return;
+                initDrawTournamentPicker();
+                liveItfEvents = new Map(events.map(event => [event.key, event]));
+                select.querySelectorAll('option[data-live-itf]').forEach(option => {
+                    if (!liveItfEvents.has(option.value)) {
+                        liveDraws.delete(option.value + '|MDS');
+                        liveDraws.delete(option.value + '|QS');
+                        option.remove();
+                    }
+                });
+                select.querySelectorAll('optgroup[data-live-itf]:empty').forEach(group => group.remove());
+                const existing = new Map(Array.from(select.options, option => [option.value, option]));
+                for (const event of events) {
+                    const existingOption = existing.get(event.key);
+                    if (existingOption) {
+                        if (existingOption.dataset.liveItf) {
+                            existingOption.textContent = event.name;
+                            existingOption.dataset.country = event.country;
+                        }
+                        continue;
+                    }
+                    const monday = new Date(event.start_date + 'T00:00:00Z');
+                    monday.setUTCDate(monday.getUTCDate() - (monday.getUTCDay() + 6) % 7);
+                    const week = 'WEEK OF ' + monday.toLocaleDateString('en-US', {
+                        month: 'long', day: 'numeric', timeZone: 'UTC',
+                    }).toUpperCase();
+                    let group = Array.from(select.children).find(item => item.label === week);
+                    if (!group) {
+                        group = document.createElement('optgroup');
+                        group.label = week;
+                        group.dataset.liveItf = '1';
+                        select.appendChild(group);
+                    }
+                    const option = new Option(event.name, event.key);
+                    option.dataset.country = event.country;
+                    option.dataset.liveItf = '1';
+                    group.appendChild(option);
+                }
+                picker._rebuildDrawOptions();
+                if (!currentDrawTKey || select.value !== currentDrawTKey) onDrawTournamentChange(select.value);
+                else {
+                    const types = drawTypesFor(currentDrawTKey);
+                    if (!types.includes(currentDrawType)) onDrawTournamentChange(currentDrawTKey);
+                    else updateDrawTypeButtons(types);
+                }
+            }
+
+            async function refreshLiveItfCatalogue() {
+                if (_currentTabName !== 'draws' || document.visibilityState === 'hidden' || !window.readLiveItfDraws) return;
+                if (!liveItfCatalogueCheck || Date.now() - liveItfCatalogueCheck.started >= 60000) {
+                    liveItfCatalogueCheck = { started: Date.now(), pending: window.readLiveItfDraws() };
+                }
+                const events = await liveItfCatalogueCheck.pending;
+                if (events && _currentTabName === 'draws') applyLiveItfCatalogue(events);
+            }
+
+            function drawTypesFor(key) {
+                const saved = new Set(drawsTournamentInfo[key]?.types || []);
+                for (const type of liveItfEvents.get(key)?.types || []) saved.add(type);
+                return ['QS', 'MDS', 'MDD'].filter(type => saved.has(type));
             }
 
             function onDrawTournamentChange(tKey) {
@@ -124,9 +206,7 @@
                 const select = document.getElementById('draws-tournament-select');
                 if (select && select.value !== tKey) select.value = tKey;
                 syncDrawTournamentPicker();
-                const info = drawsTournamentInfo[tKey];
-                if (!info) return;
-                const types = info.types || [];
+                const types = drawTypesFor(tKey);
                 if (types.length > 0 && !types.includes(currentDrawType)) {
                     currentDrawType = types[0];
                 }
@@ -160,19 +240,50 @@
             function loadDraw() {
                 currentDrawFilterRound = 0;
                 document.getElementById('draw-filter-reset').classList.remove('visible');
+                renderSelectedDraw();
+                void refreshLiveDraw();
+            }
+
+            function renderSelectedDraw() {
                 const key = currentDrawTKey + '|' + currentDrawType;
-                const data = drawsData[key];
+                const snapshot = liveDraws.get(key)?.snapshot;
+                const saved = drawsData[key];
+                const data = saved?.players?.length ? saved : snapshot?.draw;
                 const bracket = document.getElementById('draw-bracket');
                 bracket.classList.toggle('draw-wtn', _drawWtnVisible && ['MDS', 'QS'].includes(currentDrawType));
                 if (!data || !data.players || data.players.length === 0) {
                     bracket.innerHTML = '<div class="draw-no-draws">No draw available</div>';
                     return;
                 }
-                renderBracket(data, bracket);
+                renderBracket(data, bracket, snapshot?.matches);
+            }
+
+            async function refreshLiveDraw() {
+                if (_currentTabName !== 'draws' || document.visibilityState === 'hidden') return;
+                const tournament = currentDrawTKey, type = currentDrawType;
+                const key = tournament + '|' + type;
+                if (!window.readLiveDrawResults || !drawsData[key]?.players?.length &&
+                    !liveItfEvents.get(tournament)?.types.includes(type)) return;
+                const state = liveDraws.get(key) || {};
+                if (Date.now() - (state.checked || 0) < 60000) return;
+                state.checked = Date.now();
+                liveDraws.set(key, state);
+                const snapshot = await window.readLiveDrawResults(tournament, type);
+                if (!snapshot || !snapshot.matches.length && !snapshot.draw?.players?.length ||
+                    snapshot.fetched_at === state.snapshot?.fetched_at) return;
+                state.snapshot = snapshot;
+                if (_currentTabName !== 'draws' || tournament !== currentDrawTKey || type !== currentDrawType) return;
+                const round = currentDrawFilterRound;
+                renderSelectedDraw();
+                if (round > 0) {
+                    currentDrawFilterRound = 0;
+                    filterDrawFromRound(round);
+                }
             }
 
             function updateDraw() {
                 initDrawTournamentPicker();
+                void refreshLiveItfCatalogue();
                 const sel = document.getElementById('draws-tournament-select');
                 if (!sel) return;
                 if (!currentDrawTKey && sel.value) {
@@ -283,6 +394,7 @@
 
             function getWinnerPlayer(match, players) {
                 if (!match || !match.winner_name) return null;
+                if (Number.isInteger(match.winner_pos)) return players.find(player => player.pos === match.winner_pos) || null;
                 for (const p of players) {
                     if (isMatchWinner(p.name, match.winner_name)) return p;
                 }
@@ -355,15 +467,15 @@
                 const scoreData = matchConcluded ? parseScore(scoreText) : null;
                 const winnerPlayer = matchConcluded ? getWinnerPlayer(match, players) : null;
                 const showWalkover = !!(matchConcluded && scoreData && scoreData.walkover);
-                const p1IsWinner = winnerPlayer && p1 && isMatchWinner(p1.name, match.winner_name);
-                const p2IsWinner = winnerPlayer && p2 && isMatchWinner(p2.name, match.winner_name);
+                const isWinner = player => winnerPlayer && player && (Number.isInteger(match.winner_pos)
+                    ? player.pos === match.winner_pos : isMatchWinner(player.name, match.winner_name));
                 return '<div class="draw-match">' +
-                    renderPlayer(p1, isBye1, isQ1, p1IsWinner, true, matchConcluded ? scoreData : null, matchConcluded, showWalkover) +
-                    renderPlayer(p2, isBye2, isQ2, p2IsWinner, false, matchConcluded ? scoreData : null, matchConcluded, showWalkover) +
+                    renderPlayer(p1, isBye1, isQ1, isWinner(p1), true, matchConcluded ? scoreData : null, matchConcluded, showWalkover) +
+                    renderPlayer(p2, isBye2, isQ2, isWinner(p2), false, matchConcluded ? scoreData : null, matchConcluded, showWalkover) +
                     '</div>';
             }
 
-            function renderBracket(data, container) {
+            function renderBracket(data, container, liveResults = []) {
                 const players = data.players || [];
                 const matches = data.matches || [];
                 const byes = new Set(data.byes || []);
@@ -373,11 +485,34 @@
                 const playersByPos = new Map(players.map(p => [p.pos, p]));
                 const playerPosSet = new Set(players.map(p => p.pos));
                 const matchMap = new Map(matches.map(m => [`${m.round}:${m.match_num}`, m]));
+                const liveItf = currentDrawTKey.startsWith('w-itf-');
+                const liveBySlot = new Map(liveResults.map(result => [
+                    liveItf ? `${result.round}:${result.slot}` : result.node, result,
+                ]));
                 container.dataset.drawType = currentDrawType;
                 const isQualifying = (data.draw_type || '').toUpperCase().includes('QUAL') || currentDrawType === 'QS';
 
                 function getMatch(roundNum, matchNum) {
                     return matchMap.get(`${roundNum}:${matchNum}`) || null;
+                }
+
+                function matchWithLiveResult(roundNum, slot, p1, p2) {
+                    const saved = getMatch(roundNum, slot);
+                    const key = `${roundNum}:${slot}`;
+                    const latest = liveBySlot.get(liveItf ? key : 2 ** (numRounds - roundNum) + slot);
+                    if (saved?.winner_name && saved.score || !p1 || !p2 || !latest?.score) return saved;
+                    const nameKey = name => String(name || '').normalize('NFD').replace(/\p{M}/gu, '')
+                        .toLowerCase().replace(/[^a-z0-9]/g, '');
+                    const identity = player => liveItf ? String(player.itf_id || '') : nameKey(player.name);
+                    const winner = liveItf ? latest.winner : nameKey(latest.winner);
+                    const loser = liveItf ? latest.loser : nameKey(latest.loser);
+                    if (!winner || !loser || winner === loser) return saved;
+                    const actual = identity(p1) === winner && identity(p2) === loser ? p1 :
+                        identity(p2) === winner && identity(p1) === loser ? p2 : null;
+                    if (!actual) return saved;
+                    const match = { winner_name: actual.name, winner_pos: actual.pos, score: latest.score };
+                    matchMap.set(key, match);
+                    return match;
                 }
 
                 function formatRoundLabel(label, roundIdx) {
@@ -444,15 +579,15 @@
                             const isBye2 = byes.has(pos2) || (treatEmptyFirstRoundQualAsBye && !p2);
                             const isQ1 = !p1 && !isBye1;
                             const isQ2 = !p2 && !isBye2;
-                            const match = getMatch(1, m);
+                            const match = matchWithLiveResult(1, m, p1, p2);
                             html += '<div class="draw-match-wrapper">' + renderMatch(p1, p2, isBye1, isBye2, isQ1, isQ2, match, players) + '</div>';
                         }
                     } else {
                         const numMatches = Math.floor(drawSize / Math.pow(2, r + 1));
                         for (let m = 0; m < numMatches; m++) {
-                            const match = getMatch(r + 1, m);
                             const p1 = getAdvancer(r, m * 2);
                             const p2 = getAdvancer(r, m * 2 + 1);
+                            const match = matchWithLiveResult(r + 1, m, p1, p2);
                             const groupStart = m * Math.pow(2, r + 1) + 1;
                             const halfSize = Math.pow(2, r);
                             const topStart = groupStart;
@@ -542,6 +677,11 @@
             }
 
             let currentDrawFilterRound = 0;
+
+            setInterval(() => {
+                void refreshLiveItfCatalogue();
+                void refreshLiveDraw();
+            }, 60000);
 
             function filterDrawFromRound(r) {
                 const container = document.getElementById('draw-bracket');

@@ -1,3 +1,6 @@
+import { getLiveDrawRoute, liveDrawResponse } from "./wtarg-live-draws.mjs";
+import { liveHistoryResponse } from "./wtarg-live-history.mjs";
+
 const ID = /^[a-f0-9]{64}$/;
 const RESOURCE = /^(?:bootstrap|identities|history|rankings-latest|rankings-\d{4})$/;
 const MAX_PART_BYTES = 1000000;
@@ -9,6 +12,9 @@ const digest = async text => Array.from(new Uint8Array(await crypto.subtle.diges
     .map(value => value.toString(16).padStart(2, "0")).join("");
 
 export function getWtargRoute(pathname) {
+    if (pathname === "/wtarg/v1/match-history") return { liveHistory: true };
+    const liveDraw = getLiveDrawRoute(pathname);
+    if (liveDraw) return { liveDraw };
     if (pathname === "/wtarg/v1/manifest") return { current: true };
     const match = /^\/wtarg\/v1\/releases\/([a-f0-9]{64})\/(manifest|resources\/([a-z0-9-]+)\/parts\/(0|[1-9]\d{0,2}))$/.exec(pathname);
     if (!match || match[3] && !RESOURCE.test(match[3])) return null;
@@ -109,13 +115,15 @@ async function assetPart(env, releaseId, resource, index) {
     return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
 }
 
-export async function wtargDataResponse(request, env, headers = {}) {
+export async function wtargDataResponse(request, env, headers = {}, ctx) {
     const json = (data, status = 200) => Response.json(data, { status, headers });
     const route = getWtargRoute(new URL(request.url).pathname);
     if (!route) return json({ error: "Unknown WTARG resource." }, 404);
     if (request.method !== "GET") return new Response(null, { status: 405, headers: { ...headers, Allow: "GET, OPTIONS" } });
     if (!env.ENTRY_LISTS_DB) return json({ error: "WTARG data is not available yet." }, 503);
     try {
+        if (route.liveDraw) return await liveDrawResponse(request, env, headers, route.liveDraw, ctx);
+        if (route.liveHistory) return await liveHistoryResponse(request, env.ENTRY_LISTS_DB, headers, ctx);
         let releaseId = route.releaseId;
         if (route.current) {
             const saved = await readWtargSnapshot(env.ENTRY_LISTS_DB, "wtarg:read_current", "global");

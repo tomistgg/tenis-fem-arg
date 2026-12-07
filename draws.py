@@ -2,7 +2,7 @@
 
 import re
 import time
-from datetime import date
+from datetime import date, timedelta
 
 import fitz  # type: ignore[import-untyped]
 import requests
@@ -27,6 +27,11 @@ _WTA_API_HEADERS = {
     "Referer": "https://www.wtatennis.com/",
     "account": "wta",
 }
+
+
+def draw_results_window_start(today: date) -> date:
+    """Keep the bracket visible and eligible for final reports the day after an event ends."""
+    return today - timedelta(days=1)
 
 
 def _extract_tournament_id(url):

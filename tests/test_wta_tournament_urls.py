@@ -108,10 +108,11 @@ def test_draw_groups_keep_ongoing_tournament_from_previous_week(monkeypatch):
     assert CINCINNATI_URL in groups["Week of August 10"]
 
 
-def test_draw_groups_drop_tournament_after_end_date(monkeypatch):
+def test_draw_groups_still_include_sunday_tournament_when_checking_finals_on_monday(monkeypatch):
     monkeypatch.setattr(wta, "madrid_today", lambda: date(2026, 8, 24))
     monkeypatch.setattr(wta, "_fetch_wta_tournaments_raw", lambda: [_cincinnati_tournament()])
 
-    groups = wta.get_draws_tournament_list()
+    assert CINCINNATI_URL in wta.get_draws_tournament_list()["Week of August 10"]
 
-    assert groups == {}
+    monkeypatch.setattr(wta, "madrid_today", lambda: date(2026, 8, 25))
+    assert wta.get_draws_tournament_list() == {}

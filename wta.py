@@ -26,6 +26,7 @@ from config import (
     WTA_RANKINGS_CSV_83_99,
     resolve_player_display_name,
 )
+from draws import draw_results_window_start
 from http_client import SlidingWindowRateLimiter, get_with_retry
 from pipeline_errors import PipelineError
 from ranking_publication import (
@@ -181,9 +182,10 @@ def build_tournament_groups():
 def get_draws_tournament_list():
     """Get WTA tournaments for the draws page.
 
-    Show ongoing tournaments plus tournaments starting this week or next week.
+    Show recently ended, ongoing, and upcoming tournaments for this week and next.
     """
     today = madrid_today()
+    results_start = draw_results_window_start(today)
     current_monday = today - timedelta(days=today.weekday())
     two_weeks_later = current_monday + timedelta(weeks=2)
 
@@ -221,7 +223,7 @@ def get_draws_tournament_list():
                 event_end = date.fromisoformat(str(end_date)[:10])
             except (TypeError, ValueError):
                 continue
-            if event_end < today:
+            if event_end < results_start:
                 continue
         else:
             if not (monday < two_weeks_later):

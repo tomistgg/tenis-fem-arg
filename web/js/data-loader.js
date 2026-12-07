@@ -101,7 +101,9 @@
 
     const sharedReads = new Map();
     global.readSharedWtaSnapshot = function readSharedWtaSnapshot(resource) {
-        const path = { entries: '/entry-lists', rankings: '/data/rankings', calendar: '/data/wta-calendar' }[resource];
+        const path = { entries: '/entry-lists', rankings: '/data/rankings', calendar: '/data/wta-calendar',
+            rankingWeeks: '/data/rankings/weeks' }[resource] ||
+            (/^\d{4}-\d{2}-\d{2}$/.test(resource) ? '/data/rankings/' + resource : null);
         const config = meta('wtarg-api');
         if (!path || !config) return Promise.resolve(null);
         const previous = sharedReads.get(resource);
@@ -111,6 +113,88 @@
             .catch(() => null);
         sharedReads.set(resource, {pending, started: Date.now()});
         return pending;
+    };
+
+    global.readLiveDrawResults = async function readLiveDrawResults(tournament, type) {
+        const config = meta('wtarg-api');
+        if (!config) return null;
+        let path;
+        if (/^w-itf-[a-z]{3}-\d{4}-\d{1,6}$/.test(tournament) && ['MDS', 'QS'].includes(type)) {
+            path = `itf/${tournament}/${type}`;
+        } else if (type === 'MDS') {
+            const wta = /^https:\/\/www\.wtatennis\.com\/tournaments\/([1-9]\d{0,9})\/[^/]+\/(\d{4})\/player-list$/.exec(tournament);
+            if (wta) path = `wta/${wta[1]}/${wta[2]}`;
+        }
+        if (!path) return null;
+        try {
+            const response = await fetchJson(`${apiOrigin(config)}/wtarg/v1/draw-results/${path}`, 256 * 1024, 6000);
+            const snapshot = response?.snapshot;
+            if (!Array.isArray(snapshot?.matches) || !Number.isFinite(Date.parse(snapshot.fetched_at))) return null;
+            return { ...snapshot, matches: snapshot.matches.filter(match => record(match) &&
+                typeof match.winner === 'string' && typeof match.loser === 'string' && typeof match.score === 'string') };
+        } catch {
+            return null;
+        }
+    };
+
+    global.readLiveItfDraws = async function readLiveItfDraws() {
+        const config = meta('wtarg-api');
+        if (!config) return null;
+        try {
+            const response = await fetchJson(`${apiOrigin(config)}/wtarg/v1/itf-draws`, 128 * 1024, 6000);
+            const tournaments = response?.snapshot?.tournaments;
+            if (!Array.isArray(tournaments)) return null;
+            return tournaments.filter(event => record(event) && /^w-itf-[a-z]{3}-\d{4}-\d{1,6}$/.test(event.key) &&
+                typeof event.name === 'string' && typeof event.country === 'string' &&
+                /^\d{4}-\d{2}-\d{2}$/.test(event.start_date) && Number.isFinite(Date.parse(event.start_date)) &&
+                Array.isArray(event.types) && event.types.length && event.types.every(type => ['QS', 'MDS'].includes(type)));
+        } catch {
+            return null;
+        }
+    };
+
+    global.readLiveItfSchedule = async function readLiveItfSchedule() {
+        const config = meta('wtarg-api');
+        if (!config) return null;
+        try {
+            const response = await fetchJson(`${apiOrigin(config)}/wtarg/v1/itf-schedule`, 256 * 1024, 6000);
+            const rosters = response?.snapshot?.rosters;
+            if (!Array.isArray(rosters) || rosters.length > 256) return null;
+            return rosters.filter(draw => record(draw) && /^w-itf-[a-z]{3}-\d{4}-\d{1,6}$/.test(draw.key) &&
+                /^\d{4}-\d{2}-\d{2}$/.test(draw.start_date) && Number.isFinite(Date.parse(draw.start_date)) &&
+                ['MDS', 'QS'].includes(draw.type) && typeof draw.name === 'string' && typeof draw.complete === 'boolean' &&
+                typeof draw.country === 'string' && Array.isArray(draw.players) && draw.players.length <= 256 &&
+                draw.players.every(player => record(player) && /^[1-9]\d{0,14}$/.test(player.id) &&
+                    typeof player.name === 'string' && player.name.trim()));
+        } catch {
+            return null;
+        }
+    };
+
+    global.readLiveMatchHistory = async function readLiveMatchHistory() {
+        const config = meta('wtarg-api');
+        if (!config) return null;
+        const rows = [];
+        const frozen = Date.parse(global.WTARG_READ_API?.manifest?.sourceFrozenAt);
+        const since = Number.isFinite(frozen) ? new Date(frozen - 60 * 86400000).toISOString().slice(0, 10) : '';
+        let after = '';
+        try {
+            const origin = apiOrigin(config);
+            do {
+                const query = new URLSearchParams({ since, after });
+                const response = await fetchJson(`${origin}/wtarg/v1/match-history?${query}`, 1100000, 6000);
+                if (!Array.isArray(response?.rows) || response.next !== null &&
+                    (typeof response.next !== 'string' || response.next <= after)) return null;
+                rows.push(...response.rows.filter(row => record(row) && ['WTA', 'ITF'].includes(row.MATCH_TYPE) &&
+                    typeof row._matchId === 'string' && typeof row.TOURNAMENT_ID === 'string' &&
+                    /^\d{4}-\d{2}-\d{2}$/.test(row.DATE) && typeof row.SCORE === 'string' &&
+                    (row._winnerCountry === 'ARG' || row._loserCountry === 'ARG')));
+                after = response.next;
+            } while (after);
+            return rows;
+        } catch {
+            return null;
+        }
     };
 
     function releaseReader(origin, manifest) {

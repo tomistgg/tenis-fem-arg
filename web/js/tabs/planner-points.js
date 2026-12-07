@@ -2,6 +2,7 @@
 (function (global) {
     'use strict';
     const cache = new Map();
+    let cachedHistory = null, cachedRecent = null;
     const labels = {QR1: 'Qualifying round 1', QR2: 'Qualifying round 2', QR3: 'Qualifying round 3',
         R128: 'Round of 128', R64: 'Round of 64', R32: 'Round of 32', R16: 'Round of 16',
         QF: 'Quarterfinal', SF: 'Semifinal', F: 'Final', W: 'Title'};
@@ -54,6 +55,13 @@
         return addDays(event.endDate, daysToMonday + (['W15', 'W35'].includes(event.level) ? 7 : 0));
     }
     function breakdown(playerName, horizon) {
+        const history = _rtgsHistoryRows();
+        const recent = typeof recentHistoryRows !== 'undefined' ? recentHistoryRows : null;
+        if (cachedHistory !== history || cachedRecent !== recent) {
+            cachedHistory = history;
+            cachedRecent = recent;
+            cache.clear();
+        }
         const key = playerName + '|' + horizon;
         if (!cache.has(key)) cache.set(key, _rtgsComputeBreakdown(playerName.toUpperCase(), horizon));
         return cache.get(key);

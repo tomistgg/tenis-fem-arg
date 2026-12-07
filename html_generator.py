@@ -12,6 +12,7 @@ from urllib.parse import urlsplit
 
 from calendar_builder import format_week_label
 from config import (
+    CITY_CASE_FIXES,
     CONTINENT_KEYS,
     CONTINENT_LABELS,
     COUNTRY_TO_CONTINENT,
@@ -20,6 +21,7 @@ from config import (
     NAME_LOOKUP,
     PLAYER_IDENTITIES,
     PLAYER_MAPPING,
+    TOURNAMENT_NAME_OVERRIDES,
     load_player_mapping,
     player_name_only,
     resolve_player_display_name,
@@ -66,6 +68,8 @@ _FRONTEND_ASSETS = {
     "js/refresh.js": "assets/js/refresh.js",
     "js/router.js": "assets/js/router.js",
     "js/tabs/draws.js": "assets/js/tabs/draws.js",
+    "js/tabs/schedule.js": "assets/js/tabs/schedule.js",
+    "js/tabs/calendar.js": "assets/js/tabs/calendar.js",
     "js/tabs/roadtogs.js": "assets/js/tabs/roadtogs.js",
     "js/tabs/tstrength.js": "assets/js/tabs/tstrength.js",
     "js/tabs/planner.js": "assets/js/tabs/planner.js",
@@ -1074,6 +1078,7 @@ def generate_html(
     monday_map=None,
     entry_list_hidden_keys=None,
     *,
+    schedule=None,
     data_dir=None,
     site_root=None,
 ):
@@ -1445,6 +1450,7 @@ def generate_html(
 
     # Build table rows
     table_rows = ""
+    schedule_players = []
     week_keys = list(monday_map.values()) if monday_map else list(tournament_groups.keys())
     schedule_week_headers = "".join(
         f'<th class="col-week">{escape(week_label)}</th>'
@@ -1461,6 +1467,7 @@ def generate_html(
     for p_name in sorted([p["Player"] for p in players_data], key=get_sort_key):
         p = next(item for item in players_data if item["Player"] == p_name)
         player_display = _player_display_name(p["Player"])
+        schedule_players.append({"key": p["Key"], "name": player_display, "ranked": str(p["Rank"]).isdigit()})
         row = f'<tr data-name="{escape(player_display.lower(), quote=True)}">'
         mobile_name = "<br>".join(escape(part) for part in player_display.split())
         row += f'<td class="sticky-col col-name"><span class="desktop-only">{escape(player_display)}</span><span class="mobile-only">{mobile_name}</span></td>'
@@ -1717,7 +1724,8 @@ def generate_html(
     calendar_html += '<th class="cal-cont-header"></th>'
     for week in calendar_data:
         week_heading = re.sub(r"^Week of\s+", "", week["week_label"], flags=re.IGNORECASE)
-        calendar_html += f'<th class="cal-week-header">{escape(week_heading)}</th>'
+        monday = escape(week["monday_date"], quote=True)
+        calendar_html += f'<th class="cal-week-header" data-cal-week="{monday}">{escape(week_heading)}</th>'
     calendar_html += "</tr></thead><tbody>"
 
     calendar_html += '<tr class="cal-cutoff-row"><td class="cal-cont-label"></td>'
@@ -1762,7 +1770,14 @@ def generate_html(
                 weight_class = " cal-tournament-bold" if column_key in bold_calendar_keys else ""
                 wta_class = " cal-tournament-wta" if column_key in bold_calendar_keys else ""
                 display_name = escape(compact_tournament_name(t["name"]))
-                calendar_html += f'<span class="calendar-tournament {sc}{weight_class}{wta_class}" data-cal-filter="{fk}" data-cal-continent="{cont}" data-cal-surface="{sk}">{flag_prefix}{display_name}</span>'
+                key = escape(str(t.get("calendarKey", "")), quote=True)
+                start = escape(str(t.get("startDate", "")), quote=True)
+                country = escape(str(t.get("country", "")), quote=True)
+                calendar_html += (
+                    f'<span class="calendar-tournament {sc}{weight_class}{wta_class}" data-cal-filter="{fk}" '
+                    f'data-cal-continent="{cont}" data-cal-surface="{sk}" data-cal-key="{key}" '
+                    f'data-cal-start="{start}" data-cal-country="{country}">{flag_prefix}{display_name}</span>'
+                )
             calendar_html += "</td>"
         calendar_html += "</tr>"
 
@@ -2307,6 +2322,17 @@ def generate_html(
                                                  "draw": draw.group(1) if draw else ""})
     frontend_data = {
         "schemaVersion": 1,
+        "calendarPresentation": {
+            "continents": COUNTRY_TO_CONTINENT, "names": TOURNAMENT_NAME_OVERRIDES, "cities": CITY_CASE_FIXES,
+        },
+        "schedule": {
+            **(schedule or {}),
+            "events": {
+                key: {**event, "country": _entry_country_from_key(key, event)}
+                for key, event in (schedule or {}).get("events", {}).items()
+            },
+            "players": schedule_players,
+        },
         "planner": {
             **build_planner_data(source_data_dir),
             "gsDeadlines": planner_slam_deadlines(gs_data),

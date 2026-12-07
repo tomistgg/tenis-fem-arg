@@ -16,6 +16,8 @@ STATIC_ASSET_PAIRS = (
     ("web/js/data-loader.js", "assets/js/data-loader.js"),
     ("web/js/router.js", "assets/js/router.js"),
     ("web/js/tabs/draws.js", "assets/js/tabs/draws.js"),
+    ("web/js/tabs/schedule.js", "assets/js/tabs/schedule.js"),
+    ("web/js/tabs/calendar.js", "assets/js/tabs/calendar.js"),
     ("web/js/tabs/roadtogs.js", "assets/js/tabs/roadtogs.js"),
     ("web/js/tabs/tstrength.js", "assets/js/tabs/tstrength.js"),
     ("web/js/tabs/planner.js", "assets/js/tabs/planner.js"),
@@ -82,6 +84,8 @@ def test_generated_app_loads_data_before_static_application_scripts(offline_gene
         "assets/js/tabs/planner-points.js",
         "assets/js/tabs/planner.js",
         "assets/js/tabs/draws.js",
+        "assets/js/tabs/schedule.js",
+        "assets/js/tabs/calendar.js",
         "assets/js/router.js",
     )
     positions = []

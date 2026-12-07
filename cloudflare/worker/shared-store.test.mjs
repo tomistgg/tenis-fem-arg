@@ -157,6 +157,34 @@ test("ranking refresh preserves curated details and career bests without shiftin
     assert.equal(player.best_rank_year, 2026);
 });
 
+test("accepted ranking weeks survive rollover and same-week corrections", async t => {
+    let time = Date.parse("2026-11-09T10:00:00Z"), points = 1500;
+    const { db } = await setup(t, () => time);
+    const api = service(db, { async fetchJSON(_path, params) {
+        const page = Number(params.page);
+        const content = Array.from({ length: 100 }, (_, index) => {
+            const id = page * 100 + index + 1;
+            return { ranking: id, points: id === 1 ? points : 1, rankedAt: params.at,
+                player: { id, fullName: `Test Player ${id}`, countryCode: "ARG", dateOfBirth: "2000-01-01" } };
+        });
+        return { pageInfo: { page, numEntries: 1000 }, content };
+    } });
+    const read = async path => (await (await api.call(path)).json()).snapshot;
+    assert.equal((await api.finish("/data/players/refresh")).response.status, 200);
+    time = Date.parse("2026-11-12T19:00:00Z");
+    points = 1510;
+    assert.equal((await api.finish("/data/players/refresh")).response.status, 200);
+    time = Date.parse("2026-11-16T09:00:00Z");
+    points = 1550;
+    await pruneSharedData(db, time);
+    assert.equal((await api.finish("/data/players/refresh")).response.status, 200);
+    assert.deepEqual((await read("/data/rankings/weeks")).dates, ["2026-11-16", "2026-11-09"]);
+    assert.equal((await read("/data/rankings/2026-11-09")).rows[0].points, 1510);
+    assert.equal((await read("/data/rankings/2026-11-16")).rows[0].points, 1550);
+    assert.equal((await read("/data/rankings")).date, "2026-11-16");
+    assert.equal((await api.call("/data/rankings/2026-11-31")).status, 404);
+});
+
 test("title checkpoint and pending finals survive reloads, source failures, pruning and an old saved job", async t => {
     let current = Date.parse("2026-11-18T12:00:00Z");
     const { db, save } = await setup(t, () => current);
@@ -384,6 +412,36 @@ test("automatic calendar collection runs at 20:00 and 10:00 Madrid and keeps the
         "WHERE kind='calendar_source' AND scope='global'").first();
     assert.equal(saved.fetched_at, new Date(current).toISOString());
     assert.equal(saved.expires_at, current + CALENDAR_TTL);
+});
+
+test("calendar changes persist across refreshes and respect coverage and retention", async t => {
+    let time = now;
+    const { db, save } = await setup(t, () => time);
+    const original = {...tournament, startDate: "2026-11-30", endDate: "2026-12-06"};
+    const cancelled = {...original, tournamentGroup: {id: 101, name: "Cancelled"}};
+    const uncovered = {...original, tournamentGroup: {id: 102, name: "Outside coverage"}, year: 2028,
+        startDate: "2028-01-03", endDate: "2028-01-09"};
+    await save("calendar_source", "global", {...source, to: "2028-12-31", items: [original, cancelled, uncovered]});
+    const moved = {...original, startDate: "2026-12-07", endDate: "2026-12-13"};
+    const added = {...moved, tournamentGroup: {id: 103, name: "Added"}};
+    const api = service(db, { async fetchJSON() {
+        return { pageInfo: { page: 0, numEntries: 2 }, content: [moved, added] };
+    } });
+    const check = async () => {
+        assert.equal((await api.finish("/data/calendar/refresh")).response.status, 200);
+        return (await (await api.call("/data/wta-calendar")).json()).snapshot.changes;
+    };
+    const initial = await check();
+    assert.deepEqual(initial.map(group => group.date), ["2026-11-12"]);
+    assert.deepEqual(initial[0].changes.map(change => [change.action, (change.before || change.after).key]), [
+        ["changed", "wta:100:2026"], ["cancelled", "wta:101:2026"], ["added", "wta:103:2026"],
+    ]);
+    assert.deepEqual(initial[0].changes[0].fields, ["startDate", "endDate"]);
+    time += 86400000;
+    assert.deepEqual(await check(), initial);
+    time += 2 * 86400000;
+    await pruneSharedData(db, time);
+    assert.deepEqual(await check(), []);
 });
 
 test("a failing calendar job cannot starve healthy scheduled matches and rankings", async t => {

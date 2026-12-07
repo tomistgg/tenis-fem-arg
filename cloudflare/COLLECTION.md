@@ -8,6 +8,40 @@ pages read the saved shared WTA snapshots directly. The native WTARG collector a
 WTA calendar and ranking when they cover the required window. Saved WTARG data remains available for
 the historical rankings, ITF entry lists and WTA events outside the shared entry-list window.
 
+Draws reads completed scores for the selected WTA main singles or ITF singles bracket directly
+from Cloudflare's saved results. It applies a score only when both players match and the accepted
+bracket is missing that result. An eligible ITF draw with Argentine participation appears in the
+menu as soon as the scheduled Worker saves its drawsheet and menu entry together. The menu uses
+small cached records that are written only when their contents or expiry change. The website
+loads a newly published ITF bracket from the same saved drawsheet. New WTA brackets come from the
+accepted WTARG release.
+
+Match History loads the accepted archive and adds Argentine singles results observed by the shared
+Worker. WTA results use the existing shared collection and ITF uses the saved :15 and :45 drawsheets.
+The history snapshots survive drawsheet expiry and are only rewritten when a result changes.
+The browser checks for additions while Match History is visible. The accepted record wins when both
+sources contain a match, preserving reviewed dates and existing ranking details. ITF drawsheets omit
+the played-on date, so unarchived ITF matches retain the first observation's New York date. During
+rollout the native collector continues to provide fallback coverage. The public reads make no
+provider requests.
+
+Points Breakdown and the Tour Planner ledger use the same verified results. When the source
+publishes a draw size, the existing points tables use that size for the edition. Previously
+saved sizes remain available. A late ITF observation retains its Match History date and uses
+the tournament's scheduled end week for the points calculation.
+
+Schedule combines the accepted four-week view with shared WTA entry lists and the saved ITF
+singles rosters. A complete roster can remove an absent player or confirm a late entrant. Partial
+lists preserve existing players. The Worker serves the compact roster records from the ITF draw
+index and uses the existing collection schedule. ITF acceptance lists and WTA PDF draws still
+come from the accepted release.
+
+Calendar applies the verified WTA coverage to the combined saved table and preserves ITF and
+manual events. The Worker compares accepted editions and retains three Madrid calendar days of
+changes. New completed WTA ranking weeks and same-week corrections are stored in one compact
+D1 snapshot per week. The website merges those dates into the historical ranking picker and keeps
+using the existing Pages archive for older weeks.
+
 | Data | Schedule and execution path |
 | --- | --- |
 | WTA singles rankings | Cloudflare starts Monday at 10:00 Madrid time and retries hourly until a complete ranking is accepted. Thursday at 20:00 is a single correction check. The native collector can use the accepted snapshot for WTARG history. |

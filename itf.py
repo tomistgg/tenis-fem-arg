@@ -19,6 +19,7 @@ from config import (
     PLAYER_IDENTITY_INDEX,
     resolve_player_display_name,
 )
+from draws import draw_results_window_start
 from lazy_browser import LazyBrowserSession
 from pipeline_errors import DataValidationError, SourceRequestError
 from run_state import report_run_issue
@@ -1181,7 +1182,7 @@ def get_dynamic_itf_calendar(driver, num_weeks=3):
 def get_draws_itf_tournament_list(driver, *, include_next_week=False):
     """Get ITF tournaments for the draws page.
 
-    Show current + next week. Only include last week if the event is multi-week.
+    Show current and next week, plus recently ended or multi-week events from last week.
 
     Returns dict: week_label -> {tournamentKey -> {name, level, tournamentId, ...}}
     Requires Selenium driver to fetch tournamentIds via GetEventFilters.
@@ -1189,6 +1190,7 @@ def get_draws_itf_tournament_list(driver, *, include_next_week=False):
     from calendar_builder import format_week_label
 
     today = madrid_today()
+    results_start = draw_results_window_start(today).isoformat()
     current_monday = today - timedelta(days=today.weekday())
     past_monday = current_monday - timedelta(weeks=1)
     two_weeks_later = current_monday + timedelta(weeks=2)
@@ -1214,7 +1216,8 @@ def get_draws_itf_tournament_list(driver, *, include_next_week=False):
         if monday > current_monday and today.weekday() < 5 and not include_next_week:
             continue
         if monday < current_monday:
-            if not (monday == past_monday and is_multiweek):
+            end_date = (item.get("endDate") or "")[:10]
+            if end_date < results_start and not (monday == past_monday and is_multiweek):
                 continue
         else:
             if not (monday < two_weeks_later):

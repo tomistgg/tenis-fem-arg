@@ -1276,6 +1276,75 @@ def test_itf_event_filter_ids_for_next_week_are_deferred_on_weekdays(monkeypatch
     assert load_run_state(status_path)["issues"] == []
 
 
+def test_scheduled_draws_fill_sunday_finals_on_monday_and_remove_them_on_tuesday(monkeypatch):
+    wta_key = "https://www.wtatennis.com/tournaments/2056/angers-125/2026/player-list"
+    itf_key = "w-itf-per-2026-001"
+    today = date(2026, 12, 7)
+    incomplete = {"players": [{"name": "Player", "country": "ARG"}], "num_rounds": 2,
+                  "matches": [{"round": 1, "winner_name": "Player", "score": "61 61"}]}
+    final = {"round": 2, "winner_name": "Player", "score": "64 62"}
+    complete = {**incomplete, "matches": [*incomplete["matches"], final]}
+    brackets = {
+        key: {"name": name, "week": "Week of November 30", "startDate": "2026-11-30", "endDate": "2026-12-06",
+              "draws": {"MDS": incomplete}}
+        for key, name in ((wta_key, "WTA 125 Angers"), (itf_key, "W15 Lima"))
+    }
+    brackets[itf_key]["draws"]["QS"] = complete
+    saved = utils.compress_draws_store_cache(brackets)
+    completed, fetched = set(), []
+
+    monkeypatch.setattr(main, "madrid_today", lambda: today)
+    monkeypatch.setattr(main, "madrid_now", lambda: datetime.combine(today, datetime.min.time()))
+    monkeypatch.setattr(itf, "madrid_today", lambda: today)
+    monkeypatch.setattr(itf, "_fetch_itf_calendar_raw", lambda driver: [{
+        "tournamentKey": itf_key, "tournamentName": "W15 Lima", "startDate": "2026-11-30", "endDate": "2026-12-06",
+    }])
+    monkeypatch.setattr(itf, "_load_itf_event_filters_cache", lambda: {itf_key: 100})
+    monkeypatch.setattr(main, "_load_itf_event_filters_cache", lambda: {itf_key: 100})
+    monkeypatch.setattr(main, "tournament_draw_codes_with_definitive_no_nationality", lambda *args: {})
+    monkeypatch.setattr(main.subprocess, "run", lambda *args, **kwargs: None)
+    monkeypatch.setattr(main, "load_cache", lambda path: saved if path == main.DRAWS_STORE_CACHE_FILE else {})
+    monkeypatch.setattr(main, "set_cache_entry_meta", lambda *args, **kwargs: None)
+    monkeypatch.setattr(main, "mark_draw_completed", completed.add)
+    monkeypatch.setattr(main, "is_draw_completed", completed.__contains__)
+    monkeypatch.setattr(main, "load_wtn_cache", lambda path: {})
+    monkeypatch.setattr(main, "propagate_wtn", lambda *args, **kwargs: None)
+
+    def save(path, data, **kwargs):
+        if path == main.DRAWS_STORE_CACHE_FILE:
+            saved.clear()
+            saved.update(utils.compress_draws_store_cache(data))
+
+    def fetch_wta(key, year, *, start_date, draw_types):
+        assert (key, year, start_date, draw_types) == (wta_key, "2026", "2026-11-30", ["MDS"])
+        fetched.append(key)
+        return {"MDS": complete}
+
+    def fetch_itf(tid, **kwargs):
+        assert tid == 100 and "MDS" in kwargs["draw_types"]
+        fetched.append(itf_key)
+        return {"MDS": complete}, {}
+
+    monkeypatch.setattr(main, "save_json_file", save)
+    monkeypatch.setattr(main, "fetch_tournament_draws", fetch_wta)
+    monkeypatch.setattr(main, "fetch_itf_tournament_draws", fetch_itf)
+
+    main._collect_scheduled_itf_draws(driver=None)
+    assert set(fetched) == {itf_key, wta_key}
+    restored = utils.expand_draws_store_cache(saved)
+    for key in fetched:
+        assert restored[key]["draws"]["MDS"]["matches"][-1] == final
+
+    main._collect_scheduled_itf_draws(driver=None)
+    assert len(fetched) == 2
+    assert len(saved) == 2
+
+    today = date(2026, 12, 8)
+    main._collect_scheduled_itf_draws(driver=None)
+    assert len(fetched) == 2
+    assert saved == {}
+
+
 def test_itf_event_filter_ids_for_next_week_are_fetched_on_weekends(monkeypatch):
     monkeypatch.setattr(itf, "madrid_today", lambda: date(2026, 8, 15))
     monkeypatch.setattr(itf, "_fetch_itf_calendar_raw", lambda driver: [{

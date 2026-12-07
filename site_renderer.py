@@ -18,16 +18,19 @@ from calendar_builder import get_monday_from_date
 from config import CONTINENT_KEYS, resolve_player_display_name
 from html_generator import generate_html
 from main import (
+    EXCLUDED_ENTRY_LIST_TOURNAMENT_IDS,
+    MANUAL_ENTRY_LIST_TOURNAMENT_IDS,
     _append_schedule_label,
     _filter_itf_draws_for_website,
     _is_excluded_draw_tournament,
     _is_excluded_entry_list_tournament,
+    _prune_expired_draws,
     _schedule_tournament_name,
     enrich_history_with_wta_ranks,
     load_match_history,
 )
 from ranking_publication import accepted_ranking_dates, load_ranking_status
-from time_utils import new_york_now
+from time_utils import madrid_today, new_york_now
 from utils import (
     expand_calendar_snapshot,
     expand_draws_store_cache,
@@ -98,6 +101,8 @@ def _entry_inputs(
     data_dir: Path,
     tournament_groups: TournamentGroups,
     draws_store: dict[str, dict[str, Any]] | None = None,
+    *,
+    schedule_rows: list[dict[str, Any]] | None = None,
 ) -> tuple[dict[str, list[dict[str, Any]]], ScheduleMap, set[str]]:
     entry_cache = expand_entry_lists_cache(_load_json(data_dir / "entry_lists_cache.json", {})) or {}
     active_keys = {
@@ -196,6 +201,11 @@ def _entry_inputs(
             schedule_entries.setdefault(player_key, {}).setdefault(week, []).append(
                 {
                     "label": f"{tournament_name}{suffix}",
+                    "key": tournament_key,
+                    "confirmed": (
+                        (entry_type == "MAIN" and player_draw_key in main_draw_players)
+                        or (entry_type == "QUAL" and player_draw_key in qualifying_draw_players)
+                    ),
                     "tour_rank": 0 if tournament_key.startswith("http") else 1,
                     "priority": player.get("priority", ""),
                     "entry_type": entry_type,
@@ -235,6 +245,8 @@ def _entry_inputs(
                     entries.append(
                         {
                             "label": label,
+                            "key": tournament_key,
+                            "confirmed": True,
                             "tour_rank": 0 if tournament_key.startswith("http") else 1,
                             "priority": "",
                             "entry_type": "QUAL" if draw_type == "QS" else "MAIN",
@@ -260,13 +272,23 @@ def _entry_inputs(
                 )
             )
             for entry in entries:
-                _append_schedule_label(
+                added = _append_schedule_label(
                     schedule_map,
                     player_key,
                     week,
                     entry["label"],
                     style="append_br",
                 )
+                if added and schedule_rows is not None:
+                    schedule_rows.append({
+                        "player": player_key,
+                        "week": week,
+                        "key": entry["key"],
+                        "type": entry["entry_type"],
+                        "priority": numeric_sort_value(entry["priority"]),
+                        "position": numeric_sort_value(entry["pos_num"]),
+                        "confirmed": entry["confirmed"],
+                    })
     return tournament_store, schedule_map, unranked_arg_names
 
 
@@ -359,13 +381,44 @@ def render_site_from_data(data_dir: str | Path, site_root: str | Path) -> None:
 
     tournament_groups, monday_map = _tournament_inputs(data_dir)
     draws_store = expand_draws_store_cache(_load_json(data_dir / "draws_store_cache.json", {})) or {}
-    tournament_store, schedule_map, entry_arg_names = _entry_inputs(data_dir, tournament_groups, draws_store)
+    schedule_rows: list[dict[str, Any]] = []
+    tournament_store, schedule_map, entry_arg_names = _entry_inputs(
+        data_dir, tournament_groups, draws_store, schedule_rows=schedule_rows
+    )
+    schedule_dates = {label: monday for monday, label in monday_map.items()}
     monday_map = _visible_schedule_monday_map(monday_map)
+    hidden_entry_keys = _entry_list_hidden_keys(data_dir)
+    schedule = {
+        "weeks": list(monday_map),
+        "events": {
+            key: {
+                "name": _schedule_tournament_name(key, info.get("name", key)).replace("Sharm ElSheikh", "Sharm ES"),
+                "week": schedule_dates[week],
+                "level": info.get("level", ""),
+                "surface": info.get("surface", ""),
+                "country": info.get("country", ""),
+                "closed": key in hidden_entry_keys,
+            }
+            for week, tournaments in tournament_groups.items()
+            if week in schedule_dates
+            for key, info in tournaments.items()
+            if not _is_excluded_entry_list_tournament(key, info)
+        },
+        "rows": [
+            {**row, "week": schedule_dates[row["week"]]}
+            for row in schedule_rows if row["week"] in schedule_dates
+        ],
+        "wtaExcludedIds": sorted(EXCLUDED_ENTRY_LIST_TOURNAMENT_IDS | MANUAL_ENTRY_LIST_TOURNAMENT_IDS),
+    }
     players_data, all_wta_players = _ranking_inputs(data_dir, entry_arg_names)
     match_history_data, cleaned_history = load_match_history(data_dir)
     enrich_history_with_wta_ranks(cleaned_history, data_dir)
     calendar_change_history = _load_json(data_dir / "calendar_change_history.json", []) or []
     tstrength_data = expand_tstrength_cache(_load_json(data_dir / "tstrength_cache.json", [])) or []
+    visible_draws = {
+        key: entry for key, entry in draws_store.items() if not _is_excluded_draw_tournament(key, entry)
+    }
+    _prune_expired_draws(visible_draws, set(), madrid_today())
 
     generate_html(
         tournament_groups,
@@ -378,17 +431,12 @@ def render_site_from_data(data_dir: str | Path, site_root: str | Path) -> None:
         all_wta_players,
         national_team_data=load_csv_rows(data_dir / "national_team_order.csv", delimiter=";"),
         captains_data=load_csv_rows(data_dir / "captains.csv"),
-        draws_data=_filter_itf_draws_for_website(
-            {
-                key: entry
-                for key, entry in draws_store.items()
-                if not _is_excluded_draw_tournament(key, entry)
-            }
-        ),
+        draws_data=_filter_itf_draws_for_website(visible_draws),
         calendar_changes=calendar_change_history,
         tstrength_data=tstrength_data,
         monday_map=monday_map,
-        entry_list_hidden_keys=_entry_list_hidden_keys(data_dir),
+        entry_list_hidden_keys=hidden_entry_keys,
+        schedule=schedule,
         data_dir=data_dir,
         site_root=site_root,
     )

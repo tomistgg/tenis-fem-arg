@@ -380,6 +380,297 @@ def test_generated_site_loads_rankings_bundle_offline(offline_generated_site):
             assert outcome['cleared']['road'] == ''
             assert outcome['cleared']['points'] == 'Points: 0'
 
+        live_history = driver.execute_async_script('''
+            const done = arguments[arguments.length - 1];
+            (async () => {
+                const original = historyData;
+                const originalReader = window.readLiveMatchHistory;
+                const match = {MATCH_TYPE: 'ITF', TOURNAMENT_ID: '123', TOURNAMENT: 'W15 Lima',
+                    DRAW: 'M', ROUND: 'Final', DATE: '2026-12-03', CATEGORY: 'W15', SURFACE: 'Clay',
+                    _matchId: '81', _winnerId: '800', _winnerName: 'Fixture Winner', _winnerCountry: 'ARG',
+                    _loserId: '801', _loserName: 'Fixture Opponent', _loserCountry: 'PER', SCORE: '6-4 6-4'};
+                const select = document.getElementById('playerHistorySelect');
+                try {
+                    historyData = [match];
+                    recentHistoryCheck = null;
+                    window.readLiveMatchHistory = async () => [
+                        {...match, DATE: '2026-12-04'},
+                        {...match, _matchId: '82', ROUND: 'Quarter-finals', DATE: '2026-12-07',
+                            _winnerId: '802', _winnerName: 'Live Player', SCORE: '6-2 6-3'},
+                    ];
+                    await checkRecentHistory();
+                    const livePlayer = Array.from(select.options)
+                        .find(option => option.value.toUpperCase() === 'LIVE PLAYER');
+                    select.value = '__ALL__';
+                    await filterHistoryByPlayer();
+                    const all = currentPlayerData.map(row => [row._matchId, row.DATE]).sort();
+                    select.value = livePlayer?.value || '';
+                    await filterHistoryByPlayer();
+                    const individual = currentPlayerData.map(row => row._matchId);
+                    recentHistoryCheck = null;
+                    window.readLiveMatchHistory = async () => null;
+                    await filterHistoryByPlayer();
+                    return {hasPlayer: Boolean(livePlayer), all, individual,
+                        retainedAfterFailure: currentPlayerData.length};
+                } finally {
+                    select.value = '';
+                    await filterHistoryByPlayer();
+                    historyData = original;
+                    recentHistoryCheck = null;
+                    recentHistoryRows = [];
+                    window.readLiveMatchHistory = originalReader;
+                }
+            })().then(done).catch(error => done({error: String(error)}));
+        ''')
+        assert live_history == {
+            "hasPlayer": True,
+            "all": [["81", "2026-12-03"], ["82", "2026-12-07"]],
+            "individual": ["82"],
+            "retainedAfterFailure": 1,
+        }
+
+        live_points = driver.execute_async_script('''
+            const done = arguments[arguments.length - 1];
+            (async () => {
+                const original = historyData;
+                const originalReader = window.readLiveMatchHistory;
+                const tableCount = pointsDistribution.length;
+                const monday = Date.parse(_rtgs_monday(new Date().toISOString().slice(0, 10)));
+                const day = offset => new Date(monday + offset * 86400000).toISOString().slice(0, 10);
+                const match = {MATCH_TYPE: 'ITF', TOURNAMENT_ID: '500', TOURNAMENT: 'W50 Saved Name',
+                    DRAW: 'Q', ROUND: 'QR2', DATE: day(-21), CATEGORY: 'W50', _matchId: '51',
+                    _winnerId: '900', _winnerName: 'Points Fixture', _winnerCountry: 'ARG',
+                    _loserId: '901', _loserName: 'Fixture Opponent', _loserCountry: 'PER', SCORE: '6-4 6-4'};
+                const select = document.getElementById('roadtogsPlayerSelect');
+                try {
+                    pointsDistribution.push(
+                        {Description: 'W50 (32M, 32Q)', R16: 6, QR2: 1, QLFR: 2},
+                        {Description: 'W50 (48M, 32/24Q)', R32: 3, QR2: 1, QLFR: 2},
+                        {Description: 'W15 (32M, 64/48/32/24Q)', W: 15}
+                    );
+                    _rtgs_pointsLookup = null;
+                    historyData = [match];
+                    recentHistoryCheck = null;
+                    window.readLiveMatchHistory = async () => [
+                        {...match, _matchId: '52', DRAW: 'M', ROUND: '2nd Round', _mainDrawSize: 48,
+                            TOURNAMENT: 'W50 New Name', _winnerId: match._loserId, _loserId: match._winnerId,
+                            _winnerName: match._loserName, _loserName: match._winnerName,
+                            _winnerCountry: 'PER', _loserCountry: 'ARG'},
+                        {...match, _matchId: '53', TOURNAMENT_ID: '150', TOURNAMENT: 'W15 Late Result',
+                            DRAW: 'M', ROUND: 'Final', DATE: day(0), _eventEndDate: day(-8),
+                            CATEGORY: 'W15', _mainDrawSize: 32},
+                    ];
+                    await checkRecentHistory();
+                    const player = Array.from(select.options)
+                        .find(option => option.value.toUpperCase() === 'POINTS FIXTURE');
+                    select.value = player?.value || '';
+                    document.getElementById('roadtogs-cutoff-select').value = 'live';
+                    await renderRoadToGS();
+                    const before = _rtgsComputeBreakdown('POINTS FIXTURE', day(-1));
+                    const after = _rtgsComputeBreakdown('POINTS FIXTURE', day(0));
+                    return {visible: document.getElementById('roadtogs-points-total').textContent,
+                        earlier: before.totalPoints, current: after.totalPoints, tournaments: after.countable.length,
+                        savedName: after.countable.some(t => t.tournament === 'W50 Saved Name')};
+                } finally {
+                    select.value = '';
+                    await renderRoadToGS();
+                    pointsDistribution.splice(tableCount);
+                    _rtgs_pointsLookup = null;
+                    historyData = original;
+                    recentHistoryCheck = null;
+                    recentHistoryRows = [];
+                    combinedHistory = null;
+                    window.readLiveMatchHistory = originalReader;
+                }
+            })().then(done).catch(error => done({error: String(error)}));
+        ''')
+        assert live_points == {
+            "visible": "Points: 20", "earlier": 5, "current": 20, "tournaments": 2, "savedName": True,
+        }
+
+        calendar_ranking = driver.execute_async_script(r'''
+            const done = arguments[arguments.length - 1];
+            (async () => {
+                const original = window.readSharedWtaSnapshot;
+                const today = new Intl.DateTimeFormat('en-CA', {timeZone: 'Europe/Madrid',
+                    year: 'numeric', month: '2-digit', day: '2-digit'}).format(new Date());
+                const monday = new Date(today + 'T00:00:00Z');
+                monday.setUTCDate(monday.getUTCDate() + 7 - (monday.getUTCDay() + 6) % 7);
+                const date = offset => new Date(+monday + offset * 86400000).toISOString().slice(0, 10);
+                const table = document.querySelector('#view-calendar .calendar-table');
+                const header = document.createElement('th');
+                header.className = 'cal-week-header';
+                header.dataset.calWeek = date(0);
+                table.tHead.rows[0].append(header);
+                for (const row of table.tBodies[0].rows) {
+                    const cell = row.insertCell();
+                    if (row.dataset.calRowContinent === 'south_america') cell.innerHTML =
+                        '<span data-cal-key="manual:event">Manual Event</span>' +
+                        '<span data-cal-key="itf:fixture">ITF Event</span>' +
+                        '<span data-cal-key="wta:980:2026" data-cal-start="' + date(0) + '">Old WTA Event</span>';
+                }
+                const old = '2027-01-04', latest = '2027-01-11';
+                const roster = name => Array.from({length: 1000}, (_, index) => ({
+                    id: String(index + 1), rank: index + 1, points: 1000 - index,
+                    name, country: 'ARG', dob: '2000-01-01',
+                }));
+                const event = {tournamentGroup: {id: 981, name: 'Cloudflare Fixture'}, year: 2026,
+                    city: 'Fixture City', level: 'WTA 250', startDate: date(7), endDate: date(13), countryCode: 'ARG'};
+                window.readSharedWtaSnapshot = async resource => {
+                    if (resource === 'rankingWeeks') return {dates: [latest, old]};
+                    if (resource === 'rankings') return {date: latest, rows: roster('Current Cloudflare Week')};
+                    if (resource === old) return {date: old, rows: roster('Archived Cloudflare Week')};
+                    if (resource === 'calendar') return {schema_version: 2, from: date(-7), to: date(20),
+                        fetched_at: new Date().toISOString(), items: [event], changes: [{date: today, changes: [
+                            {action: 'added', after: {...event, country: 'ARG'}},
+                        ]}]};
+                    return original(resource);
+                };
+                try {
+                    switchTab('calendar');
+                    await window.refreshCalendar();
+                    const calendar = [...document.querySelectorAll('#view-calendar .calendar-table tbody td')]
+                        .map(cell => cell.textContent.trim()).filter(text => /Event|Fixture City/.test(text));
+                    const changed = document.getElementById('calendar-changes-panel').textContent.includes('Added');
+                    switchTab('rankings');
+                    await restoreRankingsUrlState(new URLSearchParams({date: old}));
+                    const years = [...document.getElementById('rankings-year-select').options]
+                        .map(option => option.value);
+                    const rankings = document.getElementById('rankings-body').textContent;
+                    return {calendar, changed, archivedYear: years.includes('2027'),
+                        archived: rankings.includes('Archived Cloudflare Week')};
+                } finally {
+                    window.readSharedWtaSnapshot = original;
+                }
+            })().then(done).catch(error => done({error: String(error)}));
+        ''')
+        assert calendar_ranking == {
+            "calendar": ["Manual EventITF Event", "WTA 250 Fixture City"],
+            "changed": True, "archivedYear": True, "archived": True,
+        }
+
+        schedule_updates = driver.execute_async_script(r'''
+            const done = arguments[arguments.length - 1];
+            (async () => {
+                const now = new Date();
+                const today = new Intl.DateTimeFormat('en-CA', {timeZone: 'Europe/Madrid',
+                    year: 'numeric', month: '2-digit', day: '2-digit'}).format(now);
+                const date = new Date(today + 'T00:00:00Z');
+                date.setUTCDate(date.getUTCDate() + 7 - (date.getUTCDay() + 6) % 7);
+                const week = date.toISOString().slice(0, 10);
+                const wtaPath = '/tournaments/90150/fixture-open/2026/player-list';
+                const wta = 'https://www.wtatennis.com' + wtaPath;
+                const itf = 'w-itf-per-2026-140';
+                const empty = 'w-itf-fra-2026-141';
+                const ranked = {name: 'Fixture Ranked', key: 'Fixture Ranked', ranked: true};
+                const event = (name, level) => ({name, level, week, country: 'PER', surface: 'Clay'});
+                const entry = (key, player, type) => ({
+                    key, player, type, week, priority: 1, position: 1, confirmed: false,
+                });
+                Object.assign(window.WTARG_DATA.schedule, {
+                    weeks: [week], wtaExcludedIds: ['1166'],
+                    players: [ranked, {name: 'Fixture Removed', key: 'Fixture Removed', ranked: false}],
+                    events: {[wta]: event('WTA 125 Fixture Open', 'WTA 125'),
+                        [itf]: event('W15 Lima', 'W15'), [empty]: event('W15 Empty', 'W15')},
+                    rows: [entry(wta, 'Fixture Removed', 'MAIN'), entry(itf, 'Fixture Ranked', 'ALT'),
+                        entry(empty, 'Fixture Ranked', 'MAIN')],
+                });
+                window.readSharedWtaSnapshot = async () => ({saved_at: now.toISOString(), models: [
+                    {player_list_path: wtaPath, week, name: 'Fixture Open', level: 'WTA 125', country: 'PER',
+                        verified: {main: true}, main: [{id: '90001', name: 'Fixture Ranked', country: 'ARG'}],
+                        qualifying: []},
+                    {player_list_path: '/tournaments/1166/philly/2026/player-list', week,
+                        name: 'Philadelphia', level: 'WTA 125', verified: {main: true},
+                        main: [{id: '90002', name: 'Fixture Manual', country: 'ARG'}]},
+                ]});
+                window.readLiveItfSchedule = async () => [
+                    {key: itf, name: 'W15 Lima', start_date: week, country: 'PER', surface: 'Clay',
+                        level: 'W15', type: 'QS', complete: true, players: [{id: '91001', name: 'RANKED, Fixture'}]},
+                    {key: 'w-itf-ita-2026-144', name: 'W35 New Event', start_date: week, country: 'ITA',
+                        level: 'W35', type: 'MDS', complete: true, players: [{id: '91002', name: 'LATE, Fixture'}]},
+                    {key: empty, name: 'W15 Empty', start_date: week, country: 'FRA', surface: 'Clay',
+                        level: 'W15', type: 'MDS', complete: true, players: []},
+                ];
+                switchTab('upcoming');
+                await window.refreshSchedule();
+                const table = () => Array.from(document.querySelectorAll('#tb tr')).map(row => [
+                    row.dataset.name, Array.from(row.querySelectorAll('.calendar-tournament'))
+                        .map(label => label.textContent.replace(/\s+/g, ' ').trim())]);
+                return {rows: table(), weeks: document.querySelectorAll('#schedule-table th.col-week').length};
+            })().then(done).catch(error => done({error: String(error)}));
+        ''')
+        assert schedule_updates == {
+            "rows": [["fixture ranked", ["WTA 125 Fixture Open", "W15 Lima (Q)"]], ["fixture late", ["W35 New Event"]]],
+            "weeks": 4,
+        }
+
+        driver.execute_script("switchTab('draws')")
+        live_draw = driver.execute_async_script('''
+            const done = arguments[arguments.length - 1];
+            (async () => {
+                const key = 'w-itf-arg-2026-100';
+                const drawKey = key + '|MDS';
+                const result = {round: 1, slot: 0, winner: '801', loser: '999', score: '64 62'};
+                const snapshot = {fetched_at: '2026-12-06T18:00:00Z', matches: [result]};
+                window.readLiveDrawResults = async () => snapshot;
+                drawsData[drawKey] = {draw_size: 2, num_rounds: 1, round_labels: ['Final'], matches: [],
+                    players: [{pos: 1, itf_id: '800', name: 'ALFA, Ana', country: 'ARG'},
+                              {pos: 2, itf_id: '801', name: 'BETA, Bea', country: 'ITA'}]};
+                currentDrawTKey = key;
+                currentDrawType = 'MDS';
+                await refreshLiveDraw();
+                const winner = () => document.querySelector('#draw-bracket .draw-player.winner .name')?.textContent;
+                const mismatch = winner() || '';
+                window.readLiveDrawResults = async () => ({fetched_at: '2026-12-06T18:01:00Z',
+                    matches: [{...result, loser: '800'}]});
+                liveDraws.get(drawKey).checked = 0;
+                await refreshLiveDraw();
+                return {mismatch, winner: winner(), scores: [...document.querySelectorAll(
+                    '#draw-bracket .draw-player.winner .set-score')].map(cell => cell.textContent)};
+            })().then(done).catch(error => done({error: String(error)}));
+        ''')
+        assert live_draw == {"mismatch": "", "winner": "BETA, Bea", "scores": ["6", "6"]}
+
+        catalogue = driver.execute_async_script('''
+            const done = arguments[arguments.length - 1];
+            (async () => {
+                const key = 'w-itf-per-2026-101';
+                const select = document.getElementById('draws-tournament-select');
+                const fallback = new Option('Published WTA tournament', 'published-wta');
+                select.appendChild(fallback);
+                const event = {key, name: 'W15 Live Lima', country: 'PER', start_date: '2026-12-07',
+                    end_date: '2026-12-13', types: ['QS']};
+                window.readLiveItfDraws = async () => [{...event}];
+                window.readLiveDrawResults = async () => ({fetched_at: '2026-12-07T08:00:00Z', matches: [],
+                    draw: {draw_size: 2, num_rounds: 1, round_labels: ['Final'], matches: [],
+                        players: [{pos: 1, name: 'ALFA, Ana', itf_id: '800', country: 'ARG'},
+                                  {pos: 2, name: 'BETA, Bea', itf_id: '801', country: 'ITA'}]}});
+                const types = () => [...document.querySelectorAll('.draw-type-btn')].map(button => button.dataset.type);
+                liveItfCatalogueCheck = null;
+                await restoreDrawsUrlState(new URLSearchParams({t: key, type: 'QS'}));
+                const qualifying = {selection: select.value, types: types()};
+                event.types = ['QS', 'MDS'];
+                liveItfCatalogueCheck = null;
+                await refreshLiveItfCatalogue();
+                document.querySelector('.draw-type-btn[data-type="MDS"]').click();
+                await Promise.resolve();
+                const main = {name: document.getElementById('draws-tournament-current').textContent,
+                    types: types(), players: [...document.querySelectorAll('#draw-bracket .draw-player .name')]
+                        .map(player => player.textContent)};
+                window.readLiveItfDraws = async () => [];
+                liveItfCatalogueCheck = null;
+                await refreshLiveItfCatalogue();
+                return {qualifying, main, expired: !Array.from(select.options).some(option => option.value === key),
+                    fallback: fallback.isConnected};
+            })().then(done).catch(error => done({error: String(error)}));
+        ''')
+        assert catalogue == {
+            "qualifying": {"selection": "w-itf-per-2026-101", "types": ["QS"]},
+            "main": {"name": "W15 Live Lima", "types": ["QS", "MDS"], "players": ["ALFA, Ana", "BETA, Bea"]},
+            "expired": True,
+            "fallback": True,
+        }
+
         messages = "\n".join(entry["message"] for entry in driver.get_log("browser"))
         assert "Uncaught" not in messages
     finally:

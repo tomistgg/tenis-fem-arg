@@ -59,6 +59,7 @@ from config import (
 from draws import (
     _draw_is_complete,
     _wta_tournament_has_started,
+    draw_results_window_start,
     fetch_itf_tournament_draws,
     fetch_tournament_draws,
     wta_draw_polling_open,
@@ -697,7 +698,7 @@ def _itf_draw_skip_reason(
     if _itf_entry_has_arg(acceptance_players):
         return None
 
-    if end_dt and today.date() > end_dt.date():
+    if end_dt and end_dt.date() < draw_results_window_start(today.date()):
         return "event already ended"
 
     if mds_complete and (qs_complete or "QS" not in prev_draws):
@@ -1758,6 +1759,7 @@ def load_match_history(data_dir=None):
                 "SEED": "",
                 "RESULT": "",
                 "SCORE": m.get("result") or m.get("Result") or "",
+                "_matchId": (m.get("matchId") or "").strip(),
                 "RIVAL_ENTRY": "",
                 "RIVAL_SEED": "",
                 "RIVAL": "",
@@ -1838,6 +1840,110 @@ def build_calendar_snapshot(calendar_data):
         formatter=dumps_calendar_snapshot,
     )
     return calendar_snapshot
+
+
+def _refresh_wta_draws(draws_tournaments, draws_store, active_draw_keys, *, cached_types_only=False):
+    """Refresh incomplete WTA brackets and keep the last good draw on a source failure."""
+    wta_draw_jobs = []
+    today = madrid_now()
+    for week, tourneys in (draws_tournaments or {}).items():
+        for t_key, t_info in (tourneys or {}).items():
+            if _is_excluded_draw_tournament(t_key, t_info):
+                continue
+            store_key = _canonical_draw_store_key(t_key)
+            if not wta_draw_polling_open(t_info.get("startDate"), today=today.date()):
+                logger.debug(
+                    f"  Skipping WTA draw until two days before start: {t_info.get('name', '')} "
+                    f"({t_info.get('startDate', '')})"
+                )
+                continue
+            cached_entry = draws_store.get(store_key) if isinstance(draws_store.get(store_key), dict) else {}
+            cached_draws = (cached_entry or {}).get("draws") or {}
+            requested_draw_types = [
+                dtype for dtype in ("MDS", "QS", "MDD")
+                if (not cached_types_only or dtype in cached_draws)
+                and not _draw_is_complete(cached_draws.get(dtype), is_qualifying=(dtype == "QS"))
+            ]
+            if not requested_draw_types:
+                logger.debug(f"  Skipping completed WTA draw types: {t_info.get('name', '')}")
+                continue
+            active_draw_keys.add(store_key)
+            wta_draw_jobs.append((week, t_key, t_info, requested_draw_types))
+
+    total_wta_draws = len(wta_draw_jobs) or 1
+    logger.info(f"Fetching WTA Draws (0/{total_wta_draws}) — parallel")
+
+    def _fetch_wta_draw_job(job):
+        _, t_key, t_info, requested_draw_types = job
+        year = re.search(r"/(\d{4})/player-list", t_key)
+        return fetch_tournament_draws(
+            t_key,
+            year.group(1) if year else str(today.year),
+            start_date=t_info.get("startDate"),
+            draw_types=requested_draw_types,
+        ) or {}
+
+    from concurrent.futures import ThreadPoolExecutor, as_completed
+
+    wta_draw_results = {}
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        futures = {pool.submit(_fetch_wta_draw_job, job): job for job in wta_draw_jobs}
+        for done, fut in enumerate(as_completed(futures), start=1):
+            week, t_key, t_info, requested_draw_types = futures[fut]
+            fetch_error = None
+            try:
+                t_draws = fut.result()
+            except Exception as e:
+                t_draws = {}
+                fetch_error = e
+                logger.warning(f"  [!] WTA draw fetch failed for {t_info.get('name', '')}: {e}")
+            store_key = _canonical_draw_store_key(t_key)
+            cached_entry = draws_store.get(store_key)
+            cached_draws = cached_entry.get("draws") if isinstance(cached_entry, dict) else {}
+            _report_wta_draw_fetch_failure(
+                t_key, t_info, requested_draw_types, cached_draws, t_draws, today.date(), fetch_error
+            )
+            wta_draw_results[store_key] = (week, t_key, t_info, t_draws)
+            logger.debug(f"  WTA draw fetched ({done}/{total_wta_draws}): {t_info.get('name', '')}")
+
+    for store_key, (week, _t_key, t_info, t_draws) in wta_draw_results.items():
+        prev = draws_store.get(store_key) if isinstance(draws_store.get(store_key), dict) else {}
+        prev_draws = (prev or {}).get("draws") or {}
+        merged_draws = {}
+        if isinstance(prev_draws, dict):
+            merged_draws.update(prev_draws)
+        if isinstance(t_draws, dict):
+            for dtype_code, new_draw in t_draws.items():
+                old_draw = merged_draws.get(dtype_code)
+                # Don't overwrite a non-empty cached draw with an empty new fetch
+                if (
+                    isinstance(old_draw, dict)
+                    and old_draw.get("players")
+                    and isinstance(new_draw, dict)
+                    and not new_draw.get("players")
+                ):
+                    logger.warning(
+                        f"  Keeping cached {dtype_code} for {t_info.get('name', '')} (new fetch returned empty)"
+                    )
+                    continue
+                merged_draws[dtype_code] = new_draw
+        if merged_draws:
+            fetched_at = utc_timestamp() if t_draws else get_cache_timestamp(DRAWS_STORE_CACHE_FILE, store_key, prev)
+            if not t_draws and prev_draws:
+                logger.warning(f"  Using cached WTA draws for: {t_info.get('name', '')}")
+            arg_visibility = _itf_cached_draw_arg_visibility({"draws": merged_draws})
+            draws_store[store_key] = {
+                "name": t_info["name"],
+                "level": t_info.get("level", ""),
+                "week": week,
+                "startDate": t_info.get("startDate"),
+                "endDate": t_info.get("endDate"),
+                "draws": merged_draws,
+                "arg_visibility": arg_visibility,
+            }
+            set_cache_entry_meta(DRAWS_STORE_CACHE_FILE, store_key, fetchedAt=fetched_at)
+            if (not t_info.get("is_multiweek")) and _draw_is_complete(merged_draws.get("MDS")):
+                mark_draw_completed(store_key)
 
 
 def _refresh_itf_draws(driver, itf_draws_tournaments, draws_store, tournament_store, entry_cache,
@@ -2131,6 +2237,19 @@ def _refresh_itf_draws(driver, itf_draws_tournaments, draws_store, tournament_st
     save_json_file(ITF_BLOCKED_RESPONSES_FILE, itf_blocked_responses)
 
 
+def _prune_expired_draws(draws_store, active_draw_keys, today):
+    results_start = draw_results_window_start(today)
+    for key, entry in list(draws_store.items()):
+        if not isinstance(entry, dict) or _canonical_draw_store_key(key) in active_draw_keys:
+            continue
+        try:
+            end_date = datetime.strptime((entry.get("endDate") or "")[:10], "%Y-%m-%d").date()
+        except (TypeError, ValueError):
+            continue
+        if end_date < results_start:
+            del draws_store[key]
+
+
 def _save_draws_snapshot(draws_store):
     # Save draws snapshot (tournament key -> list of draw types available)
     draws_snapshot = {}
@@ -2201,12 +2320,17 @@ def _collect_scheduled_itf_draws(driver):
     tournaments = get_draws_itf_tournament_list(driver, include_next_week=True)
     active = set()
     _refresh_itf_draws(driver, tournaments, draws, {}, entries, {}, active)
-    today = madrid_today().isoformat()
-    for key, draw in list(draws.items()):
-        if key.startswith("w-itf-") and (
-            not _itf_cached_draw_arg_visibility(draw).get("has_arg_any")
-            or key not in active and (draw.get("endDate") or today)[:10] < today
-        ):
+    today = madrid_today()
+    results_start = draw_results_window_start(today).isoformat()
+    closing_wta = {}
+    for key, entry in draws.items():
+        end_date = (entry.get("endDate") or "")[:10]
+        if key.startswith("https://www.wtatennis.com/tournaments/") and results_start <= end_date <= today.isoformat():
+            closing_wta.setdefault(entry.get("week", ""), {})[key] = entry
+    _refresh_wta_draws(closing_wta, draws, active, cached_types_only=True)
+    _prune_expired_draws(draws, active, today)
+    for key, entry in list(draws.items()):
+        if key.startswith("w-itf-") and not _itf_cached_draw_arg_visibility(entry).get("has_arg_any"):
             del draws[key]
     itf_draws = {key: draw for key, draw in draws.items() if key.startswith("w-itf-")}
     propagate_wtn({}, normalize_wtn_cache(load_wtn_cache(ITF_WTN_CACHE_FILE)), itf_draws, today=run_madrid_date())
@@ -2422,113 +2546,8 @@ def main():
         itf_draws_tournaments = {}
     else:
         draws_tournaments = get_draws_tournament_list()
-    current_year = str(madrid_today().year)
     active_draw_keys = set()
-    wta_draw_jobs = []
-    today = madrid_now()
-    for week, tourneys in (draws_tournaments or {}).items():
-        for t_key, t_info in (tourneys or {}).items():
-            if _is_excluded_draw_tournament(t_key, t_info):
-                continue
-            store_key = _canonical_draw_store_key(t_key)
-            if not wta_draw_polling_open(t_info.get("startDate"), today=today.date()):
-                logger.debug(
-                    f"  Skipping WTA draw until two days before start: {t_info.get('name', '')} "
-                    f"({t_info.get('startDate', '')})"
-                )
-                continue
-            cached_entry = draws_store.get(store_key) if isinstance(draws_store.get(store_key), dict) else {}
-            cached_draws = (cached_entry or {}).get("draws") or {}
-            requested_draw_types = [
-                dtype for dtype in ("MDS", "QS", "MDD")
-                if not _draw_is_complete(cached_draws.get(dtype), is_qualifying=(dtype == "QS"))
-            ]
-            if not requested_draw_types:
-                logger.debug(f"  Skipping completed WTA draw types: {t_info.get('name', '')}")
-                continue
-            active_draw_keys.add(store_key)
-            wta_draw_jobs.append((week, t_key, t_info, requested_draw_types))
-
-    total_wta_draws = len(wta_draw_jobs) or 1
-    logger.info(f"Fetching WTA Draws (0/{total_wta_draws}) — parallel")
-
-    def _fetch_wta_draw_job(job):
-        week, t_key, t_info, requested_draw_types = job
-        return (
-            week,
-            t_key,
-            t_info,
-            fetch_tournament_draws(
-                t_key,
-                current_year,
-                start_date=t_info.get("startDate"),
-                draw_types=requested_draw_types,
-            )
-            or {},
-        )
-
-    from concurrent.futures import ThreadPoolExecutor, as_completed
-
-    wta_draw_results = {}
-    with ThreadPoolExecutor(max_workers=6) as pool:
-        futures = {pool.submit(_fetch_wta_draw_job, job): job for job in wta_draw_jobs}
-        for done, fut in enumerate(as_completed(futures), start=1):
-            week, t_key, t_info, requested_draw_types = futures[fut]
-            fetch_error = None
-            try:
-                _, _, _, t_draws = fut.result()
-            except Exception as e:
-                t_draws = {}
-                fetch_error = e
-                logger.warning(f"  [!] WTA draw fetch failed for {t_info.get('name', '')}: {e}")
-            store_key = _canonical_draw_store_key(t_key)
-            cached_entry = draws_store.get(store_key)
-            cached_draws = cached_entry.get("draws") if isinstance(cached_entry, dict) else {}
-            _report_wta_draw_fetch_failure(
-                t_key, t_info, requested_draw_types, cached_draws, t_draws, today.date(), fetch_error
-            )
-            wta_draw_results[store_key] = (week, t_key, t_info, t_draws)
-            logger.debug(f"  WTA draw fetched ({done}/{total_wta_draws}): {t_info.get('name', '')}")
-
-    for store_key, (week, _t_key, t_info, t_draws) in wta_draw_results.items():
-        prev = draws_store.get(store_key) if isinstance(draws_store.get(store_key), dict) else {}
-        prev_draws = (prev or {}).get("draws") or {}
-        merged_draws = {}
-        if isinstance(prev_draws, dict):
-            merged_draws.update(prev_draws)
-        if isinstance(t_draws, dict):
-            for dtype_code, new_draw in t_draws.items():
-                old_draw = merged_draws.get(dtype_code)
-                # Don't overwrite a non-empty cached draw with an empty new fetch
-                if (
-                    isinstance(old_draw, dict)
-                    and old_draw.get("players")
-                    and isinstance(new_draw, dict)
-                    and not new_draw.get("players")
-                ):
-                    logger.warning(
-                        f"  Keeping cached {dtype_code} for {t_info.get('name', '')} (new fetch returned empty)"
-                    )
-                    continue
-                merged_draws[dtype_code] = new_draw
-        if merged_draws:
-            fetched_at = utc_timestamp() if t_draws else get_cache_timestamp(DRAWS_STORE_CACHE_FILE, store_key, prev)
-            if not t_draws and prev_draws:
-                logger.warning(f"  Using cached WTA draws for: {t_info.get('name', '')}")
-            arg_visibility = _itf_cached_draw_arg_visibility({"draws": merged_draws})
-            draws_store[store_key] = {
-                "name": t_info["name"],
-                "level": t_info.get("level", ""),
-                "week": week,
-                "startDate": t_info.get("startDate"),
-                "endDate": t_info.get("endDate"),
-                "draws": merged_draws,
-                "arg_visibility": arg_visibility,
-            }
-            set_cache_entry_meta(DRAWS_STORE_CACHE_FILE, store_key, fetchedAt=fetched_at)
-            if (not t_info.get("is_multiweek")) and _draw_is_complete(merged_draws.get("MDS")):
-                mark_draw_completed(store_key)
-
+    _refresh_wta_draws(draws_tournaments, draws_store, active_draw_keys)
     _refresh_itf_draws(driver, itf_draws_tournaments, draws_store, tournament_store, entry_cache,
                        prefetched_itf_draws, active_draw_keys)
 
@@ -2596,25 +2615,9 @@ def main():
                str((tournament.get("meta") or tournament).get("endDate") or "")[:10]) >= previous_monday_text
     }
     save_json_file(wtn_draw_history_path, wtn_draw_history)
-    # Prune draws for tournaments that are definitely over (endDate < today).
+    # Leave the next calendar day for late finals before pruning completed events.
     today = madrid_today()
-    keys_to_delete = []
-    for t_key, tdata in (draws_store or {}).items():
-        if not isinstance(tdata, dict):
-            continue
-        if _canonical_draw_store_key(t_key) in active_draw_keys:
-            continue
-        end = (tdata.get("endDate") or "")[:10]
-        if not end:
-            continue
-        try:
-            end_date = datetime.strptime(end, "%Y-%m-%d").date()
-        except (TypeError, ValueError):
-            continue
-        if end_date < today:
-            keys_to_delete.append(t_key)
-    for t_key in keys_to_delete:
-        draws_store.pop(t_key, None)
+    _prune_expired_draws(draws_store, active_draw_keys, today)
 
     # Always remove explicitly excluded draws (e.g., Roland Garros) from cache/output.
     excluded_draw_keys = [

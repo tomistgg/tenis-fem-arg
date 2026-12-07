@@ -32,11 +32,11 @@ export function completedAt(match) {
     return Date.parse(match.LastUpdated);
 }
 
-export function parseMatch(match, tournament, now) {
+export function parseMatch(match, tournament, now, since = now - DAY) {
     const code = String(match.Winner || "");
     if (match.DrawMatchType !== "S" || match.MatchState !== "F" || !["2", "3", "4", "5"].includes(code)) return null;
     const finished = completedAt(match);
-    if (!Number.isFinite(finished) || finished < now - DAY || finished > now) return null;
+    if (!Number.isFinite(finished) || finished < since || finished > now) return null;
     const [a, b] = ["2", "4"].includes(code) ? ["A", "B"] : ["B", "A"];
     const winner = person(match, a), loser = person(match, b);
     if (!winner.id || !winner.name || !loser.id || !loser.name || !match.MatchID) {
@@ -203,9 +203,10 @@ export function mergeCalendar(existing, source) {
     return { fields, weeks };
 }
 
-const MATCH_FIELDS = ["MatchID", "DrawMatchType", "DrawLevelType", "RoundID", "MatchState", "Winner", "Message",
+const MATCH_FIELDS = ["MatchID", "EventID", "DrawMatchType", "DrawLevelType", "RoundID", "MatchState", "Winner", "Message",
     "MatchTimeStamp", "MatchTimeTotal", "LastUpdated", "ScoreString",
-    ...["A", "B"].flatMap(side => ["PlayerID", "PlayerNameFirst", "PlayerNameLast", "PlayerCountry"].map(field => field + side)),
+    ...["A", "B"].flatMap(side => ["PlayerID", "PlayerNameFirst", "PlayerNameLast", "PlayerCountry", "EntryType", "Seed"]
+        .map(field => field + side)),
     ...[1, 2, 3].flatMap(number => ["ScoreSet" + number + "A", "ScoreSet" + number + "B", "ScoreTbSet" + number])];
 
 export function compactMatches(matches) {

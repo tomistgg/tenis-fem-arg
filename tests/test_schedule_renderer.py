@@ -1,5 +1,5 @@
 ﻿import json
-from datetime import datetime
+from datetime import date, datetime
 from pathlib import Path
 
 import pytest
@@ -13,7 +13,7 @@ from site_renderer import (
     _visible_schedule_monday_map,
 )
 from time_utils import NEW_YORK
-from utils import compress_calendar_snapshot
+from utils import compress_calendar_snapshot, compress_draws_store_cache
 
 
 @pytest.mark.parametrize(
@@ -39,6 +39,32 @@ def test_calendar_uses_displayed_week_instead_of_tournament_start(tmp_path, week
     weeks = _calendar_inputs(tmp_path)
 
     assert [(week["week_label"], week["monday_date"]) for week in weeks] == [(week_label, expected_monday)]
+
+
+def test_website_build_applies_the_same_draw_cutoff_to_wta_and_itf(tmp_path, monkeypatch):
+    wta = "https://www.wtatennis.com/tournaments/2056/angers-125/2026/player-list"
+    itf = "w-itf-per-2026-001"
+    end = "2026-12-06T00:00:00"
+    stored = {
+        wta: {"name": "Angers", "endDate": end},
+        itf: {"name": "Lima", "endDate": end, "arg_visibility": {"has_arg_any": True, "has_arg_main": True},
+              "draws": {"MDS": {"players": [{"country": "ARG"}]}}},
+    }
+    saved = compress_draws_store_cache(stored)
+    path = tmp_path / "draws_store_cache.json"
+    path.write_text(json.dumps(saved), encoding="utf-8")
+    rendered = []
+    today = date(2026, 12, 7)
+    monkeypatch.setattr(site_renderer, "madrid_today", lambda: today)
+    monkeypatch.setattr(site_renderer, "generate_html", lambda *args, **kwargs: rendered.append(kwargs["draws_data"]))
+
+    site_renderer.render_site_from_data(tmp_path, tmp_path / "monday")
+    today = date(2026, 12, 8)
+    site_renderer.render_site_from_data(tmp_path, tmp_path / "tuesday")
+
+    assert set(rendered[0]) == {wta, itf}
+    assert rendered[1] == {}
+    assert json.loads(path.read_text(encoding="utf-8")) == saved
 
 
 def test_schedule_starts_with_wta_ranked_players_only(tmp_path: Path, monkeypatch):

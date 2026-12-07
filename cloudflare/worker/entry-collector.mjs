@@ -107,7 +107,8 @@ function calendarTournament(tournament, job) {
     if (week < job.window_start || week >= job.window_end) return null;
     return { tournamentGroup: { id: group.id, name: group.name }, year: tournament.year,
         level: tournament.level, startDate: start, title: tournament.title || group.name, city: tournament.city || "",
-        country: tournament.country || tournament.countryCode || "", week };
+        country: tournament.country || tournament.countryCode || "", countryCode: tournament.countryCode || "",
+        surface: tournament.surface || "", week };
 }
 
 function compactRanking(row) {
@@ -189,6 +190,8 @@ export async function advanceEntryJob(job, io) {
             const label = tournament.level + " " + titleCase(tournament.city || group.name) + (edition ? " " + edition : "");
             job.models.push({ id: legacyId(label), label, week: tournament.week, name: parsed.name,
                 wta_id: String(group.id), year: Number(tournament.year), level: tournament.level, country: tournament.country || "",
+                ...(tournament.surface ? { surface: tournament.surface } : {}),
+                ...(tournament.countryCode ? { countryCode: tournament.countryCode } : {}),
                 player_list_path: path.slice(5), verified: parsed.verified,
                 dates: rankingDates(parsed.start, job.today), main: parsed.main, qualifying: parsed.qualifying });
             job.entry_index++;
