@@ -149,8 +149,9 @@ async function readWtaDraw(db, env, route, start, end, now) {
                 if (!draw) return [];
                 const players = draw.players.filter(player => player.country === "ARG")
                     .map(player => ({ id: player.wta_id, name: player.name }));
-                return [{ ...event, type, players, draw_size: draw.draw_size,
-                    complete: draw.players.length + draw.byes.length === draw.draw_size &&
+                const fieldSize = draw.draw_size - draw.byes.length;
+                return [{ ...event, type, players, draw_size: fieldSize,
+                    complete: draw.players.length === fieldSize &&
                         draw.players.every(player => /^[A-Z]{3}$/.test(player.country)) }];
             })) };
         if (route.index) return { tournaments: brackets.map(({ draws, saved_at, ...event }) => ({
@@ -158,7 +159,7 @@ async function readWtaDraw(db, env, route, start, end, now) {
         })) };
         const event = brackets[0];
         const draw = event?.draws[route.type];
-        if (draw) return { fetched_at: event.saved_at, draw, matches: [] };
+        if (draw) return { fetched_at: event.saved_at, start_date: event.start_date, draw, matches: [] };
     }
     return route.index || route.type && route.type !== "MDS" ? null : readWtaResults(db, route, start, end, now);
 }

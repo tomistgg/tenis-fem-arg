@@ -69,6 +69,11 @@ class CollectorClient:
         self._requester = requester or requests.request
         self.job_id = self.lease_token = None
         self.itf_draw_source_enabled = False
+        self.wta_history_managed = False
+        self.bjkc_source_enabled = False
+        self.wta_draw_source_enabled = False
+        self.wtn_scores_managed = False
+        self.ranking_strength_enabled = False
 
     @classmethod
     def from_environment(cls):
@@ -136,6 +141,11 @@ class CollectorClient:
                 raise CollectorError("Collector service returned an invalid lease.")
             self.job_id, self.lease_token = result["jobId"], result["leaseToken"]
             self.itf_draw_source_enabled = result.get("itfDrawSourceEnabled") is True
+            self.wta_history_managed = result.get("wtaHistoryManaged") is True
+            self.bjkc_source_enabled = result.get("bjkcSourceEnabled") is True
+            self.wta_draw_source_enabled = result.get("wtaDrawSourceEnabled") is True
+            self.wtn_scores_managed = result.get("wtnScoresManaged") is True
+            self.ranking_strength_enabled = result.get("rankingStrengthEnabled") is True
         return result
 
     def heartbeat(self, state: str, progress: str):

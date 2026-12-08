@@ -145,11 +145,12 @@ async function buildQueue(db, now, includeLiveCalendar) {
             queue.set(drawKey(job), job);
         }
     }
+    const { results: finished } = await db.prepare(`SELECT scope FROM wta_snapshots WHERE kind=? AND expires_at>?
+        AND (json_extract(payload_json,'$.finished')=1 OR (json_extract(payload_json,'$.complete')=1
+        AND json_array_length(payload_json,'$.players')=0)) LIMIT 512`).bind(ITF_DRAW_INDEX, now).all();
+    const complete = new Set(finished.map(row => row.scope));
+    for (const key of complete) queue.delete(key);
     if (includeLiveCalendar) {
-        const { results: finished } = await db.prepare("SELECT scope FROM wta_snapshots WHERE kind=? AND expires_at>? " +
-            "AND json_extract(payload_json,'$.complete')=1 LIMIT 512").bind(ITF_DRAW_INDEX, now).all();
-        const complete = new Set(finished.map(row => row.scope));
-        for (const [key] of queue) if (complete.has(key)) queue.delete(key);
         const { results: events } = await db.prepare(`SELECT t.value AS event,d.payload_json AS provider
             FROM wta_snapshots c, json_each(c.payload_json,'$.items') t
             LEFT JOIN wta_snapshots d ON d.kind=? AND d.scope=substr(json_extract(t.value,'$.key'),5)
@@ -270,13 +271,20 @@ function drawIndexStatement(db, job, key, data, now) {
     if (!match || !Number.isFinite(ends) || typeof event.name !== "string" || !rosters.some(Boolean)) return null;
     const complete = rosters.every(roster => roster && roster.players.length + roster.byes.length === roster.draw_size &&
         roster.players.every(player => /^[A-Z]{3}$/.test(player.country)));
+    // A filled roster can still be waiting for results, including the final round.
+    const finished = complete && data.koGroups.every(group => {
+        const final = group.rounds.at(-1)?.matches;
+        return final?.length && final.every(match => (match.playStatusCode === "PC" ||
+            ["WO", "RET", "DEF"].includes(match.resultStatusCode)) &&
+            match.teams.filter(team => String(team.isWinner).toLowerCase() === "true").length === 1);
+    });
     const players = [...new Map(rosters.flatMap(roster => roster?.players || [])
         .filter(player => player.country === "ARG").map(({ itf_id, name }) => [itf_id, { id: itf_id, name }])).values()];
     if (!players.length && !complete) return null;
     const saved = [KIND, key, iso(now)];
     const fresh = "EXISTS (SELECT 1 FROM wta_snapshots WHERE kind = ? AND scope = ? AND fetched_at = ?)";
     const index = JSON.stringify({ key: event.key, name: event.name, start_date: event.start_date, end_date: event.end_date,
-        country: match[1].toUpperCase(), type: job.code === "M" ? "MDS" : "QS", complete, players,
+        country: match[1].toUpperCase(), type: job.code === "M" ? "MDS" : "QS", complete, finished, players,
         surface: event.surface || "", level: event.category || "", event_id: job.id,
         draw_size: Math.max(...rosters.map(roster => roster?.draw_size || 0)) });
     return db.prepare(`INSERT INTO wta_snapshots(kind,scope,payload_json,fetched_at,expires_at) SELECT ?,?,?,?,? WHERE ${fresh}

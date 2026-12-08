@@ -153,6 +153,39 @@ test("the public menu and bracket appear from ITF collection before a site relea
     assert.equal((await worker.fetch(new Request(historyUrl, { method: "POST" }), env)).status, 405);
 });
 
+test("a filled ITF roster keeps polling until the late final is recorded", async t => {
+    const env = await setup(t);
+    env.WTARG_ITF_CALENDAR_ENABLED = "true";
+    const db = env.ENTRY_LISTS_DB;
+    const start = Date.parse("2026-11-16T12:15:00Z");
+    const mainCalls = [];
+    const player = (id, nationality) => ({ playerId: id, nationality, givenName: "Player", familyName: String(id) });
+    const match = (id, first, second, played = true) => ({ matchId: id, MatchTypeCode: "S",
+        playStatusCode: played ? "PC" : "",
+        teams: [{ players: [first], isWinner: played, scores: played ? [{ score: 6 }] : [] },
+            { players: [second], isWinner: false, scores: played ? [{ score: 1 }] : [] }] });
+    const arg = player(800, "ARG"), other = player(801, "ITA"), third = player(802, "FRA"), fourth = player(803, "USA");
+    const fetcher = async url => {
+        if (url.searchParams.get("tournamentId") !== "100") return Response.json({ koGroups: [] });
+        if (url.searchParams.get("eventClassificationCode") === "Q") {
+            return Response.json({ koGroups: [{ rounds: [{ roundDesc: "Final", matches: [match(1, arg, other)] }] }] });
+        }
+        mainCalls.push(url.toString());
+        return Response.json({ koGroups: [{ rounds: [
+            { roundDesc: "Semi-final", matches: [match(2, arg, other), match(3, third, fourth)] },
+            { roundDesc: "Final", matches: [match(4, arg, third, mainCalls.length > 1)] },
+        ] }] });
+    };
+    for (const minute of [0, 1, 2, 3, 30, 31, 32, 60, 61]) await runAt(env, start + minute * 60000, fetcher);
+    const saved = await db.prepare("SELECT payload_json FROM wta_snapshots WHERE kind=? AND scope='100_M_0'")
+        .bind(ITF_DRAW_INDEX).first("payload_json");
+    assert.equal(JSON.parse(saved).finished, true);
+    assert.equal(mainCalls.length, 2);
+    const archive = await db.prepare("SELECT payload_json FROM wta_snapshots WHERE kind='wtarg:live_history' AND scope='2026-11-09:itf:100:M0'")
+        .first("payload_json");
+    assert.deepEqual(JSON.parse(archive).map(row => row._matchId), ["2", "4"]);
+});
+
 test("a blocked response waits before its one retry and keeps the last good drawsheet", async t => {
     const env = await setup(t);
     const fetcher = async () => Response.json(payload);

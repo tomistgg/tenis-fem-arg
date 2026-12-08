@@ -3,6 +3,8 @@ import { itfCalendarEntriesResponse } from "./itf-calendar-entries.mjs";
 import { itfProfileResponse } from "./itf-profile-source.mjs";
 import { bjkcSourceResponse } from "./bjkc-source.mjs";
 import { liveHistoryResponse } from "./wtarg-live-history.mjs";
+import { rankingStrengthResponse } from "./tournament-strength-store.mjs";
+import { wtnScoreResponse } from "./wtn-scores.mjs";
 
 const ID = /^[a-f0-9]{64}$/;
 const RESOURCE = /^(?:bootstrap|identities|history|rankings-latest|rankings-\d{4})$/;
@@ -19,6 +21,10 @@ export function getWtargRoute(pathname) {
     if (pathname === "/wtarg/v1/itf-profiles") return { itfProfiles: true };
     if (pathname === "/wtarg/v1/bjkc-results") return { bjkc: true };
     if (pathname === "/wtarg/v1/match-history") return { liveHistory: true };
+    const strength = /^\/wtarg\/v1\/ranking-strength\/(20\d{2})$/.exec(pathname);
+    if (strength) return { rankingStrength: strength[1] };
+    const wtnScores = /^\/wtarg\/v1\/wtn-scores\/(20\d{2})$/.exec(pathname);
+    if (wtnScores) return { wtnScores: wtnScores[1] };
     const liveDraw = getLiveDrawRoute(pathname);
     if (liveDraw) return { liveDraw };
     if (pathname === "/wtarg/v1/manifest") return { current: true };
@@ -130,13 +136,16 @@ export async function wtargDataResponse(request, env, headers = {}, ctx) {
     try {
         if (route.liveDraw) return await liveDrawResponse(request, env, headers, route.liveDraw, ctx);
         if (route.itfCalendarEntries) return await itfCalendarEntriesResponse(request, env, headers);
-        if (route.itfProfiles || route.bjkc) {
+        if (route.itfProfiles || route.bjkc || route.rankingStrength || route.wtnScores) {
             const cache = globalThis.caches?.default;
             const { origin, pathname } = new URL(request.url);
             const key = new Request(origin + pathname);
             const cached = await cache?.match(key).catch(() => undefined);
             if (cached) return new Response(cached.body, { headers: { ...headers, "Content-Type": "application/json" } });
-            const response = await (route.itfProfiles ? itfProfileResponse : bjkcSourceResponse)(env, headers);
+            let response;
+            if (route.wtnScores) response = await wtnScoreResponse(env, route.wtnScores, headers);
+            else if (route.rankingStrength) response = await rankingStrengthResponse(env.ENTRY_LISTS_DB, route.rankingStrength, headers);
+            else response = await (route.itfProfiles ? itfProfileResponse : bjkcSourceResponse)(env, headers);
             if (response.ok && cache && ctx) ctx.waitUntil(cache.put(key, new Response(response.clone().body, {
                 headers: { "Content-Type": "application/json", "Cache-Control": "public, max-age=120" },
             })).catch(() => {}));

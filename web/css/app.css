@@ -1,6 +1,7 @@
             html.app-booting { background: #f8fafc; }
             html.app-booting[data-theme="dark"] { background: #111827; }
             html.app-booting body { visibility: hidden; }
+            html.app-booting #sidebar { visibility: hidden !important; }
 
             @font-face {
                 font-family: 'Montserrat'; font-weight: 600; font-display: swap;

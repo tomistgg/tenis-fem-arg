@@ -2,6 +2,7 @@ import { acceptedWtargManifest, validWtargManifest, validateWtargResourceBacking
 import { applyDelta, rollbackDelta, deltaJournal, deltaSummary } from "./wtarg-delta.mjs";
 import { payloadBytes, storageCharge, wtargStorage, requireWtargStorage } from "./wtarg-storage.mjs";
 import { itfDrawSourceEnabled, readItfDrawSource } from "./itf-draw-source.mjs";
+import { rankingStrengthEnabled } from "./tournament-strength-store.mjs";
 import { RANKING_SOURCE_FILES, rankingSourceBlob, validRankingAssetRef, validateRankingAssets,
     validateRankingWeekIndex } from "./wtarg-ranking-assets.mjs";
 
@@ -239,6 +240,11 @@ async function claim(db, env, body, now) {
         baseReleaseId: next.baseReleaseId, sourceManifest: source, repairing,
         staticHistorySupported: true,
         itfDrawSourceEnabled: itfDrawSourceEnabled(env),
+        wtaHistoryManaged: env.WTARG_WTA_HISTORY_MANAGED === "true",
+        bjkcSourceEnabled: env.WTARG_BJKC_SOURCE_ENABLED === "true",
+        wtaDrawSourceEnabled: env.WTARG_WTA_DRAW_SOURCE_ENABLED === "true",
+        wtnScoresManaged: env.WTARG_WTN_SCORES_MANAGED === "true" && env.WTARG_WTN_SCORES_ENABLED === "true",
+        rankingStrengthEnabled: rankingStrengthEnabled(env),
         nextCollectionAt: startsFullCollection ? now + INTERVAL : gate.not_before };
 }
 

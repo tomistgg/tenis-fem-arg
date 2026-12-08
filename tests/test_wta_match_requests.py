@@ -210,6 +210,36 @@ def test_wta_draw_only_polls_requested_incomplete_type(monkeypatch):
     assert api_requests == []
 
 
+def test_accepted_worker_bracket_replaces_pdf_but_wrong_edition_keeps_fallback(monkeypatch):
+    draw = {"players": [{"name": "Player"}], "draw_size": 2, "matches": []}
+    pdf_requests = []
+
+    class Response:
+        def __init__(self, path):
+            self.path = path
+
+        def raise_for_status(self):
+            pass
+
+        def json(self):
+            date = "2026-08-23" if self.path.endswith("/MDS") else "2026-08-22"
+            return {"snapshot": {"draw": draw, "start_date": date}}
+
+    monkeypatch.setenv("WTARG_WTA_DRAW_SOURCE_ENABLED", "1")
+    monkeypatch.setenv("WTARG_SHARED_WTA_ORIGIN", "https://worker.example")
+    monkeypatch.setattr(draws, "madrid_today", lambda: date(2026, 8, 21))
+    monkeypatch.setattr(draws.requests, "get", lambda url, **_: Response(url))
+    monkeypatch.setattr(draws, "fetch_draw_pdf_bytes", lambda _id, _year, code: pdf_requests.append(code))
+
+    result = draws.fetch_tournament_draws(
+        "https://www.wtatennis.com/tournaments/1039/monterrey/2026/player-list", 2026,
+        start_date="2026-08-23", draw_types=["MDS", "QS"],
+    )
+
+    assert result == {"MDS": draw}
+    assert pdf_requests == ["QS"]
+
+
 def test_wta_draw_fetch_failure_degrades_only_when_requested_draw_was_due(monkeypatch, tmp_path):
     status_path = tmp_path / "run.json"
     initialize_run_state(status_path, "test-run", tmp_path)

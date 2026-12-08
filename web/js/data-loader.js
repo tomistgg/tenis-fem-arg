@@ -105,6 +105,7 @@
             itfCalendar: '/wtarg/v1/itf-calendar', itfEntries: '/wtarg/v1/itf-entries',
             itfProfiles: '/wtarg/v1/itf-profiles', bjkc: '/wtarg/v1/bjkc-results', argRankingWeeks: '/wtarg/v1/arg-ranking-weeks',
             rankingWeeks: '/data/rankings/weeks' }[resource] ||
+            (/^wtn-scores\/20\d{2}$/.test(resource) ? '/wtarg/v1/' + resource : null) ||
             (/^\d{4}-\d{2}-\d{2}$/.test(resource) ? '/data/rankings/' + resource : null);
         const config = meta('wtarg-api');
         if (!path || !config) return Promise.resolve(null);
@@ -180,27 +181,79 @@
     };
     global.readLiveItfSchedule = () => global.readLiveScheduleRosters('itf');
 
+    let historyThrough = '';
+    const historyEvents = new Map();
+    let savedHistory = [];
+    let pendingHistoryUpdates;
+
+    const historyRows = rows => rows.filter(row => record(row) && ['WTA', 'ITF'].includes(row.MATCH_TYPE) &&
+        typeof row._matchId === 'string' && typeof row.TOURNAMENT_ID === 'string' &&
+        /^\d{4}-\d{2}-\d{2}$/.test(row.DATE) && typeof row.SCORE === 'string' &&
+        (row._winnerCountry === 'ARG' || row._loserCountry === 'ARG'));
+
+    async function readHistoryUpdates(origin) {
+        // A small overlap also covers an edition changing while older pages are loading.
+        const since = historyThrough ? new Date(Date.parse(historyThrough) - 120000).toISOString() : '1900-01-01T00:00:00.000Z';
+        const changes = new Map();
+        let through = '', after = '';
+        do {
+            const query = new URLSearchParams({ updatedSince: since, through, after });
+            const page = await fetchJson(`${origin}/wtarg/v1/match-history?${query}`, 1500000, 6000);
+            if (!Array.isArray(page?.events)) {
+                if (!historyThrough && !after && Array.isArray(page?.rows)) return null;
+                throw new Error('Invalid match history updates.');
+            }
+            if (typeof page.through !== 'string' || new Date(page.through).toISOString() !== page.through ||
+                page.through < historyThrough || through && page.through !== through ||
+                page.next !== null && (typeof page.next !== 'string' || page.next <= after)) {
+                throw new Error('Invalid match history cursor.');
+            }
+            for (const event of page.events) {
+                if (typeof event?.scope !== 'string' || !Array.isArray(event.rows)) throw new Error('Invalid match history edition.');
+                const serialized = JSON.stringify(event.rows);
+                if (historyEvents.get(event.scope)?.serialized !== serialized) {
+                    changes.set(event.scope, { serialized, rows: historyRows(event.rows) });
+                }
+            }
+            through = page.through;
+            after = page.next;
+        } while (after);
+        if (changes.size) {
+            for (const [scope, event] of changes) historyEvents.set(scope, event);
+            savedHistory = [...historyEvents.values()].flatMap(event => event.rows);
+        }
+        historyThrough = through;
+        return savedHistory;
+    }
+
     global.readLiveMatchHistory = async function readLiveMatchHistory() {
         const config = meta('wtarg-api');
         if (!config) return null;
-        const rows = [];
         const bjkc = global.readSharedWtaSnapshot('bjkc');
-        const frozen = Date.parse(global.WTARG_READ_API?.manifest?.sourceFrozenAt);
-        const since = Number.isFinite(frozen) ? new Date(frozen - 60 * 86400000).toISOString().slice(0, 10) : '';
-        let after = '';
         try {
             const origin = apiOrigin(config);
-            do {
-                const query = new URLSearchParams({ since, after });
-                const response = await fetchJson(`${origin}/wtarg/v1/match-history?${query}`, 1100000, 6000);
-                if (!Array.isArray(response?.rows) || response.next !== null &&
-                    (typeof response.next !== 'string' || response.next <= after)) return null;
-                rows.push(...response.rows.filter(row => record(row) && ['WTA', 'ITF'].includes(row.MATCH_TYPE) &&
-                    typeof row._matchId === 'string' && typeof row.TOURNAMENT_ID === 'string' &&
-                    /^\d{4}-\d{2}-\d{2}$/.test(row.DATE) && typeof row.SCORE === 'string' &&
-                    (row._winnerCountry === 'ARG' || row._loserCountry === 'ARG')));
-                after = response.next;
-            } while (after);
+            pendingHistoryUpdates ||= (async () => {
+                const first = !historyThrough;
+                const saved = await readHistoryUpdates(origin);
+                // New visitors share cached archive pages through midnight and then load today's changes.
+                return first && saved ? readHistoryUpdates(origin).catch(() => saved) : saved;
+            })().finally(() => { pendingHistoryUpdates = null; });
+            const saved = await pendingHistoryUpdates;
+            const rows = saved ? [...saved] : [];
+            if (!saved) {
+                // Older Workers still expose the original start-date pagination.
+                const frozen = Date.parse(global.WTARG_READ_API?.manifest?.sourceFrozenAt);
+                const since = Number.isFinite(frozen) ? new Date(frozen - 60 * 86400000).toISOString().slice(0, 10) : '';
+                let after = '';
+                do {
+                    const query = new URLSearchParams({ since, after });
+                    const response = await fetchJson(`${origin}/wtarg/v1/match-history?${query}`, 1100000, 6000);
+                    if (!Array.isArray(response?.rows) || response.next !== null &&
+                        (typeof response.next !== 'string' || response.next <= after)) return null;
+                    rows.push(...historyRows(response.rows));
+                    after = response.next;
+                } while (after);
+            }
             const cup = await bjkc;
             for (const tie of cup?.ties || []) for (const match of tie.matches || []) {
                 if (!match.score || !match.players?.length || !match.opponents?.length) continue;

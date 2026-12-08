@@ -1151,6 +1151,7 @@
                 }
                 if (tabName === 'draws') updateDraw();
                 if (tabName === 'upcoming') void window.refreshSchedule?.();
+                if (tabName === 'tstrength') void window.refreshWtnScores?.();
                 if (tabName === 'history' || tabName === 'roadtogs') void checkRecentHistory();
                 if (tabName === 'calendar') {
                     initCalendarFilters();

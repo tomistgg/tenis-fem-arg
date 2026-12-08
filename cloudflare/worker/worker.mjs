@@ -1737,10 +1737,364 @@ function compactMatches(matches) {
   return matches.filter((match) => match.DrawMatchType === "S").map((match) => Object.fromEntries(MATCH_FIELDS.filter((field) => Object.hasOwn(match, field)).map((field) => [field, match[field]])));
 }
 
+// wtarg-storage.mjs
+var DEFAULT_WTARG_STORAGE_LIMIT = 4e8;
+var MAX_WTARG_STORAGE_LIMIT = 45e7;
+var WTARG_RECOVERY_RESERVE = 32 * 1024 * 1024;
+var encoder = new TextEncoder();
+var failure = (message, status = 507) => Object.assign(new Error(message), { status });
+var payloadBytes = (value) => encoder.encode(typeof value === "string" ? value : JSON.stringify(value)).length;
+var storageCharge = (bytes3, rows = 1) => Math.ceil(bytes3 * 1.25) + rows * 8192;
+async function wtargStorage(db, env) {
+  const limitBytes = Number(env.WTARG_STORAGE_LIMIT_BYTES || DEFAULT_WTARG_STORAGE_LIMIT);
+  if (!Number.isSafeInteger(limitBytes) || limitBytes < 1e6 || limitBytes > MAX_WTARG_STORAGE_LIMIT) {
+    throw failure("The collector storage ceiling is not configured safely.", 503);
+  }
+  const result = await db.prepare("SELECT 1 AS storage_probe").run();
+  const databaseBytes = result.meta?.size_after;
+  if (result.success !== true || !Number.isSafeInteger(databaseBytes) || databaseBytes < 1) {
+    throw failure("The database size could not be verified; collection remains stopped.", 503);
+  }
+  return {
+    databaseBytes,
+    limitBytes,
+    recoveryReserveBytes: WTARG_RECOVERY_RESERVE,
+    availableBytes: Math.max(0, limitBytes - databaseBytes - WTARG_RECOVERY_RESERVE)
+  };
+}
+async function requireWtargStorage(db, env, growth = 0) {
+  if (!Number.isSafeInteger(growth) || growth < 0) throw failure("Invalid collector storage projection.", 400);
+  const state = await wtargStorage(db, env);
+  if (growth > state.availableBytes || state.databaseBytes + WTARG_RECOVERY_RESERVE >= state.limitBytes) {
+    throw failure("The free storage reserve would be exceeded. Saved data was kept; review collection storage before retrying.");
+  }
+  return {
+    ...state,
+    projectedGrowthBytes: growth,
+    projectedBytes: state.databaseBytes + growth + WTARG_RECOVERY_RESERVE
+  };
+}
+
+// itf-draw-roster.mjs
+var entries = { DA: "", WC: "WC", Q: "Q", LL: "LL", PR: "PR", SE: "SE", ALT: "ALT" };
+function itfDrawRoster(rounds) {
+  const opening = rounds?.[0]?.matches;
+  if (!Array.isArray(rounds) || rounds.length > 10 || !opening?.length || !rounds.every((round) => Array.isArray(round?.matches) && round.matches.length <= 256)) return null;
+  const players = [], byes = [];
+  for (const [slot, match] of opening.entries()) {
+    if (!Array.isArray(match?.teams) || match.teams.length !== 2) continue;
+    for (const [side, team] of match.teams.entries()) {
+      const pos = slot * 2 + side + 1, player = team?.players?.[0];
+      const id = String(player?.playerId || ""), first = String(player?.givenName || "").trim();
+      const last = String(player?.familyName || "").trim().toUpperCase();
+      if (/^[1-9]\d{0,14}$/.test(id) && (first || last)) {
+        const entry = String(team.entryStatus || "");
+        players.push({
+          pos,
+          itf_id: id,
+          name: [last, first].filter(Boolean).join(", ").slice(0, 120),
+          country: String(player.nationality || "").toUpperCase().slice(0, 3),
+          seed: team.seeding ? String(team.seeding).slice(0, 3) : "",
+          entry: Object.hasOwn(entries, entry) ? entries[entry] : entry.slice(0, 5)
+        });
+      } else if (match.resultStatusCode === "BYE") byes.push(pos);
+    }
+  }
+  if (players.length < 2) return null;
+  return { players, byes, draw_size: opening.length * 2 };
+}
+
+// wtarg-live-history.mjs
+var LIVE_HISTORY = "wtarg:live_history";
+var PAGE_SIZE = 16;
+var MAX_EVENT_BYTES = 64e3;
+var datePattern = /^\d{4}-\d{2}-\d{2}$/;
+var scopePattern = /^\d{4}-\d{2}-\d{2}:(?:wta|itf):[1-9]\d{0,14}(?::[MQ][012])?$/;
+var validTimestamp = (value) => /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(value) && Number.isFinite(Date.parse(value)) && new Date(value).toISOString() === value;
+var nyDate = new Intl.DateTimeFormat("en-CA", {
+  timeZone: "America/New_York",
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit"
+});
+var mainRounds = Object.freeze({
+  1: "1st Round",
+  2: "2nd Round",
+  3: "3rd Round",
+  4: "4th Round",
+  5: "5th Round",
+  Q: "Quarter-finals",
+  S: "Semi-finals",
+  F: "Final"
+});
+var text = (value, limit = 120) => typeof value === "string" || typeof value === "number" ? String(value).trim().slice(0, limit) : "";
+var country = (value) => text(value, 3).toUpperCase();
+var day2 = (value) => text(value, 10);
+var validDate2 = (value) => datePattern.test(value) && Number.isFinite(Date.parse(value)) && new Date(value).toISOString().slice(0, 10) === value;
+function historyRow(event, match, winner, loser) {
+  if (!/^[\w-]{1,32}$/.test(match.id) || !validDate2(match.date) || !winner.id || !winner.name || !loser.name || !match.round || !match.score || winner.nation !== "ARG" && loser.nation !== "ARG") return null;
+  const entry = (value) => value === "DA" ? "" : value === "L" ? "LL" : value;
+  return {
+    ...event,
+    DATE: match.date,
+    ROUND: match.round,
+    SCORE: match.score,
+    _matchId: match.id,
+    _winnerId: winner.id,
+    _winnerName: winner.name,
+    _winnerCountry: winner.nation,
+    _winnerEntry: entry(winner.entry),
+    _winnerSeed: winner.seed,
+    _loserId: loser.id,
+    _loserName: loser.name,
+    _loserCountry: loser.nation,
+    _loserEntry: entry(loser.entry),
+    _loserSeed: loser.seed,
+    _resultStatusDesc: match.status
+  };
+}
+function roundOrder(value) {
+  const code = /^Q?R?(\d+)$/.exec(value);
+  if (code) return Number(code[1]);
+  return ["1st Round", "2nd Round", "3rd Round", "4th Round"].indexOf(value) + 1 || 99;
+}
+function wtaHistoryEvents(events2) {
+  return events2.flatMap(({ tournament: tournament2, matches }) => {
+    if (tournament2.level === "Grand Slam") return [];
+    const id = text(tournament2.tournamentGroup?.id, 15);
+    const scope = `${tournament2.startDate}:wta:${id}`;
+    if (!scopePattern.test(scope)) return [];
+    const qualifying = [...new Set(matches.filter((match) => match.DrawLevelType === "Q").map((match) => text(match.RoundID, 24)).filter(Boolean))].sort((a, b) => roundOrder(a) - roundOrder(b));
+    const qualifyingSize = tournament2.level === "WTA 125" ? new Set(matches.filter((match) => match.DrawLevelType === "Q").flatMap((match) => [text(match.PlayerIDA, 15), text(match.PlayerIDB, 15)]).filter((id2) => /^[1-9]\d*$/.test(id2))).size : 0;
+    const mainDrawSize = Number(tournament2.singlesDrawSize);
+    const title = text(tournament2.title || tournament2.tournamentGroup.name);
+    const suffix = ", " + text(tournament2.country);
+    const surface = text(tournament2.surface, 32);
+    const event = {
+      MATCH_TYPE: "WTA",
+      TOURNAMENT_ID: id,
+      TOURNAMENT: title.endsWith(suffix) ? title.slice(0, -suffix.length) : title,
+      CATEGORY: text(tournament2.level, 32),
+      SURFACE: tournament2.inOutdoor === "I" && surface ? "Ind. " + surface : surface,
+      ...Number.isInteger(mainDrawSize) && mainDrawSize >= 8 && mainDrawSize <= 128 ? { _mainDrawSize: mainDrawSize } : {},
+      ...qualifyingSize > 8 && qualifyingSize <= 64 ? { _qualifyingDrawSize: qualifyingSize } : {}
+    };
+    const rows = [];
+    for (const match of matches) {
+      const code = text(match.Winner);
+      if (match.DrawMatchType !== "S" || match.MatchState !== "F" || !/^[2-7]$/.test(code) || !["M", "Q"].includes(match.DrawLevelType) || country(match.PlayerCountryA) !== "ARG" && country(match.PlayerCountryB) !== "ARG") continue;
+      const side = ["2", "4", "6"].includes(code) ? "A" : "B";
+      const player = (key) => ({
+        id: text(match["PlayerID" + key], 15),
+        nation: country(match["PlayerCountry" + key]),
+        name: [text(match["PlayerNameFirst" + key]), text(match["PlayerNameLast" + key])].filter(Boolean).join(" "),
+        entry: text(match["EntryType" + key], 6).toUpperCase(),
+        seed: text(match["Seed" + key], 3)
+      });
+      const score = ["6", "7"].includes(code) ? "W/O" : text(match.ScoreString, 120).replace(/,/g, " ").replace(/ret'd/gi, "ret.").replace(/(?<!\S)(\d)(\d)(?=\s|$)/g, "$1-$2").replace(/\s+/g, " ").trim();
+      const draw = match.DrawLevelType, round = text(match.RoundID, 24);
+      const row = historyRow({ ...event, DRAW: draw, TOURNAMENT_ID: text(match.EventID, 15) || id }, {
+        id: text(match.MatchID, 32),
+        date: day2(match.MatchTimeStamp),
+        score,
+        round: draw === "Q" && qualifying.includes(round) ? `QR${qualifying.indexOf(round) + 1}` : Object.hasOwn(mainRounds, round) ? mainRounds[round] : round,
+        status: score === "W/O" ? "Walkover" : score.endsWith("ret.") ? "Retired" : score.endsWith("def.") ? "Default" : ""
+      }, player(side), player(side === "A" ? "B" : "A"));
+      if (row) rows.push(row);
+    }
+    return rows.length ? [{ scope, rows }] : [];
+  });
+}
+function itfHistoryEvents(job, data, now) {
+  const tournament2 = job.event;
+  const scope = `${tournament2?.start_date}:itf:${job.id}:${job.code}${job.week}`;
+  if (!scopePattern.test(scope) || !tournament2?.name) return [];
+  const surface = text(tournament2.surface, 32);
+  const event = {
+    MATCH_TYPE: "ITF",
+    TOURNAMENT_ID: job.id,
+    TOURNAMENT: text(tournament2.name),
+    DRAW: job.code,
+    CATEGORY: text(tournament2.category, 32),
+    SURFACE: tournament2.indoor && surface ? "Ind. " + surface : surface,
+    ...validDate2(tournament2.end_date) ? { _eventEndDate: tournament2.end_date } : {}
+  };
+  const groups = data.koGroups;
+  const qualifying = job.code === "Q" ? [...new Map(groups.flatMap((group) => group.rounds).filter((round) => round.roundDesc).sort((a, b) => (a.roundNumber ?? 9999) - (b.roundNumber ?? 9999)).map((round) => [round.roundDesc, round])).keys()] : [];
+  const rows = [];
+  const date4 = nyDate.format(new Date(now));
+  for (const group of groups) for (const round of group.rounds) for (const match of round.matches) {
+    const code = match.resultStatusCode;
+    if (match.teams.length !== 2 || match.MatchTypeCode && match.MatchTypeCode !== "S" || match.playStatusCode !== "PC" && !["BYE", "WO", "RET", "DEF"].includes(code)) continue;
+    if (!match.teams.some((team) => country(team.players?.[0]?.nationality) === "ARG")) continue;
+    const winning = match.teams.filter((team) => String(team.isWinner).toLowerCase() === "true");
+    if (winning.length !== 1) continue;
+    const [winner] = winning, loser = match.teams[1 - match.teams.indexOf(winner)];
+    const player = (team) => ({
+      id: text(team.players?.[0]?.playerId, 15),
+      nation: country(team.players?.[0]?.nationality),
+      name: [text(team.players?.[0]?.givenName), text(team.players?.[0]?.familyName)].filter(Boolean).join(" "),
+      entry: text(team.entryStatus, 6).toUpperCase(),
+      seed: text(team.seeding, 3)
+    });
+    const sets = (Array.isArray(winner.scores) ? winner.scores : []).slice(0, 5).flatMap((set, index) => {
+      const other = loser.scores?.[index];
+      if (![set?.score, other?.score].every((score2) => Number.isInteger(score2) && score2 >= 0 && score2 <= 99)) return [];
+      const tb = other.losingScore || set.losingScore;
+      return [`${set.score}-${other.score}${Number.isInteger(tb) && tb > 0 && tb <= 99 ? `(${tb})` : ""}`];
+    });
+    const status = code === "BYE" ? "Bye" : code === "WO" ? "Walkover" : code === "RET" ? "Retired" : code === "DEF" ? "Defaulted" : text(match.resultStatusDesc, 32);
+    const score = code === "BYE" ? "-" : code === "WO" ? "W/O" : sets.length ? sets.join(" ") + (status === "Retired" ? " ret." : status === "Defaulted" ? " def." : "") : "";
+    const opponent = player(loser);
+    if (code === "BYE" || code === "WO" && !opponent.name) {
+      opponent.name = code === "BYE" ? "Bye" : "Unknown";
+      opponent.nation = code === "BYE" ? "-" : "";
+    }
+    const qRound = qualifying.indexOf(round.roundDesc);
+    const row = historyRow(event, {
+      id: text(match.matchId, 32),
+      date: date4,
+      score,
+      status,
+      round: qRound >= 0 ? `QR${qRound + 1}` : text(round.roundDesc, 32)
+    }, player(winner), opponent);
+    if (row) rows.push(row);
+  }
+  if (!rows.length) return [];
+  const rosters = groups.map((group) => itfDrawRoster(group.rounds));
+  if (rosters.every((roster2) => roster2 && roster2.players.length + roster2.byes.length === roster2.draw_size)) {
+    const size = new Set(rosters.flatMap((roster2) => roster2.players.map((player) => player.itf_id))).size;
+    if (size >= 8 && size <= 128) {
+      const field = job.code === "Q" ? "_qualifyingDrawSize" : "_mainDrawSize";
+      for (const row of rows) row[field] = size;
+    }
+  }
+  return [{ scope, rows }];
+}
+async function rankNewMatches(db, candidates) {
+  const byWeek = /* @__PURE__ */ new Map();
+  for (const row of candidates) {
+    const week = monday(row.DATE);
+    if (!byWeek.has(week)) byWeek.set(week, []);
+    byWeek.get(week).push(row);
+  }
+  for (const week of [...byWeek.keys()].sort().slice(-2)) {
+    const snapshot3 = await readPublishedRankingWeek(db, week).catch(() => null);
+    if (!snapshot3) continue;
+    const matches = byWeek.get(week);
+    const itfIds = matches.filter((row) => row.MATCH_TYPE === "ITF").flatMap((row) => [row._winnerId, row._loserId]);
+    const identities = await wtaIdsForItfPlayers(db, itfIds).catch(() => null);
+    const ranks = new Map(snapshot3.rows.map((row) => [row.id, row.rank]));
+    for (const row of matches) {
+      if (row.MATCH_TYPE === "ITF" && !identities) continue;
+      const id = (player) => row.MATCH_TYPE === "ITF" ? identities.get(player) : player;
+      row._winnerRank = ranks.get(id(row._winnerId)) ?? "";
+      row._loserRank = ranks.get(id(row._loserId)) ?? "";
+      row._rankingWeek = week;
+    }
+  }
+}
+async function changedHistory(db, events2) {
+  if (!events2.length) return [];
+  const byScope = /* @__PURE__ */ new Map();
+  for (const { scope, rows } of events2) {
+    if (!byScope.has(scope)) byScope.set(scope, /* @__PURE__ */ new Map());
+    for (const row of rows) byScope.get(scope).set(row._matchId, row);
+  }
+  const { results } = await db.prepare("SELECT scope,payload_json FROM wta_snapshots WHERE kind=? AND scope IN (SELECT value FROM json_each(?))").bind(LIVE_HISTORY, JSON.stringify([...byScope.keys()])).all();
+  const saved = new Map(results.map((row) => [row.scope, row.payload_json]));
+  const mergedEvents = [], candidates = [];
+  for (const [scope, rows] of byScope) {
+    const old = saved.get(scope);
+    const merged = new Map((old ? JSON.parse(old) : []).map((row) => [row._matchId, row]));
+    for (const row of rows.values()) {
+      const previous = merged.get(row._matchId);
+      const next = { ...previous, ...row };
+      if (previous && row.MATCH_TYPE === "ITF") next.DATE = previous.DATE;
+      if (!previous || previous._rankingWeek === "" || previous._rankingWeek && previous._rankingWeek !== monday(next.DATE)) {
+        next._rankingWeek = "";
+        next._winnerRank = "";
+        next._loserRank = "";
+        candidates.push(next);
+      }
+      merged.set(row._matchId, next);
+    }
+    mergedEvents.push({ scope, old, rows: [...merged.values()] });
+  }
+  await rankNewMatches(db, candidates);
+  const changed = [];
+  for (const { scope, old, rows } of mergedEvents) {
+    const payload = rows.sort((a, b) => a._matchId.localeCompare(b._matchId));
+    const serialized = JSON.stringify(payload);
+    const bytes3 = payloadBytes(serialized);
+    if (serialized !== old && bytes3 <= MAX_EVENT_BYTES) changed.push({
+      kind: LIVE_HISTORY,
+      scope,
+      payload,
+      serialized,
+      charge: storageCharge(bytes3)
+    });
+  }
+  return changed;
+}
+async function liveHistoryResponse(request, db, headers, ctx, now = Date.now()) {
+  const url = new URL(request.url);
+  const updatedSince = url.searchParams.get("updatedSince");
+  if (updatedSince !== null) return historyUpdates(db, url, updatedSince, headers, ctx, now);
+  const since = url.searchParams.get("since") || "1900-01-01";
+  const after = url.searchParams.get("after") || "";
+  if (!validDate2(since) || after && (!scopePattern.test(after) || after.slice(0, 10) < since)) {
+    return Response.json({ error: "Invalid match history range." }, { status: 400, headers });
+  }
+  url.search = new URLSearchParams({ since, after });
+  const key = new Request(url);
+  const cache = globalThis.caches?.default;
+  const cached = await cache?.match(key).catch(() => void 0);
+  if (cached) return new Response(cached.body, { headers: { ...headers, "Content-Type": "application/json" } });
+  const { results } = await db.prepare("SELECT scope,payload_json FROM wta_snapshots WHERE kind=? AND scope>? ORDER BY scope LIMIT ?").bind(LIVE_HISTORY, after || since, PAGE_SIZE + 1).all();
+  const page = results.slice(0, PAGE_SIZE);
+  const body = '{"rows":[' + page.map((row) => row.payload_json.slice(1, -1)).join(",") + '],"next":' + JSON.stringify(results.length > PAGE_SIZE ? page.at(-1).scope : null) + "}";
+  if (cache && ctx) ctx.waitUntil(cache.put(key, new Response(body, {
+    headers: { "Content-Type": "application/json", "Cache-Control": "public, max-age=60" }
+  })).catch(() => {
+  }));
+  return new Response(body, { headers: { ...headers, "Content-Type": "application/json" } });
+}
+async function historyUpdates(db, url, since, headers, ctx, now) {
+  const latest = new Date(Math.floor(now / 6e4) * 6e4).toISOString();
+  const firstSync = since === "1900-01-01T00:00:00.000Z";
+  const midnight = latest.slice(0, 10) + "T00:00:00.000Z";
+  const through = url.searchParams.get("through") || (firstSync ? midnight : latest);
+  const after = url.searchParams.get("after") || "";
+  const [stamp, scope, extra] = after.split("~");
+  if (!validTimestamp(since) || !validTimestamp(through) || since > through || through > latest || after && (!validTimestamp(stamp) || stamp < since || stamp >= through || !scopePattern.test(scope) || extra !== void 0)) {
+    return Response.json({ error: "Invalid match history update range." }, { status: 400, headers });
+  }
+  url.search = new URLSearchParams({ updatedSince: since, through, after });
+  const key = new Request(url);
+  const cache = globalThis.caches?.default;
+  const cached = await cache?.match(key).catch(() => void 0);
+  if (cached) return new Response(cached.body, { headers: { ...headers, "Content-Type": "application/json" } });
+  const { results } = await db.prepare(`SELECT scope, fetched_at, payload_json
+        FROM wta_snapshots INDEXED BY wta_snapshots_history_updates
+        WHERE kind='wtarg:live_history' AND fetched_at>=? AND fetched_at<? AND (fetched_at,scope)>(?,?)
+        ORDER BY fetched_at,scope LIMIT ?`).bind(since, through, stamp || since, scope || "", PAGE_SIZE + 1).all();
+  const page = results.slice(0, PAGE_SIZE);
+  const last = page.at(-1);
+  const next = results.length > PAGE_SIZE ? `${last.fetched_at}~${last.scope}` : null;
+  const events2 = page.map((row) => `{"scope":${JSON.stringify(row.scope)},"rows":${row.payload_json}}`);
+  const body = `{"events":[${events2.join(",")}],"through":${JSON.stringify(through)},"next":${JSON.stringify(next)}}`;
+  if (cache && ctx) ctx.waitUntil(cache.put(key, new Response(body, {
+    headers: { "Content-Type": "application/json", "Cache-Control": `public, max-age=${firstSync && through <= midnight ? 3600 : 60}` }
+  })).catch(() => {
+  }));
+  return new Response(body, { headers: { ...headers, "Content-Type": "application/json" } });
+}
+
 // shared-collector.mjs
 var DAY3 = 864e5;
 var KINDS = /* @__PURE__ */ new Set(["calendar", "players", "matches", "player_form"]);
-var validDate2 = (value) => /^\d{4}-\d{2}-\d{2}$/.test(value) && Number.isFinite(Date.parse(value)) && new Date(value).toISOString().slice(0, 10) === value;
+var validDate3 = (value) => /^\d{4}-\d{2}-\d{2}$/.test(value) && Number.isFinite(Date.parse(value)) && new Date(value).toISOString().slice(0, 10) === value;
 var isoDate = (value) => new Date(value).toISOString().slice(0, 10);
 var monday3 = (value) => {
   const date4 = new Date(value);
@@ -1758,7 +2112,7 @@ function madridDate2(now) {
 }
 function tournament(item) {
   const group = item?.tournamentGroup, start = String(item?.startDate || "").slice(0, 10), end = String(item?.endDate || "").slice(0, 10);
-  if (!group || !/^[1-9]\d*$/.test(String(group.id)) || typeof group.name !== "string" || !group.name.trim() || !/^\d{4}$/.test(String(item.year)) || typeof item.level !== "string" || !item.level || !validDate2(start) || !validDate2(end) || start > end) throw new Error("WTA returned an invalid tournament.");
+  if (!group || !/^[1-9]\d*$/.test(String(group.id)) || typeof group.name !== "string" || !group.name.trim() || !/^\d{4}$/.test(String(item.year)) || typeof item.level !== "string" || !item.level || !validDate3(start) || !validDate3(end) || start > end) throw new Error("WTA returned an invalid tournament.");
   return {
     tournamentGroup: { id: group.id, name: group.name, metadata: { cancelledSeasons: group.metadata?.cancelledSeasons || "" } },
     year: Number(item.year),
@@ -1778,7 +2132,7 @@ function rankedPlayer(row, expectedDate) {
   const player = row?.player, id = String(player?.id || ""), name = player?.fullName || [player?.firstName, player?.lastName].filter(Boolean).join(" ");
   if (!/^[1-9]\d*$/.test(id) || typeof name !== "string" || !name.trim() || !Number.isInteger(row.ranking) || row.ranking <= 0 || !Number.isInteger(row.points) || row.points < 0 || row.rankedAt && String(row.rankedAt).slice(0, 10) !== expectedDate || player.countryCode != null && typeof player.countryCode !== "string") throw new Error("WTA returned an invalid ranked player.");
   const dob = player.dateOfBirth ? String(player.dateOfBirth).slice(0, 10) : null;
-  if (dob && !validDate2(dob)) throw new Error("WTA returned an invalid player birth date.");
+  if (dob && !validDate3(dob)) throw new Error("WTA returned an invalid player birth date.");
   return { id, name: name.trim(), country: player.countryCode || "", dob, rank: row.ranking, points: row.points };
 }
 function createSharedJob(kind, scope = "global", nowMs = Date.now(), titles = null) {
@@ -1818,7 +2172,7 @@ function createSharedJob(kind, scope = "global", nowMs = Date.now(), titles = nu
   };
   if (kind === "matches" && titles) {
     const since = titles.checked_through || `${year}-01-01`;
-    if (!validDate2(since) || since > today2 || !Array.isArray(titles.pending) || !Array.isArray(titles.known)) {
+    if (!validDate3(since) || since > today2 || !Array.isArray(titles.pending) || !Array.isArray(titles.known)) {
       throw new Error("The saved title checkpoint is invalid.");
     }
     const from = isoDate(Date.parse(since + "T00:00:00Z") - 30 * DAY3);
@@ -1891,6 +2245,7 @@ function completeMatches(job) {
   };
   if (job.title_scan) {
     const scan = job.title_scan, confirmed = /* @__PURE__ */ new Set([...scan.known, ...champions.map(titleEdition)]);
+    result.recovered_history = scan.history || [];
     const attempted = new Set(scan.attempted);
     const pending = scan.pending.filter((item) => !confirmed.has(edition(item)));
     result.title_tracking = {
@@ -2074,8 +2429,10 @@ async function advanceSharedJob(job, io) {
       requests++;
       try {
         const data = await io.fetchJSON(`/api/tennis/tournaments/${item.tournamentGroup.id}/${item.year}/matches`);
-        const title = drawChampion(item, compactMatches(data?.matches), job.now_ms);
+        const matches = compactMatches(data?.matches);
+        const title = drawChampion(item, matches, job.now_ms);
         if (title) scan.champions.push(title);
+        (scan.history ||= []).push(...wtaHistoryEvents([{ tournament: item, matches }]));
       } catch {
       }
       job.progress = `Checking saved title history (${scan.index}/${scan.work.length})\u2026`;
@@ -2124,322 +2481,6 @@ function rankingDue(now, week, acceptedWeek, lastSuccess) {
 }
 function nextRankingAttempt(now) {
   return Math.floor(now / HOUR) * HOUR + HOUR;
-}
-
-// wtarg-storage.mjs
-var DEFAULT_WTARG_STORAGE_LIMIT = 4e8;
-var MAX_WTARG_STORAGE_LIMIT = 45e7;
-var WTARG_RECOVERY_RESERVE = 32 * 1024 * 1024;
-var encoder = new TextEncoder();
-var failure = (message, status = 507) => Object.assign(new Error(message), { status });
-var payloadBytes = (value) => encoder.encode(typeof value === "string" ? value : JSON.stringify(value)).length;
-var storageCharge = (bytes3, rows = 1) => Math.ceil(bytes3 * 1.25) + rows * 8192;
-async function wtargStorage(db, env) {
-  const limitBytes = Number(env.WTARG_STORAGE_LIMIT_BYTES || DEFAULT_WTARG_STORAGE_LIMIT);
-  if (!Number.isSafeInteger(limitBytes) || limitBytes < 1e6 || limitBytes > MAX_WTARG_STORAGE_LIMIT) {
-    throw failure("The collector storage ceiling is not configured safely.", 503);
-  }
-  const result = await db.prepare("SELECT 1 AS storage_probe").run();
-  const databaseBytes = result.meta?.size_after;
-  if (result.success !== true || !Number.isSafeInteger(databaseBytes) || databaseBytes < 1) {
-    throw failure("The database size could not be verified; collection remains stopped.", 503);
-  }
-  return {
-    databaseBytes,
-    limitBytes,
-    recoveryReserveBytes: WTARG_RECOVERY_RESERVE,
-    availableBytes: Math.max(0, limitBytes - databaseBytes - WTARG_RECOVERY_RESERVE)
-  };
-}
-async function requireWtargStorage(db, env, growth = 0) {
-  if (!Number.isSafeInteger(growth) || growth < 0) throw failure("Invalid collector storage projection.", 400);
-  const state = await wtargStorage(db, env);
-  if (growth > state.availableBytes || state.databaseBytes + WTARG_RECOVERY_RESERVE >= state.limitBytes) {
-    throw failure("The free storage reserve would be exceeded. Saved data was kept; review collection storage before retrying.");
-  }
-  return {
-    ...state,
-    projectedGrowthBytes: growth,
-    projectedBytes: state.databaseBytes + growth + WTARG_RECOVERY_RESERVE
-  };
-}
-
-// itf-draw-roster.mjs
-var entries = { DA: "", WC: "WC", Q: "Q", LL: "LL", PR: "PR", SE: "SE", ALT: "ALT" };
-function itfDrawRoster(rounds) {
-  const opening = rounds?.[0]?.matches;
-  if (!Array.isArray(rounds) || rounds.length > 10 || !opening?.length || !rounds.every((round) => Array.isArray(round?.matches) && round.matches.length <= 256)) return null;
-  const players = [], byes = [];
-  for (const [slot, match] of opening.entries()) {
-    if (!Array.isArray(match?.teams) || match.teams.length !== 2) continue;
-    for (const [side, team] of match.teams.entries()) {
-      const pos = slot * 2 + side + 1, player = team?.players?.[0];
-      const id = String(player?.playerId || ""), first = String(player?.givenName || "").trim();
-      const last = String(player?.familyName || "").trim().toUpperCase();
-      if (/^[1-9]\d{0,14}$/.test(id) && (first || last)) {
-        const entry = String(team.entryStatus || "");
-        players.push({
-          pos,
-          itf_id: id,
-          name: [last, first].filter(Boolean).join(", ").slice(0, 120),
-          country: String(player.nationality || "").toUpperCase().slice(0, 3),
-          seed: team.seeding ? String(team.seeding).slice(0, 3) : "",
-          entry: Object.hasOwn(entries, entry) ? entries[entry] : entry.slice(0, 5)
-        });
-      } else if (match.resultStatusCode === "BYE") byes.push(pos);
-    }
-  }
-  if (players.length < 2) return null;
-  return { players, byes, draw_size: opening.length * 2 };
-}
-
-// wtarg-live-history.mjs
-var LIVE_HISTORY = "wtarg:live_history";
-var PAGE_SIZE = 16;
-var MAX_EVENT_BYTES = 64e3;
-var datePattern = /^\d{4}-\d{2}-\d{2}$/;
-var scopePattern = /^\d{4}-\d{2}-\d{2}:(?:wta|itf):[1-9]\d{0,14}(?::[MQ][012])?$/;
-var nyDate = new Intl.DateTimeFormat("en-CA", {
-  timeZone: "America/New_York",
-  year: "numeric",
-  month: "2-digit",
-  day: "2-digit"
-});
-var mainRounds = Object.freeze({
-  1: "1st Round",
-  2: "2nd Round",
-  3: "3rd Round",
-  4: "4th Round",
-  5: "5th Round",
-  Q: "Quarter-finals",
-  S: "Semi-finals",
-  F: "Final"
-});
-var text = (value, limit = 120) => typeof value === "string" || typeof value === "number" ? String(value).trim().slice(0, limit) : "";
-var country = (value) => text(value, 3).toUpperCase();
-var day2 = (value) => text(value, 10);
-var validDate3 = (value) => datePattern.test(value) && Number.isFinite(Date.parse(value)) && new Date(value).toISOString().slice(0, 10) === value;
-function historyRow(event, match, winner, loser) {
-  if (!/^[\w-]{1,32}$/.test(match.id) || !validDate3(match.date) || !winner.id || !winner.name || !loser.name || !match.round || !match.score || winner.nation !== "ARG" && loser.nation !== "ARG") return null;
-  const entry = (value) => value === "DA" ? "" : value === "L" ? "LL" : value;
-  return {
-    ...event,
-    DATE: match.date,
-    ROUND: match.round,
-    SCORE: match.score,
-    _matchId: match.id,
-    _winnerId: winner.id,
-    _winnerName: winner.name,
-    _winnerCountry: winner.nation,
-    _winnerEntry: entry(winner.entry),
-    _winnerSeed: winner.seed,
-    _loserId: loser.id,
-    _loserName: loser.name,
-    _loserCountry: loser.nation,
-    _loserEntry: entry(loser.entry),
-    _loserSeed: loser.seed,
-    _resultStatusDesc: match.status
-  };
-}
-function roundOrder(value) {
-  const code = /^Q?R?(\d+)$/.exec(value);
-  if (code) return Number(code[1]);
-  return ["1st Round", "2nd Round", "3rd Round", "4th Round"].indexOf(value) + 1 || 99;
-}
-function wtaHistoryEvents(events2) {
-  return events2.flatMap(({ tournament: tournament2, matches }) => {
-    if (tournament2.level === "Grand Slam") return [];
-    const id = text(tournament2.tournamentGroup?.id, 15);
-    const scope = `${tournament2.startDate}:wta:${id}`;
-    if (!scopePattern.test(scope)) return [];
-    const qualifying = [...new Set(matches.filter((match) => match.DrawLevelType === "Q").map((match) => text(match.RoundID, 24)).filter(Boolean))].sort((a, b) => roundOrder(a) - roundOrder(b));
-    const qualifyingSize = tournament2.level === "WTA 125" ? new Set(matches.filter((match) => match.DrawLevelType === "Q").flatMap((match) => [text(match.PlayerIDA, 15), text(match.PlayerIDB, 15)]).filter((id2) => /^[1-9]\d*$/.test(id2))).size : 0;
-    const mainDrawSize = Number(tournament2.singlesDrawSize);
-    const title = text(tournament2.title || tournament2.tournamentGroup.name);
-    const suffix = ", " + text(tournament2.country);
-    const surface = text(tournament2.surface, 32);
-    const event = {
-      MATCH_TYPE: "WTA",
-      TOURNAMENT_ID: id,
-      TOURNAMENT: title.endsWith(suffix) ? title.slice(0, -suffix.length) : title,
-      CATEGORY: text(tournament2.level, 32),
-      SURFACE: tournament2.inOutdoor === "I" && surface ? "Ind. " + surface : surface,
-      ...Number.isInteger(mainDrawSize) && mainDrawSize >= 8 && mainDrawSize <= 128 ? { _mainDrawSize: mainDrawSize } : {},
-      ...qualifyingSize > 8 && qualifyingSize <= 64 ? { _qualifyingDrawSize: qualifyingSize } : {}
-    };
-    const rows = [];
-    for (const match of matches) {
-      const code = text(match.Winner);
-      if (match.DrawMatchType !== "S" || match.MatchState !== "F" || !/^[2-7]$/.test(code) || !["M", "Q"].includes(match.DrawLevelType) || country(match.PlayerCountryA) !== "ARG" && country(match.PlayerCountryB) !== "ARG") continue;
-      const side = ["2", "4", "6"].includes(code) ? "A" : "B";
-      const player = (key) => ({
-        id: text(match["PlayerID" + key], 15),
-        nation: country(match["PlayerCountry" + key]),
-        name: [text(match["PlayerNameFirst" + key]), text(match["PlayerNameLast" + key])].filter(Boolean).join(" "),
-        entry: text(match["EntryType" + key], 6).toUpperCase(),
-        seed: text(match["Seed" + key], 3)
-      });
-      const score = ["6", "7"].includes(code) ? "W/O" : text(match.ScoreString, 120).replace(/,/g, " ").replace(/ret'd/gi, "ret.").replace(/(?<!\S)(\d)(\d)(?=\s|$)/g, "$1-$2").replace(/\s+/g, " ").trim();
-      const draw = match.DrawLevelType, round = text(match.RoundID, 24);
-      const row = historyRow({ ...event, DRAW: draw, TOURNAMENT_ID: text(match.EventID, 15) || id }, {
-        id: text(match.MatchID, 32),
-        date: day2(match.MatchTimeStamp),
-        score,
-        round: draw === "Q" && qualifying.includes(round) ? `QR${qualifying.indexOf(round) + 1}` : Object.hasOwn(mainRounds, round) ? mainRounds[round] : round,
-        status: score === "W/O" ? "Walkover" : score.endsWith("ret.") ? "Retired" : score.endsWith("def.") ? "Default" : ""
-      }, player(side), player(side === "A" ? "B" : "A"));
-      if (row) rows.push(row);
-    }
-    return rows.length ? [{ scope, rows }] : [];
-  });
-}
-function itfHistoryEvents(job, data, now) {
-  const tournament2 = job.event;
-  const scope = `${tournament2?.start_date}:itf:${job.id}:${job.code}${job.week}`;
-  if (!scopePattern.test(scope) || !tournament2?.name) return [];
-  const surface = text(tournament2.surface, 32);
-  const event = {
-    MATCH_TYPE: "ITF",
-    TOURNAMENT_ID: job.id,
-    TOURNAMENT: text(tournament2.name),
-    DRAW: job.code,
-    CATEGORY: text(tournament2.category, 32),
-    SURFACE: tournament2.indoor && surface ? "Ind. " + surface : surface,
-    ...validDate3(tournament2.end_date) ? { _eventEndDate: tournament2.end_date } : {}
-  };
-  const groups = data.koGroups;
-  const qualifying = job.code === "Q" ? [...new Map(groups.flatMap((group) => group.rounds).filter((round) => round.roundDesc).sort((a, b) => (a.roundNumber ?? 9999) - (b.roundNumber ?? 9999)).map((round) => [round.roundDesc, round])).keys()] : [];
-  const rows = [];
-  const date4 = nyDate.format(new Date(now));
-  for (const group of groups) for (const round of group.rounds) for (const match of round.matches) {
-    const code = match.resultStatusCode;
-    if (match.teams.length !== 2 || match.MatchTypeCode && match.MatchTypeCode !== "S" || match.playStatusCode !== "PC" && !["BYE", "WO", "RET", "DEF"].includes(code)) continue;
-    if (!match.teams.some((team) => country(team.players?.[0]?.nationality) === "ARG")) continue;
-    const winning = match.teams.filter((team) => String(team.isWinner).toLowerCase() === "true");
-    if (winning.length !== 1) continue;
-    const [winner] = winning, loser = match.teams[1 - match.teams.indexOf(winner)];
-    const player = (team) => ({
-      id: text(team.players?.[0]?.playerId, 15),
-      nation: country(team.players?.[0]?.nationality),
-      name: [text(team.players?.[0]?.givenName), text(team.players?.[0]?.familyName)].filter(Boolean).join(" "),
-      entry: text(team.entryStatus, 6).toUpperCase(),
-      seed: text(team.seeding, 3)
-    });
-    const sets = (Array.isArray(winner.scores) ? winner.scores : []).slice(0, 5).flatMap((set, index) => {
-      const other = loser.scores?.[index];
-      if (![set?.score, other?.score].every((score2) => Number.isInteger(score2) && score2 >= 0 && score2 <= 99)) return [];
-      const tb = other.losingScore || set.losingScore;
-      return [`${set.score}-${other.score}${Number.isInteger(tb) && tb > 0 && tb <= 99 ? `(${tb})` : ""}`];
-    });
-    const status = code === "BYE" ? "Bye" : code === "WO" ? "Walkover" : code === "RET" ? "Retired" : code === "DEF" ? "Defaulted" : text(match.resultStatusDesc, 32);
-    const score = code === "BYE" ? "-" : code === "WO" ? "W/O" : sets.length ? sets.join(" ") + (status === "Retired" ? " ret." : status === "Defaulted" ? " def." : "") : "";
-    const opponent = player(loser);
-    if (code === "BYE" || code === "WO" && !opponent.name) {
-      opponent.name = code === "BYE" ? "Bye" : "Unknown";
-      opponent.nation = code === "BYE" ? "-" : "";
-    }
-    const qRound = qualifying.indexOf(round.roundDesc);
-    const row = historyRow(event, {
-      id: text(match.matchId, 32),
-      date: date4,
-      score,
-      status,
-      round: qRound >= 0 ? `QR${qRound + 1}` : text(round.roundDesc, 32)
-    }, player(winner), opponent);
-    if (row) rows.push(row);
-  }
-  if (!rows.length) return [];
-  const rosters = groups.map((group) => itfDrawRoster(group.rounds));
-  if (rosters.every((roster) => roster && roster.players.length + roster.byes.length === roster.draw_size)) {
-    const size = new Set(rosters.flatMap((roster) => roster.players.map((player) => player.itf_id))).size;
-    if (size >= 8 && size <= 128) {
-      const field = job.code === "Q" ? "_qualifyingDrawSize" : "_mainDrawSize";
-      for (const row of rows) row[field] = size;
-    }
-  }
-  return [{ scope, rows }];
-}
-async function rankNewMatches(db, candidates) {
-  const byWeek = /* @__PURE__ */ new Map();
-  for (const row of candidates) {
-    const week = monday(row.DATE);
-    if (!byWeek.has(week)) byWeek.set(week, []);
-    byWeek.get(week).push(row);
-  }
-  for (const week of [...byWeek.keys()].sort().slice(-2)) {
-    const snapshot3 = await readPublishedRankingWeek(db, week).catch(() => null);
-    if (!snapshot3) continue;
-    const matches = byWeek.get(week);
-    const itfIds = matches.filter((row) => row.MATCH_TYPE === "ITF").flatMap((row) => [row._winnerId, row._loserId]);
-    const identities = await wtaIdsForItfPlayers(db, itfIds).catch(() => null);
-    const ranks = new Map(snapshot3.rows.map((row) => [row.id, row.rank]));
-    for (const row of matches) {
-      if (row.MATCH_TYPE === "ITF" && !identities) continue;
-      const id = (player) => row.MATCH_TYPE === "ITF" ? identities.get(player) : player;
-      row._winnerRank = ranks.get(id(row._winnerId)) ?? "";
-      row._loserRank = ranks.get(id(row._loserId)) ?? "";
-      row._rankingWeek = week;
-    }
-  }
-}
-async function changedHistory(db, events2) {
-  if (!events2.length) return [];
-  const { results } = await db.prepare("SELECT scope,payload_json FROM wta_snapshots WHERE kind=? AND scope IN (SELECT value FROM json_each(?))").bind(LIVE_HISTORY, JSON.stringify(events2.map((event) => event.scope))).all();
-  const saved = new Map(results.map((row) => [row.scope, row.payload_json]));
-  const mergedEvents = [], candidates = [];
-  for (const { scope, rows } of events2) {
-    const old = saved.get(scope);
-    const merged = new Map((old ? JSON.parse(old) : []).map((row) => [row._matchId, row]));
-    for (const row of rows) {
-      const previous = merged.get(row._matchId);
-      const next = { ...previous, ...row };
-      if (previous && row.MATCH_TYPE === "ITF") next.DATE = previous.DATE;
-      if (!previous || previous._rankingWeek === "" || previous._rankingWeek && previous._rankingWeek !== monday(next.DATE)) {
-        next._rankingWeek = "";
-        next._winnerRank = "";
-        next._loserRank = "";
-        candidates.push(next);
-      }
-      merged.set(row._matchId, next);
-    }
-    mergedEvents.push({ scope, old, rows: [...merged.values()] });
-  }
-  await rankNewMatches(db, candidates);
-  const changed = [];
-  for (const { scope, old, rows } of mergedEvents) {
-    const payload = rows.sort((a, b) => a._matchId.localeCompare(b._matchId));
-    const serialized = JSON.stringify(payload);
-    const bytes3 = payloadBytes(serialized);
-    if (serialized !== old && bytes3 <= MAX_EVENT_BYTES) changed.push({
-      kind: LIVE_HISTORY,
-      scope,
-      payload,
-      serialized,
-      charge: storageCharge(bytes3)
-    });
-  }
-  return changed;
-}
-async function liveHistoryResponse(request, db, headers, ctx) {
-  const url = new URL(request.url);
-  const since = url.searchParams.get("since") || "1900-01-01";
-  const after = url.searchParams.get("after") || "";
-  if (!validDate3(since) || after && (!scopePattern.test(after) || after.slice(0, 10) < since)) {
-    return Response.json({ error: "Invalid match history range." }, { status: 400, headers });
-  }
-  url.search = new URLSearchParams({ since, after });
-  const key = new Request(url);
-  const cache = globalThis.caches?.default;
-  const cached = await cache?.match(key).catch(() => void 0);
-  if (cached) return new Response(cached.body, { headers: { ...headers, "Content-Type": "application/json" } });
-  const { results } = await db.prepare("SELECT scope,payload_json FROM wta_snapshots WHERE kind=? AND scope>? ORDER BY scope LIMIT ?").bind(LIVE_HISTORY, after || since, PAGE_SIZE + 1).all();
-  const page = results.slice(0, PAGE_SIZE);
-  const body = '{"rows":[' + page.map((row) => row.payload_json.slice(1, -1)).join(",") + '],"next":' + JSON.stringify(results.length > PAGE_SIZE ? page.at(-1).scope : null) + "}";
-  if (cache && ctx) ctx.waitUntil(cache.put(key, new Response(body, {
-    headers: { "Content-Type": "application/json", "Cache-Control": "public, max-age=60" }
-  })).catch(() => {
-  }));
-  return new Response(body, { headers: { ...headers, "Content-Type": "application/json" } });
 }
 
 // wta-calendar-changes.mjs
@@ -2654,13 +2695,13 @@ async function publicState2(db, route, now = Date.now()) {
 function snapshotStatement(db, route, token, kind, scope, payload, fetchedAt, expiresAt = null, renew = false) {
   return db.prepare("INSERT INTO wta_snapshots (kind, scope, payload_json, fetched_at, expires_at) SELECT ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM wta_refresh_state WHERE kind = ? AND scope = ? AND lease_token = ?) ON CONFLICT(kind, scope) DO UPDATE SET payload_json = excluded.payload_json, fetched_at = excluded.fetched_at, expires_at = excluded.expires_at WHERE wta_snapshots.payload_json IS NOT excluded.payload_json OR wta_snapshots.expires_at IS NOT excluded.expires_at OR ?").bind(kind, scope, jsonText(payload), fetchedAt, expiresAt, ...stateKey(route), token, Number(renew));
 }
-async function singlesArchiveUpdates(db, route, token, events2, fetchedAt) {
-  const active = events2.filter((event) => event.tournament.level !== "Grand Slam").map(({ tournament: tournament2, matches }) => ({
+async function singlesArchiveUpdates(db, route, token, events2, recoveredHistory, fetchedAt, now) {
+  const active = events2.map(({ tournament: tournament2, matches }) => ({
     scope: `${tournament2.tournamentGroup.id}:${tournament2.year}`,
     tournament: tournament2,
     finals: matches.filter((match) => match.MatchState === "F" && match.MatchID && match.PlayerIDA && match.PlayerIDB)
   })).filter((event) => event.finals.length);
-  const updates = await changedHistory(db, wtaHistoryEvents(events2));
+  const updates = await changedHistory(db, [...wtaHistoryEvents(events2), ...recoveredHistory]);
   if (!active.length && !updates.length) return [];
   const existing = active.length ? await db.prepare("SELECT scope, payload_json FROM wta_snapshots WHERE kind = 'wta_singles_archive' AND scope IN (SELECT value FROM json_each(?))").bind(JSON.stringify(active.map((event) => event.scope))).all() : { results: [] };
   const archives = new Map(existing.results.map((row) => [row.scope, row.payload_json]));
@@ -2684,7 +2725,15 @@ async function singlesArchiveUpdates(db, route, token, events2, fetchedAt) {
   if (!Number.isSafeInteger(bytes3) || bytes3 < 1 || bytes3 + growth + WTARG_RECOVERY_RESERVE > DEFAULT_WTARG_STORAGE_LIMIT) {
     return [];
   }
-  return updates.map(({ kind, scope, payload }) => snapshotStatement(db, route, token, kind, scope, payload, fetchedAt));
+  return updates.map(({ kind, scope, payload }) => snapshotStatement(
+    db,
+    route,
+    token,
+    kind,
+    scope,
+    payload,
+    kind === LIVE_HISTORY ? iso(now) : fetchedAt
+  ));
 }
 function playerUpdates(previous, rankings, rankingDate, previousDate, nameIndex) {
   const ranked = new Map(rankings.map((row) => [String(row.id), row]));
@@ -2795,7 +2844,15 @@ async function publishResult(db, route, token, result, job, now) {
   } else if (route.kind === "matches") {
     add("results", "global", { matches: result.results.matches });
     add("draws", "global", { date: result.draws.date, tournaments: result.draws.tournaments });
-    statements.push(...await singlesArchiveUpdates(db, route, token, result.event_matches, fetchedAt));
+    statements.push(...await singlesArchiveUpdates(
+      db,
+      route,
+      token,
+      result.event_matches,
+      result.recovered_history || [],
+      fetchedAt,
+      now
+    ));
     add("title_tracking", "global", result.title_tracking);
     for (const title of result.champions) statements.push(db.prepare(
       "INSERT INTO wta_titles (tournament_id, year, champion_id, end_date, title_json) SELECT ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM wta_refresh_state WHERE kind = ? AND scope = ? AND lease_token = ?) ON CONFLICT(tournament_id, year) DO UPDATE SET champion_id = excluded.champion_id, end_date = excluded.end_date, title_json = json_patch(wta_titles.title_json, excluded.title_json) WHERE wta_titles.champion_id IS NOT excluded.champion_id OR wta_titles.end_date IS NOT excluded.end_date OR wta_titles.title_json IS NOT json_patch(wta_titles.title_json, excluded.title_json)"
@@ -3131,10 +3188,12 @@ async function buildQueue(db, now, includeLiveCalendar) {
       queue.set(drawKey(job), job);
     }
   }
+  const { results: finished } = await db.prepare(`SELECT scope FROM wta_snapshots WHERE kind=? AND expires_at>?
+        AND (json_extract(payload_json,'$.finished')=1 OR (json_extract(payload_json,'$.complete')=1
+        AND json_array_length(payload_json,'$.players')=0)) LIMIT 512`).bind(ITF_DRAW_INDEX, now).all();
+  const complete = new Set(finished.map((row) => row.scope));
+  for (const key of complete) queue.delete(key);
   if (includeLiveCalendar) {
-    const { results: finished } = await db.prepare("SELECT scope FROM wta_snapshots WHERE kind=? AND expires_at>? AND json_extract(payload_json,'$.complete')=1 LIMIT 512").bind(ITF_DRAW_INDEX, now).all();
-    const complete = new Set(finished.map((row) => row.scope));
-    for (const [key] of queue) if (complete.has(key)) queue.delete(key);
     const { results: events2 } = await db.prepare(`SELECT t.value AS event,d.payload_json AS provider
             FROM wta_snapshots c, json_each(c.payload_json,'$.items') t
             LEFT JOIN wta_snapshots d ON d.kind=? AND d.scope=substr(json_extract(t.value,'$.key'),5)
@@ -3251,8 +3310,12 @@ function drawIndexStatement(db, job, key, data, now) {
   const rosters = data.koGroups.map((group) => itfDrawRoster(group.rounds));
   const ends = Date.parse(event?.end_date + "T00:00:00Z");
   if (!match || !Number.isFinite(ends) || typeof event.name !== "string" || !rosters.some(Boolean)) return null;
-  const complete = rosters.every((roster) => roster && roster.players.length + roster.byes.length === roster.draw_size && roster.players.every((player) => /^[A-Z]{3}$/.test(player.country)));
-  const players = [...new Map(rosters.flatMap((roster) => roster?.players || []).filter((player) => player.country === "ARG").map(({ itf_id, name }) => [itf_id, { id: itf_id, name }])).values()];
+  const complete = rosters.every((roster2) => roster2 && roster2.players.length + roster2.byes.length === roster2.draw_size && roster2.players.every((player) => /^[A-Z]{3}$/.test(player.country)));
+  const finished = complete && data.koGroups.every((group) => {
+    const final = group.rounds.at(-1)?.matches;
+    return final?.length && final.every((match2) => (match2.playStatusCode === "PC" || ["WO", "RET", "DEF"].includes(match2.resultStatusCode)) && match2.teams.filter((team) => String(team.isWinner).toLowerCase() === "true").length === 1);
+  });
+  const players = [...new Map(rosters.flatMap((roster2) => roster2?.players || []).filter((player) => player.country === "ARG").map(({ itf_id, name }) => [itf_id, { id: itf_id, name }])).values()];
   if (!players.length && !complete) return null;
   const saved = [KIND, key, iso2(now)];
   const fresh = "EXISTS (SELECT 1 FROM wta_snapshots WHERE kind = ? AND scope = ? AND fetched_at = ?)";
@@ -3264,11 +3327,12 @@ function drawIndexStatement(db, job, key, data, now) {
     country: match[1].toUpperCase(),
     type: job.code === "M" ? "MDS" : "QS",
     complete,
+    finished,
     players,
     surface: event.surface || "",
     level: event.category || "",
     event_id: job.id,
-    draw_size: Math.max(...rosters.map((roster) => roster?.draw_size || 0))
+    draw_size: Math.max(...rosters.map((roster2) => roster2?.draw_size || 0))
   });
   return db.prepare(`INSERT INTO wta_snapshots(kind,scope,payload_json,fetched_at,expires_at) SELECT ?,?,?,?,? WHERE ${fresh}
         ON CONFLICT(kind,scope) DO UPDATE SET payload_json=excluded.payload_json,
@@ -3638,8 +3702,8 @@ function formatSet(winner, loser, tiebreak) {
 }
 function projectItfDraw(draw) {
   const rounds = draw?.koGroups?.[0]?.rounds;
-  const roster = itfDrawRoster(rounds);
-  if (!roster?.players.some((player) => player.country === "ARG")) return null;
+  const roster2 = itfDrawRoster(rounds);
+  if (!roster2?.players.some((player) => player.country === "ARG")) return null;
   const matches = [];
   for (const [roundIndex, round] of rounds.entries()) {
     for (const [slot, match] of round.matches.entries()) {
@@ -3661,7 +3725,7 @@ function projectItfDraw(draw) {
     }
   }
   return { matches, draw: {
-    ...roster,
+    ...roster2,
     matches: [],
     num_rounds: rounds.length,
     round_labels: rounds.map((round, index) => String(round?.roundDesc || `Round ${index + 1}`).slice(0, 40))
@@ -3768,12 +3832,13 @@ async function readWtaDraw(db, env, route, start, end, now) {
       const draw2 = draws[type];
       if (!draw2) return [];
       const players = draw2.players.filter((player) => player.country === "ARG").map((player) => ({ id: player.wta_id, name: player.name }));
+      const fieldSize = draw2.draw_size - draw2.byes.length;
       return [{
         ...event2,
         type,
         players,
-        draw_size: draw2.draw_size,
-        complete: draw2.players.length + draw2.byes.length === draw2.draw_size && draw2.players.every((player) => /^[A-Z]{3}$/.test(player.country))
+        draw_size: fieldSize,
+        complete: draw2.players.length === fieldSize && draw2.players.every((player) => /^[A-Z]{3}$/.test(player.country))
       }];
     })) };
     if (route.index) return { tournaments: brackets.map(({ draws, saved_at, ...event2 }) => ({
@@ -3782,7 +3847,7 @@ async function readWtaDraw(db, env, route, start, end, now) {
     })) };
     const event = brackets[0];
     const draw = event?.draws[route.type];
-    if (draw) return { fetched_at: event.saved_at, draw, matches: [] };
+    if (draw) return { fetched_at: event.saved_at, start_date: event.start_date, draw, matches: [] };
   }
   return route.index || route.type && route.type !== "MDS" ? null : readWtaResults(db, route, start, end, now);
 }
@@ -4427,6 +4492,391 @@ async function bjkcSourceResponse(env, headers) {
   return Response.json({ snapshot: saved_at ? { schema_version: 1, saved_at, ties } : null }, { headers });
 }
 
+// tournament-strength.mjs
+var levels = /* @__PURE__ */ new Set(["WTA 125", "WTA 250", "WTA 500", "WTA 1000", "Grand Slam", "WTA Finals", "Finals"]);
+var decoder = new TextDecoder("utf-8", { fatal: true });
+function strengthNameKey(name) {
+  if (name.includes("\xC3") && [...name].every((character) => character.charCodeAt(0) <= 255)) {
+    try {
+      name = decoder.decode(Uint8Array.from(name, (character) => character.charCodeAt(0)));
+    } catch {
+    }
+  }
+  return name.normalize("NFKD").replace(/\p{M}/gu, "").toUpperCase().replace(/\s+/gu, " ").trim();
+}
+function strengthRankingWeek(startDate, draw, weeks) {
+  const deadline = monday(draw === "Q" ? addDays(startDate, -1) : startDate);
+  return weeks.reduce((best, week) => week <= deadline && week > best ? week : best, "");
+}
+function roster(matches, draw) {
+  const participants = /* @__PURE__ */ new Set(), played = /* @__PURE__ */ new Set();
+  for (const match of matches) {
+    if (match.DrawMatchType !== "S" || match.DrawLevelType !== (draw === "Q" ? "Q" : "M")) continue;
+    const started = Boolean(match.ResultString?.trim()) || ["F", "L"].includes(match.MatchState?.trim().toUpperCase());
+    for (const side of ["A", "B"]) {
+      const last = match["PlayerNameLast" + side];
+      if (!last) continue;
+      const name = `${match["PlayerNameFirst" + side] || ""} ${last}`.trim();
+      participants.add(name);
+      if (started) played.add(name);
+    }
+  }
+  return { players: [...participants].sort(), participantsLocked: participants.size > 0 && participants.size === played.size };
+}
+function tenths(value) {
+  if (value % 1 === 0.25) return Math.floor(value) + 0.2;
+  if (value % 1 === 0.75) return Math.floor(value) + 0.8;
+  return Number(value.toFixed(1));
+}
+function average(values, logarithmic) {
+  if (!values.length) return 0;
+  const total = values.reduce((sum, value) => sum + (logarithmic ? Math.log(value) : 1 / value), 0);
+  return tenths(logarithmic ? Math.exp(total / values.length) : values.length / total);
+}
+function calculateTournamentStrength({
+  edition: edition2,
+  draw,
+  today: today2,
+  matches,
+  rankingWeeks,
+  entries: entries2,
+  officialRoster,
+  verifiedPlayers
+}) {
+  const finals = edition2.level === "WTA Finals" || edition2.level === "Finals";
+  if (!levels.has(edition2.level) || edition2.name.trim().toUpperCase() === "UNITED CUP" || draw !== "MD" && (draw !== "Q" || finals)) return { status: "excluded" };
+  const { players, participantsLocked } = verifiedPlayers ? { players: verifiedPlayers.map((player) => player.name), participantsLocked: true } : roster(matches, draw);
+  const hasSinglesFinal = matches.some((match) => match.DrawMatchType === "S" && match.DrawLevelType === "M" && match.RoundID === "F" && match.MatchState === "F" && match.PlayerNameLastA && match.PlayerNameLastB);
+  const drawComplete = draw === "Q" ? today2 > edition2.startDate : hasSinglesFinal;
+  const rankingWeek = strengthRankingWeek(edition2.startDate, draw, Object.keys(rankingWeeks));
+  const result = { status: "pending", drawComplete, participantsLocked: false, players, rankingWeek };
+  if (!drawComplete || !participantsLocked || draw === "MD" && players.length < (finals ? 8 : 20) || edition2.endDate && today2 <= edition2.endDate) return result;
+  if (!verifiedPlayers) {
+    if (!Array.isArray(officialRoster)) return { ...result, status: "roster-unavailable" };
+    const expected = new Set(officialRoster.map(strengthNameKey));
+    if (expected.size !== players.length || players.some((name) => !expected.has(strengthNameKey(name)))) return result;
+  }
+  const rows = rankingWeeks[rankingWeek];
+  if (!rows?.length) return { ...result, status: "ranking-unavailable" };
+  const ranks = /* @__PURE__ */ new Map(), ids = /* @__PURE__ */ new Map(), wtn = /* @__PURE__ */ new Map();
+  const shortName = (key) => key.split(" ").slice(0, 2).join(" ");
+  for (const { name, rank, id } of rows) {
+    const key = strengthNameKey(name);
+    if (id) ids.set(String(id), rank);
+    ranks.set(key, rank);
+    const short = shortName(key);
+    if (!ranks.has(short)) ranks.set(short, rank);
+  }
+  const haveEntries = Array.isArray(entries2);
+  for (const entry of haveEntries ? entries2 : []) {
+    const value = Number(entry.wtn);
+    if (Number.isFinite(value) && value > 0 && entry.type === "QUAL" === (draw === "Q")) {
+      wtn.set(strengthNameKey(entry.name), value);
+    }
+  }
+  const keys = players.map(strengthNameKey);
+  const rankings = keys.map((key, index) => ids.get(verifiedPlayers?.[index]?.id) ?? ranks.get(key) ?? ranks.get(shortName(key)) ?? 2e3).sort((a, b) => a - b);
+  if (rankings.every((rank) => rank === 2e3)) return { ...result, status: "ranking-unavailable" };
+  const wtValues = keys.map((key) => wtn.get(key)).filter((value) => value !== void 0);
+  const padded = wtValues.concat(Array(players.length - wtValues.length).fill(30));
+  return {
+    ...result,
+    status: "complete",
+    participantsLocked: true,
+    playerCount: players.length,
+    rankings,
+    hm: average(rankings, false),
+    gm: average(rankings, true),
+    wtnPlayerCount: haveEntries ? wtValues.length : null,
+    wtn_hm: haveEntries ? average(wtValues, false) : null,
+    wtn_gm: haveEntries ? average(padded, true) : null
+  };
+}
+function verifiedResultRoster(edition2, draw, matches, bracket) {
+  const finals = edition2.level === "WTA Finals" || edition2.level === "Finals";
+  const rows = matches.filter((match) => match.DrawMatchType === "S" && match.DrawLevelType === (draw === "Q" ? "Q" : "M") && match.PlayerNameLastA && match.PlayerNameLastB);
+  if (draw === "MD" && rows.filter((row) => row.RoundID === "F" && row.MatchState === "F").length !== 1) return null;
+  const players = /* @__PURE__ */ new Map();
+  for (const row of rows) {
+    for (const side of ["A", "B"]) {
+      const name = `${row[`PlayerNameFirst${side}`] || ""} ${row[`PlayerNameLast${side}`]}`.trim();
+      const id = String(row[`PlayerID${side}`] || "");
+      const key = id && id !== "0" ? id : strengthNameKey(name);
+      if (!players.has(key)) players.set(key, { name, id });
+    }
+  }
+  const count = players.size;
+  if (!finals && bracket?.complete && !bracket.qualifiers?.length && bracket.players?.length && bracket.players.length + (bracket.byes?.length || 0) === bracket.draw_size) {
+    const roster2 = new Map(bracket.players.map((player) => {
+      const id = String(player.wta_id || "");
+      const [last, given] = player.name.split(", ");
+      return [id, players.get(id) || { name: given ? `${given} ${last}` : last, id }];
+    }));
+    if (!roster2.has("") && !roster2.has("0") && roster2.size === bracket.players.length && [...players.keys()].every((id) => roster2.has(id))) return [...roster2.values()];
+  }
+  if (!rows.length || rows.some((row) => row.MatchState !== "F" && !/\d\s*-\s*\d/.test(row.ScoreString || "")) || new Set(rows.map((row) => row.MatchID).filter(Boolean)).size !== rows.length) return null;
+  const names = [...players.values()].map(({ name }) => ({ name }));
+  if (finals) return count >= 8 && count <= 10 && rows.length >= 15 ? names : null;
+  const drawSize = Number(edition2.drawSize);
+  if (edition2.level === "Grand Slam" && count !== 128) return null;
+  if (draw === "MD" && (count < 20 || (drawSize ? count < drawSize : rows.length !== count - 1))) return null;
+  return names;
+}
+function calculateWtnTournamentScore(values, unfilledPositions) {
+  if (!values.length || !Number.isSafeInteger(unfilledPositions) || unfilledPositions < 0 || values.some((value) => value !== null && (!Number.isFinite(value) || value <= 0 || value > 40))) return null;
+  const wtnPlayerCount = values.filter((value) => value !== null).length;
+  const logSum = values.reduce((sum, value) => sum + Math.log(value ?? 30), 0);
+  return {
+    wtn_gm: unfilledPositions ? null : Number(Math.exp(logSum / values.length).toFixed(4)),
+    playerCount: values.length,
+    wtnPlayerCount,
+    unfilledPositions,
+    status: !unfilledPositions && wtnPlayerCount === values.length ? "complete" : "pending"
+  };
+}
+
+// tournament-strength-store.mjs
+var STRENGTH_CRON = "7,22,37,52 * * * *";
+var KIND5 = "wtarg:ranking_strength";
+var LOOKBACK = 14;
+var RETRY = 12 * 60 * 60 * 1e3;
+var madrid8 = new Intl.DateTimeFormat("en-CA", {
+  timeZone: "Europe/Madrid",
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit"
+});
+var regionGroups = {
+  "North America": "USA CAN MEX",
+  "Central America": "CRC PAN",
+  Caribbean: "DOM PUR JAM CUB",
+  "South America": "ARG BRA CHI COL PER ECU URU VEN PAR BOL",
+  Europe: "GBR FRA GER ESP ITA NED BEL SUI AUT CZE POL ROU HUN SVK CRO SRB SLO BUL GRE POR SWE NOR DEN FIN IRL RUS UKR BLR LTU LAT EST LUX MON MNE BIH MKD ALB GEO ARM CYP MLT ISR TUR",
+  Asia: "CHN JPN KOR TPE HKG THA IND UZB KAZ MAS SGP SIN INA PHI VIE MYA",
+  "Middle East": "UAE QAT KSA BRN KUW OMA",
+  Oceania: "AUS NZL",
+  Africa: "ANG RSA MAR TUN EGY NGR KEN"
+};
+var regions = new Map(Object.entries(regionGroups).flatMap(([region, codes]) => codes.split(" ").map((code) => [code, region])));
+var rankingStrengthEnabled = (env) => env.WTARG_RANKING_STRENGTH_ENABLED === "true";
+async function dueDraw(db, today2, now) {
+  return db.prepare(`WITH draws(code) AS (VALUES ('MD'),('Q')), editions AS (
+        SELECT e.value AS event, json_extract(e.value,'$.year') AS year,
+            json_extract(e.value,'$.tournamentGroup.id') AS id,
+            json_extract(e.value,'$.startDate') AS starts,
+            json_extract(e.value,'$.endDate') AS ends, json_extract(e.value,'$.level') AS level
+        FROM wta_snapshots c, json_each(c.payload_json,'$.items') e
+        WHERE c.kind='calendar_source' AND c.scope='global' AND ends>=? AND ends<?
+    ), jobs AS (
+        SELECT editions.*, draws.code AS draw, printf('%s:%s:%s:%s:%s',year,id,starts,level,draws.code) AS scope
+        FROM editions CROSS JOIN draws
+        WHERE level IN ('WTA 125','WTA 250','WTA 500','WTA 1000','Grand Slam','Finals','WTA Finals')
+            AND (draws.code='MD' OR level NOT IN ('Finals','WTA Finals')) AND CAST(id AS TEXT)!='2084'
+    ) SELECT jobs.event, jobs.draw, jobs.scope FROM jobs
+    LEFT JOIN wta_snapshots score ON score.kind=? AND score.scope=jobs.scope
+    LEFT JOIN wta_refresh_state lease ON lease.kind=? AND lease.scope=jobs.scope
+    WHERE score.scope IS NULL AND coalesce(lease.next_refresh_at,0)<=?
+        AND NOT EXISTS(SELECT 1 FROM wta_snapshots WHERE kind='wtarg:admin_lock' AND scope='global')
+    ORDER BY jobs.ends DESC, jobs.scope LIMIT 1`).bind(addDays(today2, -LOOKBACK), today2, KIND5, KIND5, now).first();
+}
+async function rankingForDraw(env, start, draw, getWeek) {
+  const deadline = monday(draw === "Q" ? addDays(start, -1) : start);
+  const week = await env.ENTRY_LISTS_DB.prepare(`SELECT week FROM (
+        SELECT scope AS week FROM wta_snapshots WHERE kind=? AND scope<=? ORDER BY scope DESC LIMIT 1
+    ) UNION ALL SELECT week FROM (
+        SELECT week_date AS week FROM wtarg_ranking_weeks WHERE series='wta_singles' AND week_date<=?
+        ORDER BY week_date DESC LIMIT 1
+    ) UNION ALL SELECT json_extract(payload_json,'$.date') AS week FROM wta_snapshots
+        WHERE kind='rankings_public' AND scope='global' AND json_extract(payload_json,'$.date')<=?
+        ORDER BY week DESC LIMIT 1`).bind(RANKING_WEEK, deadline, deadline, deadline).first("week");
+  return getWeek(env, week || deadline);
+}
+async function scheduledRankingStrength(env, {
+  now = Date.now(),
+  getWeek = readRankingWeek,
+  ioFactory = createSharedIO
+} = {}) {
+  if (!rankingStrengthEnabled(env) || !env.ENTRY_LISTS_DB) return false;
+  const db = env.ENTRY_LISTS_DB;
+  const today2 = madrid8.format(now);
+  const job = await dueDraw(db, today2, now);
+  if (!job) return false;
+  const reserved = await db.prepare(`INSERT INTO wta_refresh_state(kind,scope,next_refresh_at) VALUES(?,?,?)
+        ON CONFLICT(kind,scope) DO UPDATE SET next_refresh_at=excluded.next_refresh_at
+        WHERE wta_refresh_state.next_refresh_at<=? RETURNING scope`).bind(KIND5, job.scope, now + RETRY, now).first();
+  if (!reserved) return false;
+  const item = JSON.parse(job.event);
+  if (!eligibleTournament(item) || !/^[1-9]\d{0,9}$/.test(String(item.tournamentGroup.id)) || /^UNITED CUP$/i.test(item.tournamentGroup.name.trim())) return false;
+  const { year, level, city, startDate, endDate, surface } = item;
+  const id = String(item.tournamentGroup.id), country2 = item.countryCode || item.country || "";
+  const scope = `${id}:${year}`;
+  const edition2 = {
+    id,
+    name: item.tournamentGroup.name,
+    city,
+    level,
+    startDate,
+    endDate,
+    surface,
+    country: country2,
+    region: regions.get(country2.toUpperCase()) || country2,
+    year: String(year),
+    drawSize: item.singlesDrawSize
+  };
+  const [cached, brackets] = await Promise.all([
+    db.prepare("SELECT payload_json FROM wta_snapshots WHERE kind='wta_singles_archive' AND scope=?").bind(scope).first("payload_json"),
+    readWtaBrackets(db, scope, startDate, endDate)
+  ]);
+  const bracket = brackets.find((item2) => item2.start_date === startDate)?.draws?.[job.draw === "Q" ? "QS" : "MDS"];
+  const archive = cached ? JSON.parse(cached) : null;
+  let matches = archive?.tournament?.startDate === startDate ? archive.matches : [];
+  let players = verifiedResultRoster(edition2, job.draw, matches, bracket);
+  if (!players) {
+    const fresh = await ioFactory(db).fetchJSON(`/api/tennis/tournaments/${id}/${year}/matches`);
+    if (fresh.tournament?.startDate && fresh.tournament.startDate.slice(0, 10) !== startDate) return false;
+    matches = fresh.matches;
+    if (!Array.isArray(matches) || matches.length > 1024) return false;
+    players = verifiedResultRoster(edition2, job.draw, matches, bracket);
+  }
+  if (!players) return false;
+  const ranking = await rankingForDraw(env, startDate, job.draw, getWeek);
+  if (!ranking?.rows?.length) return false;
+  const score = calculateTournamentStrength({
+    edition: edition2,
+    draw: job.draw,
+    today: today2,
+    matches,
+    verifiedPlayers: players,
+    rankingWeeks: { [ranking.date]: ranking.rows }
+  });
+  if (score.status !== "complete") return false;
+  const payload = {
+    ...edition2,
+    draw: job.draw,
+    gm: score.gm,
+    hm: score.hm,
+    playerCount: score.playerCount,
+    rankingWeek: score.rankingWeek,
+    verifiedRoster: true
+  };
+  const saved = await db.prepare(`INSERT INTO wta_snapshots(kind,scope,payload_json,fetched_at)
+        SELECT ?,?,?,? WHERE NOT EXISTS(SELECT 1 FROM wta_snapshots WHERE kind='wtarg:admin_lock' AND scope='global')
+        ON CONFLICT(kind,scope) DO NOTHING`).bind(KIND5, job.scope, JSON.stringify(payload), new Date(now).toISOString()).run();
+  return saved.meta.changes === 1;
+}
+async function rankingStrengthResponse(db, year, headers) {
+  const rows = await db.prepare(`SELECT json_group_array(json(payload_json)) AS rows FROM (
+        SELECT payload_json FROM wta_snapshots WHERE kind=? AND scope>=? AND scope<? ORDER BY scope
+    )`).bind(KIND5, `${year}:`, `${year};`).first("rows");
+  return new Response(`{"snapshot":{"rows":${rows || "[]"}}}`, {
+    headers: { ...headers, "Content-Type": "application/json" }
+  });
+}
+
+// wtn-scores.mjs
+var KIND6 = "wtarg:wtn_tournament_score";
+var RETRY2 = 6 * 60 * 60 * 1e3;
+var DATE = new Intl.DateTimeFormat("en-CA", {
+  timeZone: "Europe/Madrid",
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit"
+});
+async function dueRoster(db, today2, now) {
+  return db.prepare(`SELECT t.tournament_key,t.source,t.name,t.start_date,t.category,t.surface,
+        d.roster_hash,d.payload_json,d.week_number,
+        (SELECT s.source_event_key FROM wtarg_tournament_sources s WHERE s.tournament_key=t.tournament_key
+         AND (instr(s.source_event_key,'https://www.wtatennis.com/tournaments/')=1
+         AND substr(s.source_event_key,-12)='/player-list' OR substr(s.source_event_key,1,6)='w-itf-')
+         ORDER BY s.source_event_key LIMIT 1) AS source_key,
+        score.payload_json AS previous
+        FROM wtarg_tournaments t JOIN wtarg_draws d ON d.tournament_key=t.tournament_key
+        LEFT JOIN wta_refresh_state lease ON lease.kind=? AND lease.scope=t.tournament_key
+        LEFT JOIN wta_snapshots score ON score.kind=? AND score.scope=t.tournament_key
+        WHERE t.start_date BETWEEN ? AND ? AND t.source IN ('itf','wta')
+        AND d.draw_code='MDS' AND d.week_number=0 AND d.roster_hash IS NOT NULL
+        AND d.version=(SELECT max(v.version) FROM wtarg_draws v WHERE v.tournament_key=t.tournament_key
+            AND v.draw_code=d.draw_code AND v.week_number=d.week_number)
+        AND coalesce(lease.next_refresh_at,0)<=?
+        AND NOT EXISTS(SELECT 1 FROM wtarg_tournament_metrics m WHERE m.tournament_key=t.tournament_key
+            AND m.draw_code=d.draw_code AND m.week_number=d.week_number AND m.metric='wtn_gm'
+            AND m.frozen=1 AND m.roster_hash=d.roster_hash)
+        AND NOT (coalesce(json_extract(score.payload_json,'$.status'),'')='complete'
+            AND json_extract(score.payload_json,'$.rosterHash')=d.roster_hash)
+        ORDER BY lease.next_refresh_at,t.start_date,t.tournament_key LIMIT 1`).bind(KIND6, KIND6, addDays(today2, -21), today2, now).first();
+}
+async function scheduledWtnScores(env, { now = Date.now() } = {}) {
+  const db = env.ENTRY_LISTS_DB;
+  if (!db || env.WTARG_WTN_SCORES_ENABLED !== "true") return false;
+  const today2 = DATE.format(now);
+  const job = await dueRoster(db, today2, now);
+  if (!job) return false;
+  const accepted = await db.prepare(`INSERT INTO wta_refresh_state(kind,scope,next_refresh_at)
+        SELECT ?,?,? WHERE NOT EXISTS(SELECT 1 FROM wta_snapshots WHERE kind='wtarg:admin_lock' AND scope='global')
+        ON CONFLICT(kind,scope) DO UPDATE SET next_refresh_at=excluded.next_refresh_at
+        WHERE wta_refresh_state.next_refresh_at<=? RETURNING scope`).bind(KIND6, job.tournament_key, now + RETRY2, now).first();
+  if (!accepted || !job.source_key) return false;
+  const draw = JSON.parse(job.payload_json).draw;
+  const players = draw?.players;
+  const size = Number(draw?.draw_size);
+  if (!Array.isArray(players) || !players.length || !Array.isArray(draw.byes || []) || !Number.isSafeInteger(size) || size < 8 || size > 128) return false;
+  const slots = [...players.map((player) => Number(player.pos)), ...(draw.byes || []).map(Number)];
+  if (new Set(slots).size !== size || slots.length !== size || slots.some((pos) => !Number.isInteger(pos) || pos < 1 || pos > size)) return false;
+  const { results } = await db.prepare(`SELECT e.row_key,e.status,coalesce(
+        CASE WHEN e.status='observed' AND e.observed_on<=? THEN e.value END,
+        (SELECT p.value FROM wtarg_player_wtn p WHERE p.player_key=e.player_key AND p.source='itf'
+            AND p.observed_on BETWEEN ? AND ? AND p.value IS NOT NULL
+            ORDER BY p.observed_on DESC,p.source_player_id LIMIT 1),
+        (SELECT p.value FROM wtarg_player_wtn p WHERE ?='itf' AND p.source='itf'
+            AND p.source_player_id=e.source_player_id AND p.observed_on BETWEEN ? AND ?)) AS value
+        FROM wtarg_draw_wtn e WHERE e.tournament_key=? AND e.draw_code='MDS' AND e.week_number=? AND e.roster_hash=?
+        LIMIT 129`).bind(
+    today2,
+    addDays(today2, -5),
+    today2,
+    job.source,
+    addDays(today2, -5),
+    today2,
+    job.tournament_key,
+    job.week_number,
+    job.roster_hash
+  ).all();
+  if (results.length !== players.length || results.some((row) => row.status === "qualifier")) return false;
+  const bySlot = new Map(results.map((row) => [row.row_key, row.value]));
+  if (players.some((player) => !bySlot.has(`slot:${player.pos}`))) return false;
+  const score = calculateWtnTournamentScore(players.map((player) => bySlot.get(`slot:${player.pos}`)), 0);
+  if (!score?.wtn_gm) return false;
+  const payload = JSON.stringify({
+    key: job.source_key,
+    name: job.name,
+    level: job.category,
+    surface: job.surface,
+    startDate: job.start_date,
+    year: job.start_date.slice(0, 4),
+    draw: "MD",
+    gm: score.wtn_gm,
+    playerCount: score.playerCount,
+    wtnPlayerCount: score.wtnPlayerCount,
+    status: score.status,
+    drawSize: size,
+    rosterHash: job.roster_hash
+  });
+  if (payload === job.previous) return false;
+  await requireWtargStorage(db, env, storageCharge(Math.max(0, payloadBytes(payload) - payloadBytes(job.previous || ""))));
+  const result = await db.prepare(`INSERT INTO wta_snapshots(kind,scope,payload_json,fetched_at)
+        SELECT ?,?,?,? WHERE NOT EXISTS(SELECT 1 FROM wta_snapshots WHERE kind='wtarg:admin_lock' AND scope='global')
+        ON CONFLICT(kind,scope) DO UPDATE SET payload_json=excluded.payload_json,fetched_at=excluded.fetched_at
+        WHERE wta_snapshots.payload_json IS NOT excluded.payload_json`).bind(KIND6, job.tournament_key, payload, new Date(now).toISOString()).run();
+  return result.meta.changes === 1;
+}
+async function wtnScoreResponse(env, year, headers) {
+  if (env.WTARG_WTN_SCORES_ENABLED !== "true") return Response.json({ snapshot: null }, { headers });
+  const { results } = await env.ENTRY_LISTS_DB.prepare(`SELECT s.payload_json FROM wtarg_tournaments t
+        JOIN wta_snapshots s ON s.kind=? AND s.scope=t.tournament_key
+        WHERE t.start_date>=? AND t.start_date<? ORDER BY t.start_date,t.tournament_key LIMIT 1000`).bind(KIND6, `${year}-01-01`, `${Number(year) + 1}-01-01`).all();
+  return Response.json({ snapshot: { rows: results.map((row) => JSON.parse(row.payload_json)) } }, { headers });
+}
+
 // wtarg-store.mjs
 var ID = /^[a-f0-9]{64}$/;
 var RESOURCE = /^(?:bootstrap|identities|history|rankings-latest|rankings-\d{4})$/;
@@ -4440,6 +4890,10 @@ function getWtargRoute(pathname) {
   if (pathname === "/wtarg/v1/itf-profiles") return { itfProfiles: true };
   if (pathname === "/wtarg/v1/bjkc-results") return { bjkc: true };
   if (pathname === "/wtarg/v1/match-history") return { liveHistory: true };
+  const strength = /^\/wtarg\/v1\/ranking-strength\/(20\d{2})$/.exec(pathname);
+  if (strength) return { rankingStrength: strength[1] };
+  const wtnScores = /^\/wtarg\/v1\/wtn-scores\/(20\d{2})$/.exec(pathname);
+  if (wtnScores) return { wtnScores: wtnScores[1] };
   const liveDraw = getLiveDrawRoute(pathname);
   if (liveDraw) return { liveDraw };
   if (pathname === "/wtarg/v1/manifest") return { current: true };
@@ -4522,13 +4976,16 @@ async function wtargDataResponse(request, env, headers = {}, ctx) {
   try {
     if (route.liveDraw) return await liveDrawResponse(request, env, headers, route.liveDraw, ctx);
     if (route.itfCalendarEntries) return await itfCalendarEntriesResponse(request, env, headers);
-    if (route.itfProfiles || route.bjkc) {
+    if (route.itfProfiles || route.bjkc || route.rankingStrength || route.wtnScores) {
       const cache = globalThis.caches?.default;
       const { origin, pathname } = new URL(request.url);
       const key = new Request(origin + pathname);
       const cached = await cache?.match(key).catch(() => void 0);
       if (cached) return new Response(cached.body, { headers: { ...headers, "Content-Type": "application/json" } });
-      const response = await (route.itfProfiles ? itfProfileResponse : bjkcSourceResponse)(env, headers);
+      let response;
+      if (route.wtnScores) response = await wtnScoreResponse(env, route.wtnScores, headers);
+      else if (route.rankingStrength) response = await rankingStrengthResponse(env.ENTRY_LISTS_DB, route.rankingStrength, headers);
+      else response = await (route.itfProfiles ? itfProfileResponse : bjkcSourceResponse)(env, headers);
       if (response.ok && cache && ctx) ctx.waitUntil(cache.put(key, new Response(response.clone().body, {
         headers: { "Content-Type": "application/json", "Cache-Control": "public, max-age=120" }
       })).catch(() => {
@@ -4600,7 +5057,7 @@ var RETIRABLE = /* @__PURE__ */ new Set([
   "wtarg_source_state"
 ]);
 var JOB_KEY = "wtarg:collector:global";
-var KIND5 = "wtarg:delta_journal";
+var KIND7 = "wtarg:delta_journal";
 var MAX_JOURNAL_BYTES = 20 * 1024 * 1024;
 var object4 = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
 var hash2 = async (value) => [...new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value)))].map((byte) => byte.toString(16).padStart(2, "0")).join("");
@@ -4672,11 +5129,11 @@ function guardBatch(db, body, now, scope, totals, operations, schemas, expected)
 }
 async function deltaJournal(db, jobId) {
   if (!/^[A-Za-z0-9-]{1,44}$/.test(jobId || "")) throw failure2("Invalid collector job identity.", 400);
-  const { results } = await db.prepare("SELECT scope,json_extract(payload_json,'$.batchId') AS batchId,json_extract(payload_json,'$.operationsHash') AS operationsHash FROM wta_snapshots WHERE kind=? AND scope>=? AND scope<? ORDER BY scope").bind(KIND5, jobId + ":", jobId + ";").all();
+  const { results } = await db.prepare("SELECT scope,json_extract(payload_json,'$.batchId') AS batchId,json_extract(payload_json,'$.operationsHash') AS operationsHash FROM wta_snapshots WHERE kind=? AND scope>=? AND scope<? ORDER BY scope").bind(KIND7, jobId + ":", jobId + ";").all();
   return results;
 }
 async function lastJournal(db, jobId) {
-  const row = await db.prepare("SELECT scope,payload_json FROM wta_snapshots WHERE kind=? AND scope>=? AND scope<? ORDER BY scope DESC LIMIT 1").bind(KIND5, jobId + ":", jobId + ";").first();
+  const row = await db.prepare("SELECT scope,payload_json FROM wta_snapshots WHERE kind=? AND scope>=? AND scope<? ORDER BY scope DESC LIMIT 1").bind(KIND7, jobId + ":", jobId + ";").first();
   return row ? { scope: row.scope, ...JSON.parse(row.payload_json) } : null;
 }
 async function totalsRow(db, jobId) {
@@ -4700,7 +5157,7 @@ async function applyDelta(db, body, now = Date.now(), approvedBudget = null) {
   if (!Number.isInteger(body.batchId) || body.batchId < 0 || body.batchId > 9999 || !Array.isArray(body.operations) || body.operations.length < 1 || body.operations.length > 8 || new TextEncoder().encode(json(body.operations)).length > 9e5) throw failure2("Invalid canonical batch.", 400);
   const operationsHash = await hash2(json(body.operations));
   const scope = journalScope(body.jobId, body.batchId);
-  const saved = await db.prepare("SELECT payload_json FROM wta_snapshots WHERE kind=? AND scope=?").bind(KIND5, scope).first();
+  const saved = await db.prepare("SELECT payload_json FROM wta_snapshots WHERE kind=? AND scope=?").bind(KIND7, scope).first();
   if (saved) {
     if (JSON.parse(saved.payload_json).operationsHash !== operationsHash) throw failure2("Canonical batch content changed.");
     return { applied: false, batchId: body.batchId };
@@ -4739,7 +5196,7 @@ async function applyDelta(db, body, now = Date.now(), approvedBudget = null) {
     const schema = schemas.get(operation.table);
     statements.push(mutation(db, operation.table, schema, operation.after, operation.key));
   }
-  statements.push(db.prepare("INSERT INTO wta_snapshots(kind,scope,payload_json,fetched_at,expires_at) VALUES(?,?,?,?,NULL)").bind(KIND5, scope, payload, new Date(now).toISOString()));
+  statements.push(db.prepare("INSERT INTO wta_snapshots(kind,scope,payload_json,fetched_at,expires_at) VALUES(?,?,?,?,NULL)").bind(KIND7, scope, payload, new Date(now).toISOString()));
   statements.push(writeTotals(db, body.jobId, {
     batches: totals.batches + 1,
     bytes: totals.bytes + payloadBytes2,
@@ -4777,7 +5234,7 @@ async function rollbackDelta(db, body, now = Date.now()) {
     mutations.push(mutation(db, operation.table, schema, operation.before, operation.key));
   }
   const statements = [guardBatch(db, body, now, last.scope, totals, last.operations, schemas, "after"), ...mutations];
-  statements.push(db.prepare("DELETE FROM wta_snapshots WHERE kind=? AND scope=?").bind(KIND5, last.scope));
+  statements.push(db.prepare("DELETE FROM wta_snapshots WHERE kind=? AND scope=?").bind(KIND7, last.scope));
   statements.push(writeTotals(db, body.jobId, {
     batches: totals.batches - 1,
     bytes: totals.bytes - payloadBytes2,
@@ -5094,16 +5551,21 @@ async function claim(db, env, body, now) {
     repairing,
     staticHistorySupported: true,
     itfDrawSourceEnabled: itfDrawSourceEnabled(env),
+    wtaHistoryManaged: env.WTARG_WTA_HISTORY_MANAGED === "true",
+    bjkcSourceEnabled: env.WTARG_BJKC_SOURCE_ENABLED === "true",
+    wtaDrawSourceEnabled: env.WTARG_WTA_DRAW_SOURCE_ENABLED === "true",
+    wtnScoresManaged: env.WTARG_WTN_SCORES_MANAGED === "true" && env.WTARG_WTN_SCORES_ENABLED === "true",
+    rankingStrengthEnabled: rankingStrengthEnabled(env),
     nextCollectionAt: startsFullCollection ? now + INTERVAL2 : gate.not_before
   };
 }
 function validTournamentHistory(history) {
   if (!object5(history) || Object.keys(history).length !== 2 || !object5(history.keys) || !object5(history.regions)) return false;
-  const keys = Object.entries(history.keys), regions = Object.entries(history.regions);
-  return keys.length <= 1e3 && regions.length <= 1e3 && keys.every(([identity, stable]) => {
+  const keys = Object.entries(history.keys), regions2 = Object.entries(history.regions);
+  return keys.length <= 1e3 && regions2.length <= 1e3 && keys.every(([identity, stable]) => {
     const match = /^(wta:[0-9]+:[0-9]{4}):([0-9]{4}-[0-9]{2}-[0-9]{2})$/.exec(identity);
     return match && match[0] === identity && day5(match[2]) && !match[2].startsWith("0000-") && typeof stable === "string" && stable.length <= 250 && stable.startsWith(match[1] + ":") && stable.length > match[1].length + 1 && !/[^a-z0-9-]/.test(stable.slice(match[1].length + 1));
-  }) && regions.every(([checksum2, region]) => checksum2.length === 64 && HASH2.test(checksum2) && typeof region === "string" && !/[\x00-\x1f\x7f]/.test(region) && new TextEncoder().encode(region).byteLength <= 128);
+  }) && regions2.every(([checksum2, region]) => checksum2.length === 64 && HASH2.test(checksum2) && typeof region === "string" && !/[\x00-\x1f\x7f]/.test(region) && new TextEncoder().encode(region).byteLength <= 128);
 }
 async function validateSource(manifest) {
   const inventoryVersion = manifest?.inventoryVersion === void 0 ? 1 : manifest.inventoryVersion;
@@ -6038,6 +6500,11 @@ var worker_source_default = {
     }
   },
   async scheduled(controller, env, ctx) {
+    if (controller.cron === STRENGTH_CRON) {
+      ctx.waitUntil(scheduledRankingStrength(env));
+      ctx.waitUntil(scheduledWtnScores(env));
+      return;
+    }
     ctx.waitUntil((async () => {
       const nextItfRequest = await (async () => await scheduledItfCalendarEntries(env) || await scheduledItfProfiles(env))().catch(() => {
         console.warn("The ITF calendar, acceptance-list or profile job could not advance.");

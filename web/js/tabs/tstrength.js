@@ -1,5 +1,6 @@
                     (function() {
                         var wtnData = window.WTARG_DATA.wtnTournamentGm || [];
+                        var savedWtnData = wtnData;
                         var tsSort = 'date';
                         var tsView = 'MD'; // 'MD' or 'Q'
                         window.__wtargTStrengthSort = tsSort;
@@ -138,5 +139,25 @@
                         var levels = [...new Set(wtnData.map(t => t.level).filter(Boolean))].sort();
                         year.innerHTML = years.map(y => '<option value="' + tsEscapeHtml(y) + '">' + tsEscapeHtml(y) + '</option>').join('');
                         level.innerHTML = '<option value="">All Levels</option>' + levels.map(l => '<option value="' + tsEscapeHtml(l) + '">' + tsEscapeHtml(l) + '</option>').join('');
+                        window.refreshWtnScores = async function () {
+                            var selectedYear = year.value;
+                            var snapshot = await window.readSharedWtaSnapshot?.('wtn-scores/' + selectedYear);
+                            if (year.value !== selectedYear || !Array.isArray(snapshot?.rows)) return;
+                            var keyFor = row => [row.key, row.startDate, row.draw].join('|');
+                            var rows = new Map(wtnData.map(row => [keyFor(row), row]));
+                            var archived = new Map(savedWtnData.map(row => [keyFor(row), row]));
+                            for (var row of snapshot.rows) {
+                                if (row.year !== selectedYear || typeof row.key !== 'string' || typeof row.name !== 'string' ||
+                                    typeof row.level !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(row.startDate) ||
+                                    !Number.isFinite(row.gm) || row.gm <= 0 || row.gm > 40 || row.draw !== 'MD') continue;
+                                var key = keyFor(row);
+                                var saved = archived.get(key);
+                                if (saved?.status === 'complete') continue;
+                                rows.set(key, { ...saved, ...row });
+                            }
+                            wtnData = [...rows.values()];
+                            tsRender();
+                        };
+                        year.addEventListener('change', window.refreshWtnScores);
                         tsRender();
                     })();

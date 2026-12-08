@@ -1,6 +1,11 @@
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import test from "node:test";
-import { calculateTournamentStrength } from "./tournament-strength.mjs";
+import { Miniflare } from "miniflare";
+import { calculateTournamentStrength, calculateWtnTournamentScore } from "./tournament-strength.mjs";
+import { scheduledRankingStrength } from "./tournament-strength-store.mjs";
+import { scheduledWtnScores } from "./wtn-scores.mjs";
+import { wtargDataResponse } from "./wtarg-store.mjs";
 
 const week = "2026-11-02";
 const names = Array.from({ length: 22 }, (_, index) => `Player ${index + 1}`);
@@ -36,4 +41,91 @@ test("qualifying uses the prior ranking and retains the current missing-WTN rule
     assert.equal(score.wtnPlayerCount, 1);
     assert.equal(score.wtn_hm, 10);
     assert.equal(score.wtn_gm, 17.3);
+});
+
+test("the scheduled job saves verified Slam draws and publishes them without a site release", async t => {
+    const worker = new Miniflare({ modules: true, script: "export default {}", compatibilityDate: "2026-07-30",
+        d1Databases: { ENTRY_LISTS_DB: "ranking-strength" } });
+    t.after(() => worker.dispose());
+    const db = await worker.getD1Database("ENTRY_LISTS_DB");
+    for (const name of ["shared-schema.sql", "../schema.sql"]) {
+        const sql = await readFile(new URL(name, import.meta.url), "utf8");
+        for (const statement of sql.replace(/^--.*$/gm, "").split(";").filter(part => part.trim())) {
+            await db.prepare(statement).run();
+        }
+    }
+    const players = Array.from({ length: 128 }, (_, index) => ({ id: String(index + 1), name: `Player ${index + 1}`, rank: index + 1 }));
+    const draw = code => Array.from({ length: 64 }, (_, index) => ({
+        ...match(code, players[index * 2].name, players[index * 2 + 1].name),
+        MatchID: `${code}${index}`, PlayerIDA: players[index * 2].id, PlayerIDB: players[index * 2 + 1].id,
+        RoundID: code === "M" && index === 63 ? "F" : "1",
+    }));
+    const matches = [...draw("M"), ...draw("Q")];
+    const event = { tournamentGroup: { id: 901, name: "Australian Open" }, year: 2026, level: "Grand Slam",
+        startDate: week, endDate: "2026-11-15", countryCode: "AUS", singlesDrawSize: 128 };
+    const time = "2026-11-16T08:07:00.000Z";
+    const put = (kind, scope, data) => db.prepare("INSERT INTO wta_snapshots(kind,scope,payload_json,fetched_at) VALUES (?,?,?,?)")
+        .bind(kind, scope, JSON.stringify(data), time).run();
+    await put("calendar_source", "global", { items: [event] });
+    await put("wta_singles_archive", "901:2026", { tournament: event, matches });
+    for (const date of [week, "2026-10-26"]) await put("wtarg:wta_ranking_week", date, { date, rows: players });
+    const env = { ENTRY_LISTS_DB: db, WTARG_RANKING_STRENGTH_ENABLED: "true" };
+    const options = { now: Date.parse(time), ioFactory: () => { throw new Error("The saved matches should suffice."); } };
+    assert.equal(await scheduledRankingStrength(env, options), true);
+    assert.equal(await scheduledRankingStrength(env, options), true);
+    assert.equal(await scheduledRankingStrength(env, options), false);
+
+    const response = await wtargDataResponse(new Request("https://local.test/wtarg/v1/ranking-strength/2026"), env);
+    const { snapshot } = await response.json();
+    assert.deepEqual(snapshot.rows.map(({ draw, playerCount, rankingWeek }) => [draw, playerCount, rankingWeek]),
+        [["MD", 128, week], ["Q", 128, "2026-10-26"]]);
+});
+
+test("WTN coverage excludes empty slots and separates recorded values from estimates", () => {
+    assert.deepEqual(calculateWtnTournamentScore([10, null], 0), {
+        wtn_gm: 17.3205, playerCount: 2, wtnPlayerCount: 1, unfilledPositions: 0, status: "pending",
+    });
+    assert.equal(calculateWtnTournamentScore([10, 12], 1).wtn_gm, null);
+    assert.equal(calculateWtnTournamentScore([10, 12], 0).status, "complete");
+    assert.equal(calculateWtnTournamentScore([10, 41], 0), null);
+});
+
+test("the Worker scores saved singles rosters without requesting profiles or overwriting frozen scores", async t => {
+    const worker = new Miniflare({ modules: true, script: "export default {}", compatibilityDate: "2026-07-30",
+        d1Databases: { ENTRY_LISTS_DB: "wtn-scores" } });
+    t.after(() => worker.dispose());
+    const db = await worker.getD1Database("ENTRY_LISTS_DB");
+    for (const name of ["shared-schema.sql", "../schema.sql"]) {
+        const sql = await readFile(new URL(name, import.meta.url), "utf8");
+        for (const statement of sql.replace(/^--.*$/gm, "").split(";").filter(part => part.trim())) {
+            await db.prepare(statement).run();
+        }
+    }
+    const key = "itf:w-itf-arg-2026-001";
+    const eventKey = "w-itf-arg-2026-001";
+    const times = { now: Date.parse("2026-11-05T10:07:00.000Z") };
+    await db.prepare(`INSERT INTO wtarg_tournaments(tournament_key,source,name,start_date,category,updated_at)
+        VALUES (?,'itf','Test Event',?,'W35',?)`).bind(key, week, week).run();
+    await db.prepare("INSERT INTO wtarg_tournament_sources(source,source_event_key,tournament_key) VALUES('itf',?,?)")
+        .bind(eventKey, key).run();
+    const draw = { draw_size: 8, players: Array.from({ length: 7 }, (_, index) => ({ pos: index + 1 })), byes: [8] };
+    await db.prepare(`INSERT INTO wtarg_draws(tournament_key,draw_code,version,status,roster_hash,payload_json)
+        VALUES (?,'MDS',1,'active','roster',?)`).bind(key, JSON.stringify({ draw })).run();
+    for (const { pos } of draw.players) {
+        await db.prepare(`INSERT INTO wtarg_draw_wtn(tournament_key,draw_code,roster_hash,row_key,source_player_id,name)
+            VALUES (?,'MDS','roster',?,?,?)`).bind(key, `slot:${pos}`, String(pos), `Player ${pos}`).run();
+    }
+    await db.prepare(`INSERT INTO wtarg_player_wtn(source,source_player_id,value,observed_on) VALUES('itf','1',10,?)`)
+        .bind(week).run();
+    const env = { ENTRY_LISTS_DB: db, WTARG_WTN_SCORES_ENABLED: "true" };
+    assert.equal(await scheduledWtnScores(env, times), true);
+    assert.equal(await scheduledWtnScores(env, times), false);
+    const result = await wtargDataResponse(new Request("https://local.test/wtarg/v1/wtn-scores/2026"), env);
+    const [{ gm, playerCount, wtnPlayerCount, drawSize }] = (await result.json()).snapshot.rows;
+    assert.equal(gm, calculateWtnTournamentScore([10, ...Array(6).fill(null)], 0).wtn_gm);
+    assert.deepEqual([playerCount, wtnPlayerCount, drawSize], [7, 1, 8]);
+    await db.prepare(`INSERT INTO wtarg_tournament_metrics(tournament_key,draw_code,metric,version,status,value,
+        expected_count,covered_count,frozen,roster_hash,formula_version)
+        VALUES (?,'MDS','wtn_gm',1,'complete',20,7,7,1,'roster','reviewed')`).bind(key).run();
+    assert.equal(await scheduledWtnScores(env, { now: times.now + 24 * 3600000 }), false);
 });

@@ -84,7 +84,7 @@ test("title catch-up finds a Sunday final after Wednesday without expanding the 
         cachedCalendar: async () => ({ from: "2026-01-01", to: "2027-12-31", items: [event()] }),
         fetchJSON: async path => {
             paths.push(path);
-            return { matches: [match({ MatchTimeStamp: "2026-11-15T10:00:00Z" })] };
+            return { matches: [match({ MatchTimeStamp: "2026-11-15T10:00:00Z", ScoreString: "6-4,7-6(4)" })] };
         },
     });
     assert.deepEqual(paths, ["/api/tennis/tournaments/1/2026/matches"]);
@@ -92,6 +92,8 @@ test("title catch-up finds a Sunday final after Wednesday without expanding the 
     assert.deepEqual(result.results.matches, []);
     assert.deepEqual(result.draws.tournaments, []);
     assert.deepEqual(result.event_matches, [], "old draw bodies are not stored with current event responses");
+    assert.deepEqual(result.recovered_history.map(event => [event.scope, event.rows[0].SCORE]),
+        [["2026-11-09:wta:1", "6-4 7-6(4)"]]);
     assert.deepEqual(result.title_tracking, { version: 1, checked_through: "2026-11-18", pending: [] });
 });
 

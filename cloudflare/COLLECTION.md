@@ -16,14 +16,21 @@ small cached records that are written only when their contents or expiry change.
 loads a newly published ITF bracket from the same saved drawsheet. New WTA brackets come from the
 accepted WTARG release.
 
-Match History loads the accepted archive and adds Argentine singles results observed by the shared
-Worker. WTA results use the existing shared collection and ITF uses the saved :15 and :45 drawsheets.
-The history snapshots survive drawsheet expiry and are only rewritten when a result changes.
-The browser checks for additions while Match History is visible. The accepted record wins when both
-sources contain a match, preserving reviewed dates and existing ranking details. ITF drawsheets omit
-the played-on date, so unarchived ITF matches retain the first observation's New York date. During
-rollout the native collector continues to provide fallback coverage. The public reads make no
-provider requests.
+Match History loads the accepted archive and adds permanent Argentine singles results observed by the
+shared Worker. WTA results use the existing shared collection, including verified late results from
+title catch-up. ITF uses the saved :15 and :45 drawsheets and continues polling a filled roster until
+the final results are reported. The Worker saves changed tournament snapshots and retains them after
+drawsheets expire. After the first load the browser requests only snapshots updated since its last read.
+The accepted record wins when both sources contain a match, preserving reviewed dates and ranking
+details. ITF drawsheets omit played-on dates, so new ITF matches retain the first observation's New York
+date. The ITF collector remains available for drawsheets the Worker cannot obtain. The public reads make
+no provider requests.
+
+Apply the additive history update index in [shared-schema.sql](worker/shared-schema.sql) before rollout.
+Enable `WTARG_WTA_HISTORY_MANAGED=true` on the Worker once the site uses the permanent update feed and
+the recent WTA coverage check passes. The collector then skips the WTA match loader while still serving
+its accepted archive. ITF history stays on the existing fallback until the Worker matches the accepted
+archive across a full tournament week, including delayed finals and reviewed dates.
 
 Points Breakdown and the Tour Planner ledger use the same verified results. When the source
 publishes a draw size, the existing points tables use that size for the edition. Previously
@@ -53,7 +60,8 @@ using the existing Pages archive for older weeks.
 | ITF calendar and changes | Native collector at 07:00 and 19:00 Madrid time. Replace the saved calendar after validating the complete provider response. |
 | ITF player details | Native collector at 02:00 Madrid time with the existing profile retry rules. |
 | Singles WTN profiles | Part of the two-hour full cycle at :15 of even Madrid hours. Entry-list jobs can reuse published singles WTN values without requesting player profiles. |
-| Main-draw WTN averages, draw sizes and WTA tournament strength | Calculations use saved data where available. Tournament strength still has a provider fallback when the native inputs are incomplete. |
+| WTA Ranking Strength | With `WTARG_RANKING_STRENGTH_ENABLED=true`, the Worker checks one completed singles draw at :07, :22, :37 and :52. It uses shared WTA results and accepted ranking weeks. WTARG reads new scores directly and retains the verified archive. The GitHub collector defers to the Worker when its claim confirms that the job is enabled. |
+| Main-draw WTN averages and draw sizes | The Worker can score recent saved singles rosters from D1. Schedule and points views use verified sizes from the saved brackets and live history. The native draw-size updater covers gaps during verification. |
 | BJK Cup match results | The native collector checks Argentina's current season once per Madrid day in April and November. Failed checks are retried on a later collector run. |
 | Grand Slam, Olympic and United Cup history | Manual imports. |
 
@@ -61,6 +69,13 @@ The Worker uses the existing Free-plan D1 database. The shared archive stores on
 tournament edition and skips writes when the saved results are identical. It stops adding archive
 data before the existing 400 MB storage ceiling and preserves the 32 MiB recovery reserve. Historical
 WTA backfill and a separate all-player ITF singles archive are outside this first shared collection path.
+
+The WTN scoring job processes one recent saved main draw per scoring trigger. It uses the singles WTN
+observations already in D1 and uses 30.00 for a missing WTN when all
+slots are known. It honors frozen metrics for the same roster. A six-hour retry gate gives the native
+profile collector time to add observations. Set `WTARG_WTN_SCORES_MANAGED=true` on the Worker after
+verifying saved-roster coverage in production to retire the Python scoring job. The native singles
+WTN profile checks continue to supply observations.
 
 ## Collection behavior
 
@@ -97,6 +112,12 @@ during validation.
 | `WTARG_ITF_ENTRIES_ENABLED=true` | Collect eligible ITF entries at **06:00, 08:00, and 10:00 Madrid**. Share the existing ITF pacing gate, stop at draw publication, and use the official dated withdrawals and existing Wednesday cutoff. |
 | `WTARG_WTA_DRAW_SOURCE_ENABLED=true` | Check official WTA draw pages every **30 minutes**. Serve qualifying, main singles and doubles brackets directly once the published draw structure validates. The saved PDF bracket is available when a live draw cannot be validated. |
 
+When the Worker enables the WTA draw source, the native collector reuses its verified saved brackets
+before requesting a PDF. Keep the PDF fallback until the live Worker matches qualifying and main
+draw coverage at the start of a tournament week. The separate `WTARG_WTA_HISTORY_MANAGED` binding
+allows the native runner to use the Worker for new tour matches while retaining the accepted historical
+files and reviewed date corrections.
+
 All three reuse the existing database and storage reserve. A blocked or incomplete provider response
 keeps the previous accepted data. Use the existing [Worker dry run](worker/DEPLOY.md) before enabling a
 flag. Verify provider reachability, pre-event WTA bracket parity, and actual production CPU and D1
@@ -122,8 +143,9 @@ The Worker uses the existing ITF pacing gate and reads the saved profile if the 
 The December 8 official player-details check returned block HTML. The official BJK Cup series and
 tie requests returned valid JSON, including the match's venue-local date.
 
-After the live Worker feeds are verified, set the corresponding GitHub repository variables
-`WTARG_BJKC_SOURCE_ENABLED` and `WTARG_ITF_PROFILES_ENABLED` to `true` to stop those native fetches.
+The collector uses the Worker's advertised BJK Cup setting to stop the native seasonal fetch. For
+ITF profile details, set the GitHub repository variable `WTARG_ITF_PROFILES_ENABLED` to `true` after
+that feed is verified in production.
 `WTARG_DRAW_SIZES_FROM_CLOUDFLARE=true` on GitHub skips the native draw-size updater after saved
 and live draw-size coverage has been checked. The settings currently default to the existing
 collector. The tournament-feed rollout above is required to exercise the complete live path.

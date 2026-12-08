@@ -8,6 +8,8 @@ const PAGE_SIZE = 16;
 const MAX_EVENT_BYTES = 64000;
 const datePattern = /^\d{4}-\d{2}-\d{2}$/;
 const scopePattern = /^\d{4}-\d{2}-\d{2}:(?:wta|itf):[1-9]\d{0,14}(?::[MQ][012])?$/;
+const validTimestamp = value => /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(value) &&
+    Number.isFinite(Date.parse(value)) && new Date(value).toISOString() === value;
 const nyDate = new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York",
     year: "numeric", month: "2-digit", day: "2-digit" });
 const mainRounds = Object.freeze({ 1: "1st Round", 2: "2nd Round", 3: "3rd Round",
@@ -168,14 +170,19 @@ async function rankNewMatches(db, candidates) {
 
 export async function changedHistory(db, events) {
     if (!events.length) return [];
+    const byScope = new Map();
+    for (const { scope, rows } of events) {
+        if (!byScope.has(scope)) byScope.set(scope, new Map());
+        for (const row of rows) byScope.get(scope).set(row._matchId, row);
+    }
     const { results } = await db.prepare("SELECT scope,payload_json FROM wta_snapshots WHERE kind=? " +
-        "AND scope IN (SELECT value FROM json_each(?))").bind(LIVE_HISTORY, JSON.stringify(events.map(event => event.scope))).all();
+        "AND scope IN (SELECT value FROM json_each(?))").bind(LIVE_HISTORY, JSON.stringify([...byScope.keys()])).all();
     const saved = new Map(results.map(row => [row.scope, row.payload_json]));
     const mergedEvents = [], candidates = [];
-    for (const { scope, rows } of events) {
+    for (const [scope, rows] of byScope) {
         const old = saved.get(scope);
         const merged = new Map((old ? JSON.parse(old) : []).map(row => [row._matchId, row]));
-        for (const row of rows) {
+        for (const row of rows.values()) {
             const previous = merged.get(row._matchId);
             const next = { ...previous, ...row };
             if (previous && row.MATCH_TYPE === "ITF") next.DATE = previous.DATE;
@@ -202,8 +209,10 @@ export async function changedHistory(db, events) {
     return changed;
 }
 
-export async function liveHistoryResponse(request, db, headers, ctx) {
+export async function liveHistoryResponse(request, db, headers, ctx, now = Date.now()) {
     const url = new URL(request.url);
+    const updatedSince = url.searchParams.get("updatedSince");
+    if (updatedSince !== null) return historyUpdates(db, url, updatedSince, headers, ctx, now);
     const since = url.searchParams.get("since") || "1900-01-01";
     const after = url.searchParams.get("after") || "";
     if (!validDate(since) || after && (!scopePattern.test(after) || after.slice(0, 10) < since)) {
@@ -221,6 +230,39 @@ export async function liveHistoryResponse(request, db, headers, ctx) {
         '],"next":' + JSON.stringify(results.length > PAGE_SIZE ? page.at(-1).scope : null) + '}';
     if (cache && ctx) ctx.waitUntil(cache.put(key, new Response(body, {
         headers: { "Content-Type": "application/json", "Cache-Control": "public, max-age=60" },
+    })).catch(() => {}));
+    return new Response(body, { headers: { ...headers, "Content-Type": "application/json" } });
+}
+
+async function historyUpdates(db, url, since, headers, ctx, now) {
+    // Use a fixed end for every page so results arriving during a sync enter the next sync.
+    const latest = new Date(Math.floor(now / 60000) * 60000).toISOString();
+    const firstSync = since === "1900-01-01T00:00:00.000Z";
+    const midnight = latest.slice(0, 10) + "T00:00:00.000Z";
+    const through = url.searchParams.get("through") || (firstSync ? midnight : latest);
+    const after = url.searchParams.get("after") || "";
+    const [stamp, scope, extra] = after.split("~");
+    if (!validTimestamp(since) || !validTimestamp(through) || since > through || through > latest ||
+        after && (!validTimestamp(stamp) || stamp < since || stamp >= through || !scopePattern.test(scope) || extra !== undefined)) {
+        return Response.json({ error: "Invalid match history update range." }, { status: 400, headers });
+    }
+    url.search = new URLSearchParams({ updatedSince: since, through, after });
+    const key = new Request(url);
+    const cache = globalThis.caches?.default;
+    const cached = await cache?.match(key).catch(() => undefined);
+    if (cached) return new Response(cached.body, { headers: { ...headers, "Content-Type": "application/json" } });
+
+    const { results } = await db.prepare(`SELECT scope, fetched_at, payload_json
+        FROM wta_snapshots INDEXED BY wta_snapshots_history_updates
+        WHERE kind='wtarg:live_history' AND fetched_at>=? AND fetched_at<? AND (fetched_at,scope)>(?,?)
+        ORDER BY fetched_at,scope LIMIT ?`).bind(since, through, stamp || since, scope || "", PAGE_SIZE + 1).all();
+    const page = results.slice(0, PAGE_SIZE);
+    const last = page.at(-1);
+    const next = results.length > PAGE_SIZE ? `${last.fetched_at}~${last.scope}` : null;
+    const events = page.map(row => `{"scope":${JSON.stringify(row.scope)},"rows":${row.payload_json}}`);
+    const body = `{"events":[${events.join(",")}],"through":${JSON.stringify(through)},"next":${JSON.stringify(next)}}`;
+    if (cache && ctx) ctx.waitUntil(cache.put(key, new Response(body, {
+        headers: { "Content-Type": "application/json", "Cache-Control": `public, max-age=${firstSync && through <= midnight ? 3600 : 60}` },
     })).catch(() => {}));
     return new Response(body, { headers: { ...headers, "Content-Type": "application/json" } });
 }

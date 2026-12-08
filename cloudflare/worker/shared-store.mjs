@@ -3,7 +3,7 @@ import { mergeCalendar } from "./shared-models.mjs";
 import { CALENDAR_TTL, createSharedIO } from "./shared-io.mjs";
 import { calendarDue, nextRankingAttempt, rankingDue } from "./wta-schedule.mjs";
 import { DEFAULT_WTARG_STORAGE_LIMIT, storageCharge, WTARG_RECOVERY_RESERVE } from "./wtarg-storage.mjs";
-import { changedHistory, wtaHistoryEvents } from "./wtarg-live-history.mjs";
+import { changedHistory, LIVE_HISTORY, wtaHistoryEvents } from "./wtarg-live-history.mjs";
 import { updateWtaCalendarChanges } from "./wta-calendar-changes.mjs";
 import { RANKING_WEEK, readPublishedRankingWeek } from "./wta-ranking-weeks.mjs";
 
@@ -150,12 +150,12 @@ function snapshotStatement(db, route, token, kind, scope, payload, fetchedAt, ex
         .bind(kind, scope, jsonText(payload), fetchedAt, expiresAt, ...stateKey(route), token, Number(renew));
 }
 
-async function singlesArchiveUpdates(db, route, token, events, fetchedAt) {
-    const active = events.filter(event => event.tournament.level !== "Grand Slam").map(({ tournament, matches }) => ({
+async function singlesArchiveUpdates(db, route, token, events, recoveredHistory, fetchedAt, now) {
+    const active = events.map(({ tournament, matches }) => ({
         scope: `${tournament.tournamentGroup.id}:${tournament.year}`, tournament,
         finals: matches.filter(match => match.MatchState === "F" && match.MatchID && match.PlayerIDA && match.PlayerIDB),
     })).filter(event => event.finals.length);
-    const updates = await changedHistory(db, wtaHistoryEvents(events));
+    const updates = await changedHistory(db, [...wtaHistoryEvents(events), ...recoveredHistory]);
     if (!active.length && !updates.length) return [];
     const existing = active.length ? await db.prepare("SELECT scope, payload_json FROM wta_snapshots " +
         "WHERE kind = 'wta_singles_archive' AND scope IN (SELECT value FROM json_each(?))")
@@ -177,7 +177,8 @@ async function singlesArchiveUpdates(db, route, token, events, fetchedAt) {
     if (!Number.isSafeInteger(bytes) || bytes < 1 || bytes + growth + WTARG_RECOVERY_RESERVE > DEFAULT_WTARG_STORAGE_LIMIT) {
         return [];
     }
-    return updates.map(({ kind, scope, payload }) => snapshotStatement(db, route, token, kind, scope, payload, fetchedAt));
+    return updates.map(({ kind, scope, payload }) => snapshotStatement(db, route, token, kind, scope, payload,
+        kind === LIVE_HISTORY ? iso(now) : fetchedAt));
 }
 
 function playerUpdates(previous, rankings, rankingDate, previousDate, nameIndex) {
@@ -263,7 +264,8 @@ async function publishResult(db, route, token, result, job, now) {
     } else if (route.kind === "matches") {
         add("results", "global", { matches: result.results.matches });
         add("draws", "global", { date: result.draws.date, tournaments: result.draws.tournaments });
-        statements.push(...await singlesArchiveUpdates(db, route, token, result.event_matches, fetchedAt));
+        statements.push(...await singlesArchiveUpdates(db, route, token, result.event_matches,
+            result.recovered_history || [], fetchedAt, now));
         add("title_tracking", "global", result.title_tracking);
         for (const title of result.champions) statements.push(db.prepare(
             "INSERT INTO wta_titles (tournament_id, year, champion_id, end_date, title_json) SELECT ?, ?, ?, ?, ? " +

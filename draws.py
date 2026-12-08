@@ -1,5 +1,6 @@
 """Parse WTA draw PDFs and ITF draw JSON data."""
 
+import os
 import re
 import time
 from datetime import date, timedelta
@@ -911,9 +912,24 @@ def fetch_tournament_draws(tournament_url, year, start_date=None, draw_types=Non
     requested_types = (
         {dtype_code for dtype_code, _label in _DRAW_TYPES} if draw_types is None else set(draw_types)
     )
+    shared_origin = os.getenv("WTARG_SHARED_WTA_ORIGIN", "").rstrip("/")
+    use_shared = os.getenv("WTARG_WTA_DRAW_SOURCE_ENABLED") == "1" and shared_origin and start_date
     for dtype_code, dtype_label in _DRAW_TYPES:
         if dtype_code not in requested_types:
             continue
+        if use_shared:
+            try:
+                response = requests.get(f"{shared_origin}/wtarg/v1/draw-results/wta/{tid}/{year}/{dtype_code}",
+                                        timeout=8)
+                response.raise_for_status()
+                snapshot = response.json().get("snapshot") or {}
+                draw = snapshot.get("draw")
+                same_edition = snapshot.get("start_date") == str(start_date)[:10]
+                if same_edition and isinstance(draw, dict) and draw.get("players"):
+                    draws[dtype_code] = draw
+                    continue
+            except (requests.RequestException, ValueError, AttributeError):
+                logger.debug(f"  [WTA draw] No verified Cloudflare bracket for {tid} {dtype_code}")
         pdf_bytes = fetch_draw_pdf_bytes(tid, year, dtype_code)
         if pdf_bytes:
             try:

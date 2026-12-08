@@ -262,6 +262,8 @@ def _run_hourly_preflight(*, scheduled_itf=False):
     for label, script_path in HOURLY_PREFLIGHT_SCRIPTS:
         if label == "ITF player details updater" and (scheduled_itf or cloudflare_profiles):
             continue
+        if label == "WTA loader" and os.getenv("WTARG_WTA_HISTORY_MANAGED") == "1":
+            continue
         if label == "draw sizes updater" and os.getenv("WTARG_DRAW_SIZES_FROM_CLOUDFLARE") == "true":
             continue
         logger.info(f"Running {label} preflight...")
@@ -2587,7 +2589,7 @@ def main():
             today=wtn_today,
         )
 
-    if not skip_draws_fetch and not args.skip_wtn:
+    if not skip_draws_fetch and not args.skip_wtn and os.getenv("WTARG_WTN_SCORES_MANAGED") != "1":
         logger.info("Archiving main-draw WTN geometric means for all tournaments...")
         refresh_main_draw_wtn(
             main_draws,
@@ -2609,7 +2611,7 @@ def main():
         if last_tournament_date >= previous_monday_text:
             wtn_draw_history[key] = {
                 "meta": {"startDate": meta.get("startDate"), "endDate": meta.get("endDate")},
-                "draws": {kind: {"players": draw.get("players", [])}
+                "draws": {kind: {field: draw[field] for field in ("players", "byes", "draw_size") if field in draw}
                           for kind, draw in (tournament.get("draws") or {}).items() if kind in {"MDS", "QS"}},
             }
     wtn_draw_history = {
@@ -2709,9 +2711,9 @@ def main():
     # 7. Build calendar — uses cached WTA data
     _publish_calendar(get_full_wta_calendar(), full_itf)
 
-    # 7b. Build tournament strength data (cached)
-    logger.info("Processing WTA Tournament Strength")
-    build_tstrength_data()
+    if os.getenv("WTARG_RANKING_STRENGTH_ENABLED") != "1":
+        logger.info("Processing WTA Tournament Strength")
+        build_tstrength_data()
 
 
 if __name__ == "__main__":

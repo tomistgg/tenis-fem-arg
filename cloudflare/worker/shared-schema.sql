@@ -26,6 +26,7 @@ CREATE TABLE IF NOT EXISTS wta_snapshots (
 );
 
 CREATE INDEX IF NOT EXISTS wta_snapshots_by_expiry ON wta_snapshots (expires_at) WHERE expires_at IS NOT NULL;
+CREATE INDEX IF NOT EXISTS wta_snapshots_history_updates ON wta_snapshots (fetched_at, scope) WHERE kind = 'wtarg:live_history';
 
 CREATE TABLE IF NOT EXISTS wta_refresh_state (
     kind TEXT NOT NULL CHECK (length(kind) > 0),

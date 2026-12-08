@@ -1,4 +1,5 @@
 import { bracketRounds, compactMatches, drawChampion, eligibleTournament, mergePlayerForm, parseMatch } from "./shared-models.mjs";
+import { wtaHistoryEvents } from "./wtarg-live-history.mjs";
 
 const DAY = 86400000;
 const KINDS = new Set(["calendar", "players", "matches", "player_form"]);
@@ -111,6 +112,7 @@ function completeMatches(job) {
     draws: { updated_at: job.started_at, date: today, tournaments }, champions, event_matches: job.event_matches };
     if (job.title_scan) {
         const scan = job.title_scan, confirmed = new Set([...scan.known, ...champions.map(titleEdition)]);
+        result.recovered_history = scan.history || [];
         const attempted = new Set(scan.attempted);
         const pending = scan.pending.filter(item => !confirmed.has(edition(item)));
         result.title_tracking = { version: 1, checked_through: job.today,
@@ -262,8 +264,10 @@ export async function advanceSharedJob(job, io) {
             requests++;
             try {
                 const data = await io.fetchJSON(`/api/tennis/tournaments/${item.tournamentGroup.id}/${item.year}/matches`);
-                const title = drawChampion(item, compactMatches(data?.matches), job.now_ms);
+                const matches = compactMatches(data?.matches);
+                const title = drawChampion(item, matches, job.now_ms);
                 if (title) scan.champions.push(title);
+                (scan.history ||= []).push(...wtaHistoryEvents([{ tournament: item, matches }]));
             } catch { /* Keep unavailable or unconfirmed old editions queued without losing current feeds. */ }
             job.progress = `Checking saved title history (${scan.index}/${scan.work.length})…`;
         } else if (job.stage === "complete") {

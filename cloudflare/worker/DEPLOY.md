@@ -1,7 +1,7 @@
 # Direct Worker deployments
 
 WTARG owns the shared Worker for all three sites. Run the Worker commands from `cloudflare/worker`.
-`wrangler.json` targets `tennis-wta-api`, its existing D1 database, and the one-minute Cron Trigger.
+`wrangler.json` targets `tennis-wta-api`, its existing D1 database, and the shared collection and Ranking Strength Cron Triggers.
 The configuration contains resource identifiers, never credentials or the Google private key.
 
 ## Authentication

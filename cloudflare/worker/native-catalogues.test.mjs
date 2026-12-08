@@ -157,9 +157,20 @@ test("the official WTA draw page supplies new qualifying and main brackets witho
     const result = await (await mf.dispatchFetch("https://relay.example/wtarg/v1/draw-results/wta/10/2026/QS")).json();
     assert.equal(result.snapshot.draw.matches[0].score, "64");
     assert.equal(result.snapshot.draw.matches[0].winner_pos, 2);
+    assert.equal(result.snapshot.start_date, tournament.startDate);
     const roster = await (await mf.dispatchFetch("https://relay.example/wtarg/v1/wta-schedule")).json();
     assert.deepEqual(roster.snapshot.rosters.map(draw => [draw.type, draw.players.length, draw.complete]),
         [["MDS", 2, true], ["QS", 2, true]]);
+    const bracket = await db.prepare("SELECT payload_json FROM wta_snapshots WHERE kind='wtarg:wta_bracket' AND scope='10:2026'")
+        .first("payload_json");
+    const withByes = JSON.parse(bracket);
+    withByes.draws.MDS.draw_size = 4;
+    withByes.draws.MDS.byes = [3, 4];
+    await db.prepare("UPDATE wta_snapshots SET payload_json=? WHERE kind='wtarg:wta_bracket' AND scope='10:2026'")
+        .bind(JSON.stringify(withByes)).run();
+    // Use a separate hostname so this read bypasses the cached roster from the first request.
+    const resized = await (await mf.dispatchFetch("https://fixture.example/wtarg/v1/wta-schedule")).json();
+    assert.equal(resized.snapshot.rosters.find(draw => draw.type === 'MDS').draw_size, 2);
 });
 
 test("the BJK Cup job waits for April or November and publishes verified ties once per Madrid day", async t => {

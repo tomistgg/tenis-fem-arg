@@ -1,6 +1,8 @@
 import { entryListResponse, scheduledEntryRefresh } from "./entry-store.mjs";
 import { getSharedRoute, sharedDataResponse, scheduledSharedRefresh } from "./shared-store.mjs";
 import { getWtargRoute, wtargDataResponse } from "./wtarg-store.mjs";
+import { scheduledRankingStrength, STRENGTH_CRON } from "./tournament-strength-store.mjs";
+import { scheduledWtnScores } from "./wtn-scores.mjs";
 import { getWtargCollectorRoute, wtargCollectorResponse } from "./wtarg-collector.mjs";
 import { scheduledItfDrawSource } from "./itf-draw-source.mjs";
 import { scheduledWtaDrawSource } from "./wta-draw-source.mjs";
@@ -249,6 +251,11 @@ export default {
         }
     },
     async scheduled(controller, env, ctx) {
+        if (controller.cron === STRENGTH_CRON) {
+            ctx.waitUntil(scheduledRankingStrength(env));
+            ctx.waitUntil(scheduledWtnScores(env));
+            return;
+        }
         ctx.waitUntil((async () => {
             const nextItfRequest = await (async () => await scheduledItfCalendarEntries(env) || await scheduledItfProfiles(env))()
                 .catch(() => { console.warn("The ITF calendar, acceptance-list or profile job could not advance."); });

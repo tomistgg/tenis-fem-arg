@@ -9,7 +9,11 @@
   "keep_vars": true,
   "vars": {
     "WTARG_DAILY_WRITE_BUDGET": "80000",
-    "WTARG_ITF_DRAW_SOURCE_ENABLED": "true"
+    "WTARG_ITF_DRAW_SOURCE_ENABLED": "true",
+    "WTARG_BJKC_SOURCE_ENABLED": "true",
+    "WTARG_WTA_DRAW_SOURCE_ENABLED": "true",
+    "WTARG_WTA_HISTORY_MANAGED": "true",
+    "WTARG_WTN_SCORES_ENABLED": "true"
   },
   "d1_databases": [
     {
@@ -19,7 +23,7 @@
     }
   ],
   "triggers": {
-    "crons": ["* * * * *"]
+    "crons": ["* * * * *", "7,22,37,52 * * * *"]
   },
   "observability": {
     "enabled": true,
