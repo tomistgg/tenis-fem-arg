@@ -2163,9 +2163,11 @@
                 return entryWtnToNumber(player?.wtn) === null ? '-' : String(player.wtn);
             }
 
-            function entryDrawStrengthGM(players) {
+            function entryDrawStrengthGM(players, key) {
+                const missingWtn = manualEntryLists.has(key) ? null : 30;
                 const wtns = (players || []).filter(p => p && !_itfMainPlaceholderNames.has(String(p.name || '')))
-                    .map(p => entryWtnToNumber(p.wtn) ?? 30);
+                    .map(p => entryWtnToNumber(p.wtn) ?? missingWtn)
+                    .filter(wtn => wtn !== null);
                 if (!wtns.length) return null;
                 const logSum = wtns.reduce((acc, v) => acc + Math.log(v), 0);
                 return Math.exp(logSum / wtns.length);
@@ -2202,7 +2204,7 @@
                     const qualPlayers = (allPlayers || []).filter(p => p && p.type === 'QUAL').sort(sorter);
                     gmPlayers = entryFillITFMainPlaceholders(gmPlayers, qualPlayers);
                 }
-                const gm = entryDrawStrengthGM(gmPlayers);
+                const gm = entryDrawStrengthGM(gmPlayers, key);
                 el.innerHTML = '<button type="button" class="entry-gm-value" aria-pressed="' +
                     String(_entryWtnVisible) + '" title="' +
                     (_entryWtnVisible ? 'Hide WTN column' : 'Show WTN column') +
@@ -2309,7 +2311,7 @@
                     const qualPlayers = players.filter(p => p && p.type === 'QUAL').sort(entryByPos);
                     const displayMain = key.includes('#qual') ? qualPlayers : entryGetDisplayMain(players, isITF);
                     const gmPlayers = key.includes('#qual') ? displayMain : (isITF ? entryFillITFMainPlaceholders(displayMain, qualPlayers) : displayMain);
-                    const gm = entryDrawStrengthGM(gmPlayers);
+                    const gm = entryDrawStrengthGM(gmPlayers, key);
                     rows.push({ item, gm, gmEl: item.querySelector('.entry-menu-gm-value') });
                 });
                 const gmValues = rows.map(row => row.gm).filter(Number.isFinite);
@@ -2392,8 +2394,8 @@
                 .filter(([, list]) => list.endDate >= madridToday.format(new Date()))
                 .map(([key, list]) => [key, { ...list,
                     players: [['MAIN', list.main], ['QUAL', list.qualifying]].flatMap(([type, players]) =>
-                        (players || []).map(([name, country, rank], index) => ({
-                            name, country, rank, type, pos: String(index + 1), pos_num: index + 1,
+                        (players || []).map(([name, country, rank, wtn], index) => ({
+                            name, country, rank, wtn, type, pos: String(index + 1), pos_num: index + 1,
                         }))),
                 }]));
 
@@ -2430,8 +2432,13 @@
                 item.dataset.level = model.level;
                 const country = typeof model.country === 'string' ? model.country : '';
                 item.dataset.country = country;
-                item.innerHTML = `<div class="entry-menu-top"><span class="entry-menu-level">${escapeHtml(model.level)}</span>` +
-                    `<span class="entry-menu-flag">${countryFlag(country, false)}</span></div>` +
+                const isManual = source === 'manualEntryList';
+                const surfaceDot = isManual && model.surface === 'Hard'
+                    ? '<span class="tournament-surface-dot entry-menu-dot" style="background:#3b82f6" role="img" aria-label="Hard court" title="Hard court"></span>' : '';
+                const gmBadge = isManual
+                    ? '<span class="entry-menu-gm" title="WTN geometric mean"><span class="entry-menu-gm-value">-</span></span>' : '';
+                item.innerHTML = `<div class="entry-menu-top">${surfaceDot}<span class="entry-menu-level">${escapeHtml(model.level)}</span>` +
+                    `<span class="entry-menu-flag">${countryFlag(country, false)}</span>${gmBadge}</div>` +
                     `<div class="entry-menu-name">${escapeHtml(model.label || model.name)}</div>`;
                 let last = heading;
                 while (last.nextElementSibling?.classList.contains('entry-menu-item')) last = last.nextElementSibling;
