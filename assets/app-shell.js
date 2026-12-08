@@ -15,7 +15,7 @@
         history: 'Match History',
         draws: 'Draws',
         rankings: 'WTA Rankings',
-        tstrength: 'WTA Tournament Strength',
+        tstrength: 'Tournament Strength',
         fedbcup: 'Fed / BJK Cup',
         information: 'Firsts & Points',
     };

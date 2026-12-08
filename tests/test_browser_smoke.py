@@ -192,7 +192,7 @@ def test_generated_site_loads_rankings_bundle_offline(offline_generated_site):
             ('Draw', 'DRAW'), ('Drop Date', 'Vence'), ('Seed', 'Seed'),
             ('Cut Off', 'CORTE'), ('Acc. Pts', 'PTS ACU.'), ('Est. Need', 'EST. NEC.'),
             ('ACC. PTS', 'PTS ACU.'),
-            ('WTA Tournament Strength', 'Nivel Torneos WTA'), ('Yes', 'Si'), ('No', 'No'),
+            ('Tournament Strength', 'Nivel de torneos'), ('Yes', 'Si'), ('No', 'No'),
             ("Draw quality measured by player's WTN.",
              'Calidad del cuadro medida por el WTN de las jugadoras.'),
         ]:
@@ -222,9 +222,11 @@ def test_generated_site_loads_rankings_bundle_offline(offline_generated_site):
                 .map(head => head.textContent.trim());
             const historySurfaceHead = document.querySelector('#history-table th:nth-child(3)');
             return getComputedStyle(filters).display === 'grid'
-                && strengthHeaders.length === 8
+                && strengthHeaders.length === 6
+                && strengthHeaders[1] === 'WTN GM'
                 && !strengthHeaders.includes('SUPERFICIE')
-                && strengthHeaders[strengthHeaders.length - 1] === 'CUADRO'
+                && !document.getElementById('ts-mode-wta')
+                && !document.getElementById('ts-mode-wtn')
                 && getComputedStyle(historySurfaceHead, '::after').content === '"SPF"';
         """)
         mobile_language = wait.until(expected_conditions.visibility_of_element_located(

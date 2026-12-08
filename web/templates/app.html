@@ -47,7 +47,7 @@
                 <a class="menu-item" id="btn-roadtogs" href="app.html#roadtogs" data-tab="roadtogs"><span class="desktop-only">Points Breakdown</span><span class="mobile-only">Points Breakd.</span></a>
                 <a class="menu-item" id="btn-history" href="app.html#history" data-tab="history">Match History</a>
                 <a class="menu-item" id="btn-fedbcup" href="app.html#fedbcup" data-tab="fedbcup">Fed/BJK Cup</a>
-                <a class="menu-item" id="btn-tstrength" href="app.html#tstrength" data-tab="tstrength">WTA TRN STR</a>
+                <a class="menu-item" id="btn-tstrength" href="app.html#tstrength" data-tab="tstrength">WTN Strength</a>
                 <a class="menu-item" id="btn-information" href="app.html#information" data-tab="information">Firsts &amp; Points</a>
             </nav>
 
@@ -90,7 +90,7 @@
                             </a>
                             <a class="home-btn" href="app.html#tstrength" data-tab="tstrength">
                                 <img class="home-icon-img" src="assets/score-board.png" alt="Analytics icon" />
-                                <span class="home-label">WTA Tournament Strength</span>
+                                <span class="home-label">Tournament Strength</span>
                             </a>
                             <a class="home-btn" href="app.html#information" data-tab="information">
                                 <img class="home-icon-img" src="assets/podium.png" alt="Firsts and points icon" />
@@ -433,10 +433,6 @@
                     <div class="header-row">
                         <h1>Tournament Strength</h1>
                     </div>
-                    <div class="ts-mode-tabs" role="group" aria-label="Tournament strength measure">
-                        <button id="ts-mode-wta" type="button" class="active" aria-pressed="true" onclick="tsSetMode('wta')">WTA Rankings</button>
-                        <button id="ts-mode-wtn" type="button" aria-pressed="false" onclick="tsSetMode('wtn')">WTA + ITF WTN GM</button>
-                    </div>
                     <div class="ts-controls">
                         <div class="ts-row1"><button id="ts-sort-toggle" onclick="tsToggleSort()">Order by Strength</button>
                         <button id="ts-view-toggle" onclick="tsToggleView()">View Qualy</button>
@@ -445,13 +441,9 @@
                         <select id="ts-filter-surface" onchange="tsRender()"><option value="">All Surfaces</option><option value="Hard">Hard</option><option value="Clay">Clay</option><option value="Grass">Grass</option></select>
                         <select id="ts-filter-region" onchange="tsRender()"><option value="">All Regions</option><option value="Europe">Europe</option><option value="North America">North America</option><option value="South America">South America</option><option value="Asia">Asia</option><option value="Middle East">Middle East</option><option value="Oceania">Oceania</option><option value="Africa">Africa</option></select></div>
                     </div>
-                    <div class="ts-explanation">
-                        <p><strong>GM</strong> (Geometric Mean): Balanced measure of overall draw quality across all players.</p>
-                        <p><strong>HM</strong> (Harmonic Mean): Weighted toward top-ranked players. Reflects star power in the draw.</p>
-                    </div>
                     <div class="tstrength-wrapper">
                         <table id="tstrength-table">
-                            <thead><tr id="tstrength-headings"><th>#</th><th>GM</th><th>HM</th><th>Date</th><th>Tournament</th><th>Level</th><th>Region</th><th data-i18n-key="WTA Tournament Strength|Draw">Draw</th></tr></thead>
+                            <thead><tr><th>#</th><th>WTN GM</th><th>Date</th><th>Tournament</th><th>Level</th><th>Region</th></tr></thead>
                             <tbody id="tstrength-tbody"></tbody>
                         </table>
                     </div>
