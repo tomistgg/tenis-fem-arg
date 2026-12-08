@@ -144,9 +144,10 @@ def verify_source_head(revision: str, origin: str) -> None:
 
 def checkout_authored(target: Path, revision: str) -> None:
     from cloudflare.source_checkpoint import authored_names
+    from cloudflare.tournament_strength_backfill import METRIC_FILES
 
     target.mkdir()
-    for name in sorted(authored_names()):
+    for name in sorted(authored_names() | METRIC_FILES):
         result = subprocess.run(["git", "show", f"{revision}:data/{name}"], cwd=ROOT,
                                 capture_output=True, timeout=30, check=False)
         if result.returncode:
@@ -189,7 +190,7 @@ def run_pipeline(
         "WTARG_WTN_PENDING_PATH": str(PENDING), "WTARG_CLOUDFLARE_PACING": "1",
         "WTARG_ITF_DRAW_SOURCE_ENABLED": "1" if client.itf_draw_source_enabled else "0",
         "WTARG_SHARED_WTA_ORIGIN": client.origin,
-        "WTARG_DAILY_RANKINGS": "1",
+        "WTARG_SHARED_RANKINGS_ONLY": "1" if repair_keys is None else "0",
         "WTARG_RUN_TIMEOUT_SECONDS": "6000", "WTARG_SITE_BUILD_TIMEOUT_SECONDS": "900",
         "PYTHONDONTWRITEBYTECODE": "1", "PYTHONUTF8": "1", "PYTHONIOENCODING": "utf-8",
     })
@@ -448,6 +449,10 @@ def collect(*, client: CollectorClient | None = None, pipeline=run_pipeline, ass
             shutil.copytree(ROOT / "data/flags", work / "data/flags")
         checkout_authored(work / "authored", revision)
         summary["authored_overlays"] = overlay_authored(work / "authored", work / "data")
+        if not scoped_itf_job:
+            from cloudflare.tournament_strength_backfill import apply_reviewed_metrics
+
+            summary["reviewed_tournament_metrics"] = apply_reviewed_metrics(work / "authored", work / "data")
         git_identity = reviewed_identity_hash(revision)
         identity_source = identity_basis(source, git_identity, has_patch=identity_patch is not None)
         if identity_patch:

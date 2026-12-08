@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 import { Miniflare } from "miniflare";
@@ -117,7 +118,8 @@ test("ranking dates and completed ranking caches have bounded freshness and a le
     await io.saveRankings("2026-10-19", rankings);
     await io.saveRankings("2026-11-09", rankings);
     assert.deepEqual(await io.loadRankings("2026-10-19"), rankings);
-    assert.deepEqual(await io.loadRankings("2026-11-09"), rankings);
+    assert.equal(await io.loadRankings("2026-11-09"), null,
+        "Entry Lists wait for the public snapshot before using this week's ranking");
     now += 120000;
     assert.equal(await io.loadRankings("2026-11-09"), null);
     assert.deepEqual(await io.loadRankings("2026-10-19"), rankings);
@@ -182,6 +184,36 @@ test("missing shared tables preserve old entry-list fetching and historical rank
     assert.equal(await io.cachedCalendar("2026-11-09", "2026-11-16"), null);
     assert.equal(requests, 1);
     assert.equal((await db.prepare("SELECT count(*) AS count FROM entry_ranking_cache").first()).count, 1);
+});
+
+test("deadline rankings prefer an accepted week or its verified immutable copy", async t => {
+    const db = await database(t);
+    await db.prepare("CREATE TABLE wtarg_ranking_weeks(series TEXT,week_date TEXT,content_hash TEXT," +
+        "row_count INTEGER,archive_path TEXT,PRIMARY KEY(series,week_date)) WITHOUT ROWID").run();
+    const week = "2026-10-19", stamp = new Date(reference).toISOString();
+    const origin = "https://1234abcd.wtarg-ranking-files.pages.dev";
+    const body = JSON.stringify({ schema_version: 1, series: "wta_singles", week_date: week,
+        rows: [["1", "20", "2000", "Player", "ARG", "2000-01-01"]] });
+    const hash = createHash("sha256").update(body).digest("hex"), seen = [];
+    let response = body;
+    const io = createSharedIO(db, { now: () => reference, env: { ENTRY_LISTS_DB: db,
+        WTARG_RANKING_ASSET_FETCHER: { async fetch(request) { seen.push(request.url); return new Response(response); } },
+    } });
+    for (const [kind, scope, payload] of [["wtarg:read_current", "global", { releaseId: hash }],
+        ["wtarg:read_manifest", hash, { rankingAssets: { origin, bundleId: hash, schemaVersion: 1 } }],
+        ["wtarg:read_accepted", hash, {}]]) {
+        await db.prepare("INSERT INTO wta_snapshots VALUES (?,?,?,?,NULL)").bind(kind, scope, JSON.stringify(payload), stamp).run();
+    }
+    await db.prepare("INSERT INTO wtarg_ranking_weeks VALUES ('wta_singles',?,?,1,?)")
+        .bind(week, hash, `ranking-assets:wta_singles:${week}:${hash}`).run();
+    assert.deepEqual(await io.loadRankings(week), [{ ...rankings[0], points: 2000, dob: "2000-01-01" }]);
+    assert.deepEqual(seen, [`${origin}/history/${week}-${hash}.json`]);
+    response = body.replace('"20"', '"19"');
+    assert.equal(await io.loadRankings(week), null);
+    await db.prepare("INSERT INTO wta_snapshots VALUES ('wtarg:wta_ranking_week',?,?,?,NULL)")
+        .bind(week, JSON.stringify({ date: week, rows: rankings }), stamp).run();
+    assert.deepEqual(await io.loadRankings(week), rankings);
+    assert.equal(seen.length, 2, "an accepted Worker snapshot does not need an archive request");
 });
 
 test("UTF-8 fallback preserves names, large valid responses skip D1 caching, and response size is capped", async t => {

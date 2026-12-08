@@ -111,6 +111,29 @@ export async function rankingPublicPart(env, reference, resource, index) {
     return value;
 }
 
+export async function rankingArchiveWeek(env, week) {
+    if (!day(week)) return null;
+    const db = env.ENTRY_LISTS_DB;
+    const record = await db.prepare(`SELECT week.content_hash,week.row_count,
+        json_extract(manifest.payload_json,'$.rankingAssets') AS assets
+        FROM wtarg_ranking_weeks week
+        JOIN wta_snapshots current ON current.kind='wtarg:read_current' AND current.scope='global'
+        JOIN wta_snapshots manifest ON manifest.kind='wtarg:read_manifest'
+            AND manifest.scope=json_extract(current.payload_json,'$.releaseId')
+        JOIN wta_snapshots accepted ON accepted.kind='wtarg:read_accepted' AND accepted.scope=manifest.scope
+        WHERE week.series='wta_singles' AND week.week_date=? AND
+            week.archive_path='ranking-assets:wta_singles:' || week.week_date || ':' || week.content_hash`)
+        .bind(week).first();
+    if (!record?.assets || !checksum(record.content_hash)) return null;
+    const raw = await assetBytes(env, JSON.parse(record.assets), `/history/${week}-${record.content_hash}.json`, 300000);
+    if (await hash(raw) !== record.content_hash) fail("Ranking week checksum differs.");
+    const value = parse(raw);
+    if (value?.week_date !== week || value.series !== "wta_singles" || value.schema_version !== 1 ||
+        !Array.isArray(value.rows) || value.rows.length !== record.row_count) fail("Invalid ranking archive week.");
+    return value.rows.map(([id, rank, points, name, country, dob]) =>
+        ({ id, rank: Number(rank) || null, points: points === "" ? null : Number(points), name, country: country || "-", dob }));
+}
+
 export async function validateRankingWeekIndex(db, bundle) {
     if (!bundle) return;
     const { results } = await db.prepare("SELECT week_date,content_hash,row_count,archive_path FROM wtarg_ranking_weeks WHERE series='wta_singles'").all();

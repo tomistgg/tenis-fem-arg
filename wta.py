@@ -14,6 +14,7 @@ from bs4 import BeautifulSoup
 
 from calendar_builder import format_week_label, get_monday_from_date, get_next_monday
 from canonical_data import sync_wta_players
+from cloudflare.shared_wta import shared_rankings_only, shared_wta_snapshot
 from config import (
     API_URL,
     HEADERS,
@@ -69,6 +70,25 @@ def _normalize_country_code(code):
     if not value or value == "-":
         return ""
     return {"GRC": "GRE", "PRT": "POR"}.get(value, value)
+
+
+def shared_wta_ranking_rows(week):
+    snapshot = shared_wta_snapshot("rankings", week=week)
+    if snapshot.get("date") != week or not isinstance(snapshot.get("rows"), list):
+        return []
+    rows = [
+        {
+            "week_date": week,
+            "id": str(row.get("id") or ""),
+            "rank": str(row.get("rank") or ""),
+            "points": str(row["points"]) if row.get("points") is not None else "",
+            "player": row.get("name") or "",
+            "country": _normalize_country_code(row.get("country")),
+            "dob": row.get("dob") or "",
+        }
+        for row in snapshot["rows"] if isinstance(row, dict)
+    ]
+    return rows if ranking_is_valid(rows) else []
 
 
 def _wta_tournament_name_parts(raw_name):
@@ -674,16 +694,20 @@ def get_wta_rankings_cached(date_str, nationality=None, *, with_status=False):
     # Date not in CSV — fetch from API, save to CSV, and keep in memory
     new_data = []
     fetch_error = None
-    if request_is_accepted:
+    shared_only = shared_rankings_only()
+    if request_is_accepted and shared_only:
+        new_data = [WtaRankingsCsvStore._player_from_row(row) for row in shared_wta_ranking_rows(date_str)]
+    elif request_is_accepted:
         try:
             # The shared cache must always contain every nationality.
             new_data = get_rankings(date_str)
         except (WtaApiRateLimited, WtaApiFetchError, WtaApiPartialData) as e:
             fetch_error = e
             logger.warning(f"Warning: WTA rankings refresh failed for {date_str}: {e}")
-    if new_data and _save_wta_csv_date(date_str, new_data):
+    if new_data and (shared_only or _save_wta_csv_date(date_str, new_data)):
         csv_data[date_str] = new_data
         players = _filter(new_data)
+        reason = "Accepted Cloudflare ranking available." if shared_only else "Live rankings refreshed successfully."
         return _finish(
             players,
             make_data_status(
@@ -693,7 +717,7 @@ def get_wta_rankings_cached(date_str, nationality=None, *, with_status=False):
                 effective=date_str,
                 fetched_at=utc_now_iso(),
                 row_count=len(players),
-                reason="Live rankings refreshed successfully.",
+                reason=reason,
             ),
         )
 

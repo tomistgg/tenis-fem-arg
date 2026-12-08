@@ -293,7 +293,7 @@ class _Import:
 
     def metrics(self):
         for raw_key, row in self.read("main_draw_wtn_gm.json").items():
-            edition = self.event_key(raw_key, row)
+            edition = self.event_key(raw_key.removesuffix("#qualifying"), row)
             code, week = _draw_identity(row.get("draw") or "MDS", row)
             if code not in {"MDS", "QS"}:
                 raise ValueError("WTN GM cannot concern a doubles draw.")
@@ -319,22 +319,28 @@ class _Import:
                     "draw_code": code, "status": "waiting", "payload_json": _json({"legacy_metric": row}),
                 })
         strength_versions = Counter()
-        for row in expand_tstrength_cache(self.read("tstrength_cache.json")):
+        for row in expand_tstrength_cache(self.read("tstrength_cache.json"), include_history=True):
             raw_id = str(row.get("id") or "")
             year = row.get("year") or str(row.get("startDate", ""))[:4]
             raw_key = raw_id if raw_id.startswith("w-itf-") else f"wta:{raw_id}:{year}"
             edition = self.event_key(raw_key, {**row, "source": _source(raw_key), "tournamentId": raw_id})
             code = "QS" if row.get("draw") in {"Q", "QS", "QUAL"} else "MDS"
             identity = (edition, code)
-            strength_versions[identity] += 1
+            previous_version = strength_versions[identity]
+            version = int(row.get("metricVersion") or previous_version + 1)
+            if version <= previous_version:
+                raise ValueError(f"Tournament Strength metric versions are not increasing: {identity}")
+            strength_versions[identity] = version
             ranks = row.get("rankings") or []
             expected = int(row.get("playerCount") or len(ranks))
             complete = bool(row.get("participantsLocked") and ranks and len(ranks) == expected)
+            formula = "verified_rank_strength_v1" if row.get("verifiedRoster") else "legacy_rank_strength_v1"
             self.tables["wtarg_tournament_metrics"].append({
                 "tournament_key": edition, "draw_code": code, "week_number": 0, "metric": "ranking_strength",
-                "version": strength_versions[identity], "status": "complete" if complete else "pending",
+                "version": version, "status": "complete" if complete else "pending",
                 "value": _number(row.get("gm")), "expected_count": max(expected, len(ranks)),
-                "covered_count": len(ranks), "frozen": int(complete), "formula_version": "legacy_rank_strength_v1",
+                "covered_count": len(ranks), "frozen": int(complete),
+                "formula_version": formula,
                 "payload_json": _json(row),
             })
             self.counts["ranking_strength_metrics"] += 1

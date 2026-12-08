@@ -1,3 +1,6 @@
+import { madridRankingWeek, readPublishedRankingWeek } from "./wta-ranking-weeks.mjs";
+import { rankingArchiveWeek } from "./wtarg-ranking-assets.mjs";
+
 const SOURCE_TTL = 120000;
 // Cover both Madrid refresh slots and retain the last complete calendar if one is missed.
 export const CALENDAR_TTL = 36 * 60 * 60 * 1000;
@@ -153,7 +156,7 @@ async function responseJSON(response) {
     catch { throw new Error("WTA returned invalid JSON."); }
 }
 
-export function createSharedIO(db, { now = Date.now, fetch: upstream = globalThis.fetch } = {}) {
+export function createSharedIO(db, { now = Date.now, fetch: upstream = globalThis.fetch, env } = {}) {
     async function cached(kind, scope, ttl) {
         try {
             const row = await db.prepare("SELECT payload_json, fetched_at, expires_at FROM wta_snapshots " +
@@ -211,19 +214,14 @@ export function createSharedIO(db, { now = Date.now, fetch: upstream = globalThi
         },
         async loadRankings(at) {
             if (!date(at)) throw new Error("Invalid singles ranking date.");
-            const published = await db.prepare("SELECT payload_json FROM wta_snapshots WHERE kind = 'rankings_public' AND scope = 'global'")
-                .first().catch(() => null);
-            if (published) {
-                try {
-                    const { date: rankingDate, rows } = JSON.parse(published.payload_json);
-                    if (rankingDate === at) return compactRankings(rows);
-                } catch { /* Try the completed deadline-week cache instead. */ }
-            }
-            const ttl = at < monday(now()) ? HISTORICAL_TTL : SOURCE_TTL;
-            const saved = await cached("rankings", "singles:" + at, ttl);
+            const published = await readPublishedRankingWeek(db, at).catch(() => null);
+            if (published) return compactRankings(published.rows);
+            // Only the scheduled ranking collector can accept the current week.
+            if (at >= madridRankingWeek(now())) return null;
+            const archived = env && await rankingArchiveWeek(env, at).catch(() => null);
+            if (archived) return compactRankings(archived);
+            const saved = await cached("rankings", "singles:" + at, HISTORICAL_TTL);
             if (saved !== null) { try { return compactRankings(saved); } catch { /* Try the prior complete cache. */ } }
-            // Legacy rows do not record fetch time, so current-week freshness cannot be established.
-            if (at >= monday(now())) return null;
             try {
                 const row = await db.prepare("SELECT rows_json FROM entry_ranking_cache WHERE ranking_date = ? AND expires_at > ?")
                     .bind(at, now()).first();

@@ -71,7 +71,6 @@
                             document.getElementById('ts-mode-wtn').classList.toggle('active', tsMode === 'wtn');
                             document.getElementById('ts-mode-wta').setAttribute('aria-pressed', tsMode === 'wta');
                             document.getElementById('ts-mode-wtn').setAttribute('aria-pressed', tsMode === 'wtn');
-                            document.getElementById('ts-view-toggle').hidden = tsMode === 'wtn';
                             document.querySelector('#view-tstrength .ts-explanation').hidden = tsMode === 'wtn';
                             document.getElementById('tstrength-table').classList.toggle('wtn-mode', tsMode === 'wtn');
                             document.getElementById('tstrength-headings').innerHTML = tsMode === 'wtn'
@@ -117,7 +116,6 @@
                                 if (fl && t.level !== fl) return false;
                                 if (fs && t.surface !== fs) return false;
                                 if (fr && t.region !== fr) return false;
-                                if (tsMode === 'wtn') return true;
                                 var d = (t.draw || 'MD');
                                 if (tsView === 'Q') return d === 'Q' || d === 'QUALY';
                                 return d === 'MD' || d === 'M' || d === 'MAIN';
@@ -157,7 +155,12 @@
                                     var wtLevelText = isMobile ? wt.level.replace('WTA ', '') : wt.level;
                                     var wtRegionText = isMobile ? (regionShort[wt.region] || wt.region || '') : (wt.region || '');
                                     html += '<tr><td class="ts-rank-num">' + (j + 1) + '</td>';
-                                    html += '<td class="ts-gm" style="background:' + wtGm + '">' + tsEscapeHtml(wt.gm.toFixed(2)) + '</td>';
+                                    html += '<td class="ts-gm" style="background:' + wtGm + '">' + tsEscapeHtml(wt.gm.toFixed(2));
+                                    if (wt.status !== 'complete') {
+                                        var coverage = 'Estimated (' + wt.wtnPlayerCount + '/' + wt.playerCount + ' WTNs)';
+                                        html += '<br><small>' + tsEscapeHtml(coverage) + '</small>';
+                                    }
+                                    html += '</td>';
                                     html += '<td>' + tsEscapeHtml(wt.startDate ? fmtDate(wt.startDate) : '') + '</td>';
                                     html += '<td class="ts-name" style="background:' + wtSurface + '">' + tsEscapeHtml(wt.name) + '</td>';
                                     html += '<td style="background:' + wtLevel + '">' + tsEscapeHtml(wtLevelText) + '</td>';

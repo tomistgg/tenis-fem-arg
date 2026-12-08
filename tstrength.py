@@ -23,6 +23,7 @@ from utils import (
     load_cache,
     normalize_player_name,
     save_json_file,
+    tstrength_cache_key,
 )
 from wta import _load_wta_csv
 from wta_calendar_cache import get_shared_wta_calendar
@@ -43,6 +44,7 @@ _WTA_API_HEADERS = {
 
 DEFAULT_RANK = 2000
 MIN_MAIN_DRAW_PLAYERS = 20
+SINGLES_LEVELS = {"WTA 125", "WTA 250", "WTA 500", "WTA 1000", "Grand Slam", "WTA Finals", "Finals"}
 
 _IGNORE_TOURNAMENT_NAMES = {
     "UNITED CUP",
@@ -186,19 +188,20 @@ def _resolve_ranking_week(start_date, draw, rankings_index, available_weeks):
         if week <= desired_week and rankings_index.get(week):
             return week
 
-    return available_weeks[-1] if available_weeks else desired_week
+    return desired_week
 
 
-def _load_rankings_index():
+def _load_rankings_index(data_dir=None):
     """Load all rankings into a dict: {week_date: {normalized_name: rank}}.
 
     Also builds partial-name entries (first name + first last name) as fallback
     for players with multiple last names (e.g. "Irene Burillo" for "Irene Burillo Escorihuela").
     """
-    data_dir = os.path.dirname(RANKINGS_CSV)
+    rankings_csv = os.path.join(data_dir, "wta_rankings_20_29.csv") if data_dir else RANKINGS_CSV
+    data_dir = os.path.dirname(rankings_csv)
     accepted_weeks = set(accepted_ranking_dates(_load_wta_csv(data_dir), new_york_now(), load_ranking_status(data_dir)))
     index = {}
-    with open(RANKINGS_CSV, encoding="utf-8") as f:
+    with open(rankings_csv, encoding="utf-8") as f:
         reader = csv.DictReader(f)
         for row in reader:
             week = row["week_date"]
@@ -209,6 +212,8 @@ def _load_rankings_index():
             norm = normalize_player_name(row["player"])
             rank = int(row["rank"])
             index[week][norm] = rank
+            if row.get("id"):
+                index[week][f"id:{row['id']}"] = rank
             # Add partial name (first + first-last) as fallback if 3+ words
             parts = norm.split()
             if len(parts) >= 3:
@@ -219,25 +224,27 @@ def _load_rankings_index():
 
 
 def _fetch_tournaments_range(year, from_date, to_date):
-    """Filter WTA 125+ tournaments from the pipeline's shared calendar."""
-    valid_levels = {"WTA 1000", "WTA 500", "WTA 250", "WTA 125"}
+    tournaments = get_shared_wta_calendar(from_date, to_date, component="tstrength")
+    return _strength_editions(tournaments, year, to_date)
+
+
+def _strength_editions(tournaments, year, through):
     result = []
-    tournaments = get_shared_wta_calendar(
-        from_date,
-        to_date,
-        component="tstrength",
-    )
     for t in tournaments:
         try:
             level = t.get("level", "")
-            if level not in valid_levels:
+            if level not in SINGLES_LEVELS or str(t.get("year")) != str(year):
                 continue
             tid = t["tournamentGroup"]["id"]
             raw_name = t["tournamentGroup"]["name"]
-            if _is_ignored_tournament(raw_name):
+            if (_is_ignored_tournament(raw_name) or str(tid) == "2084"
+                    or str(year) in str((t["tournamentGroup"].get("metadata") or {}).get("cancelledSeasons") or "")):
                 continue
             city = t.get("city", "")
             start_date = t.get("startDate", "")[:10]
+            end_date = (t.get("endDate") or "")[:10]
+            if end_date and end_date >= through:
+                continue
             surface = t.get("surface") or t.get("surfaceType") or t.get("surfaceCode") or ""
             country = t.get("countryCode") or t.get("country") or t.get("hostCountryCode") or ""
             result.append(
@@ -247,6 +254,8 @@ def _fetch_tournaments_range(year, from_date, to_date):
                     "city": city,
                     "level": level,
                     "startDate": start_date,
+                    "endDate": end_date,
+                    "drawSize": t.get("singlesDrawSize"),
                     "surface": surface,
                     "country": country,
                     "year": str(year),
@@ -258,7 +267,7 @@ def _fetch_tournaments_range(year, from_date, to_date):
                 "parse shared calendar tournament",
                 exc,
                 severity="degraded",
-                context={"from": from_date, "to": to_date},
+                context={"year": str(year), "through": through},
             )
     result.sort(key=lambda x: x["startDate"])
     return result
@@ -367,7 +376,7 @@ def _geometric_mean(values):
     return math.exp(log_sum / len(values))
 
 
-def _has_valid_draw_player_count(draw, player_count):
+def _has_valid_draw_player_count(draw, player_count, level=None):
     try:
         count = int(player_count or 0)
     except (TypeError, ValueError):
@@ -375,13 +384,81 @@ def _has_valid_draw_player_count(draw, player_count):
     if count <= 0:
         return False
     normalized_draw = str(draw or "MD").strip().upper()
-    return normalized_draw not in {"MD", "M", "MAIN"} or count >= MIN_MAIN_DRAW_PLAYERS
+    return normalized_draw not in {"MD", "M", "MAIN"} or count >= (8 if level in {"Finals", "WTA Finals"}
+                                                                  else MIN_MAIN_DRAW_PLAYERS)
+
+
+def _draws_for_edition(edition):
+    return ("MD",) if edition.get("level") in {"Finals", "WTA Finals"} else ("MD", "Q")
+
+
+def verified_draw_players(edition, draw, matches):
+    """Check finished singles results against their bracket before accepting its roster."""
+    official = edition.get("officialRoster", {}).get(draw)
+    if official:
+        return sorted(player["name"] for player in official)
+    relevant = [row for row in matches if row.get("DrawMatchType") == "S"
+                and row.get("DrawLevelType") == ("Q" if draw == "Q" else "M")]
+    pairs = [row for row in relevant if row.get("PlayerNameLastA") and row.get("PlayerNameLastB")]
+    if (not pairs or any(row.get("MatchState") != "F" and not re.search(r"\d\s*-\s*\d", row.get("ScoreString") or "")
+                         for row in pairs)
+            or len({row.get("MatchID") for row in pairs if row.get("MatchID")}) != len(pairs)):
+        return []
+    identities = {}
+    for row in pairs:
+        for side in ("A", "B"):
+            name = f"{row.get('PlayerNameFirst' + side) or ''} {row['PlayerNameLast' + side]}".strip()
+            identifier = row.get("PlayerID" + side)
+            identities.setdefault(str(identifier) if identifier and str(identifier) != "0" else name, name)
+    players = sorted(identities.values())
+    if not _has_valid_draw_player_count(draw, len(players), edition.get("level")):
+        return []
+    if draw == "Q":
+        return players
+    finals = [row for row in pairs if row.get("RoundID") == "F" and row.get("MatchState") == "F"]
+    if len(finals) != 1:
+        return []
+    if edition.get("level") in {"Finals", "WTA Finals"}:
+        return players if 8 <= len(players) <= 10 and len(pairs) >= 15 else []
+    expected = int(edition.get("drawSize") or 0)
+    # A recorded double withdrawal can leave a match absent without reducing the verified field.
+    complete = len(players) >= expected if expected else len(pairs) == len(players) - 1
+    return players if complete else []
+
+
+def score_verified_draw(edition, draw, matches, rankings_index, entry_wtn_index, *, players=None):
+    players = verified_draw_players(edition, draw, matches) if players is None else players
+    week = _resolve_ranking_week(edition["startDate"], draw, rankings_index, sorted(rankings_index))
+    week_rankings = rankings_index.get(week)
+    if not players or not week_rankings:
+        return None
+    ranks = []
+    ids = {player["name"]: player["id"] for player in edition.get("officialRoster", {}).get(draw, [])}
+    for player in players:
+        name = normalize_player_name(player)
+        rank = week_rankings.get(f"id:{ids[player]}") if player in ids else None
+        ranks.append(rank or week_rankings.get(name) or week_rankings.get(" ".join(name.split()[:2])) or DEFAULT_RANK)
+    if all(rank == DEFAULT_RANK for rank in ranks):
+        return None
+    ranks.sort()
+    wt_values = _entry_wtn_values(entry_wtn_index, edition["id"], draw, players)
+    country = edition.get("country", "")
+    fields = ("id", "name", "city", "level", "startDate", "surface", "country", "year")
+    return {**{field: edition[field] for field in fields},
+            "region": _REGION_MAP.get(str(country).strip().upper(), country), "draw": draw, "drawComplete": True,
+            "participantsLocked": True, "rankings": ranks, "hm": round(_harmonic_mean(ranks), 1),
+            "gm": round(_geometric_mean(ranks), 1), "playerCount": len(ranks),
+            "wtn_hm": round(_harmonic_mean(wt_values), 1) if wt_values else 0,
+            "wtn_gm": round(_geometric_mean(wt_values + [30.0] * (len(ranks) - len(wt_values))), 1) if wt_values else 0,
+            "wtnPlayerCount": len(wt_values), "rankingWeek": week, "verifiedRoster": True}
 
 
 def _needs_refresh(cached_entry):
     if not cached_entry:
         return True
-    if not _has_valid_draw_player_count(cached_entry.get("draw"), cached_entry.get("playerCount")):
+    if not _has_valid_draw_player_count(
+        cached_entry.get("draw"), cached_entry.get("playerCount"), cached_entry.get("level"),
+    ):
         return True
     if cached_entry.get("gm", 0) <= 0 or cached_entry.get("hm", 0) <= 0:
         return True
@@ -395,53 +472,35 @@ def _needs_refresh(cached_entry):
     return bool(isinstance(rankings, list) and rankings and all(r == DEFAULT_RANK for r in rankings))
 
 
+def merge_verified_strength(history, candidates):
+    """Append corrections while leaving previously accepted metric payloads recoverable."""
+    indexed = {}
+    for row in history:
+        key = tstrength_cache_key(row)
+        version = int(row.get("metricVersion") or indexed.get(key, (0, None))[0] + 1)
+        indexed[key] = (version, row)
+    updates = []
+    for candidate in candidates:
+        if candidate.get("verifiedRoster") is not True:
+            raise ValueError("A replacement Tournament Strength score requires a verified roster.")
+        key = tstrength_cache_key(candidate)
+        version, old = indexed.get(key, (0, {}))
+        same_score = all(old.get(field) == candidate[field] for field in ("playerCount", "rankings", "hm", "gm"))
+        if same_score and (old.get("wtnPlayerCount") or 0) >= candidate["wtnPlayerCount"]:
+            continue
+        record = {**candidate, "metricVersion": version + 1}
+        updates.append(record)
+        indexed[key] = (record["metricVersion"], record)
+    return [*history, *updates], updates
+
+
 def build_tstrength_data(from_year=None, full_backfill=False):
-    """Build tournament strength data for WTA tournaments.
-
-    Default mode (full_backfill=False):
-      Returns cached entries plus any newly available draws from a rolling window.
-
-    Full backfill mode (full_backfill=True):
-      Scans tournaments from from_year (inclusive) through today and fills the cache.
-
-    Note: If a tournament was previously cached with 0 players (e.g., API data
-    temporarily unavailable), it will be retried when it appears in the recent
-    window again.
-    """
-
-    # Load cache (keyed by "year_id")
-    cache = {}
-    cache_schema_changed = False
+    """Use confirmed singles fields for new scores and retain earlier metric versions."""
+    history = []
     if os.path.exists(TSTRENGTH_CACHE):
         try:
-            with open(TSTRENGTH_CACHE, encoding="utf-8") as f:
-                cached_list = expand_tstrength_cache(json.load(f))
-            for entry in cached_list:
-                if _is_ignored_tournament(entry.get("name", "")):
-                    continue
-                draw = (entry.get("draw") or entry.get("drawType") or "MD").strip().upper()
-                if draw in {"M", "MAIN"}:
-                    draw = "MD"
-                if draw in {"QUALY", "QUAL", "Q"}:
-                    draw = "Q"
-                entry["draw"] = draw
-                country = str(entry.get("country") or "").strip().upper()
-                region = _REGION_MAP.get(country)
-                if region and entry.get("region") != region:
-                    entry["region"] = region
-                    cache_schema_changed = True
-                if "wtn_hm" not in entry:
-                    entry["wtn_hm"] = 0
-                    cache_schema_changed = True
-                if "wtn_gm" not in entry:
-                    entry["wtn_gm"] = 0
-                    cache_schema_changed = True
-                if "wtnPlayerCount" not in entry:
-                    entry["wtnPlayerCount"] = 0
-                    cache_schema_changed = True
-                year = entry.get("year", "2025")
-                cache_key = f"{year}_{entry['id']}_{draw}"
-                cache[cache_key] = entry
+            with open(TSTRENGTH_CACHE, encoding="utf-8") as source:
+                history = expand_tstrength_cache(json.load(source), include_history=True)
         except (OSError, json.JSONDecodeError, KeyError, TypeError, ValueError) as exc:
             raise DataValidationError(
                 component="tstrength",
@@ -449,209 +508,47 @@ def build_tstrength_data(from_year=None, full_backfill=False):
                 message=f"cannot read existing tournament-strength cache: {TSTRENGTH_CACHE}",
                 context={"path": TSTRENGTH_CACHE, "cause": str(exc)},
             ) from exc
-
+    current = {tstrength_cache_key(row): row for row in history}
     today = madrid_today()
-    today_str = today.strftime("%Y-%m-%d")
-    current_year = str(today.year)
-
-    tournaments_to_consider = []
+    today_str = today.isoformat()
     if full_backfill:
-        start_year = int(from_year) if from_year is not None else int(current_year)
-        end_year = int(current_year)
-        logger.info(f"Full backfill: scanning {start_year}..{end_year} (through {today_str})")
-        for y in range(start_year, end_year + 1):
-            ys = str(y)
-            if ys == current_year:
-                logger.debug(f"Fetching {ys} tournaments (YTD)...")
-                tournaments_to_consider.extend(_fetch_tournaments_range(ys, f"{ys}-01-01", today_str))
-            else:
-                logger.debug(f"Fetching {ys} tournaments (full year)...")
-                tournaments_to_consider.extend(_fetch_tournaments_range(ys, f"{ys}-01-01", f"{ys}-12-31"))
-        logger.info(f"  Found {len(tournaments_to_consider)} tournaments in range")
+        start = today.year if from_year is None else int(from_year)
+        editions = []
+        for year in range(start, today.year + 1):
+            until = today_str if year == today.year else f"{year + 1}-01-01"
+            editions.extend(_fetch_tournaments_range(str(year), f"{year}-01-01", until))
     else:
-        # Auto-backfill: if a run was missed for >3 weeks, widen the window so we still pick up
-        # tournaments that finished while the script wasn't running.
-        jan1 = date(today.year, 1, 1)
-        last_dt = None
-        for e in cache.values():
-            if str(e.get("year", "")) != current_year:
+        january = date(today.year, 1, 1)
+        latest = max((row["startDate"] for row in current.values()
+                      if str(row.get("year")) == str(today.year) and row.get("playerCount") and row.get("startDate")),
+                     default=january.isoformat())
+        since = max(january, date.fromisoformat(latest) - timedelta(days=21)).isoformat()
+        editions = _fetch_tournaments_range(str(today.year), since, today_str)
+
+    candidates, rankings_index = [], None
+    for edition in editions:
+        draws = [draw for draw in _draws_for_edition(edition)
+                 if _needs_refresh(current.get(tstrength_cache_key({**edition, "draw": draw})))]
+        if not draws:
+            continue
+        matches = _fetch_tournament_matches(edition["id"], edition["year"])
+        time.sleep(0.3)
+        if not matches:
+            continue
+        if rankings_index is None:
+            rankings_index = _load_rankings_index()
+            entry_wtn_index = _load_entry_wtn_index()
+        for draw in draws:
+            if draw == "Q" and today_str <= edition["startDate"]:
                 continue
-            if e.get("playerCount", 0) <= 0:
-                continue
-            sd = (e.get("startDate") or "")[:10]
-            if not sd:
-                continue
-            try:
-                dt = datetime.strptime(sd, "%Y-%m-%d").date()
-            except (TypeError, ValueError):
-                continue
-            if last_dt is None or dt > last_dt:
-                last_dt = dt
-
-        if last_dt is None:
-            from_date = jan1.strftime("%Y-%m-%d")
-        else:
-            from_dt = max(jan1, last_dt - timedelta(days=21))
-            from_date = from_dt.strftime("%Y-%m-%d")
-
-        logger.info(f"Fetching recent WTA tournaments ({from_date} to {today_str})...")
-        tournaments_to_consider = _fetch_tournaments_range(current_year, from_date, today_str)
-        logger.info(f"  Found {len(tournaments_to_consider)} recent tournaments")
-
-    # Filter to only uncached tournaments, plus cached placeholders that need a retry (per draw)
-    tournament_needs = {}
-    for t in tournaments_to_consider:
-        level = (t.get("level") or "").strip()
-        allowed_draws = {"Q"}
-        if level in {"WTA 125", "WTA 250", "WTA 500"}:
-            allowed_draws.add("MD")
-        needs = set()
-        for draw in ("MD", "Q"):
-            if draw not in allowed_draws:
-                continue
-            cache_key = f"{t['year']}_{t['id']}_{draw}"
-            cached = cache.get(cache_key)
-            if cache_key not in cache or _needs_refresh(cached) or ("participantsLocked" not in (cached or {})):
-                needs.add(draw)
-        if needs:
-            tournament_needs[f"{t['year']}_{t['id']}"] = needs
-
-    new_tournaments = [t for t in tournaments_to_consider if f"{t['year']}_{t['id']}" in tournament_needs]
-
-    if not new_tournaments:
-        logger.info("  No new tournaments to process")
-        if cache_schema_changed:
-            save_json_file(TSTRENGTH_CACHE, compress_tstrength_cache(list(cache.values())))
-    else:
-        logger.info(f"  {len(new_tournaments)} new tournaments to process")
-
-        # Load rankings only if we have new tournaments
-        logger.debug("Loading rankings for T-Strength...")
-        rankings_index = _load_rankings_index()
-        entry_wtn_index = _load_entry_wtn_index()
-        available_weeks = sorted(rankings_index)
-        unranked_players = {}
-
-        for t in new_tournaments:
-            tid = t["id"]
-            yr = t.get("year", current_year)
-            needs = tournament_needs.get(f"{yr}_{tid}", set())
-
-            logger.debug(f"  Fetching players for {t['name']} ({t['startDate']})...")
-            matches = _fetch_tournament_matches(tid, yr)
-            time.sleep(0.3)
-            if matches is None:
-                continue
-
-            surface = t.get("surface", "")
-            country = t.get("country", "")
-            region = _REGION_MAP.get(str(country).strip().upper(), country)
-
-            for draw in ("MD", "Q"):
-                if draw not in needs:
-                    continue
-                ranking_week = _resolve_ranking_week(t["startDate"], draw, rankings_index, available_weeks)
-                week_rankings = rankings_index.get(ranking_week, {})
-                draw_level = "M" if draw == "MD" else "Q"
-                players, participants_locked = _extract_draw_players(matches, draw_level)
-                draw_complete = draw != "Q" or today > datetime.strptime(t["startDate"], "%Y-%m-%d").date()
-                cache_key = f"{yr}_{tid}_{draw}"
-                if (
-                    not participants_locked
-                    or not draw_complete
-                    or not _has_valid_draw_player_count(draw, len(players))
-                ):
-                    cache[cache_key] = {
-                        "id": tid,
-                        "name": t["name"],
-                        "city": t["city"],
-                        "level": t["level"],
-                        "startDate": t["startDate"],
-                        "surface": surface,
-                        "country": country,
-                        "region": region,
-                        "year": yr,
-                        "draw": draw,
-                        "drawComplete": draw_complete,
-                        "participantsLocked": False,
-                        "rankings": [],
-                        "hm": 0,
-                        "gm": 0,
-                        "wtn_hm": 0,
-                        "wtn_gm": 0,
-                        "wtnPlayerCount": 0,
-                        "playerCount": 0,
-                    }
-                    continue
-
-                player_ranks = []
-                for p in players:
-                    norm_p = normalize_player_name(p)
-                    rank = week_rankings.get(norm_p)
-                    if rank is None and len(norm_p.split()) >= 3:
-                        partial = norm_p.split()[0] + " " + norm_p.split()[1]
-                        rank = week_rankings.get(partial)
-                    if rank is None:
-                        rank = DEFAULT_RANK
-                        unranked_players[p] = unranked_players.get(p, [])
-                        unranked_players[p].append(f"{t['name']} ({draw})")
-                    player_ranks.append(rank)
-
-                player_ranks.sort()
-                hm = round(_harmonic_mean(player_ranks), 1)
-                gm = round(_geometric_mean(player_ranks), 1)
-                wtn_values = _entry_wtn_values(entry_wtn_index, tid, draw, players)
-                wtn_hm = round(_harmonic_mean(wtn_values), 1) if wtn_values else 0
-                wtn_gm_values = wtn_values + [30.0] * (len(players) - len(wtn_values))
-                wtn_gm = round(_geometric_mean(wtn_gm_values), 1) if wtn_gm_values else 0
-
-                entry = {
-                    "id": tid,
-                    "name": t["name"],
-                    "city": t["city"],
-                    "level": t["level"],
-                    "startDate": t["startDate"],
-                    "surface": surface,
-                    "country": country,
-                    "region": region,
-                    "year": yr,
-                    "draw": draw,
-                    "drawComplete": draw_complete,
-                    "participantsLocked": True,
-                    "rankings": player_ranks,
-                    "hm": hm,
-                    "gm": gm,
-                    "wtn_hm": wtn_hm,
-                    "wtn_gm": wtn_gm,
-                    "wtnPlayerCount": len(wtn_values),
-                    "playerCount": len(player_ranks),
-                }
-                cache[cache_key] = entry
-
-        still_empty = []
-        for t in new_tournaments:
-            for draw in sorted(tournament_needs.get(f"{t.get('year', current_year)}_{t['id']}", set())):
-                cache_key = f"{t.get('year', current_year)}_{t['id']}_{draw}"
-                if cache.get(cache_key, {}).get("playerCount", 0) <= 0:
-                    still_empty.append(f"{t.get('name', t['id'])} ({t.get('startDate', '')}) [{draw}]")
-
-        # Save updated cache
-        filtered_cache_values = [e for e in cache.values() if not _is_ignored_tournament(e.get("name", ""))]
-        save_json_file(TSTRENGTH_CACHE, compress_tstrength_cache(filtered_cache_values))
-
-        if unranked_players:
-            logger.debug(f"Unranked players (defaulted to {DEFAULT_RANK}):")
-            for player, tourneys in sorted(unranked_players.items()):
-                logger.debug(f"  {player}: {', '.join(tourneys)}")
-            logger.warning(f"Total: {len(unranked_players)} unranked players")
-
-    # Return all cached entries with actual players
-    results = [
-        e
-        for e in cache.values()
-        if (not _is_ignored_tournament(e.get("name", "")))
-        and _has_valid_draw_player_count(e.get("draw"), e.get("playerCount"))
-        and (e.get("participantsLocked") is not False)
-    ]
-    results.sort(key=lambda x: x["startDate"])
-    return results
+            score = score_verified_draw(edition, draw, matches, rankings_index, entry_wtn_index)
+            if score:
+                candidates.append(score)
+    history, updates = merge_verified_strength(history, candidates)
+    if updates:
+        save_json_file(TSTRENGTH_CACHE, compress_tstrength_cache(history))
+        current.update({tstrength_cache_key(row): row for row in updates})
+    results = [row for row in current.values() if not _is_ignored_tournament(row.get("name"))
+               and _has_valid_draw_player_count(row.get("draw"), row.get("playerCount"), row.get("level"))
+               and row.get("participantsLocked") is not False]
+    return sorted(results, key=lambda row: row["startDate"])

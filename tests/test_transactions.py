@@ -13,6 +13,7 @@ import yaml
 
 import pipeline_transaction
 import populate_data.load_weekly_ranking as weekly_ranking
+import wta
 from canonical_data import CanonicalConstraintError, source_match_key
 from data_quality import RankingRefreshModel
 from generate_run_report import render_email_markdown
@@ -36,6 +37,43 @@ def ranking_row(week_date, *, player_id="1", rank="1", points="100"):
         "country": "USA",
         "dob": "2000-01-01",
     }
+
+
+def test_scheduled_rankings_mirror_an_exact_worker_correction_without_refetching_wta(monkeypatch):
+    previous, current = "2026-07-20", "2026-07-27"
+    rows = {previous: [ranking_row(previous)], current: [ranking_row(current)]}
+    status = {"requested_date": current, "status": "confirmed_frozen"}
+    worker = {"date": previous, "rows": []}
+    requests, writes = [], []
+
+    def snapshot(resource, *, week):
+        requests.append((resource, week))
+        return worker
+
+    def unexpected_fetch(*_args, **_kwargs):
+        pytest.fail("A scheduled archival run contacted WTA directly")
+
+    monkeypatch.setenv("WTARG_SHARED_RANKINGS_ONLY", "1")
+    monkeypatch.setattr(wta, "shared_wta_snapshot", snapshot)
+    monkeypatch.setattr(wta, "ranking_is_valid", bool)
+    monkeypatch.setattr(weekly_ranking, "ranking_is_valid", bool)
+    monkeypatch.setattr(weekly_ranking, "get_rankings", unexpected_fetch)
+    monkeypatch.setattr(weekly_ranking, "load_csv_by_date", lambda: rows)
+    monkeypatch.setattr(weekly_ranking, "load_status", lambda: dict(status))
+    monkeypatch.setattr(weekly_ranking, "save_status", status.update)
+    monkeypatch.setattr(weekly_ranking, "now_madrid", lambda: datetime(2026, 7, 30, 21, tzinfo=MADRID))
+    monkeypatch.setattr(weekly_ranking, "sync_wta_players", lambda *_args: 0)
+    monkeypatch.setattr(weekly_ranking, "rewrite_csv", lambda data: writes.append(dict(data)))
+
+    weekly_ranking.main()
+    assert rows[current][0]["points"] == "100" and not writes
+    worker.update(date=current, rows=[{"id": "1", "rank": 1, "points": 125,
+                                      "name": "Player One", "country": "USA", "dob": "2000-01-01"}])
+    weekly_ranking.main()
+    weekly_ranking.main()
+    assert requests == [("rankings", current)] * 3
+    assert len(writes) == 1 and rows[current][0]["points"] == "125"
+    assert rows[previous] == [ranking_row(previous)] and status["status"] == "confirmed_changed"
 
 
 def test_csv_date_completeness_checks_every_row():

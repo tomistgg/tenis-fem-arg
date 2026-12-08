@@ -2076,24 +2076,45 @@ _TSTRENGTH_CACHE_FIELDS = (
     "wtn_hm",
     "wtn_gm",
     "wtnPlayerCount",
+    "metricVersion",
+    "rankingWeek",
+    "verifiedRoster",
+    "historicalRecovery",
 )
 
 
 def compress_tstrength_cache(payload):
-    return compress_row_list_cache(payload, _TSTRENGTH_CACHE_FIELDS)
+    rows = compress_row_list_cache(payload, _TSTRENGTH_CACHE_FIELDS)
+    if isinstance(payload, list) and payload and isinstance(payload[0], dict):
+        legacy_width = _TSTRENGTH_CACHE_FIELDS.index("metricVersion")
+        for row in rows:
+            while isinstance(row, list) and len(row) > legacy_width and row[-1] == "":
+                row.pop()
+    return rows
 
 
-def expand_tstrength_cache(payload):
+def tstrength_cache_key(row):
+    draw = str(row.get("draw") or row.get("drawType") or "MD").strip().upper()
+    return (str(row.get("year") or "2025"), str(row.get("id") or ""), str(row.get("startDate") or "")[:10],
+            str(row.get("level") or ""), "Q" if draw in {"Q", "QUAL", "QUALY", "QS"} else "MD")
+
+
+def expand_tstrength_cache(payload, *, include_history=False):
     rows = expand_row_list_cache(payload, _TSTRENGTH_CACHE_FIELDS)
-    # Optional WTN metrics were added after the original cache schema; keep
-    # older rows identical when those fields were not present.
+    latest = {}
     for row in rows:
         if not isinstance(row, dict):
             continue
-        for field in ("wtn_hm", "wtn_gm", "wtnPlayerCount"):
+        # Older frozen records must still reproduce byte-for-byte in the normalized model.
+        for field in ("wtn_hm", "wtn_gm", "wtnPlayerCount", "metricVersion", "rankingWeek", "verifiedRoster",
+                      "historicalRecovery"):
             if row.get(field, "") == "":
                 row.pop(field, None)
-    return rows
+        key = tstrength_cache_key(row)
+        previous = latest.get(key)
+        if previous is None or row.get("metricVersion", 1) >= previous.get("metricVersion", 1):
+            latest[key] = row
+    return rows if include_history else list(latest.values())
 
 
 def save_json_file(path, payload, formatter=None):

@@ -34,14 +34,14 @@ context supplies the immutable dataset origin. Older accepted contexts retain th
 
 ## Checks and publication
 
-The existing updater still runs every two hours. Once enabled, the Cloudflare collector sets
-`WTARG_DAILY_RANKINGS=1` in its isolated subprocess: accepted current-week rankings are checked once
-per Madrid day after noon,
-including weekends. Pending publication still retries after the Monday 10:00 window; an early
-Monday frozen result can receive its existing noon follow-up. Failed daily rechecks retain the
-accepted rankings and record their attempt without triggering another check every two hours.
-Historical incomplete CSV rows are not routinely repaired through API fetching in this mode.
-The ordinary legacy collector retains its existing behavior.
+The shared Worker checks WTA singles rankings on Monday at 10:00 Madrid time, retries hourly
+until a valid week is accepted, then checks once on Thursday at 20:00 for corrections. The scheduled
+WTARG collector sets `WTARG_SHARED_RANKINGS_ONLY=1` and copies accepted weeks and corrections from
+Cloudflare into the existing CSVs. If a snapshot is unavailable it keeps the accepted data already
+on disk. Standalone historical repairs can still use the WTA API.
+
+Entry Lists use the accepted Worker snapshot or, for older weeks, the exact immutable weekly file.
+New live Match History results use the accepted ranking for the week of the match when available.
 
 Every run prepares a deterministic ranking package. If its `bundleId` matches the previous accepted
 dataset, the publisher verifies its existing manifest and reuses it. Changed ranking content is

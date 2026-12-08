@@ -72,6 +72,12 @@ test("the public menu and bracket appear from ITF collection before a site relea
     let time = Date.parse("2026-11-16T12:15:00Z");
     t.mock.method(Date, "now", () => time);
     const db = env.ENTRY_LISTS_DB;
+    await db.prepare("INSERT INTO wtarg_players(player_key,display_name,name_key,updated_at) VALUES('ana','Ana Dos','ana dos',?)")
+        .bind(timestamp(time)).run();
+    await db.prepare("INSERT INTO wtarg_player_ids(source,source_id,player_key,is_primary) " +
+        "VALUES ('itf','800','ana',1),('wta','20','ana',1)").run();
+    await db.prepare("INSERT INTO wta_snapshots VALUES ('wtarg:wta_ranking_week','2026-11-16',?,?,NULL)")
+        .bind(JSON.stringify({ date: "2026-11-16", rows: [{ id: "20", rank: 235 }] }), timestamp(time)).run();
     const played = { matchId: 900, MatchTypeCode: "S", playStatusCode: "PC", teams: [
         { isWinner: false, players: [{ playerId: 800, nationality: "ARG", givenName: "Ana", familyName: "Dos" }],
             scores: [{ score: 6, losingScore: 4 }] },
@@ -140,7 +146,8 @@ test("the public menu and bracket appear from ITF collection before a site relea
     assert.deepEqual(history.rows.map(row => [row._matchId, row.ROUND, row.DATE, row.SCORE]), [
         ["901", "Final", "2026-11-16", "7-6(4)"], ["900", "QR1", "2026-11-16", "7-6(4)"],
     ]);
-    assert.ok(history.rows.every(row => row._eventEndDate === "2026-11-15" && row._mainDrawSize === undefined));
+    assert.ok(history.rows.every(row => row._eventEndDate === "2026-11-15" && row._mainDrawSize === undefined &&
+        row._loserRank === 235 && row._winnerRank === ""));
     assert.equal(history.next, null);
     assert.equal((await worker.fetch(new Request(historyUrl + "?since=2026-11-31"), env)).status, 400);
     assert.equal((await worker.fetch(new Request(historyUrl, { method: "POST" }), env)).status, 405);

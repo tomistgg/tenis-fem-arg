@@ -9,7 +9,7 @@ from pathlib import Path
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 from canonical_data import sync_wta_players
-from cloudflare.shared_wta import shared_wta_snapshot
+from cloudflare.shared_wta import shared_rankings_only
 from config import PLAYER_ALIASES_WTA_ITF_FILE, WTA_RANKINGS_CSV
 from pipeline_errors import PipelineError
 from ranking_publication import (
@@ -24,7 +24,7 @@ from runtime_logging import get_logger
 from time_utils import madrid_now
 from transactional_io import atomic_write_csv
 from utils import save_json_file
-from wta import _normalize_country_code, get_rankings
+from wta import get_rankings, shared_wta_ranking_rows
 
 logger = get_logger("weekly-ranking")
 RANKINGS_CSV = WTA_RANKINGS_CSV
@@ -107,17 +107,10 @@ def rewrite_csv(by_date):
 
 
 def fetch_from_api(date_str):
-    snapshot = shared_wta_snapshot("rankings")
-    if snapshot.get("date") == date_str and isinstance(snapshot.get("rows"), list):
-        shared_rows = [
-            {"week_date": date_str, "id": row.get("id"), "rank": row.get("rank"), "points": row.get("points"),
-             "player": row.get("name", ""), "country": _normalize_country_code(row.get("country", "")),
-             "dob": row.get("dob")}
-            for row in snapshot["rows"] if isinstance(row, dict)
-        ]
-        if ranking_is_valid(shared_rows):
-            return shared_rows
-    """Fetch rankings from API and return as CSV-format row dicts."""
+    """Fetch one ranking week as CSV rows, using accepted snapshots on scheduled runs."""
+    shared_rows = shared_wta_ranking_rows(date_str)
+    if shared_rows or shared_rankings_only():
+        return shared_rows
     logger.debug(f"  Fetching from API for {date_str}...")
     try:
         data = get_rankings(date_str)
@@ -182,7 +175,8 @@ def main():
     except (TypeError, ValueError):
         last_checked_at = None
     daily_cutoff = publication_now.replace(hour=12, minute=0, second=0, microsecond=0)
-    daily_mode = os.environ.get("WTARG_DAILY_RANKINGS") == "1"
+    shared_only = shared_rankings_only()
+    daily_mode = not shared_only and os.environ.get("WTARG_DAILY_RANKINGS") == "1"
     retry_due = (
         status_is_accepted
         and publication_now.weekday() <= 4
@@ -206,9 +200,22 @@ def main():
                            and (last_attempt is None or last_attempt < daily_cutoff))
         retry_due = status_is_accepted and publication_now >= daily_cutoff and (not checked_today or frozen_followup)
 
+    if shared_only:
+        # Pick up an accepted week or correction missed before the Monday rollover.
+        saved = by_date.get(previous_monday)
+        if status_before.get("requested_date") != this_monday or not ranking_is_valid(saved):
+            previous_rows = fetch_from_api(previous_monday)
+            if previous_rows and previous_rows != saved and len(previous_rows) >= len(saved or []) * (
+                1 - MAX_RECHECK_ROW_DROP_FRACTION
+            ):
+                sync_wta_players(Path(PLAYER_ALIASES_WTA_ITF_FILE), previous_rows)
+                by_date[previous_monday] = previous_rows
+                needs_rewrite = True
+        retry_due = status_is_accepted and publication_is_open
+
     # --- Step 1: re-fetch CSV dates missing points/dob ---
     for date_str in sorted(by_date):
-        if daily_mode:
+        if shared_only or daily_mode:
             # File history is immutable recovery evidence, not a queue of historical API repairs.
             continue
         # Step 2 exclusively owns an unaccepted current week so that the generic
@@ -247,7 +254,8 @@ def main():
             }
             logger.info(status["message"])
         else:
-            logger.info(f"Fetching rankings for this week ({this_monday})...")
+            source = "Cloudflare snapshot" if shared_only else "WTA ranking"
+            logger.info("Checking the %s for %s.", source, this_monday)
             rows = fetch_from_api(this_monday)
 
             if rows and not ranking_is_valid(rows):
@@ -262,7 +270,9 @@ def main():
                 )
                 rows = []
 
-            if rows:
+            if rows and shared_only and status_is_accepted and current_rows == rows:
+                status = status_before
+            elif rows:
                 added = sync_wta_players(Path(PLAYER_ALIASES_WTA_ITF_FILE), rows)
                 if added:
                     logger.info(f"Added {added} new WTA identities to the canonical player table.")
@@ -288,7 +298,7 @@ def main():
             elif status_is_accepted:
                 # A failed recheck must not retract an already accepted week.
                 status = dict(status_before)
-                logger.warning("Ranking recheck failed; retaining the accepted week and retrying later.")
+                logger.warning("Ranking unavailable; retaining the accepted week and retrying later.")
             else:
                 # A failed post-cutoff check is not an accepted update. Remove
                 # any unconfirmed current copy and retry on a later run.

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 import { Miniflare } from "miniflare";
+import { monday } from "./entry-utils.mjs";
 
 const origin = "https://tomistgg.github.io";
 const DAY = 86400000;
@@ -54,7 +55,7 @@ async function setup(t, shared = true) {
                 to: isoDate(now + 50 * DAY), items: [current, future] }),
                 new Date(now).toISOString(), now + 1800000).run();
     }
-    return { db, call, requests };
+    return { db, call, requests, match };
 }
 
 test("shared Worker routes enforce refresh origins/methods and keep reads free of collection writes", async t => {
@@ -85,7 +86,14 @@ test("shared Worker routes enforce refresh origins/methods and keep reads free o
 });
 
 test("one shared match fetch publishes results, draws, titles and the singles archive; Entry Lists reuse the calendar", async t => {
-    const { db, call, requests } = await setup(t);
+    const { db, call, requests, match } = await setup(t);
+    const week = monday(match.MatchTimeStamp.slice(0, 10));
+    const ranked = { date: week, rows: [
+        { id: "1", name: "Main Player", country: "ARG", rank: 75 },
+        { id: "2", name: "Other Player", country: "FRA", rank: 100 },
+    ] };
+    await db.prepare("INSERT INTO wta_snapshots VALUES ('wtarg:wta_ranking_week',?,?,?,NULL)")
+        .bind(week, JSON.stringify(ranked), match.MatchTimeStamp).run();
     for (let step = 0; step < 20; step++) {
         const response = await call("/data/results/refresh", "POST");
         assert.ok([200, 202].includes(response.status), await response.clone().text());
@@ -108,7 +116,8 @@ test("one shared match fetch publishes results, draws, titles and the singles ar
     assert.equal(history.headers.get("Access-Control-Allow-Origin"), "https://wtarg.com");
     const { rows } = await history.json();
     assert.ok(rows.some(row => row._matchId === "LS001" && row._winnerEntry === "Q" &&
-        row._loserSeed === "4" && row.SCORE === "6-2 6-3" && row._mainDrawSize === 32));
+        row._loserSeed === "4" && row.SCORE === "6-2 6-3" && row._mainDrawSize === 32 &&
+        row._winnerRank === 75 && row._loserRank === 100));
     assert.equal(requests.length, before, "history reads require zero upstream requests");
     assert.equal((await call("/data/draws/refresh", "POST")).status, 200);
     assert.equal(requests.length, before, "the cooldown is shared by match-based views");

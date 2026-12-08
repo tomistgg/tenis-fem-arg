@@ -199,6 +199,21 @@ test("cached rankings are validated and the existing country correction is prese
     assert.match(bad.error, /cached rankings/);
 });
 
+test("projected seeds use the latest accepted week without starting a competing Monday ranking fetch", async () => {
+    const job = rankingJob();
+    job.ranking_dates = ["2026-11-02"];
+    job.models[0].dates.main = "2026-11-02";
+    const pending = await run({ job, cache: { "2026-10-26": [compact(1, 23)] } });
+    assert.equal(pending.status, 200);
+    assert.deepEqual(pending.calls, []);
+    assert.equal(pending.models[0].main[0].rank, undefined, "a fallback must never be shown as the exact deadline ranking");
+    assert.equal(pending.models[0].main[0].seed_rank, 23);
+    assert.equal(pending.models[0].main[0].seed, 1);
+    const published = await run({ job, cache: { "2026-11-02": [compact(1, 12)] } });
+    assert.equal(published.models[0].main[0].rank, 12);
+    assert.equal(published.models[0].main[0].seed_rank, 12);
+});
+
 test("empty calendars are valid but pagination truncation and malformed WTA identities fail", async () => {
     const empty = await run({ job: createEntryJob(), calendarPages: [page([])] });
     assert.equal(empty.status, 200);

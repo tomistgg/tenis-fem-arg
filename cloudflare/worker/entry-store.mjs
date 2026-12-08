@@ -112,8 +112,8 @@ async function wtaText(path, params = {}) {
     catch { return new TextDecoder("windows-1252").decode(bytes); }
 }
 
-function collectionIO(db) {
-    const shared = createSharedIO(db);
+function collectionIO(env) {
+    const shared = createSharedIO(env.ENTRY_LISTS_DB, { env });
     return {
         async fetchJSON(path, params) {
             if (path === "/api/tennis/tournaments/") {
@@ -157,7 +157,8 @@ function validateCompleteModels(models, job) {
     }
 }
 
-async function advanceStoredRefresh(db) {
+async function advanceStoredRefresh(env) {
+    const db = env.ENTRY_LISTS_DB;
     const now = Date.now();
     const token = crypto.randomUUID();
     // A conditional UPDATE is the shared lock: two visitors cannot both own the same step.
@@ -169,7 +170,7 @@ async function advanceStoredRefresh(db) {
         const fresh = createEntryJob(now);
         let job = claimed.job && claimed.job_expires_at > now ? JSON.parse(claimed.job) : fresh;
         if (job.window_start !== fresh.window_start) job = fresh;
-        const result = await advanceEntryJob(job, collectionIO(db));
+        const result = await advanceEntryJob(job, collectionIO(env));
         if (result.done) {
             validateCompleteModels(result.models, result.job);
             const completedAt = Date.now();
@@ -202,7 +203,7 @@ export async function entryListResponse(request, env, headers) {
         ? includeLegacyHistory(env.ENTRY_LISTS_DB, state) : state;
     try {
         if (request.method === "GET") return json(await responseState(publicState(await readState(env.ENTRY_LISTS_DB))));
-        const result = await advanceStoredRefresh(env.ENTRY_LISTS_DB);
+        const result = await advanceStoredRefresh(env);
         return json(await responseState(result.state),
             result.failed ? 502 : result.state.refreshing ? 202 : 200);
     } catch {
@@ -217,7 +218,7 @@ export async function scheduledEntryRefresh(env) {
         const snapshot = row.snapshot ? JSON.parse(row.snapshot) : null;
         if (row.job || (!snapshot || createEntryJob(Date.parse(snapshot.fetched_at)).window_start !== createEntryJob().window_start ||
             Date.now() - Date.parse(snapshot.fetched_at || snapshot.saved_at) >= AUTO_REFRESH)) {
-            if (row.next_refresh_at <= Date.now() || row.job) await advanceStoredRefresh(env.ENTRY_LISTS_DB);
+            if (row.next_refresh_at <= Date.now() || row.job) await advanceStoredRefresh(env);
         }
     } catch {
         console.error("Scheduled entry-list storage is unavailable; check the D1 binding and schema.");

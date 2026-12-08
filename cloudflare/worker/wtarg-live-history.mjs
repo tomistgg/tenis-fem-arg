@@ -1,5 +1,7 @@
 import { payloadBytes, storageCharge } from "./wtarg-storage.mjs";
 import { itfDrawRoster } from "./itf-draw-roster.mjs";
+import { monday } from "./entry-utils.mjs";
+import { readPublishedRankingWeek, wtaIdsForItfPlayers } from "./wta-ranking-weeks.mjs";
 
 export const LIVE_HISTORY = "wtarg:live_history";
 const PAGE_SIZE = 16;
@@ -139,21 +141,59 @@ export function itfHistoryEvents(job, data, now) {
     return [{ scope, rows }];
 }
 
+async function rankNewMatches(db, candidates) {
+    const byWeek = new Map();
+    for (const row of candidates) {
+        const week = monday(row.DATE);
+        if (!byWeek.has(week)) byWeek.set(week, []);
+        byWeek.get(week).push(row);
+    }
+    // Older accepted rows are never candidates. Bound the work if a feed delivers many dates at once.
+    for (const week of [...byWeek.keys()].sort().slice(-2)) {
+        const snapshot = await readPublishedRankingWeek(db, week).catch(() => null);
+        if (!snapshot) continue;
+        const matches = byWeek.get(week);
+        const itfIds = matches.filter(row => row.MATCH_TYPE === "ITF").flatMap(row => [row._winnerId, row._loserId]);
+        const identities = await wtaIdsForItfPlayers(db, itfIds).catch(() => null);
+        const ranks = new Map(snapshot.rows.map(row => [row.id, row.rank]));
+        for (const row of matches) {
+            if (row.MATCH_TYPE === "ITF" && !identities) continue;
+            const id = player => row.MATCH_TYPE === "ITF" ? identities.get(player) : player;
+            row._winnerRank = ranks.get(id(row._winnerId)) ?? "";
+            row._loserRank = ranks.get(id(row._loserId)) ?? "";
+            row._rankingWeek = week;
+        }
+    }
+}
+
 export async function changedHistory(db, events) {
     if (!events.length) return [];
     const { results } = await db.prepare("SELECT scope,payload_json FROM wta_snapshots WHERE kind=? " +
         "AND scope IN (SELECT value FROM json_each(?))").bind(LIVE_HISTORY, JSON.stringify(events.map(event => event.scope))).all();
     const saved = new Map(results.map(row => [row.scope, row.payload_json]));
-    const changed = [];
+    const mergedEvents = [], candidates = [];
     for (const { scope, rows } of events) {
         const old = saved.get(scope);
         const merged = new Map((old ? JSON.parse(old) : []).map(row => [row._matchId, row]));
         for (const row of rows) {
             const previous = merged.get(row._matchId);
-            if (previous && row.MATCH_TYPE === "ITF") row.DATE = previous.DATE;
-            merged.set(row._matchId, { ...previous, ...row });
+            const next = { ...previous, ...row };
+            if (previous && row.MATCH_TYPE === "ITF") next.DATE = previous.DATE;
+            if (!previous || previous._rankingWeek === "" ||
+                previous._rankingWeek && previous._rankingWeek !== monday(next.DATE)) {
+                next._rankingWeek = "";
+                next._winnerRank = "";
+                next._loserRank = "";
+                candidates.push(next);
+            }
+            merged.set(row._matchId, next);
         }
-        const payload = [...merged.values()].sort((a, b) => a._matchId.localeCompare(b._matchId));
+        mergedEvents.push({ scope, old, rows: [...merged.values()] });
+    }
+    await rankNewMatches(db, candidates);
+    const changed = [];
+    for (const { scope, old, rows } of mergedEvents) {
+        const payload = rows.sort((a, b) => a._matchId.localeCompare(b._matchId));
         const serialized = JSON.stringify(payload);
         const bytes = payloadBytes(serialized);
         if (serialized !== old && bytes <= MAX_EVENT_BYTES) changed.push({ kind: LIVE_HISTORY, scope, payload,

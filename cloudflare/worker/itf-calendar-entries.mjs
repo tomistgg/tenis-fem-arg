@@ -1,6 +1,7 @@
 import { addDays, monday } from "./entry-utils.mjs";
 import { ITF_LIVE_CALENDAR as CALENDAR, reserveItf } from "./itf-draw-source.mjs";
 import { payloadBytes, requireWtargStorage, storageCharge } from "./wtarg-storage.mjs";
+import { projectSeeds, readSeedingWeek, wtaIdsForItfPlayers } from "./wta-ranking-weeks.mjs";
 
 const DAY = 86400000;
 const PAGE_SIZE = 125;
@@ -225,13 +226,26 @@ async function acceptanceQueue(db, slot) {
     return events.filter(event => !closed.has(event.key)).slice(0, 52);
 }
 
-async function advanceEntries(db, fetcher, job, slot, now) {
+async function advanceEntries(db, fetcher, job, slot, now, env) {
     const queue = job || await acceptanceQueue(db, slot);
     if (!queue.length) return {};
     const [event, ...remaining] = queue;
     try {
         const data = await providerJson(db, fetcher, now, "GetAcceptanceList", { tournamentKey: event.key, circuitCode: "WT" });
         const accepted = normalizeItfAcceptance(data, event, await snapshot(db, ENTRIES, event.key), slot.day);
+        const week = await readSeedingWeek(env, monday(event.startDate), slot.day).catch(() => null);
+        if (week) {
+            const ids = await wtaIdsForItfPlayers(db, accepted.players.map(player => player.player_id)).catch(() => null);
+            if (ids) {
+                const ranks = new Map(week.rows.map(row => [row.id, row.rank]));
+                for (const player of accepted.players) {
+                    player.seed = "";
+                    player.seed_rank = ranks.get(ids.get(player.player_id)) ?? "";
+                }
+                const main = accepted.players.filter(player => player.type === "MAIN");
+                projectSeeds(main, main.length <= 24 ? 8 : 16);
+            }
+        }
         return { job: remaining.length ? remaining : null, growth: storageCharge(payloadBytes(accepted)),
             publish: upsert(db, ENTRIES, event.key, accepted, now, Date.parse(event.endDate) + 2 * DAY) };
     } catch (error) {
@@ -260,7 +274,7 @@ export async function scheduledItfCalendarEntries(env, { now = Date.now(), fetch
     const job = stored?.slot === slot.id ? stored.queue : null;
     let result;
     try {
-        result = await (calendarSlot ? advanceCalendar : advanceEntries)(db, fetcher, job, slot, now);
+        result = await (calendarSlot ? advanceCalendar : advanceEntries)(db, fetcher, job, slot, now, env);
         if (result.publish) await requireWtargStorage(db, env, result.growth);
     } catch (error) {
         // Keep the accepted snapshot after interrupted or blocked calendar pagination.

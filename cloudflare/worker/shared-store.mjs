@@ -5,6 +5,7 @@ import { calendarDue, nextRankingAttempt, rankingDue } from "./wta-schedule.mjs"
 import { DEFAULT_WTARG_STORAGE_LIMIT, storageCharge, WTARG_RECOVERY_RESERVE } from "./wtarg-storage.mjs";
 import { changedHistory, wtaHistoryEvents } from "./wtarg-live-history.mjs";
 import { updateWtaCalendarChanges } from "./wta-calendar-changes.mjs";
+import { RANKING_WEEK, readPublishedRankingWeek } from "./wta-ranking-weeks.mjs";
 
 const DAY = 86400000;
 const COOLDOWN = 120000;
@@ -12,7 +13,6 @@ const LEASE = 90000;
 const JOB_LIFETIME = 900000;
 const BACKOFF = 15000;
 const MAX_FORM_JOBS = 4;
-const RANKING_WEEK = "wtarg:wta_ranking_week";
 const ARG_RANKING_WEEK = "wtarg:arg_ranking_week";
 const encoder = new TextEncoder();
 const iso = value => new Date(value).toISOString();
@@ -101,6 +101,7 @@ function activeMatchSnapshot(kind, payload, now) {
 }
 
 async function readSnapshot(db, route, now = Date.now(), state = null) {
+    if (route.view === RANKING_WEEK) return readPublishedRankingWeek(db, route.scope);
     if (route.view === "players") return readPlayers(db);
     if (route.view === "champions") return readChampions(db, state);
     if (route.view === "ranking_weeks") {

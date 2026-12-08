@@ -1,4 +1,5 @@
 import { addDays, monday, rankingDates, slug } from "./entry-utils.mjs";
+import { projectSeeds } from "./wta-ranking-weeks.mjs";
 import { decodeHTML } from "entities";
 
 const LEVELS = new Set(["WTA 125", "WTA 250", "WTA 500", "WTA 1000", "Finals", "WTA Finals", "Grand Slam"]);
@@ -134,10 +135,29 @@ function applyRankings(job, date, rows) {
             model[side] = model[side].map(player => {
                 const row = ranked.get(player.id);
                 const name = row?.name || player.name;
-                return { id: player.id, name, country: name.toUpperCase() === "CATHERINE HARRISON"
+                return { ...player, id: player.id, name, country: name.toUpperCase() === "CATHERINE HARRISON"
                     ? "USA" : row?.country && row.country !== "-" ? row.country : player.country || "-", rank: row?.rank ?? null };
             }).sort((a, b) => (a.rank ?? Infinity) - (b.rank ?? Infinity));
         }
+    }
+}
+
+async function applyProjectedSeeds(job, io) {
+    if (!job.models.some(model => model.main.length || model.qualifying.length)) return;
+    // The entry-list window begins next week, so its projected seeds share one accepted ranking.
+    const week = monday(job.today);
+    const rows = await io.loadRankings(week) || await io.loadRankings(addDays(week, -7));
+    if (!rows) return;
+    const ranks = new Map(rows.map(row => [row.id, row.rank]));
+    for (const { main, qualifying, level } of job.models) {
+        const grandSlam = level === "Grand Slam";
+        const limit = grandSlam || main.length > 70 ? 32 : main.length >= 40 ? 16 : main.length >= 18 ? 8 : 4;
+        for (const player of [...main, ...qualifying]) {
+            player.seed_rank = ranks.get(player.id) ?? "";
+            player.seed = "";
+        }
+        projectSeeds(main, limit);
+        if (grandSlam) projectSeeds(qualifying, 32);
     }
 }
 
@@ -200,12 +220,22 @@ export async function advanceEntryJob(job, io) {
             return { job, done: false };
         } else if (job.stage === "rankings") {
             if (job.ranking_index === job.ranking_dates.length) {
+                await applyProjectedSeeds(job, io);
                 job.models.sort((a, b) => a.week.localeCompare(b.week) || a.label.localeCompare(b.label));
                 job.stage = "complete";
                 job.progress = "Entry lists are ready to save.";
                 return { job, done: true, models: job.models };
             }
             const date = job.ranking_dates[job.ranking_index];
+            if (date >= monday(job.today)) {
+                const cached = await io.loadRankings(date);
+                if (cached) applyRankings(job, date, cached);
+                job.ranking_index++;
+                job.ranking_page = 0;
+                job.ranking_rows = [];
+                job.ranking_total = null;
+                continue;
+            }
             if (!job.ranking_page) {
                 const cached = await io.loadRankings(date);
                 if (cached) {
@@ -232,6 +262,9 @@ export async function advanceEntryJob(job, io) {
             }
             const found = new Set(job.ranking_rows.map(row => row.id));
             for (const row of rows) {
+                if (row?.rankedAt && String(row.rankedAt).slice(0, 10) !== date) {
+                    throw new Error("WTA returned a different ranking week.");
+                }
                 const player = compactRanking(row);
                 if (found.has(player.id)) throw new Error("WTA returned incomplete or repeated ranking pages.");
                 found.add(player.id);

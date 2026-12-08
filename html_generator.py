@@ -512,6 +512,7 @@ def _wtn_tstrength_rows(archive, metadata=None):
             "level": entry.get("level", ""),
             "startDate": str(entry.get("startDate", ""))[:10],
             "year": str(entry.get("startDate", ""))[:4],
+            "draw": "Q" if entry.get("draw") == "QS" else "MD",
             "gm": gm,
             "surface": details.get("surface", ""),
             "region": region,

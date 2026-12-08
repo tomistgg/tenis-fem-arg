@@ -546,7 +546,7 @@
                 if (level && level.value) state.level = level.value;
                 if (!state.mode && surface && surface.value) state.surface = surface.value;
                 if (!state.mode && region && region.value) state.region = region.value;
-                if (!state.mode && window.__wtargTStrengthView && window.__wtargTStrengthView !== 'MD') state.draw = window.__wtargTStrengthView;
+                if (window.__wtargTStrengthView && window.__wtargTStrengthView !== 'MD') state.draw = window.__wtargTStrengthView;
                 if (window.__wtargTStrengthSort && window.__wtargTStrengthSort !== 'date') state.sort = window.__wtargTStrengthSort;
                 return state;
             }
@@ -2428,7 +2428,9 @@
                         }
                         return list.map((player, index) => ({...previousById.get(player.id),
                             player_id: player.id, name: getDisplayNameForIdentity('wta', player.id, player.name),
-                            country: String(player.country || '-'), rank: player.rank ?? '-', type,
+                            country: String(player.country || '-'), rank: Object.hasOwn(player, 'rank')
+                                ? player.rank ?? '-' : previousById.get(player.id)?.rank ?? '-', type,
+                            ...(Object.hasOwn(player, 'seed_rank') ? {seed_rank: player.seed_rank, seed: player.seed} : {}),
                             pos: String(index + 1), pos_num: index + 1}));
                     });
                     if (!players.length) continue;
@@ -2482,6 +2484,8 @@
                     const players = model.players.map(player => {
                         const previous = saved.get(player.player_id);
                         return { ...player, name: getDisplayNameForIdentity('itf', player.player_id, player.name),
+                            seed_rank: player.seed_rank ?? previous?.seed_rank,
+                            seed: player.seed ?? previous?.seed,
                             wtn: previous?.wtn && previous.wtn !== '-' ? previous.wtn : player.wtn };
                     });
                     entries.set(model.key, { ...model, players });
