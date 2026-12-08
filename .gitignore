@@ -16,6 +16,7 @@ __pycache__/
 .site/
 .publish_staging/
 .quality-baseline/
+.quality-data/
 .quality-report.json
 /cloudflare/.local/
 /cloudflare/worker/node_modules/

@@ -79,7 +79,7 @@ async function boot({configure = '/', mutate = () => {}, fail = '', corrupt = ''
         querySelector: selector => ({content: selector.includes('wtarg-api') ? configure : version}),
         getElementById: () => status,
         querySelectorAll: selector => selector.includes('data-wtarg-fragment') ? [slot] : tags,
-        documentElement: {classList: {remove() {}}},
+        documentElement: {hasAttribute: () => false, classList: {remove() {}}},
         head: {appendChild(element) { scripts.push(element.src); element.onload(); }},
         createElement: () => ({}),
     };

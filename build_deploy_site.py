@@ -71,7 +71,7 @@ def _copy_deploy_data(output_dir):
     return copied
 
 
-def _build_site_contents(output_dir):
+def _build_site_contents(output_dir, render=None):
     output_dir = _prepare_output_dir(output_dir)
 
     for filename in COPY_ROOT_FILES:
@@ -88,11 +88,14 @@ def _build_site_contents(output_dir):
         _copy_tree(BASE_DIR / dirname, output_dir / dirname)
 
     _copy_deploy_data(output_dir)
-    render_site_from_data(DATA_DIR, output_dir)
+    if render is None:
+        render_site_from_data(DATA_DIR, output_dir)
+    else:
+        render(output_dir)
     return sum(1 for path in (output_dir / "data").rglob("*") if path.is_file())
 
 
-def build_site(output_dir):
+def build_site(output_dir, *, render=None):
     """Build completely off-path, then replace the deploy directory."""
 
     destination = _ensure_within_base(Path(output_dir))
@@ -100,7 +103,7 @@ def build_site(output_dir):
     staged = destination.with_name(f".{destination.name}.{transaction_id}.tmp")
     backup = destination.with_name(f".{destination.name}.{transaction_id}.backup")
     try:
-        data_copied = _build_site_contents(staged)
+        data_copied = _build_site_contents(staged, render)
         if destination.exists():
             os.replace(destination, backup)
         try:
@@ -146,14 +149,19 @@ def configure_read_api(site_dir, api_base):
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Build a deployable site directory.")
+    parser = argparse.ArgumentParser(description="Build a local site from the public Cloudflare release.")
     parser.add_argument("--output", default=str(DEFAULT_OUTPUT_DIR), help="Output directory for the deploy site.")
     parser.add_argument("--wtarg-api", help="Opt into a read API origin, or '/' for the same-origin local preview.")
     args = parser.parse_args()
 
     if args.wtarg_api is not None:
         os.environ["WTARG_READ_API"] = args.wtarg_api
-    build_site(Path(args.output))
+    if os.environ.get("WTARG_DATA_DIR", "").strip():
+        build_site(Path(args.output))
+    else:
+        from cloudflare.public_website import render_public_site
+
+        build_site(Path(args.output), render=render_public_site)
 
 
 if __name__ == "__main__":

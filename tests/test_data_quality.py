@@ -19,6 +19,7 @@ from data_quality import (
     validate_site_artifacts,
 )
 from pipeline_errors import DataValidationError
+from runtime_paths import DATA_DIR
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 
@@ -89,7 +90,7 @@ def test_tournament_snapshot_schema_requires_versioned_normalized_rows(tmp_path)
 
 
 def test_current_tournament_snapshot_matches_its_schema():
-    data_path = PROJECT_ROOT / "data" / "tournament_snapshot.json"
+    data_path = DATA_DIR / "tournament_snapshot.json"
     payload = json.loads(data_path.read_text(encoding="utf-8-sig"))
 
     _validate_json_schema(

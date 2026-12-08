@@ -16,6 +16,7 @@ from html_generator import (
     _wtn_tstrength_rows,
     country_flag_html,
 )
+from runtime_paths import DATA_DIR
 from site_renderer import render_site_from_data
 from utils import compact_tournament_name, display_tournament_name, expand_entry_lists_cache
 
@@ -92,7 +93,7 @@ class GeneratedSiteTests(unittest.TestCase):
             dir=PROJECT_DIR,
         )
         GENERATED_SITE_DIR = Path(cls._generated_site_temp.name)
-        render_site_from_data(PROJECT_DIR / "data", GENERATED_SITE_DIR)
+        render_site_from_data(DATA_DIR, GENERATED_SITE_DIR)
 
     @classmethod
     def tearDownClass(cls):
@@ -148,7 +149,7 @@ class GeneratedSiteTests(unittest.TestCase):
 
     def test_legacy_wta_country_codes_render_flags(self):
         players = json.loads(
-            (PROJECT_DIR / "data" / "player_aliases_wta_itf.json").read_text(
+            (DATA_DIR / "player_aliases_wta_itf.json").read_text(
                 encoding="utf-8-sig"
             )
         )
@@ -248,12 +249,12 @@ class GeneratedSiteTests(unittest.TestCase):
         mia_point = next(player for player in cohort_2009["point"] if player["name"] == "Mía Brayotta")
         self.assertEqual((mia_point["position"], mia_point["date"]), (1, "2025-09-15"))
 
-        for relative_path in (
-            "data/player_aliases_wta_itf.json",
-            "data/itf_player_details.json",
-            "data/itf_matches_arg.csv",
+        for filename in (
+            "player_aliases_wta_itf.json",
+            "itf_player_details.json",
+            "itf_matches_arg.csv",
         ):
-            self.assertNotIn("800715176", (PROJECT_DIR / relative_path).read_text(encoding="utf-8-sig"))
+            self.assertNotIn("800715176", (DATA_DIR / filename).read_text(encoding="utf-8-sig"))
 
     def test_history_qualifying_rounds_use_qr_prefix(self):
         cases = {
@@ -303,7 +304,7 @@ class GeneratedSiteTests(unittest.TestCase):
 
         entry_lists = expand_entry_lists_cache(
             json.loads(
-                (PROJECT_DIR / "data" / "entry_lists_cache.json").read_text(
+                (DATA_DIR / "entry_lists_cache.json").read_text(
                     encoding="utf-8-sig"
                 )
             )

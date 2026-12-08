@@ -47,17 +47,27 @@ or download additional dependencies.
 
 ## Reproducible checks
 
-Run the same checks used by CI:
+Prepare the same frozen data fixture used by CI. It comes from a pinned Git
+revision, with the current checkout's reviewed files copied over it. A full
+Git checkout is required for this step.
+
+```powershell
+python -m cloudflare.quality_fixture
+$env:WTARG_DATA_DIR = "$PWD/.quality-data/data"
+python data_quality.py validate --data-dir .quality-data/data --baseline-dir .quality-baseline/data --allow-stale
+python -m pytest
+Remove-Item Env:WTARG_DATA_DIR
+```
+
+In Bash, use `export WTARG_DATA_DIR="$PWD/.quality-data/data"` and
+`unset WTARG_DATA_DIR`. The collector validates live data separately before
+publication. The remaining CI checks are:
 
 ```text
 python -m ruff check .
 python -m mypy
-python -m pytest
 python -m pre_commit run --all-files
 python -m pip_audit --require-hashes -r requirements.lock
-python data_quality.py validate --data-dir data
-python build_deploy_site.py --output .site
-python data_quality.py validate --data-dir data --site-root .site --deploy-root .site
 ```
 
 Ruff currently enforces high-confidence correctness rules across the legacy
@@ -66,24 +76,22 @@ scopes can be tightened incrementally without hiding existing failures.
 
 ## Run the project
 
-The proposed shared Cloudflare migration is being prepared locally. Its additive schema, complete
-source mapping, import rules, and free-first capacity assessment are in
-[`cloudflare/MIGRATION.md`](cloudflare/MIGRATION.md). The measured WTA/ITF collector feasibility
-results are in [`cloudflare/COLLECTOR_PILOT.md`](cloudflare/COLLECTOR_PILOT.md). Run the read-only assessment with
-`python -B -m cloudflare.assess_import` from the locked environment. This preparation does not change
-the existing collectors, two-hour workflow, website, or production database.
-The complete local import, source restore and offline website parity rehearsal is documented in
-[`cloudflare/IMPORT_REHEARSAL.md`](cloudflare/IMPORT_REHEARSAL.md).
-The local read API, versioned website adapter and browser preview are described in
-[`cloudflare/READ_API.md`](cloudflare/READ_API.md). API loading remains opt-in; no live release is changed.
-The external collector, durable recovery and disabled Refresh workflow are described in
-[`cloudflare/COLLECTION.md`](cloudflare/COLLECTION.md).
+The live site uses saved Cloudflare data. See
+[`cloudflare/COLLECTION.md`](cloudflare/COLLECTION.md) for collection and recovery,
+and [`cloudflare/WEBSITE.md`](cloudflare/WEBSITE.md) for the production website build.
+The [source map](cloudflare/import-map.json) lists the full checkpoint inventory.
 
-Build the deployable static site from the committed data:
+Build and open a local copy with the latest public Cloudflare release:
 
 ```text
 python build_deploy_site.py --output .site
+python -m http.server 8765 --bind 127.0.0.1 --directory .site
 ```
+
+Open <http://127.0.0.1:8765/>. Rebuild to download a newer release. This
+uses the local website code and the saved public data. It requires internet
+access and uses read-only requests without credentials. If you have an older
+preview running on port 8765, use another port such as 8767.
 
 The browser application is maintained as normal frontend source under `web/`:
 
@@ -106,11 +114,11 @@ year only when the user selects one of its weeks. Match history is emitted only
 as `.site/data/history_data_bundle.js`, which is the format consumed by the
 browser.
 
-Generated pages and browser bundles are deliberately not tracked by Git. A
-normal `git pull` still downloads the canonical ranking CSVs, match-history
-CSVs, player-alias JSON, and current tournament caches. Run the build command
-above to reproduce all deploy files locally from that pulled data; no network
-access is required for the build.
+Git tracks the reviewed inputs, archived rankings, and manually maintained
+historical files. The full operational checkpoint is restored from Cloudflare
+by the collector and the production publish workflow. Generated pages and
+browser bundles are ignored by Git. For an offline build, point
+`WTARG_DATA_DIR` at a complete raw snapshot such as the CI fixture.
 
 Website visits are sent by `assets/anonymous-analytics.js` to the spreadsheet-bound
 receiver in `google_apps_script_visit_tracker.gs`, which aggregates them in
@@ -127,10 +135,10 @@ entries. Deadline estimates and reconstructed point totals are labelled; the
 planner does not publish unvalidated acceptance or match-winning probabilities.
 It builds from the existing caches without additional network requests.
 
-Validate canonical player, ranking, match, and tournament data:
+Validate a complete raw snapshot of player, ranking, match, and tournament data:
 
 ```text
-python data_quality.py validate --data-dir data --report .run_state/data-quality.json
+python data_quality.py validate --data-dir <snapshot>/data --report .run_state/data-quality.json
 ```
 
 The blocking gate validates critical JSON with committed JSON Schemas and
@@ -146,7 +154,10 @@ When comparing a refresh with the previous dataset, pass
 or row-count changes. Raising a limit requires a reviewed policy change rather
 than an ad hoc workflow exception.
 
-Run the complete live refresh:
+Production updates run through the [collection schedule](cloudflare/COLLECTION.md). To run the
+Python refresh locally, first set `WTARG_DATA_DIR` to a separate, complete
+working copy of the raw checkpoint. The refresh contacts providers and updates
+that copy.
 
 ```text
 python main.py

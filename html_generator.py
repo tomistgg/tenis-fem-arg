@@ -2371,12 +2371,17 @@ def generate_html(
         "gsThresholdMd": GS_THRESHOLD_MD,
         "milestones": milestones_data,
     }
+    write_frontend_site(output_site_root, frontend_data, frontend_context)
+
+
+def write_frontend_site(site_root, frontend_data, frontend_context):
+    """Render the browser assets and templates from the public site data."""
+    output_data_dir = os.path.join(site_root, "data")
     application_version = frontend_application_version()
     frontend_data["baselineBundles"] = _bundle_integrities(output_data_dir)
     baseline_version = hashlib.sha256(json.dumps(
         [application_version, frontend_data, frontend_context], ensure_ascii=False, separators=(",", ":"),
     ).encode("utf-8")).hexdigest()
-    site_root = output_site_root
     _write_frontend_assets(site_root, frontend_data)
     write_text_if_changed(
         os.path.join(output_data_dir, "read-bootstrap.json"),

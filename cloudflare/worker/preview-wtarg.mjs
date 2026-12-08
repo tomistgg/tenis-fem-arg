@@ -224,7 +224,7 @@ export async function createWtargPreview({ release, site, port = 8766, collector
     let server;
     try {
         const db = await mf.getD1Database("ENTRY_LISTS_DB");
-        for (const path of [resolve(workerRoot, "shared-schema.sql"), resolve(workerRoot, "wtarg-schema.sql")]) {
+        for (const path of [resolve(workerRoot, "shared-schema.sql"), resolve(workerRoot, "../schema.sql")]) {
             const schema = (await readFile(path, "utf8")).replace(/^--.*$/gm, "");
             for (const statement of schema.split(";").filter(value => value.trim())) await db.prepare(statement).run();
         }

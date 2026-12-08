@@ -23,7 +23,7 @@ async function setup(t) {
         compatibilityDate: "2026-07-30", d1Databases: { TEST_DB: "itf-draw-source" } });
     t.after(() => mf.dispose());
     const db = await mf.getD1Database("TEST_DB");
-    for (const name of ["shared-schema.sql", "wtarg-schema.sql"]) {
+    for (const name of ["shared-schema.sql", "../schema.sql"]) {
         const sql = await readFile(new URL(name, import.meta.url), "utf8");
         for (const statement of sql.replace(/^--.*$/gm, "").split(";").filter(part => part.trim())) {
             await db.prepare(statement).run();

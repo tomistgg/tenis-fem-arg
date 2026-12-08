@@ -115,11 +115,9 @@ can upload and accept it remotely, after production provenance and completed cat
 Support uploads are resumable and use the same durable accounting as canonical batches. Source
 blobs, public parts, receipts and complete ranking/public hashes are checked before acceptance.
 
-The retired `Publish Reviewed Cutover Rankings` workflow ran once during the migration. It used
-`cloudflare.bootstrap_cutover_rankings` to verify the reviewed revision, frozen data-state commit,
-source hash, capture and normalization times, and expected bundle ID before publishing. The public
-reference and verification proof went into production sealing. The workflow and its inputs are
-preserved in the [December 1 run](https://github.com/tomistgg/tenis-fem-arg/actions/runs/46635354374).
+The retired `Publish Reviewed Cutover Rankings` workflow published the reviewed rankings for the
+first release. The public reference and verification proof went into production sealing. The
+workflow and its inputs are preserved in the [December 1 run](https://github.com/tomistgg/tenis-fem-arg/actions/runs/46635354374).
 
 Administrative operations hold `wtarg:admin_lock` across pauses, daily allowance stops and reverse
 recovery. The prepared Worker honors that lock at mutation and cleanup SQL boundaries while public

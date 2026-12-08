@@ -29,7 +29,7 @@ async function setup(t, script) {
         bindings: { WTARG_WTA_DRAW_SOURCE_ENABLED: "true" } });
     t.after(() => mf.dispose());
     const db = await mf.getD1Database("ENTRY_LISTS_DB");
-    for (const name of ["shared-schema.sql", "wtarg-schema.sql"]) {
+    for (const name of ["shared-schema.sql", "../schema.sql"]) {
         const sql = await readFile(new URL(name, import.meta.url), "utf8");
         for (const statement of sql.replace(/^--.*$/gm, "").split(";").filter(part => part.trim())) {
             await db.prepare(statement).run();

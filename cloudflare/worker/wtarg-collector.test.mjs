@@ -44,7 +44,7 @@ async function setup(t) {
         outboundService() { throw new Error("No provider requests are allowed."); } });
     t.after(() => mf.dispose());
     const db = await mf.getD1Database("ENTRY_LISTS_DB");
-    for (const path of [new URL("shared-schema.sql", import.meta.url), new URL("wtarg-schema.sql", import.meta.url)]) {
+    for (const path of [new URL("shared-schema.sql", import.meta.url), new URL("../schema.sql", import.meta.url)]) {
         for (const sql of (await readFile(path, "utf8")).replace(/^--.*$/gm, "").split(";").filter(value => value.trim())) await db.prepare(sql).run();
     }
     const save = (kind, scope, payload) => db.prepare("INSERT INTO wta_snapshots(kind,scope,payload_json,fetched_at,expires_at) VALUES(?,?,?,?,NULL) " +

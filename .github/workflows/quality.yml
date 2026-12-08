@@ -48,23 +48,15 @@ jobs:
           echo "CHROMEDRIVER=${{ steps.chrome.outputs.chromedriver-path }}" >> "$GITHUB_ENV"
           echo "WTARG_REQUIRE_BROWSER_TESTS=1" >> "$GITHUB_ENV"
 
-      - name: Prepare comparison baseline
-        env:
-          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+      - name: Prepare frozen data fixture and overlay reviewed files
         run: |
-          mkdir -p .quality-baseline
-          if [ -n "$PR_BASE_SHA" ]; then
-            git archive "$PR_BASE_SHA" data | tar -x -C .quality-baseline
-          elif git rev-parse HEAD^ >/dev/null 2>&1; then
-            git archive HEAD^ data | tar -x -C .quality-baseline
-          else
-            cp -a data .quality-baseline/data
-          fi
+          python -m cloudflare.quality_fixture
+          echo "WTARG_DATA_DIR=$GITHUB_WORKSPACE/.quality-data/data" >> "$GITHUB_ENV"
 
       - name: Check data structure
         run: >-
           python data_quality.py validate
-          --data-dir data
+          --data-dir .quality-data/data
           --baseline-dir .quality-baseline/data
           --allow-stale
           --report .quality-report.json

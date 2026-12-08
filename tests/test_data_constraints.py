@@ -1,6 +1,5 @@
 import csv
 import unittest
-from pathlib import Path
 
 from canonical_data import PlayerIdentityIndex, load_player_rows, validate_project_data
 from config import (
@@ -17,8 +16,7 @@ from migrate_canonical_data import (
     PRIMARY_ITF_BY_WTA_ID,
     WTA_BY_ITF_ID,
 )
-
-DATA_DIR = Path(__file__).resolve().parents[1] / "data"
+from runtime_paths import DATA_DIR
 
 
 class ProjectDataConstraintTests(unittest.TestCase):
