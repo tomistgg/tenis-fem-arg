@@ -5,7 +5,7 @@ import random
 import shutil
 import sys
 import time
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from pathlib import Path
 
 import pandas as pd
@@ -75,6 +75,9 @@ ITF_MATCH_DATES = {
     ("1100204846", "1183802540"): "2026-12-03",
     ("1100204846", "1183802536"): "2026-12-04",
     ("1100205168", "1183800930"): "2026-12-03",
+    ("1100204848", "1183807526"): "2026-12-07",
+    ("1100204848", "1183807528"): "2026-12-07",
+    ("1100204848", "1183807532"): "2026-12-07",
 }
 
 
@@ -837,7 +840,7 @@ def parse_drawsheet(data, tourney_meta, draw_type, week_offset=0):
     t_indoor = tourney_meta.get("indoorOrOutDoor", "")
     t_io = "I" if t_indoor == "Indoor" else "O"
     t_nation = tourney_meta.get("hostNation")
-    # Load ITF matches using the New York ingestion date, not the ITF event date.
+    # The drawsheet has no played-on date. Use today's date when no prior observation is available.
     t_date = new_york_today().isoformat()
 
     ko_groups = data.get("koGroups", [])
@@ -988,6 +991,50 @@ def parse_drawsheet(data, tourney_meta, draw_type, week_offset=0):
             if not arg_survives_this_round:
                 break
     return rows
+
+
+def apply_shared_match_dates(matches, since):
+    """Keep the shared feed's first observation when archiving ITF results."""
+    origin = os.environ.get("WTARG_API_URL", "").rstrip("/")
+    if not origin:
+        return
+    by_id = {}
+    for match in matches:
+        key = normalized_identifier(match["tournamentId"]), normalized_identifier(match["matchId"])
+        by_id.setdefault(key, []).append(match)
+
+    after = ""
+    for _ in range(12):
+        try:
+            response = requests.get(
+                f"{origin}/wtarg/v1/match-history", params={"since": since.isoformat(), "after": after},
+                timeout=(3, 5), allow_redirects=False,
+            )
+            if response.status_code != 200:
+                return
+            page = response.json()
+        except (requests.RequestException, ValueError):
+            return
+        if not isinstance(page, dict) or not isinstance(page.get("rows"), list):
+            return
+        for row in page["rows"]:
+            if not isinstance(row, dict) or row.get("MATCH_TYPE") != "ITF":
+                continue
+            key = normalized_identifier(row.get("TOURNAMENT_ID")), normalized_identifier(row.get("_matchId"))
+            if key not in by_id:
+                continue
+            observed_date = row.get("DATE")
+            try:
+                if date.fromisoformat(observed_date).isoformat() != observed_date:
+                    continue
+            except (TypeError, ValueError):
+                continue
+            for match in by_id.pop(key):
+                match["date"] = min(match["date"], observed_date)
+        cursor = page.get("next")
+        if not by_id or not isinstance(cursor, str) or cursor <= after:
+            return
+        after = cursor
 
 
 def update_csv_smart(filename, new_data_df, reset_if_not_current_week=False, current_week_start=None):
@@ -1464,6 +1511,7 @@ if __name__ == "__main__":
     save_json_file(ITF_BLOCKED_RESPONSES_FILE, ITF_BLOCKED_RESPONSES)
 
     if all_matches:
+        apply_shared_match_dates(all_matches, window_start)
         added_players = sync_itf_players(Path(DATA_DIR) / "player_aliases_wta_itf.json", all_matches)
         if added_players:
             logger.info(f"Added {added_players} new ITF identities to the canonical player table.")

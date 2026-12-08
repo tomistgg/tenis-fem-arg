@@ -6,6 +6,7 @@ from pathlib import Path
 import fitz
 import pandas as pd
 import pytest
+import requests
 
 import draws
 from draws import _parse_page, parse_draw_pdf
@@ -84,6 +85,49 @@ def test_itf_history_corrects_saved_and_new_lima_matches(tmp_path, monkeypatch):
     corrected = path.read_bytes()
     itf_load_new.update_csv_smart(path.name, incoming)
     assert path.read_bytes() == corrected
+
+
+def test_itf_history_reuses_the_saved_observation_date_across_midnight(tmp_path, monkeypatch):
+    monkeypatch.setattr(itf_load_new, "DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("WTARG_API_URL", "https://example.test")
+    fixture = load_fixture("itf_drawsheet_response.json")
+    monkeypatch.setattr(itf_load_new, "new_york_today", lambda: date(2026, 12, 8))
+    matches = itf_load_new.parse_drawsheet(fixture["drawsheet"], fixture["tournament"], "M")
+    row = {"MATCH_TYPE": "ITF", "TOURNAMENT_ID": matches[0]["tournamentId"],
+           "_matchId": matches[0]["matchId"], "DATE": "2026-12-07"}
+    cursor = "2026-12-07:itf:1100204000:Q0"
+    pages = {
+        "": {"next": cursor, "rows": [{**row, "MATCH_TYPE": "WTA"}, {**row, "DATE": "2026-02-31"}]},
+        cursor: {"next": None, "rows": [row]},
+    }
+
+    def get(url, *, params, **kwargs):
+        assert url == "https://example.test/wtarg/v1/match-history"
+        assert params["since"] == "2026-12-07"
+        response = requests.Response()
+        response.status_code = 200
+        response._content = json.dumps(pages.pop(params["after"])).encode()
+        return response
+
+    monkeypatch.setattr(itf_load_new.requests, "get", get)
+    itf_load_new.apply_shared_match_dates(matches, date(2026, 12, 7))
+    itf_load_new.update_csv_smart("itf_matches_arg.csv", pd.DataFrame(matches))
+    assert pd.read_csv(tmp_path / "itf_matches_arg.csv")["date"].tolist() == ["2026-12-07"]
+    assert not pages
+
+
+def test_itf_history_repairs_all_three_december_7_lima_dates(tmp_path, monkeypatch):
+    monkeypatch.setattr(itf_load_new, "DATA_DIR", str(tmp_path))
+    path = tmp_path / "itf_matches_arg.csv"
+    rows = pd.DataFrame({"tournamentId": "1100204848", "matchId": ["1183807526", "1183807528", "1183807532"],
+                         "date": "2026-12-08"})
+    rows.to_csv(path, index=False)
+
+    itf_load_new.update_csv_smart(path.name, pd.DataFrame())
+    itf_load_new.update_csv_smart(path.name, rows)
+
+    rows["date"] = "2026-12-07"
+    pd.testing.assert_frame_equal(pd.read_csv(path, dtype=str), rows)
 
 
 def test_saved_bjkc_tie_response_parser():
