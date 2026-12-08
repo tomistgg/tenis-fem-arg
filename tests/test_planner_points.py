@@ -433,8 +433,7 @@ def run_eligibility_check(check):
         "ledger": (PROJECT_ROOT / "web/js/tabs/roadtogs.js").read_text(encoding="utf-8"),
         "formatter": app[app.index("function _formatTournName("):app.index("function getRoundFilterLabel(")],
         "entries": (
-            "let _sharedEntryPlayers = new Map();\n"
-            + app[app.index("function entryPlayers("):app.index("function applySharedWtaEntries(")]
+            app[app.index("let _sharedEntryPlayers"):app.index("function applySharedWtaEntries(")]
             + app[app.index("function entryByPos("):app.index("function entryDrawStrengthGM(")]
             + app[app.index("function renderRows("):app.index("function updateEntryList(")]
             + app[app.index("function escapeHtml("):app.index("function normalizeHistoryFilterValues(")]

@@ -4,6 +4,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from bs4 import BeautifulSoup
+
 import main as main_module
 from html_generator import (
     _draw_info_with_wtn,
@@ -395,23 +397,18 @@ class GeneratedSiteTests(unittest.TestCase):
                 self.assertIn("URL state update skipped:", source)
 
     def test_fed_bjk_series_allows_multiple_open_ties_with_latest_tie_open(self):
-        source = _generated_frontend_source()
-        tie_tags = re.findall(
-            r'<details class="bjkc-series-block"(?: open)?>',
-            source,
-        )
-        self.assertGreater(len(tie_tags), 1)
-        self.assertTrue(tie_tags[0].endswith(" open>"))
-        self.assertEqual(sum(" open" in tag for tag in tie_tags), 1)
-        self.assertNotIn('name="bjkc-series"', source)
-        self.assertEqual(
-            source.count('<summary class="bjkc-series-header">'),
-            len(tie_tags),
-        )
-        self.assertIn('class="bjkc-header-arrow" aria-hidden="true"', source)
+        document = BeautifulSoup((GENERATED_SITE_DIR / "app.html").read_text(encoding="utf-8-sig"), "html.parser")
+        ties = document.select("#fedbcup-view-series details.bjkc-series-block")
+        self.assertGreater(len(ties), 1)
+        self.assertTrue(ties[0].has_attr("open"))
+        self.assertEqual(sum(tie.has_attr("open") for tie in ties), 1)
+        self.assertEqual(len({tie["data-tie-key"] for tie in ties}), len(ties))
+        for tie in ties:
+            self.assertFalse(tie.has_attr("name"))
+            self.assertIsNotNone(tie.select_one('summary.bjkc-series-header .bjkc-header-arrow[aria-hidden="true"]'))
         self.assertIn(
             "visibleBlocks.forEach(function(block, index) { block.open = index === 0; });",
-            source,
+            (GENERATED_SITE_DIR / "assets/js/app.js").read_text(encoding="utf-8-sig"),
         )
 
     def test_fed_bjk_series_uses_display_names_for_opponents(self):
