@@ -449,7 +449,7 @@ def collect(*, client: CollectorClient | None = None, pipeline=run_pipeline, ass
             shutil.copytree(ROOT / "data/flags", work / "data/flags")
         checkout_authored(work / "authored", revision)
         summary["authored_overlays"] = overlay_authored(work / "authored", work / "data")
-        if not scoped_itf_job:
+        if not scoped_itf_job and repair_keys is None:
             from cloudflare.tournament_strength_backfill import apply_reviewed_metrics
 
             summary["reviewed_tournament_metrics"] = apply_reviewed_metrics(work / "authored", work / "data")

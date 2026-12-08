@@ -16,6 +16,7 @@ from cloudflare import collector_delta as delta
 from cloudflare import collector_runner as runner
 from cloudflare import provider_pacing as pacing
 from cloudflare import source_checkpoint as checkpoint
+from cloudflare import tournament_strength_backfill
 from cloudflare import wtn_recovery as wtn
 from cloudflare.assess_import import ROOT, json_text
 from cloudflare.collector_client import CollectorClient, CollectorError, Heartbeat, LeaseLost
@@ -327,12 +328,13 @@ def test_provider_pacing_is_opt_in_and_covers_actual_sends_and_backoff(monkeypat
     assert feedback == ["wta"]
 
 
-@pytest.mark.parametrize("capacity_rejected,cleanup_fails,publishing_fails", [
-    (False, False, False), (True, False, False), (False, True, False), (False, False, True),
+@pytest.mark.parametrize("repair_keys,capacity_rejected,cleanup_fails,publishing_fails", [
+    (None, False, False, False), (None, True, False, False), (None, False, True, False),
+    (None, False, False, True), ([], False, False, False),
 ])
 @pytest.mark.parametrize("outcome", ["success", "degraded"])
 def test_runner_publishes_only_after_bounded_deltas_checkpoint_and_parts(
-    small_sources, tmp_path, monkeypatch, capacity_rejected, cleanup_fails, publishing_fails, outcome,
+    small_sources, tmp_path, monkeypatch, repair_keys, capacity_rejected, cleanup_fails, publishing_fails, outcome,
 ):
     _, source, blobs = small_sources
     source["gitIdentityHash"] = "f" * 64
@@ -349,6 +351,13 @@ def test_runner_publishes_only_after_bounded_deltas_checkpoint_and_parts(
     monkeypatch.setattr(runner, "overlay_authored", lambda *args: [])
     monkeypatch.setattr(runner, "restore_verified_profiles", lambda *args: None)
     monkeypatch.setattr(runner, "runtime_ranking_archives", lambda *args: {})
+    metric_calls = []
+
+    def apply_reviewed_metrics(*args):
+        metric_calls.append(args)
+        return {"ranking_scores": 0, "wtn_scores": 0}
+
+    monkeypatch.setattr(tournament_strength_backfill, "apply_reviewed_metrics", apply_reviewed_metrics)
 
     def normalized(directory, output, *args):
         output.mkdir(parents=True)
@@ -382,7 +391,8 @@ def test_runner_publishes_only_after_bounded_deltas_checkpoint_and_parts(
             self.current = {"releaseId": "c" * 64, "resources": {}}
             self.committed = False
 
-        def claim(self):
+        def claim(self, **options):
+            assert options == ({"website_only": True} if repair_keys == [] else {})
             return {"jobId": self.job_id, "leaseToken": self.lease_token, "baseSourceVersion": source["sourceVersion"],
                     "baseReleaseId": self.current["releaseId"], "repairing": False}
 
@@ -424,15 +434,19 @@ def test_runner_publishes_only_after_bounded_deltas_checkpoint_and_parts(
                 self.committed = True
             return {}
 
-    def collect_fixture(work, client, heartbeat):
+    def collect_fixture(work, client, heartbeat, **options):
+        assert options == ({"repair_keys": repair_keys} if repair_keys is not None else {})
         (work / "data/settings.json").write_text('{"updated":true}', encoding="utf-8")
         return {"status": outcome, "started_at": STAMP, "finished_at": "2026-11-14T03:00:00+00:00", "issues": [],
                 "promotion": {"deploy_site_promoted": True}}
 
     client = Client()
-    result = runner.collect(client=client, pipeline=collect_fixture, asset_publisher=publish_fixture)
+    result = runner.collect(
+        client=client, pipeline=collect_fixture, asset_publisher=publish_fixture, repair_keys=repair_keys,
+    )
     paths = [path for method, path, body in client.calls]
     assert paths[:3] == ["/gc", "/gc", "/storage"]
+    assert len(metric_calls) == (1 if repair_keys is None else 0)
     if capacity_rejected or publishing_fails:
         assert result["published"] is False and result["status"] == "failed"
         assert all(path not in paths for path in ("/delta", "/stage", "/part", "/commit", "/rollback"))
@@ -449,7 +463,8 @@ def test_runner_publishes_only_after_bounded_deltas_checkpoint_and_parts(
     assert bool(result.get("cleanup_warning")) == cleanup_fails
     accepted = client.staged["sourceManifest"]
     assert accepted["sourceVersion"] != source["sourceVersion"]
-    assert accepted["matchHistorySince"] == (STAMP if outcome == "success" else source["matchHistorySince"])
+    expected_history_start = STAMP if outcome == "success" and repair_keys is None else source["matchHistorySince"]
+    assert accepted["matchHistorySince"] == expected_history_start
 
 
 @pytest.mark.parametrize("capacity_ready", [True, False])
