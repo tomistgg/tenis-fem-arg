@@ -352,13 +352,15 @@
         if (!HASH.test(applicationVersion)) throw new Error('The website code version is missing.');
         const manifest = validateManifest(await fetchJson(`${origin}/wtarg/v1/manifest`, 256 * 1024), applicationVersion);
         const read = releaseReader(origin, manifest);
-        const [payload, identities] = await Promise.all([read('bootstrap'), read('identities')]);
-        for (const year of Object.keys(payload.data?.rankingsDatesIndex || {})) {
+        const bundled = manifest.resources.bootstrap.sha256 === meta('wtarg-bootstrap-sha256');
+        const [payload, identities] = await Promise.all([bundled ? null : read('bootstrap'), read('identities')]);
+        const staged = bundled ? [] : stageBootstrap(payload, applicationVersion);
+        const data = bundled ? baseline : payload.data;
+        for (const year of Object.keys(data.rankingsDatesIndex || {})) {
             if (!/^\d{4}$/.test(year) || !manifest.resources[`rankings-${year}`]) {
                 throw new Error('A saved ranking archive is missing.');
             }
         }
-        const staged = stageBootstrap(payload, applicationVersion);
         if (!Array.isArray(identities)) throw new Error('Saved player identities are invalid.');
         const reader = Object.freeze({releaseId: manifest.releaseId, manifest,
             async loadBundle(file) {
@@ -386,7 +388,7 @@
                     Array.from(item.slot.options).findIndex(option => option.value === currentValue);
                 restoreSelection(item.slot, currentIndex === -1 ? item.selection : [currentIndex]);
             }
-            global.WTARG_DATA = Object.freeze(payload.data);
+            global.WTARG_DATA = Object.freeze({ ...data, manualTournaments: baseline.manualTournaments });
             global.__WTA_PLAYER_MAPPING__ = identities;
             global.WTARG_READ_API = reader;
         } catch (error) {

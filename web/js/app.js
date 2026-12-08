@@ -273,6 +273,7 @@
 
             async function restoreEntryListUrlState(params) {
                 if (_currentTabName !== 'entrylists') return;
+                addManualEntryLists();
                 const seq = _urlStateRestoreSeq;
                 const tSlug = params.get('t');
                 const stillViewing = () => _currentTabName === 'entrylists' && _urlStateRestoreSeq === seq;
@@ -2383,10 +2384,31 @@
             let _sharedEntriesSavedAt = '';
             let _liveItfEntries = new Map();
             let _itfEntriesVersion = '';
+            const madridToday = new Intl.DateTimeFormat('en-CA', {
+                timeZone: 'Europe/Madrid', year: 'numeric', month: '2-digit', day: '2-digit',
+            });
+            const manualEntryLists = new Map(Object.entries(window.WTARG_DATA.manualTournaments?.entryLists || {})
+                .filter(([, list]) => list.endDate >= madridToday.format(new Date()))
+                .map(([key, list]) => [key, { ...list,
+                    players: [['MAIN', list.main], ['QUAL', list.qualifying]].flatMap(([type, players]) =>
+                        (players || []).map(([name, country, rank], index) => ({
+                            name, country, rank, type, pos: String(index + 1), pos_num: index + 1,
+                        }))),
+                }]));
 
             function entryPlayers(key) {
-                return _liveItfEntries.get(key)?.players || _sharedEntryPlayers.get(key) ||
+                return manualEntryLists.get(key)?.players || _liveItfEntries.get(key)?.players || _sharedEntryPlayers.get(key) ||
                     window.WTARG_DATA.tournaments?.[key] || tournamentData[key];
+            }
+
+            function addManualEntryLists() {
+                const menu = document.querySelector('#view-entrylists .entry-menu');
+                const visible = new Set([...menu.querySelectorAll('.entry-menu-item')].map(item => item.dataset.key));
+                for (const [key, list] of manualEntryLists) {
+                    if (!visible.has(key)) {
+                        addLiveEntryMenuItem(menu, key, new Date(list.week + 'T00:00:00Z'), list, 'manualEntryList');
+                    }
+                }
             }
 
             function addLiveEntryMenuItem(menu, key, week, model, source) {
@@ -2435,6 +2457,7 @@
                     if (!id || !Number.isFinite(week) || typeof model.name !== 'string' || typeof model.level !== 'string' ||
                         !Array.isArray(model.main) || !Array.isArray(model.qualifying)) continue;
                     const key = keys.get(id) || sourceKey;
+                    if (manualEntryLists.has(key)) continue;
                     const previous = saved[key] || [];
                     const previousById = new Map(previous.map(player => [String(player.player_id || ''), player]));
                     const players = [['MAIN', model.main], ['QUAL', model.qualifying]].flatMap(([type, list]) => {
@@ -2558,9 +2581,7 @@
                 if (key.startsWith('http')) return true;
                 const deadline = _liveItfEntries.get(key)?.deadline || window.WTARG_DATA?.entryWithdrawals?.[key]?.deadline;
                 // Match the refresh pipeline's calendar day, independent of the visitor's timezone.
-                const today = new Intl.DateTimeFormat('en-CA', {
-                    timeZone: 'Europe/Madrid', year: 'numeric', month: '2-digit', day: '2-digit'
-                }).format(new Date());
+                const today = madridToday.format(new Date());
                 return !!deadline && today >= deadline;
             }
 

@@ -9,6 +9,7 @@
         <meta name="wtarg-api" content="__WTARG_READ_API_BASE__">
         <meta name="wtarg-application-version" content="__WTARG_APPLICATION_VERSION__">
         <meta name="wtarg-baseline-version" content="__WTARG_BASELINE_VERSION__">
+        <meta name="wtarg-bootstrap-sha256" content="__WTARG_BOOTSTRAP_SHA256__">
         <link rel="apple-touch-icon" sizes="180x180" href="assets/apple-touch-icon.png?v=20260709">
         <link rel="manifest" href="site.webmanifest">
         <link rel="icon" type="image/png" sizes="192x192" href="assets/favicon-192.png">
@@ -17,7 +18,10 @@
         <script>
             (function () {
                 const root = document.documentElement;
-                try { if (localStorage.getItem('theme') === 'dark') root.dataset.theme = 'dark'; } catch (error) {}
+                try {
+                    if (localStorage.getItem('theme') === 'dark') root.dataset.theme = 'dark';
+                    if (localStorage.getItem('wtarg-language') === 'es') root.lang = 'es';
+                } catch (error) {}
                 if (/\/entrylists(?:\/index\.html)?\/?$/i.test(location.pathname) || location.hash.toLowerCase() === '#entrylists') {
                     root.dataset.entryRoute = '';
                 }
@@ -30,8 +34,21 @@
         <link rel="stylesheet" href="assets/app.css?v=20261108-race-column-order">
         <link rel="stylesheet" href="assets/planner.css?v=20261019-compact-breakdown">
         <link rel="stylesheet" href="assets/language.css?v=20261002-focus-contrast">
+        <link rel="preload" as="script" href="assets/js/app.js">
+        <script defer src="assets/js/generated-data.js"></script>
+        <script defer src="assets/js/data-loader.js"></script>
     </head>
     <body class="home-mode">
+        <div class="loading-card page-loading" role="status">
+            <span lang="en">Loading page...</span>
+            <span lang="es">Cargando página...</span>
+            <div class="loading-card-rows" aria-hidden="true">
+                <span class="skeleton-bar"></span>
+                <span class="skeleton-bar"></span>
+                <span class="skeleton-bar"></span>
+                <span class="skeleton-bar"></span>
+            </div>
+        </div>
         <button class="mobile-menu-toggle" onclick="toggleMobileMenu()">\u2630</button>
         <div class="app-container">
             <nav class="sidebar" id="sidebar" aria-label="Primary">
@@ -125,9 +142,9 @@
                 </div>
 
                 <div id="view-entrylists" style="display: none;" data-entry-state="loading">
-                    <div class="entry-placeholder" id="entry-loading" role="status">
+                    <div class="loading-card" id="entry-loading" role="status">
                         <div id="entry-status">Loading entry lists...</div>
-                        <div class="entry-placeholder-rows" aria-hidden="true">
+                        <div class="loading-card-rows" aria-hidden="true">
                             <span class="skeleton-bar"></span>
                             <span class="skeleton-bar"></span>
                             <span class="skeleton-bar"></span>
@@ -681,8 +698,6 @@
 
             </div>
         </div>
-        <script src="assets/js/generated-data.js?v=20261019-planner-route"></script>
-        <script src="assets/js/data-loader.js"></script>
         <script type="application/wtarg-script" data-src="assets/js/tabs/tstrength.js?v=20261011-wtn-gm"></script>
         <script type="application/wtarg-script" data-src="data/player_aliases_wta_itf_bundle.js"></script>
         <script type="application/wtarg-script" data-src="assets/js/app.js?v=20261114"></script>

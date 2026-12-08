@@ -17,7 +17,9 @@ def test_generated_scripts_and_styles_pin_versions_and_actual_file_bytes(offline
     page = BeautifulSoup((site / "app.html").read_text(encoding="utf-8-sig"), "html.parser")
     code = page.find("meta", attrs={"name": "wtarg-application-version"})["content"]
     baseline = page.find("meta", attrs={"name": "wtarg-baseline-version"})["content"]
+    bootstrap = page.find("meta", attrs={"name": "wtarg-bootstrap-sha256"})["content"]
     assert len(code) == len(baseline) == 64 and code != baseline
+    assert bootstrap == hashlib.sha256((site / "data/read-bootstrap.json").read_bytes()).hexdigest()
     for tag in page.find_all(["script", "link"]):
         reference = tag.get("data-src") or tag.get("src") or tag.get("href") or ""
         url = urlsplit(reference)

@@ -2378,16 +2378,20 @@ def write_frontend_site(site_root, frontend_data, frontend_context):
     """Render the browser assets and templates from the public site data."""
     output_data_dir = os.path.join(site_root, "data")
     application_version = frontend_application_version()
+    frontend_data["manualTournaments"] = json.loads(_read_frontend_source("manual-tournaments.json"))
     frontend_data["baselineBundles"] = _bundle_integrities(output_data_dir)
     baseline_version = hashlib.sha256(json.dumps(
         [application_version, frontend_data, frontend_context], ensure_ascii=False, separators=(",", ":"),
     ).encode("utf-8")).hexdigest()
+    bootstrap_text = json.dumps(
+        {"schemaVersion": 1, "applicationVersion": application_version, "data": frontend_data,
+         "fragments": {key: str(value) for key, value in frontend_context.items()}},
+        ensure_ascii=False, separators=(",", ":"), allow_nan=False,
+    )
     _write_frontend_assets(site_root, frontend_data)
     write_text_if_changed(
         os.path.join(output_data_dir, "read-bootstrap.json"),
-        json.dumps({"schemaVersion": 1, "applicationVersion": application_version,
-                    "data": frontend_data, "fragments": {key: str(value) for key, value in frontend_context.items()}},
-                   ensure_ascii=False, separators=(",", ":")),
+        bootstrap_text,
         encoding="utf-8",
     )
     trusted_app_template = _read_frontend_source("templates/app.html")
@@ -2397,6 +2401,7 @@ def write_frontend_site(site_root, frontend_data, frontend_context):
     html_template = html_template.replace("__WTARG_READ_API_BASE__", escape(_read_api_base(), quote=True))
     html_template = html_template.replace("__WTARG_APPLICATION_VERSION__", application_version)
     html_template = html_template.replace("__WTARG_BASELINE_VERSION__", baseline_version)
+    html_template = html_template.replace("__WTARG_BOOTSTRAP_SHA256__", hashlib.sha256(bootstrap_text.encode()).hexdigest())
     html_template = _version_frontend_urls(html_template, site_root, application_version, baseline_version)
     html_template = _apply_content_security_policy(
         html_template,

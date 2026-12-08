@@ -157,6 +157,18 @@
             events.set(key, event);
         }
 
+        for (const tournament of window.WTARG_DATA.manualTournaments?.schedule || []) {
+            for (const week of tournament.weeks) {
+                if (dateNumber(week) < first) continue;
+                const key = `manual:${tournament.id}:${week}`;
+                const event = { ...tournament, week };
+                events.set(key, event);
+                tournament.players.forEach((name, index) => {
+                    rows.push(rowFor(event, key, 'MAIN', name, index + 1));
+                });
+            }
+        }
+
         const candidates = [...base.weeks, ...[...events.values()].map(event => event.week)].map(dateNumber);
         const start = candidates.includes(first) ? first : monday(today) + 7 * DAY;
         const weeks = Array.from({ length: 4 }, (_, index) => dateString(start + index * 7 * DAY));
@@ -272,7 +284,8 @@
         if (itfEntries?.schema_version === 1 && Array.isArray(itfEntries.models)) savedItfEntries = itfEntries;
         if (wtaRosters) savedWtaRosters = wtaRosters;
         if (Array.isArray(rankings?.rows)) savedRankings = rankings;
-        if (!savedWta && !savedItf?.length && !savedItfEntries && !savedWtaRosters?.length && !savedRankings) return;
+        if (!savedWta && !savedItf?.length && !savedItfEntries && !savedWtaRosters?.length && !savedRankings &&
+            !window.WTARG_DATA.manualTournaments?.schedule.length) return;
         const today = madridDate.format(new Date());
         const payload = JSON.stringify([today, savedWta?.saved_at, savedItf, savedItfEntries?.saved_at,
             savedItfEntries?.models.length, savedWtaRosters, savedRankings?.rows.filter(player => player.country === 'ARG')]);

@@ -573,6 +573,11 @@ def test_generated_site_loads_rankings_bundle_offline(offline_generated_site):
                 const entry = (key, player, type) => ({
                     key, player, type, week, priority: 1, position: 1, confirmed: false,
                 });
+                const nextWeek = new Date(date.getTime() + 7 * 86400000).toISOString().slice(0, 10);
+                window.WTARG_DATA.manualTournaments.schedule = [{
+                    id: 'fixture-team-cup', name: 'Fixture Team Cup', level: 'WTA 500', country: 'AUS', surface: 'Hard',
+                    weeks: [week, nextWeek], players: ['Fixture Ranked', 'Fixture Team Player'],
+                }];
                 Object.assign(window.WTARG_DATA.schedule, {
                     weeks: [week], wtaExcludedIds: ['1166'],
                     players: [ranked, {name: 'Fixture Removed', key: 'Fixture Removed', ranked: false}],
@@ -606,7 +611,11 @@ def test_generated_site_loads_rankings_bundle_offline(offline_generated_site):
             })().then(done).catch(error => done({error: String(error)}));
         ''')
         assert schedule_updates == {
-            "rows": [["fixture ranked", ["WTA 125 Fixture Open", "W15 Lima (Q)"]], ["fixture late", ["W35 New Event"]]],
+            "rows": [
+                ["fixture ranked", ["WTA 125 Fixture Open", "Fixture Team Cup", "W15 Lima (Q)", "Fixture Team Cup"]],
+                ["fixture late", ["W35 New Event"]],
+                ["fixture team player", ["Fixture Team Cup", "Fixture Team Cup"]],
+            ],
             "weeks": 4,
         }
 
