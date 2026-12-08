@@ -92,6 +92,7 @@ jobs:
           install-chromedriver: true
 
       - name: Collect, validate, and publish an accepted data release
+        id: collect_data
         env:
           WTARG_COLLECTOR_TOKEN: ${{ secrets.WTARG_COLLECTOR_TOKEN }}
           WTARG_RANKING_PUBLISH_ENABLED: "1"
@@ -104,11 +105,12 @@ jobs:
           REPAIR_ITF_ENTRIES: ${{ inputs.repair_itf_entries }}
           TRIGGER_SCHEDULE: ${{ github.event.schedule }}
         run: |
-          test -n "$WTARG_API_URL"
-          test -n "$WTARG_COLLECTOR_TOKEN"
-          test -n "$WTARG_RANKING_PAGES_PROJECT"
-          test -n "$CLOUDFLARE_ACCOUNT_ID"
-          test -n "$CLOUDFLARE_API_TOKEN"
+          for required in WTARG_API_URL WTARG_COLLECTOR_TOKEN WTARG_RANKING_PAGES_PROJECT CLOUDFLARE_ACCOUNT_ID CLOUDFLARE_API_TOKEN; do
+            if [[ -z "${!required}" ]]; then
+              echo "::error::Required collector configuration is missing ($required)."
+              exit 1
+            fi
+          done
           args=(--recovery-status .run_state/cloudflare-recovery.json)
           if [[ -n "$REPAIR_ITF_ENTRIES" ]]; then
             args+=("--repair-itf-entries=$REPAIR_ITF_ENTRIES")
@@ -122,7 +124,7 @@ jobs:
             '0 7,19 * * *') args+=(--scheduled-itf-job=calendar) ;;
             '0 2 * * *') args+=(--scheduled-itf-job=details) ;;
             '') ;;
-            *) exit 2 ;;
+            *) echo "::error::No collector job is configured for this schedule."; exit 2 ;;
           esac
           python -B -m cloudflare.collector_runner "${args[@]}"
 
@@ -131,6 +133,7 @@ jobs:
         id: outcome
         env:
           RECOVERY_OUTCOME: ${{ steps.recovery.outcome }}
+          COLLECTION_OUTCOME: ${{ steps.collect_data.outcome }}
         run: |
           python - <<'PY'
           import json
@@ -167,6 +170,8 @@ jobs:
               if summary.get("status") not in {"success", "degraded", "partial", "failed", "skipped"}:
                   raise ValueError("Collector produced an unknown outcome")
           except (OSError, ValueError):
+              if os.environ.get("COLLECTION_OUTCOME") == "failure":
+                  print("::error::The failed collector step did not produce a finished report. See that step's log.")
               summary = {
                   "status": "failed", "finished_at": datetime.now(timezone.utc).isoformat(),
                   "claimed": False, "published": False, "notification_needed": True,
@@ -184,8 +189,11 @@ jobs:
                   pending_path.write_text(json.dumps({"schemaVersion": 1, "pending_wtn_observations": remaining}),
                                           encoding="utf-8")
           if not recovery_known:
+              error = ("The WTN recovery step failed. See that step's log for the reason."
+                       if os.environ.get("RECOVERY_OUTCOME") == "failure"
+                       else "No valid WTN checkpoint was saved. See the first failed workflow step.")
               summary.update(status="failed", notification_needed=True,
-                             error="Pending WTN recovery could not be verified; provider collection was stopped.")
+                             error=error)
               summary_path.write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
           needed = summary.get("notification_needed") is True or summary["status"] in {"degraded", "partial", "failed"}
           if not report_path.exists():
@@ -193,6 +201,7 @@ jobs:
               report_path.write_text(
                   "# WTARG Cloudflare collector\n\n"
                   f"- Result: {summary['status']}.\n"
+                  f"- {summary.get('error', '')}\n"
                   "- Review this workflow run for collection and publication details.\n"
                   "- Ranking files may be published; application code is not deployed by this workflow.\n",
                   encoding="utf-8",

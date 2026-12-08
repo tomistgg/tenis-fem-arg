@@ -128,10 +128,42 @@ def test_heartbeat_failure_prevents_continued_provider_work():
     heartbeat = Heartbeat(Client(), interval=0.001).start()
     try:
         assert heartbeat.lost.wait(1)
-        with pytest.raises(LeaseLost):
+        with pytest.raises(LeaseLost, match="heartbeat was lost.*unavailable"):
             heartbeat.check()
     finally:
         heartbeat.close()
+
+
+@pytest.mark.parametrize(("http_status", "detail", "exception_type", "reason"), [
+    (409, "Canonical batch conflicted with the current rows or collector lease.", CollectorError, "batch conflicted"),
+    (409, "Collector lease expired or changed.", LeaseLost, "lease expired"),
+    (429, "The collector's daily write reserve is exhausted; saved data was kept.", CollectorError, "write reserve"),
+    (503, "unexpected response with token=do-not-log", CollectorError, "HTTP 503"),
+])
+def test_worker_failures_report_the_operation_and_only_known_safe_details(http_status, detail, exception_type, reason):
+    client = CollectorClient("https://example.workers.dev", "s" * 40,
+                             requester=lambda *args, **kwargs: Response({"error": detail}, http_status))
+    client.job_id, client.lease_token = "job", "private-lease"
+    with pytest.raises(exception_type, match=reason) as failure:
+        client.call("POST", "/delta")
+    assert type(failure.value) is exception_type
+    assert f"POST /delta failed (HTTP {http_status})" in str(failure.value)
+    assert "private-lease" not in str(failure.value) and "do-not-log" not in str(failure.value)
+
+
+def test_failed_workflow_logs_safe_phase_and_error_without_printing_private_report(monkeypatch, capsys):
+    monkeypatch.setattr("sys.argv", ["collector_runner"])
+    monkeypatch.setenv("GITHUB_ACTIONS", "true")
+    monkeypatch.setattr(runner, "collect", lambda **kwargs: {
+        "status": "failed", "published": False, "error": "private provider detail",
+        "failure_phase": "apply normalized changes", "failure_reason": "Cloudflare HTTP 409.",
+    })
+    with pytest.raises(SystemExit) as failure:
+        runner.main()
+    assert failure.value.code == 1
+    output = capsys.readouterr().out
+    assert "::error::Cloudflare collector could not apply normalized changes. Cloudflare HTTP 409." in output
+    assert "private provider detail" not in output
 
 
 def positive(value="11.2", day="2026-11-13"):

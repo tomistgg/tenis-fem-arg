@@ -17,6 +17,7 @@ from urllib.parse import urlsplit
 
 import requests
 
+from cloudflare.collector_client import log_workflow_error
 from time_utils import utc_now
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -130,7 +131,7 @@ def _latest_artifact(session, repository: str, run_id: int, run_attempt: int,
         with session.get(url, params={"per_page": 100, "page": page}, headers=headers,
                          timeout=(10, 30), stream=True, allow_redirects=False) as response:
             if response.status_code != 200:
-                raise RecoveryError("GitHub artifact listing failed; collection was not started.")
+                raise RecoveryError(f"GitHub artifact listing failed (HTTP {response.status_code}).")
             payload = _json(_bytes(response, 2 * 1024 * 1024))
         count = payload.get("total_count") if isinstance(payload, dict) else None
         items = payload.get("artifacts") if isinstance(payload, dict) else None
@@ -189,7 +190,7 @@ def recover(repository: str, run_id: int, token: str, branch: str, *, run_attemp
     url = f"https://api.github.com/repos/{repository}/actions/artifacts/{artifact['id']}/zip"
     with session.get(url, headers=headers, timeout=(10, 30), stream=True, allow_redirects=False) as response:
         if response.status_code != 302:
-            raise RecoveryError("The latest collector artifact could not be downloaded.")
+            raise RecoveryError(f"GitHub did not issue an artifact download redirect (HTTP {response.status_code}).")
         location = response.headers.get("Location", "")
     for _ in range(3):
         target = urlsplit(location)
@@ -202,7 +203,7 @@ def recover(repository: str, run_id: int, token: str, branch: str, *, run_attemp
                 location = response.headers.get("Location", "")
                 continue
             if response.status_code != 200:
-                raise RecoveryError("The latest collector artifact download failed.")
+                raise RecoveryError(f"The collector artifact storage download failed (HTTP {response.status_code}).")
             body = _bytes(response, MAX_ARCHIVE)
         checksum = artifact.get("digest")
         if checksum is not None and checksum != "sha256:" + hashlib.sha256(body).hexdigest():
@@ -229,9 +230,20 @@ def main() -> int:
                 temporary.unlink(missing_ok=True)
         print(f"Recovered {len(payload['pending_wtn_observations'])} pending singles WTN observations.")
         return 0
-    except (OSError, ValueError, requests.RequestException, zipfile.BadZipFile):
-        print("WTN recovery could not be verified. Provider collection was not started.")
-        return 1
+    except RecoveryError as error:
+        reason = str(error)
+    except requests.RequestException as error:
+        reason = f"GitHub artifact recovery request failed ({type(error).__name__})."
+    except zipfile.BadZipFile:
+        reason = "The downloaded checkpoint is not a valid ZIP archive."
+    except (json.JSONDecodeError, UnicodeError):
+        reason = "GitHub returned invalid artifact metadata or checkpoint JSON."
+    except OSError:
+        reason = "The recovery checkpoint could not be saved to the runner."
+    except ValueError:
+        reason = "GitHub recovery configuration or artifact metadata is invalid."
+    log_workflow_error(f"WTN recovery failed. {reason} Provider collection was not started.")
+    return 1
 
 
 if __name__ == "__main__":

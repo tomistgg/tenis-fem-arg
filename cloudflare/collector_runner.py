@@ -15,8 +15,9 @@ from datetime import date, timedelta
 from pathlib import Path
 
 from cloudflare.assess_import import ROOT, fingerprints, json_text, read_json
-from cloudflare.collector_client import CollectorClient, CollectorError, Heartbeat
+from cloudflare.collector_client import CollectorClient, CollectorError, Heartbeat, log_workflow_error
 from cloudflare.collector_delta import (
+    DeltaBudgetExceeded,
     normalized_model,
     runtime_ranking_archives,
     stabilize_entry_keys,
@@ -386,6 +387,7 @@ def collect(*, client: CollectorClient | None = None, pipeline=run_pipeline, ass
     scoped_itf_job = scheduled_itf_job not in {None, "full"}
     if scheduled_itf_job:
         summary["scheduled_itf_job"] = scheduled_itf_job
+    phase = "prepare collection"
     try:
         pending = merge_observations(load_pending(PENDING), load_pending(recovery_status) if recovery_status else {})
         save_pending(PENDING, pending)
@@ -395,6 +397,7 @@ def collect(*, client: CollectorClient | None = None, pipeline=run_pipeline, ass
         client = client or CollectorClient.from_environment()
         revision = source_revision()
         verify_source_head(revision, client.origin)
+        phase = "claim collection and check storage"
         summary["cleanup_before"] = cleanup(client)
         claim_options = {"website_only": True} if repair_keys == [] else {}
         if scoped_itf_job:
@@ -413,6 +416,7 @@ def collect(*, client: CollectorClient | None = None, pipeline=run_pipeline, ass
         heartbeat = Heartbeat(client).start()
         summary["cleanup_claimed"] = cleanup(client)
         if claim.get("repairing"):
+            phase = "restore interrupted database changes"
             rollback(client)
             needs_finish = False
             heartbeat.close()
@@ -421,6 +425,7 @@ def collect(*, client: CollectorClient | None = None, pipeline=run_pipeline, ass
                            repair_completed=True)
             return summary
         summary["storage_before"] = storage_capacity(client)
+        phase = "restore saved source data"
         work = WORK_ROOT / uuid.uuid4().hex
         work.mkdir(parents=True)
         summary["work_dir"] = str(work)
@@ -465,11 +470,15 @@ def collect(*, client: CollectorClient | None = None, pipeline=run_pipeline, ass
         pipeline_options = {} if repair_keys is None else {"repair_keys": repair_keys}
         if scheduled_itf_job:
             pipeline_options["scheduled_itf_job"] = scheduled_itf_job
+        phase = "collect and validate provider data"
         summary["run_status"] = pipeline(work, client, heartbeat, **pipeline_options)
         state = summary["run_status"]
         if state["status"] not in {"success", "degraded"} or not state.get("promotion", {}).get("deploy_site_promoted"):
             summary["status"] = state["status"] if state["status"] in {"partial", "failed"} else "failed"
-            raise CollectorError("The collector transaction was not promotable; the saved release was retained.")
+            if summary["status"] == "partial":
+                raise CollectorError("Provider data was incomplete. See the run issues in the report artifact.")
+            raise CollectorError("Native collection or validation failed. See the run issues in the report artifact.")
+        phase = "prepare the publication plan"
         # Native loaders read today's date independently; a run can cross a narrowing weekday boundary.
         match_history_window(source)
         history_since = (
@@ -523,6 +532,7 @@ def collect(*, client: CollectorClient | None = None, pipeline=run_pipeline, ass
         plan = write_delta_plan(before_model, after_model, work / "normalized-deltas.json",
                                 checkpoint_entry_baselines=True)
         summary["normalized_delta"] = plan
+        phase = "prepare immutable release files"
         resources = resources_from_site(work / "site")
         static_history = (claim.get("staticHistorySupported") is True
                           and os.environ.get("WTARG_STATIC_HISTORY_ENABLED") == "true")
@@ -538,14 +548,17 @@ def collect(*, client: CollectorClient | None = None, pipeline=run_pipeline, ass
         manifest, parts = make_read_release(resources, updated_source, current, static_history=static_history)
         verify_source_head(revision, client.origin)
         batches = read_json(Path(plan["path"]))
+        phase = "check the publication write and storage budget"
         summary["storage_plan"] = client.call("POST", "/preflight", {
             "manifest": manifest, "sourceManifest": updated_source, "deltaBudget": normalization_budget(batches),
         })
         hashes = []
         for index, operations in enumerate(batches):
+            phase = f"save normalized batch {index + 1} of {len(batches)}"
             heartbeat.update(f"Saving normalized changes ({index + 1}/{plan['batches']})")
             response = client.call("POST", "/delta", {"batchId": index, "operations": operations})
             hashes.append(response["operationsHash"])
+        phase = "stage and upload the release"
         client.call("POST", "/stage", {"manifest": manifest, "sourceManifest": updated_source,
                                          "expectedBatches": len(hashes), "deltaHashes": hashes})
         for index, blob in enumerate(blobs.values()):
@@ -556,6 +569,7 @@ def collect(*, client: CollectorClient | None = None, pipeline=run_pipeline, ass
             client.call("POST", "/part", part)
         heartbeat.check()
         verify_source_head(revision, client.origin)
+        phase = "commit the release"
         try:
             client.call("POST", "/commit", {"outcome": state["status"]})
         except CollectorError:
@@ -580,6 +594,13 @@ def collect(*, client: CollectorClient | None = None, pipeline=run_pipeline, ass
             summary["error"] = "Collector execution was interrupted; the previous saved release remains active."
         else:
             summary["error"] = str(error)[:500]
+        summary["failure_phase"] = phase
+        if isinstance(error, (CollectorError, DeltaBudgetExceeded, KeyboardInterrupt, SystemExit)):
+            summary["failure_reason"] = summary["error"]
+        else:
+            summary["failure_reason"] = (
+                f"{type(error).__name__}. See the collector report artifact for details."
+            )
         if summary["status"] not in {"partial", "failed"}:
             summary["status"] = "failed"
         if client and claim and needs_finish and not summary["published"]:
@@ -638,6 +659,8 @@ def main() -> None:
     result = collect(recovery_status=args.recovery_status, seed_data=args.seed_data, identity_patch=args.identity_patch,
                      repair_keys=repair_keys, scheduled_itf_job=args.scheduled_itf_job)
     print(f"Cloudflare collector: {result['status']}; published={result['published']}. Private report: {SUMMARY}")
+    if result["status"] in {"failed", "partial"}:
+        log_workflow_error(f"Cloudflare collector could not {result['failure_phase']}. {result['failure_reason']}")
     raise SystemExit(0 if result["status"] in {"success", "degraded", "skipped"} else
                      2 if result["status"] == "partial" else 1)
 

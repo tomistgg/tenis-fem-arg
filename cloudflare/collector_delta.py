@@ -21,6 +21,10 @@ MAX_BATCH_ROWS = 8
 MAX_BATCH_BYTES = 850000
 
 
+class DeltaBudgetExceeded(ValueError):
+    """The local normalized plan exceeded the write allowance."""
+
+
 def _readonly(path: Path) -> sqlite3.Connection:
     return sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)
 
@@ -230,7 +234,7 @@ def write_delta_plan(before_path: Path, after_path: Path, target: Path, *, max_w
         changes[table] += 1
         estimated += index_cost[table] + 4
         if estimated > max_writes:
-            raise ValueError("Normalized changes exceed the reserved write budget; the update remains unpublished.")
+            raise DeltaBudgetExceeded(f"Normalized changes exceed the local {max_writes:,}-write planning limit.")
     if batch:
         batches.append(batch)
     with target.open("x", encoding="utf-8") as handle:

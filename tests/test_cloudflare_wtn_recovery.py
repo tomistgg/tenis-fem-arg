@@ -211,8 +211,10 @@ def test_main_failure_does_not_expose_tokens_or_signed_download_urls(monkeypatch
         raise requests.RequestException(TOKEN + " https://storage.example.test/?signature=secret")
 
     monkeypatch.setattr(recovery, "recover", fail)
+    monkeypatch.setenv("GITHUB_ACTIONS", "true")
     assert recovery.main() == 1
     message = capsys.readouterr().out
+    assert "::error::WTN recovery failed. GitHub artifact recovery request failed (RequestException)." in message
     assert "Provider collection was not started" in message
     assert TOKEN not in message and "signature" not in message
 
@@ -250,17 +252,19 @@ def outcome_script():
     return step["run"].split("python - <<'PY'\n", 1)[1].rsplit("\nPY", 1)[0]
 
 
-def test_workflow_carries_pending_after_runner_kill_and_does_not_mask_failed_recovery(tmp_path, monkeypatch):
+def test_workflow_carries_pending_after_runner_kill_and_does_not_mask_failed_recovery(tmp_path, monkeypatch, capsys):
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("GITHUB_OUTPUT", str(tmp_path / "output"))
     monkeypatch.setenv("GITHUB_RUN_ID", "999")
     monkeypatch.setenv("GITHUB_RUN_ATTEMPT", "2")
     monkeypatch.setenv("RECOVERY_OUTCOME", "success")
+    monkeypatch.setenv("COLLECTION_OUTCOME", "failure")
     checkpoint = {"schemaVersion": 1, "pending_wtn_observations": {PID: OBSERVATION}}
     (tmp_path / ".run_state").mkdir()
     (tmp_path / ".run_state/cloudflare-recovery.json").write_text(json.dumps(checkpoint), encoding="utf-8")
     (tmp_path / ".run_state/cloudflare-wtn-pending.json").write_text(json.dumps(checkpoint), encoding="utf-8")
     exec(compile(outcome_script(), "collector outcome", "exec"), {})
+    assert "::error::The failed collector step did not produce a finished report." in capsys.readouterr().out
     private = tmp_path / ".run_snapshot/cloudflare-collector-report"
     summary = json.loads((private / "cloudflare-latest.json").read_text(encoding="utf-8"))
     assert summary["pending_wtn_observations"] == {PID: OBSERVATION}
@@ -269,6 +273,8 @@ def test_workflow_carries_pending_after_runner_kill_and_does_not_mask_failed_rec
     }
     assert "artifact_name=wtarg-cloudflare-report-999-2\n" in (tmp_path / "output").read_text(encoding="utf-8")
     monkeypatch.setenv("RECOVERY_OUTCOME", "failure")
+    monkeypatch.setenv("COLLECTION_OUTCOME", "skipped")
     with pytest.raises(SystemExit):
         exec(compile(outcome_script(), "collector outcome", "exec"), {})
     assert "artifact_name=wtarg-cloudflare-diagnostic-999-2\n" in (tmp_path / "output").read_text(encoding="utf-8")
+    assert "The WTN recovery step failed" in (private / "cloudflare-latest.json").read_text(encoding="utf-8")

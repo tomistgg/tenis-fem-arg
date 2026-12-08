@@ -333,6 +333,9 @@ New entry lists use provider IDs for row identity when available. Existing posit
 stay valid until their rows naturally retire. Routine collectors retain the last-seen entry
 baselines in the lossless source checkpoint and publish confirmed withdrawals to D1.
 The private run report includes planned changes by table.
+Failed Actions runs also show the failing phase and a safe reason in the step log, including
+the Cloudflare operation and HTTP status for rejected requests. Detailed provider issues stay
+in the existing report artifact.
 
 After deploying a Worker that advertises static history support, set the GitHub Actions
 repository variable `WTARG_STATIC_HISTORY_ENABLED` to `true` to include public match history in

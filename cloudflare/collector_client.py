@@ -12,6 +12,36 @@ import requests
 
 PRIVATE = "/wtarg/internal/v1"
 MAX_RESPONSE = 1_900_000
+LEASE_ERRORS = (
+    "Collector lease expired or changed.",
+    "The collector lease is no longer active.",
+    "The collector lease changed while saving content.",
+)
+# Actions logs can be public. Never echo an arbitrary response body.
+WORKER_ERRORS = (
+    *LEASE_ERRORS,
+    "Canonical batch conflicted with the current rows or collector lease.",
+    "Canonical recovery conflicted; provider collection must remain stopped.",
+    "Collector access is not configured.",
+    "The collector's daily write reserve is exhausted; saved data was kept.",
+    "The collector cleanup write reserve is exhausted; collection remains stopped.",
+    "The free storage reserve would be exceeded. Saved data was kept; review collection storage before retrying.",
+    "The database size could not be verified; collection remains stopped.",
+    "The saved collector source changed.",
+    "The staged normalized plan differs from its applied journal.",
+    "Ranking assets could not be verified against the release plan.",
+    "Ranking assets are unavailable; the saved release was retained.",
+    "Resource references must match the accepted base release.",
+    "Authored configuration changed; approve its Git revision before publishing collector data.",
+    "A reviewed identity correction requires approval of its exact Git revision.",
+    "WTARG migration maintenance is active. Saved data remains available.",
+)
+
+
+def log_workflow_error(message: str) -> None:
+    if os.environ.get("GITHUB_ACTIONS") == "true":
+        message = "::error::" + message.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+    print(message, flush=True)
 
 
 class CollectorError(RuntimeError):
@@ -50,6 +80,8 @@ class CollectorClient:
             raise ValueError("Invalid private collector route.")
         if public and (method != "GET" or path != "/wtarg/v1/manifest"):
             raise ValueError("Only the public read manifest can be inspected by the collector.")
+        route = "/source/blobs/{checksum}" if path.startswith("/source/blobs/") else path
+        operation = f"{method} {route}"
         body = dict(payload or {})
         if fenced and method != "GET":
             if not self.job_id or not self.lease_token:
@@ -64,6 +96,9 @@ class CollectorClient:
                                  headers={**({"Authorization": "Bearer " + self._token} if not public else {}),
                                           "Accept": "application/json", "Content-Type": "application/json"},
                                  **({"data": encoded} if method != "GET" else {})) as response:
+                status = response.status_code
+                if status in {401, 403}:
+                    raise LeaseLost(f"Collector {operation} failed authorization (HTTP {status}).", status)
                 chunks, size = [], 0
                 for chunk in response.iter_content(65536):
                     size += len(chunk)
@@ -73,19 +108,25 @@ class CollectorClient:
                 try:
                     result = json.loads(b"".join(chunks))
                 except (UnicodeError, ValueError) as error:
-                    raise CollectorError("Collector service returned an invalid response.",
-                                         response.status_code) from error
+                    raise CollectorError(
+                        f"Collector {operation} returned invalid JSON (HTTP {status}).", status,
+                    ) from error
                 if not isinstance(result, dict):
-                    raise CollectorError("Collector service returned an invalid response.", response.status_code)
-                if response.status_code in {401, 403} or response.status_code == 409 and fenced:
-                    raise LeaseLost("Collector authorization or lease was rejected.", response.status_code)
-                if not response.ok:
-                    raise CollectorError(f"Collector service rejected {path} (HTTP {response.status_code}).",
-                                         response.status_code)
+                    raise CollectorError(f"Collector {operation} returned an invalid object (HTTP {status}).", status)
+                if not 200 <= status < 300:
+                    detail = result.get("error")
+                    message = f"Collector {operation} failed (HTTP {status})."
+                    if detail in WORKER_ERRORS:
+                        message += f" {detail}"
+                    if status == 409 and fenced and detail in LEASE_ERRORS:
+                        raise LeaseLost(message, status)
+                    raise CollectorError(message, status)
                 return result
+        except requests.Timeout:
+            raise CollectorError(f"Collector {operation} timed out.") from None
         except requests.RequestException:
             # Never include HTTP headers or request bodies in diagnostics.
-            raise CollectorError("Collector service could not be reached.") from None
+            raise CollectorError(f"Collector {operation} could not reach Cloudflare.") from None
 
     def claim(self, *, website_only: bool = False, itf_only: bool = False):
         body = {key: True for key, enabled in (("websiteOnly", website_only), ("itfOnly", itf_only)) if enabled}
@@ -137,7 +178,7 @@ class Heartbeat:
 
     def check(self):
         if self.lost.is_set():
-            raise LeaseLost("Collector heartbeat was lost; the run cannot continue.") from self.error
+            raise LeaseLost(f"Collector heartbeat was lost. {self.error}", self.error.status) from self.error
 
     def update(self, progress: str, *, state: str | None = None):
         self.check()
