@@ -272,10 +272,11 @@
             }
 
             async function restoreEntryListUrlState(params) {
-                const snapshot = await window.readSharedWtaSnapshot?.('entries');
-                if (snapshot) await window.__WTARG_APP_READY__;
+                const [snapshot, itf] = await Promise.all(['entries', 'itfEntries'].map(key => window.readSharedWtaSnapshot?.(key)));
+                if (snapshot || itf) await window.__WTARG_APP_READY__;
                 if (_currentTabName !== 'entrylists') return;
                 if (snapshot) applySharedWtaEntries(snapshot);
+                if (itf) applySharedItfEntries(itf);
                 _entryWtnVisible = params.has('wtn');
                 const tSlug = params.get('t');
                 if (tSlug) {
@@ -518,7 +519,7 @@
                 const tournament = params.get('t');
                 const requestedType = (params.get('type') || '').toUpperCase();
                 let key = findSelectValueBySlug(select, tournament);
-                if (tournament?.startsWith('w-itf-') && (!key || requestedType && !drawTypesFor(key).includes(requestedType))) {
+                if (tournament && (!key || requestedType && !drawTypesFor(key).includes(requestedType))) {
                     const seq = _urlStateRestoreSeq;
                     await refreshLiveItfCatalogue();
                     if (_currentTabName !== 'draws' || seq !== _urlStateRestoreSeq) return;
@@ -1086,6 +1087,7 @@
                     $(select).select2({ placeholder: 'Select Player...', allowClear: true, width: '100%' });
                     $(select).on('change', renderMilestonesPlayer);
                 }
+                void window.refreshMilestones?.();
             }
             function switchTab(tabName) {
                 if (tabName === 'home' && homeLocked) return;
@@ -1145,7 +1147,10 @@
                 if (tabName === 'roadtogs') initRoadToGS();
                 if (tabName === 'information') initInformationPage();
                 if (tabName === 'planner') initPlanner();
-                if (tabName === 'fedbcup') syncFedBjkSeriesWidths();
+                if (tabName === 'fedbcup') {
+                    syncFedBjkSeriesWidths();
+                    void refreshFedBjk();
+                }
 
                 applyMobileHistoryLayout();
                 syncEntryMenuToggle();
@@ -1168,6 +1173,120 @@
             else initCalendarFilters();
 
             const BJKC_PLAYERS = window.WTARG_DATA.bjkcPlayers;
+
+            function fedBjkName(player) {
+                return getDisplayNameForIdentity('bjkc', player.id, player.name);
+            }
+
+            function appendFedBjkDebuts(ties) {
+                const table = document.getElementById('national-body');
+                if (!table) return;
+                const saved = [...table.rows].filter(row => !row.hasAttribute('data-live-debut'));
+                const key = name => String(name || '').normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().trim();
+                const seen = new Set(saved.map(row => key(fedBjkName({ name: row.cells[1]?.querySelector('span')?.textContent ||
+                    row.cells[1]?.textContent || '' }))));
+                const cutoff = saved.map(row => row.cells[2]?.textContent.trim()).filter(Boolean).sort().at(-1) || '';
+                let number = Math.max(0, ...saved.map(row => Number(row.cells[0]?.textContent) || 0));
+                for (const row of table.querySelectorAll('[data-live-debut]')) row.remove();
+                const matches = ties.flatMap(tie => tie.matches.map(match => ({ ...match, tie })))
+                    .filter(match => match.score && match.started && /^\d{4}-\d{2}-\d{2}$/.test(match.date) && match.date > cutoff)
+                    .sort((a, b) => a.date.localeCompare(b.date) || a.started.localeCompare(b.started) || a.order - b.order);
+                for (const match of matches) {
+                    const players = match.players.map(player => ({ ...player, displayName: fedBjkName(player) }));
+                    const debuts = players.filter(player => player.displayName && !seen.has(key(player.displayName)))
+                        .sort((a, b) => a.surname.localeCompare(b.surname) || a.displayName.localeCompare(b.displayName));
+                    for (const player of debuts) {
+                        seen.add(key(player.displayName));
+                        const row = table.insertRow();
+                        row.dataset.liveDebut = '1';
+                        row.insertCell().textContent = String(++number);
+                        const playerCell = row.insertCell();
+                        playerCell.style.fontWeight = 'bold';
+                        playerCell.textContent = player.displayName;
+                        if (debuts.length > 1) {
+                            const note = document.createElement('small');
+                            note.textContent = ' Debuted together';
+                            playerCell.append(note);
+                        }
+                        row.insertCell().textContent = match.date;
+                        row.insertCell().textContent = match.tie.title;
+                        row.insertCell().textContent = players.filter(partner => partner !== player).map(partner => partner.displayName).join(' / ');
+                        row.insertCell().textContent = match.opponents.map(fedBjkName).join(' / ');
+                        const score = row.insertCell();
+                        score.className = match.result === 'W' ? 'score-win' : 'score-loss';
+                        const badge = document.createElement('span');
+                        badge.className = 'score-badge';
+                        badge.textContent = match.score;
+                        score.append(badge);
+                    }
+                }
+            }
+
+            let fedBjkSavedAt = '';
+            async function refreshFedBjk() {
+                const feed = await window.readSharedWtaSnapshot?.('bjkc');
+                if (_currentTabName !== 'fedbcup' || feed?.schema_version !== 1 || !Array.isArray(feed.ties) ||
+                    feed.saved_at === fedBjkSavedAt) return;
+                const container = document.getElementById('fedbcup-view-series');
+                const blocks = new Map([...container.querySelectorAll('[data-tie-key]')].map(block => [block.dataset.tieKey, block]));
+                const ties = feed.ties.filter(tie => typeof tie.key === 'string' && Array.isArray(tie.matches));
+                for (const tie of ties.sort((a, b) => String(a.date).localeCompare(String(b.date)))) {
+                    let block = blocks.get(tie.key);
+                    if (!block) {
+                        block = document.createElement('details');
+                        block.className = 'bjkc-series-block';
+                        block.dataset.tieKey = tie.key;
+                        block.innerHTML = '<summary class="bjkc-series-header"><span class="bjkc-header-date"></span>' +
+                            '<span class="bjkc-header-title"></span><span class="bjkc-header-side"><span class="bjkc-tie-score"></span>' +
+                            '</span><span class="bjkc-header-arrow" aria-hidden="true"></span></summary>' +
+                            '<div class="content-card"><div class="table-wrapper"><table class="bjkc-series-table">' +
+                            '<thead><tr><th>ARGENTINA</th><th>SCORE</th><th>OPPONENT</th></tr></thead><tbody></tbody></table></div></div>';
+                        block.querySelector('.bjkc-header-date').textContent = tie.date;
+                        const title = block.querySelector('.bjkc-header-title');
+                        title.textContent = /\bvs\b/i.test(tie.title) ? tie.title : `${tie.title} vs ${tie.opponent}`;
+                        title.insertAdjacentHTML('beforeend', ' ' + countryFlag(tie.country, false));
+                        container.prepend(block);
+                    }
+                    const body = block.querySelector('tbody');
+                    for (const row of body.querySelectorAll('[data-live-match]')) row.remove();
+                    const existing = new Set([...body.rows].map(row => row.dataset.matchId));
+                    for (const match of tie.matches) {
+                        if (existing.has(match.id) || !Array.isArray(match.players) || !Array.isArray(match.opponents)) continue;
+                        const names = match.players.map(fedBjkName);
+                        const row = body.insertRow();
+                        row.dataset.matchId = match.id;
+                        row.dataset.liveMatch = '1';
+                        row.dataset.player = names.join('|');
+                        row.dataset.type = names.length > 1 ? 'D' : 'S';
+                        row.dataset.result = match.score ? match.result : '';
+                        row.insertCell().textContent = names.join(' / ');
+                        row.cells[0].style.fontWeight = 'bold';
+                        const score = row.insertCell();
+                        score.className = match.score ? (match.result === 'W' ? 'score-win' : 'score-loss') : '';
+                        const badge = document.createElement('span');
+                        badge.className = 'score-badge';
+                        badge.textContent = [match.score, match.status && `(${match.status})`].filter(Boolean).join(' ');
+                        score.append(badge);
+                        row.insertCell().textContent = match.opponents.map(fedBjkName).join(' / ');
+                    }
+                    const wins = body.querySelectorAll('[data-result="W"]').length;
+                    const losses = body.querySelectorAll('[data-result="L"]').length;
+                    const badge = block.querySelector('.bjkc-tie-score');
+                    badge.textContent = `${wins}-${losses}`;
+                    badge.style.background = wins > losses ? '#bbf7d0' : '#fecaca';
+                    badge.style.color = wins > losses ? '#166534' : '#991b1b';
+                }
+                appendFedBjkDebuts(ties);
+                const filter = document.getElementById('fedbcup-player-filter');
+                const names = new Set([...filter.options].map(option => option.value));
+                for (const name of [...new Set(ties.flatMap(tie => tie.matches.flatMap(match => match.players.map(fedBjkName))))].sort()) {
+                    if (name && !names.has(name)) filter.add(new Option(name, name));
+                }
+                fedBjkSavedAt = feed.saved_at;
+                _fedBjkSeriesWidth = 0;
+                filterFedBjkPlayer();
+                syncFedBjkSeriesWidths();
+            }
 
             let _fedBjkSeriesWidth = 0;
             function syncFedBjkSeriesWidths() {
@@ -2248,9 +2367,38 @@
             let _sharedEntryPlayers = new Map();
             let _sharedWithdrawals = new Map();
             let _sharedEntriesSavedAt = '';
+            let _liveItfEntries = new Map();
+            let _itfEntriesVersion = '';
 
             function entryPlayers(key) {
-                return _sharedEntryPlayers.get(key) || window.WTARG_DATA.tournaments?.[key] || tournamentData[key];
+                return _liveItfEntries.get(key)?.players || _sharedEntryPlayers.get(key) ||
+                    window.WTARG_DATA.tournaments?.[key] || tournamentData[key];
+            }
+
+            function addLiveEntryMenuItem(menu, key, week, model, source) {
+                const title = new Intl.DateTimeFormat('en-US', {month: 'long', day: 'numeric', timeZone: 'UTC'})
+                    .format(week).toUpperCase();
+                let heading = [...menu.querySelectorAll('.entry-menu-week')].find(item => item.textContent.trim() === title);
+                if (!heading) {
+                    heading = document.createElement('div');
+                    heading.className = 'entry-menu-week';
+                    heading.dataset.sharedWtaWeek = '';
+                    heading.textContent = title;
+                    menu.append(heading);
+                }
+                const item = document.createElement('div');
+                item.dataset[source] = '';
+                item.className = 'entry-menu-item';
+                item.dataset.key = key;
+                item.dataset.level = model.level;
+                const country = typeof model.country === 'string' ? model.country : '';
+                item.dataset.country = country;
+                item.innerHTML = `<div class="entry-menu-top"><span class="entry-menu-level">${escapeHtml(model.level)}</span>` +
+                    `<span class="entry-menu-flag">${countryFlag(country, false)}</span></div>` +
+                    `<div class="entry-menu-name">${escapeHtml(model.label || model.name)}</div>`;
+                let last = heading;
+                while (last.nextElementSibling?.classList.contains('entry-menu-item')) last = last.nextElementSibling;
+                last.after(item);
             }
 
             function applySharedWtaEntries(snapshot) {
@@ -2263,7 +2411,6 @@
                     ?.slice(1).join(':');
                 const keys = new Map(Object.keys(saved).filter(key => edition(key)).map(key => [edition(key), key]));
                 const visible = new Set([...menu.querySelectorAll('.entry-menu-item')].map(item => item.dataset.key));
-                const weekFormat = new Intl.DateTimeFormat('en-US', {month: 'long', day: 'numeric', timeZone: 'UTC'});
                 const next = new Map();
                 const withdrawals = new Map();
                 for (const model of snapshot.models) {
@@ -2302,28 +2449,7 @@
                     }
                     if (removals.length) withdrawals.set(key, removals);
                     if (visible.has(key)) continue;
-                    const title = weekFormat.format(week).toUpperCase();
-                    let heading = [...menu.querySelectorAll('.entry-menu-week')].find(item => item.textContent.trim() === title);
-                    if (!heading) {
-                        heading = document.createElement('div');
-                        heading.className = 'entry-menu-week';
-                        heading.dataset.sharedWtaWeek = '';
-                        heading.textContent = title;
-                        menu.append(heading);
-                    }
-                    const item = document.createElement('div');
-                    item.dataset.sharedWta = '';
-                    item.className = 'entry-menu-item';
-                    item.dataset.key = key;
-                    item.dataset.level = model.level;
-                    const country = typeof model.country === 'string' ? model.country : '';
-                    item.dataset.country = country;
-                    item.innerHTML = `<div class="entry-menu-top"><span class="entry-menu-level">${escapeHtml(model.level)}</span>` +
-                        `<span class="entry-menu-flag">${countryFlag(country, false)}</span></div>` +
-                        `<div class="entry-menu-name">${escapeHtml(model.label || model.name)}</div>`;
-                    let last = heading;
-                    while (last.nextElementSibling?.classList.contains('entry-menu-item')) last = last.nextElementSibling;
-                    last.after(item);
+                    addLiveEntryMenuItem(menu, key, week, model, 'sharedWta');
                     visible.add(key);
                 }
                 for (const item of menu.querySelectorAll('[data-shared-wta]')) {
@@ -2338,22 +2464,62 @@
                 if (!menu.querySelector('.entry-menu-item.active')) menu.querySelector('.entry-menu-item')?.classList.add('active');
             }
 
+            function applySharedItfEntries(snapshot) {
+                if (snapshot.schema_version !== 1 || !Array.isArray(snapshot.models)) return false;
+                const version = `${snapshot.saved_at}|${snapshot.models.length}`;
+                if (version === _itfEntriesVersion) return false;
+                const menu = document.querySelector('#view-entrylists .entry-menu');
+                if (!menu) return false;
+                const visible = new Set([...menu.querySelectorAll('.entry-menu-item')].map(item => item.dataset.key));
+                const entries = new Map();
+                for (const model of snapshot.models) {
+                    if (!/^w-itf-[a-z]{3}-\d{4}-\d{1,6}$/.test(model?.key) || !Array.isArray(model.players) ||
+                        !model.players.length || typeof model.name !== 'string' || typeof model.level !== 'string') continue;
+                    const start = new Date(model.startDate + 'T00:00:00Z');
+                    if (!Number.isFinite(start.getTime())) continue;
+                    const saved = new Map((window.WTARG_DATA.tournaments?.[model.key] || [])
+                        .filter(player => player.player_id).map(player => [String(player.player_id), player]));
+                    const players = model.players.map(player => {
+                        const previous = saved.get(player.player_id);
+                        return { ...player, name: getDisplayNameForIdentity('itf', player.player_id, player.name),
+                            wtn: previous?.wtn && previous.wtn !== '-' ? previous.wtn : player.wtn };
+                    });
+                    entries.set(model.key, { ...model, players });
+                    if (visible.has(model.key)) continue;
+                    start.setUTCDate(start.getUTCDate() - (start.getUTCDay() + 6) % 7);
+                    addLiveEntryMenuItem(menu, model.key, start, model, 'sharedItf');
+                    visible.add(model.key);
+                }
+                for (const item of menu.querySelectorAll('[data-shared-itf]')) {
+                    if (!entries.has(item.dataset.key)) item.remove();
+                }
+                for (const heading of menu.querySelectorAll('[data-shared-wta-week]')) {
+                    if (!heading.nextElementSibling?.classList.contains('entry-menu-item')) heading.remove();
+                }
+                _liveItfEntries = entries;
+                _itfEntriesVersion = version;
+                if (!menu.querySelector('.entry-menu-item.active')) menu.querySelector('.entry-menu-item')?.classList.add('active');
+                return true;
+            }
+
             let _sharedViewCheckedAt = 0;
             window.refreshSharedWtaView = async function refreshSharedWtaView() {
                 const tab = _currentTabName;
                 if (_urlStateApplying || !['entrylists', 'rankings'].includes(tab) ||
                     Date.now() - _sharedViewCheckedAt < 300000) return;
                 _sharedViewCheckedAt = Date.now();
-                const [snapshot, weeks] = await Promise.all((tab === 'entrylists' ? ['entries'] : ['rankings', 'rankingWeeks'])
+                const [snapshot, other] = await Promise.all((tab === 'entrylists' ? ['entries', 'itfEntries'] : ['rankings', 'rankingWeeks'])
                     .map(resource => window.readSharedWtaSnapshot?.(resource)));
                 if (_currentTabName !== tab) return;
-                if (tab === 'entrylists' && snapshot && snapshot.saved_at !== _sharedEntriesSavedAt) {
-                    applySharedWtaEntries(snapshot);
-                    updateEntryList();
-                } else if (tab === 'rankings') {
+                if (tab === 'entrylists') {
+                    const wtaChanged = snapshot && snapshot.saved_at !== _sharedEntriesSavedAt;
+                    if (wtaChanged) applySharedWtaEntries(snapshot);
+                    const itfChanged = other && applySharedItfEntries(other);
+                    if (wtaChanged || itfChanged) updateEntryList();
+                } else {
                     const selected = collectRankingsUrlState().date;
                     const previous = latestRankingDate();
-                    addRankingWeeks(weeks);
+                    addRankingWeeks(other);
                     if (snapshot) useSharedRankings(snapshot);
                     if (!selected || selected === previous) {
                         const latest = latestRankingDate();
@@ -2371,7 +2537,7 @@
 
             function entryWithdrawalsAvailable(key) {
                 if (key.startsWith('http')) return true;
-                const deadline = window.WTARG_DATA?.entryWithdrawals?.[key]?.deadline;
+                const deadline = _liveItfEntries.get(key)?.deadline || window.WTARG_DATA?.entryWithdrawals?.[key]?.deadline;
                 // Match the refresh pipeline's calendar day, independent of the visitor's timezone.
                 const today = new Intl.DateTimeFormat('en-CA', {
                     timeZone: 'Europe/Madrid', year: 'numeric', month: '2-digit', day: '2-digit'
@@ -2406,6 +2572,12 @@
                 const rows = [...(window.WTARG_DATA?.entryWithdrawals?.[key]?.rows || [])];
                 for (const row of _sharedWithdrawals.get(key) || []) {
                     if (!rows.some(saved => saved.name === row.name && saved.date === row.date)) rows.push(row);
+                }
+                for (const row of _liveItfEntries.get(key)?.withdrawals || []) {
+                    const name = getDisplayNameForIdentity('itf', row.player_id, row.name);
+                    if (rows.some(saved => saved.name === name && saved.date === row.date)) continue;
+                    const draw = { MAIN: 'MD', QUAL: 'Q', ALT: 'ALT' }[row.type];
+                    rows.push({ ...row, name, position: row.pos && draw ? `${row.pos}-${draw}` : '—' });
                 }
                 rows.sort((a, b) => b.date.localeCompare(a.date));
                 body.replaceChildren();
@@ -3435,11 +3607,14 @@
 
             setInterval(async () => {
                 const tab = _currentTabName;
-                if (!['history', 'roadtogs', 'planner'].includes(tab) || document.visibilityState === 'hidden') return;
+                if (document.visibilityState === 'hidden') return;
+                if (tab === 'fedbcup') { void refreshFedBjk(); return; }
+                if (tab === 'information') { void window.refreshMilestones?.(); return; }
+                if (!['history', 'roadtogs', 'planner'].includes(tab)) return;
                 const previous = recentHistoryRows;
                 await checkRecentHistory();
+                if (tab === 'planner' && _currentTabName === tab) { void window.refreshPlannerInputs?.(); return; }
                 if (previous === recentHistoryRows || _currentTabName !== tab) return;
                 if (tab === 'history' && getNormalizedPlayerSelection('playerHistorySelect')) void filterHistoryByPlayer(true);
                 if (tab === 'roadtogs' && getNormalizedPlayerSelection('roadtogsPlayerSelect')) void renderRoadToGS(true);
-                if (tab === 'planner') void window.initPlanner();
             }, 60000);

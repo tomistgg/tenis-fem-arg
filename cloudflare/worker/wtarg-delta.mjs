@@ -69,11 +69,12 @@ function validateOperation(operation, schema, restoring = false) {
         json(schema.columns.map(name => after?.[name]))) throw failure("A frozen metric cannot be replaced.");
 }
 
-function predicate(schema, row, key) {
+function predicate(table, schema, row, key, index) {
     const fields = row === null ? schema.keys : schema.columns;
     const values = fields.map(name => (row || key)[name]);
-    const condition = fields.map(name => `${quote(name)} IS ?`).join(" AND ");
-    return { sql: `${row === null ? "NOT " : ""}EXISTS (SELECT 1 FROM TABLE WHERE ${condition})`, values };
+    const condition = fields.map((name, field) =>
+        `${quote(name)} IS json_extract(expected.rows, '$[${index}][${field}]')`).join(" AND ");
+    return { sql: `${row === null ? "NOT " : ""}EXISTS (SELECT 1 FROM ${quote(table)} WHERE ${condition})`, values };
 }
 
 function mutation(db, table, schema, row, key) {
@@ -86,18 +87,18 @@ function mutation(db, table, schema, row, key) {
         .bind(...schema.columns.map(name => row[name]));
 }
 
-function guardStart(db, body, now, scope) {
-    return db.prepare("INSERT INTO wta_snapshots(kind,scope,payload_json,fetched_at,expires_at) VALUES " +
-        "('wtarg:delta_guard',?,CASE WHEN " + fence + " THEN '{}' ELSE '[' END,?,NULL)")
-        .bind(scope, ...fenceValues(body, now), new Date(now).toISOString());
-}
-
-function guardRow(db, operation, schema, expected, scope) {
-    const condition = predicate(schema, expected, operation.key);
-    return db.prepare("UPDATE wta_snapshots SET payload_json = CASE WHEN " +
-        condition.sql.replace("FROM TABLE", `FROM ${quote(operation.table)}`) +
-        " THEN '{}' ELSE '[' END WHERE kind='wtarg:delta_guard' AND scope=?")
-        .bind(...condition.values, scope);
+function guardBatch(db, body, now, scope, totals, operations, schemas, expected) {
+    const checks = operations.map((operation, index) =>
+        predicate(operation.table, schemas.get(operation.table), operation[expected], operation.key, index));
+    // Validate the starting image for every distinct row. The schema has no cascading writes.
+    // The JSON validity constraint aborts the transaction if any precondition fails.
+    return db.prepare("WITH expected(rows) AS (VALUES (?)) " +
+        "INSERT INTO wta_snapshots(kind,scope,payload_json,fetched_at,expires_at) " +
+        "SELECT 'wtarg:delta_guard',?,CASE WHEN " + fence +
+        " AND (SELECT payload_json FROM wta_snapshots WHERE kind='wtarg:delta_totals' AND scope=?) IS ? AND " +
+        checks.map(check => check.sql).join(" AND ") + " THEN '{}' ELSE '[' END,?,NULL FROM expected")
+        .bind(json(checks.map(check => check.values)), scope, ...fenceValues(body, now), body.jobId, totals.raw,
+            new Date(now).toISOString());
 }
 
 export async function deltaJournal(db, jobId) {
@@ -132,13 +133,6 @@ async function totalsRow(db, jobId) {
 export async function deltaSummary(db, jobId) {
     const total = await totalsRow(db, jobId);
     return { batches: total.batches, bytes: total.bytes, operations: total.operations, operationBytes: total.operationBytes };
-}
-
-function guardTotals(db, jobId, previous, scope) {
-    return db.prepare("UPDATE wta_snapshots SET payload_json=CASE WHEN " +
-        "(SELECT payload_json FROM wta_snapshots WHERE kind='wtarg:delta_totals' AND scope=?) IS ? " +
-        "THEN '{}' ELSE '[' END WHERE kind='wtarg:delta_guard' AND scope=?")
-        .bind(jobId, previous.raw, scope);
 }
 
 function writeTotals(db, jobId, total, now) {
@@ -186,10 +180,9 @@ export async function applyDelta(db, body, now = Date.now(), approvedBudget = nu
         if (seen.has(identity)) throw failure("Repeated row in canonical batch.", 400);
         seen.add(identity);
     }
-    const statements = [guardStart(db, body, now, scope), guardTotals(db, body.jobId, totals, scope)];
+    const statements = [guardBatch(db, body, now, scope, totals, body.operations, schemas, "before")];
     for (const operation of body.operations) {
         const schema = schemas.get(operation.table);
-        statements.push(guardRow(db, operation, schema, operation.before, scope));
         statements.push(mutation(db, operation.table, schema, operation.after, operation.key));
     }
     statements.push(db.prepare("INSERT INTO wta_snapshots(kind,scope,payload_json,fetched_at,expires_at) VALUES(?,?,?,?,NULL)")
@@ -213,14 +206,14 @@ export async function rollbackDelta(db, body, now = Date.now()) {
         batchId: last.batchId, operationsHash: last.operationsHash, operations: last.operations })).length;
     if (totals.bytes < payloadBytes) throw failure("Canonical recovery counters are inconsistent.");
     const schemas = new Map();
-    const statements = [guardStart(db, body, now, last.scope), guardTotals(db, body.jobId, totals, last.scope)];
+    const mutations = [];
     for (const operation of [...last.operations].reverse()) {
         if (!schemas.has(operation.table)) schemas.set(operation.table, await layout(db, operation.table));
         const schema = schemas.get(operation.table);
         validateOperation(operation, schema, true);
-        statements.push(guardRow(db, operation, schema, operation.after, last.scope));
-        statements.push(mutation(db, operation.table, schema, operation.before, operation.key));
+        mutations.push(mutation(db, operation.table, schema, operation.before, operation.key));
     }
+    const statements = [guardBatch(db, body, now, last.scope, totals, last.operations, schemas, "after"), ...mutations];
     statements.push(db.prepare("DELETE FROM wta_snapshots WHERE kind=? AND scope=?").bind(KIND, last.scope));
     statements.push(writeTotals(db, body.jobId, { batches: totals.batches - 1, bytes: totals.bytes - payloadBytes,
         operations: Math.max(0, totals.operations - last.operations.length),

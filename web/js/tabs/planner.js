@@ -4,6 +4,7 @@
     const data = window.WTARG_DATA.planner || { events: [], players: [] };
     const events = data.events || [];
     const players = data.players || [];
+    const savedEvents = events.slice(), savedPlayers = players.slice();
     const byId = new Map(events.map(event => [event.id, event]));
     const state = {
         player: '', starting: '', ending: '',
@@ -96,6 +97,202 @@
         const date = new Date(value + 'T00:00:00Z');
         return addDays(value, -(date.getUTCDay() + 6) % 7);
     }
+
+    const validDate = value => /^\d{4}-\d{2}-\d{2}$/.test(value) && Number.isFinite(Date.parse(value));
+    const identity = value => String(value || '').normalize('NFD').replace(/\p{M}/gu, '').trim().toUpperCase();
+    const types = ['MAIN', 'QUAL', 'ALT'];
+    const progressRounds = ['QR1', 'QR2', 'QR3', 'R128', 'R64', 'R32', 'R16', 'QF', 'SF', 'F', 'W'];
+    const wtaEventKey = value => /\/tournaments\/(\d+)\/[^/]+\/(\d{4})\/player-list$/.exec(value)?.slice(1).join(':');
+
+    function plannerLiveData(wtaCalendar, itfCalendar, wtaEntries, itfEntries, rosters, ranking, results, today) {
+        const week = monday(today);
+        const calendar = new Map(savedEvents.filter(event => event.endDate >= week)
+            .map(event => [event.id, { ...event, progress: { ...event.progress }, entries: [...(event.entries || [])] }]));
+        const itinerary = new Map(savedPlayers.map(player => [identity(player.name), { ...player }]));
+        function livePlayer(source, id, label) {
+            const name = getDisplayNameForIdentity(source, id, label);
+            const key = identity(name);
+            if (!key) return null;
+            const player = itinerary.get(key) || { name, id: id ? `${source}:${id}` : `name:${key}`, country: 'ARG' };
+            if (id) player[source + 'Id'] = String(id);
+            itinerary.set(key, player);
+            return player;
+        }
+        function addEvent({ source, sourceId, season, startDate, endDate, cancelled, ...details }) {
+            if (!sourceId || !/^\d{4}$/.test(season) || !validDate(startDate) || !validDate(endDate) || endDate < week) return;
+            const id = `${source.toLowerCase()}:${sourceId}:${season}`;
+            if (cancelled || /^(?:wta\s*finals|finals|bjkc)$/i.test(details.level || '')) { calendar.delete(id); return; }
+            const previous = calendar.get(id);
+            calendar.set(id, { entries: [], field: {}, progress: {}, ...previous, ...details, id, source, sourceId, season,
+                startDate, endDate, week: monday(startDate), continent: window.WTARG_DATA.calendarPresentation?.continents[details.country] ||
+                    previous?.continent || 'europe' });
+        }
+        if (wtaCalendar?.schema_version === 2 && Array.isArray(wtaCalendar.items)) {
+            const keys = new Set(wtaCalendar.items.map(row => `wta:${row.tournamentGroup?.id}:${row.year}`));
+            for (const [id, event] of calendar) {
+                if (event.source === 'WTA' && event.calendarKey?.startsWith('wta:') && !keys.has(id) &&
+                    event.startDate >= wtaCalendar.from && event.endDate <= wtaCalendar.to) calendar.delete(id);
+            }
+        }
+        if (wtaCalendar?.schema_version === 2) for (const row of wtaCalendar.items || []) {
+            const id = String(row.tournamentGroup?.id || ''), season = String(row.year || '');
+            if (!/^\d+$/.test(id)) continue;
+            const city = String(row.city || row.tournamentGroup?.name || '').trim().toLowerCase()
+                .replace(/(^|[\s'-])\p{L}/gu, value => value.toUpperCase());
+            const name = `${row.level || ''} ${city}`.trim();
+            addEvent({ source: 'WTA', sourceId: id, season, name, displayName: name, startDate: row.startDate, endDate: row.endDate,
+                cancelled: String(row.tournamentGroup?.metadata?.cancelledSeasons || '').split(/\D+/).includes(season),
+                level: row.level, country: row.countryCode || /,\s*([A-Z]{3})$/.exec(row.title)?.[1] || '',
+                surface: row.surface || '', ...(row.singlesDrawSize ? { drawSize: Number(row.singlesDrawSize) } : {}) });
+        }
+        if (itfCalendar?.schema_version === 1 && Array.isArray(itfCalendar.items)) {
+            const keys = new Set(itfCalendar.items.map(row => row.key));
+            for (const [id, event] of calendar) {
+                if (event.source === 'ITF' && event.calendarKey?.startsWith('itf:w-itf-') && !keys.has(event.calendarKey) &&
+                    event.startDate >= itfCalendar.from && event.endDate <= itfCalendar.to) calendar.delete(id);
+            }
+        }
+        if (itfCalendar?.schema_version === 1) for (const row of itfCalendar.items || []) {
+            const key = row.key?.replace(/^itf:/, ''), season = /w-itf-[a-z]{3}-(\d{4})-\d{1,6}$/.exec(key)?.[1];
+            addEvent({ source: 'ITF', sourceId: key, season, name: row.name, displayName: row.name, level: row.level,
+                country: row.country, surface: row.surface, startDate: row.startDate, endDate: row.endDate, cancelled: row.cancelled });
+        }
+        if (ranking?.rows?.length >= 1000 && ranking.rows.some(row => Number(row.rank) === 1)) {
+            for (const player of itinerary.values()) { player.rank = null; player.points = null; }
+            for (const row of ranking.rows) {
+                if (row.country !== 'ARG' || !row.name) continue;
+                Object.assign(livePlayer('wta', row.id, row.name), { rank: Number(row.rank), points: Number(row.points) });
+            }
+        }
+        function mergeEntries(event, source, rows, type, complete) {
+            const entries = [];
+            for (const [index, raw] of rows.entries()) {
+                if (raw.country !== 'ARG' || !raw.name) continue;
+                const player = livePlayer(source, raw.player_id || raw.id, raw.name);
+                if (player) entries.push({ playerKey: player.id, name: player.name, type, country: 'ARG',
+                    rank: Number(raw.rank) || null, position: Number(raw.pos_num) || index + 1, priority: Number(raw.priority) || null,
+                    wtn: Number(raw.wtn) || null });
+            }
+            const ids = new Set(entries.map(row => row.playerKey));
+            event.entries = event.entries.filter(row => row.type !== type || !complete && !ids.has(row.playerKey)).concat(entries);
+            event.entryPublished ||= rows.length > 0;
+        }
+        const excludes = new Set(window.WTARG_DATA.schedule?.wtaExcludedIds || []);
+        for (const model of wtaEntries?.models || []) {
+            const key = wtaEventKey(model.player_list_path), event = calendar.get('wta:' + key);
+            if (!event || excludes.has(event.sourceId)) continue;
+            for (const [type, field] of [['MAIN', 'main'], ['QUAL', 'qualifying']]) {
+                if (model[field]?.length) mergeEntries(event, 'wta', model[field], type, model.verified?.[field] === true);
+            }
+        }
+        if (itfEntries?.schema_version === 1) for (const model of itfEntries.models || []) {
+            const season = /w-itf-[a-z]{3}-(\d{4})-\d{1,6}$/.exec(model.key)?.[1];
+            const event = calendar.get(`itf:${model.key}:${season}`);
+            if (!event || !Array.isArray(model.players)) continue;
+            for (const type of types) mergeEntries(event, 'itf', model.players.filter(player => player.type === type), type,
+                model.sections?.includes(type));
+        }
+        _rtgs_initLookups();
+        for (const draw of rosters) {
+            const source = draw.key.startsWith('http') ? 'wta' : 'itf';
+            const season = /w-itf-[a-z]{3}-(\d{4})-\d{1,6}$/.exec(draw.key)?.[1];
+            const event = calendar.get(source + ':' + (source === 'wta' ? wtaEventKey(draw.key) : `${draw.key}:${season}`));
+            if (!event) continue;
+            if (draw.event_id) event.tournamentId = draw.event_id;
+            if (draw.draw_size && draw.type === 'MDS') {
+                event.drawSize = draw.draw_size;
+                event.liveSizes = { ...event.liveSizes, main: draw.draw_size };
+            }
+            if (draw.draw_size && draw.type === 'QS') {
+                event.qualifyingSize = draw.draw_size;
+                event.liveSizes = { ...event.liveSizes, qual: draw.draw_size };
+            }
+            const roster = draw.players.map(row => {
+                const [last, given] = row.name.split(/,\s*/, 2);
+                return { ...row, name: given ? `${given} ${last}` : last, country: 'ARG' };
+            });
+            const type = draw.type === 'QS' ? 'QUAL' : 'MAIN';
+            const oldEntries = event.entries;
+            mergeEntries(event, source, roster, type, draw.complete);
+            for (const entry of event.entries) {
+                const previous = oldEntries.find(row => row.playerKey === entry.playerKey && row.type === type);
+                if (previous && entry.type === type) Object.assign(entry, previous);
+            }
+        }
+        const byTournament = new Map();
+        for (const event of calendar.values()) {
+            const key = `${event.source}|${event.tournamentId || event.sourceId}|${event.season}`;
+            byTournament.set(key, event);
+            const publishedSizes = _rtgsLiveDrawSizes.get(_rtgsEditionKey(event.source, event.tournamentId || event.sourceId, event.startDate));
+            const sizes = publishedSizes || event.liveSizes ? { ...event.liveSizes, ...publishedSizes } : null;
+            if (sizes?.main) event.drawSize = sizes.main;
+            if (sizes?.qual) event.qualifyingSize = sizes.qual;
+            if (sizes) {
+                event.liveSizes = sizes;
+                event.pointsDescription = _rtgsDrawInfo({ category: event.level, date: event.week, tournament: event.name,
+                    tournamentId: event.tournamentId || event.sourceId, matchType: event.source,
+                    drawSizes: sizes }).description || event.pointsDescription;
+            }
+        }
+        for (const match of results) {
+            const event = byTournament.get(`${match.MATCH_TYPE}|${match.TOURNAMENT_ID}|${match.DATE?.slice(0, 4)}`);
+            if (!event || !validDate(match.DATE) || _rtgsMatchDate(match) > event.endDate || match.DATE < addDays(event.startDate, -7) ||
+                ['', '-', 'BYE'].includes(String(match.SCORE || '').toUpperCase())) continue;
+            const drawSize = event.drawSize > 64 ? 128 : event.drawSize > 32 ? 64 : 32;
+            const qual = match.DRAW === 'Q', round = String(match.ROUND || '').replace('Quarter Finals', 'Quarter-finals');
+            const current = qual ? round : _rtgs_mdKey(round, 'L', drawSize);
+            if (!current || !progressRounds.includes(current)) continue;
+            const table = (window.WTARG_DATA.pointsDistribution || []).find(row => row.Description === event.pointsDescription);
+            const finalQual = ['QR3', 'QR2', 'QR1'].find(key => table?.[key] != null) ||
+                (event.qualifyingSize > 32 ? 'QR3' : event.qualifyingSize > 8 ? 'QR2' : 'QR1');
+            const following = qual && progressRounds.indexOf(current) >= progressRounds.indexOf(finalQual) ? `R${drawSize}` :
+                progressRounds[progressRounds.indexOf(current) + 1];
+            for (const side of ['_winner', '_loser']) {
+                if (match[side + 'Country'] !== 'ARG' || !match[side + 'Name']) continue;
+                const player = livePlayer(event.source.toLowerCase(), match[side + 'Id'], match[side + 'Name']);
+                if (!player) continue;
+                const won = side === '_winner', step = won ? following : current;
+                const previous = event.progress[player.id];
+                if (!previous || progressRounds.indexOf(step) > progressRounds.indexOf(previous.round) ||
+                    step === previous.round && !previous.completed) {
+                    event.progress[player.id] = { round: step, completed: !won || step === 'W', played: true,
+                        route: qual || ['Q', 'LL'].includes(match[side + 'Entry']) ? 'QUAL' : 'MAIN' };
+                }
+            }
+        }
+        return { events: [...calendar.values()].sort((a, b) => a.startDate.localeCompare(b.startDate) || a.name.localeCompare(b.name)),
+            players: [...itinerary.values()].sort((a, b) => (a.rank || 100000) - (b.rank || 100000) || a.name.localeCompare(b.name)) };
+    }
+
+    let planningRead, planningCheckedAt = 0, planningVersion = '';
+    async function refreshPlannerInputs() {
+        if (!planningRead || Date.now() - planningCheckedAt >= 120000) {
+            planningCheckedAt = Date.now();
+            planningRead = Promise.all([...['calendar', 'itfCalendar', 'entries', 'itfEntries', 'rankings']
+                .map(key => window.readSharedWtaSnapshot?.(key)), window.readLiveItfSchedule?.(), window.readLiveScheduleRosters?.('wta')]);
+        }
+        const [wta, itf, wtaEntries, itfEntries, ranking, itfRosters, wtaRosters] = await planningRead;
+        const history = typeof recentHistoryRows !== 'undefined' ? recentHistoryRows : [];
+        if (!wta && !itf && !wtaEntries && !itfEntries && !ranking && !itfRosters?.length && !wtaRosters?.length && !history.length) return false;
+        const today = new Intl.DateTimeFormat('en-CA', {timeZone: 'Europe/Madrid', year: 'numeric', month: '2-digit', day: '2-digit'}).format(new Date());
+        const version = JSON.stringify([today, wta?.fetched_at, itf?.fetched_at, wtaEntries?.saved_at, itfEntries?.saved_at,
+            ranking?.rows?.filter(row => row.country === 'ARG'), itfRosters, wtaRosters, history]);
+        if (version === planningVersion) return false;
+        const next = plannerLiveData(wta, itf, wtaEntries, itfEntries, [...(itfRosters || []), ...(wtaRosters || [])], ranking, history, today);
+        if (!next.events.length) return false;
+        data.asOf = today;
+        if (ranking?.date) data.asOfRanking = ranking.date;
+        events.splice(0, events.length, ...next.events);
+        players.splice(0, players.length, ...next.players);
+        for (const [id, event] of byId) if (!event.rest) byId.delete(id);
+        for (const event of events) byId.set(event.id, event);
+        state.schedule = state.schedule.filter(id => byId.has(id));
+        state.compare = state.compare.filter(id => byId.has(id));
+        planningVersion = version;
+        return true;
+    }
+
+    window.refreshPlannerInputs = async () => { if (mounted && await refreshPlannerInputs()) render(); };
     function upcomingEvents() { return eligibleEvents(events, state.player, data.asOf); }
     function weekOptions() { return [...new Set([monday(data.asOf), ...upcomingEvents().map(weekFor)])].sort(); }
     function slamShortName(name) {
@@ -545,6 +742,7 @@
                 return false;
             }
         }
+        await refreshPlannerInputs();
         if (!mounted) {
             root.addEventListener('pointerdown', event => { restoreControlFocus = event.pointerType === 'mouse'; }, true);
             root.addEventListener('keydown', () => { restoreControlFocus = true; }, true);

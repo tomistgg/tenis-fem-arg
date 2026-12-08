@@ -13,6 +13,7 @@ const JOB_LIFETIME = 900000;
 const BACKOFF = 15000;
 const MAX_FORM_JOBS = 4;
 const RANKING_WEEK = "wtarg:wta_ranking_week";
+const ARG_RANKING_WEEK = "wtarg:arg_ranking_week";
 const encoder = new TextEncoder();
 const iso = value => new Date(value).toISOString();
 const today = value => iso(value).slice(0, 10);
@@ -25,6 +26,7 @@ function jsonText(value) {
 }
 
 export function getSharedRoute(pathname) {
+    if (pathname === "/wtarg/v1/arg-ranking-weeks") return { kind: "players", scope: "global", view: "arg_ranking_weeks", refresh: false };
     if (pathname === "/data/rankings") return { kind: "players", scope: "global", view: "rankings_public", refresh: false };
     if (pathname === "/data/rankings/weeks") return { kind: "players", scope: "global", view: "ranking_weeks", refresh: false };
     const ranking = /^\/data\/rankings\/(\d{4}-\d{2}-\d{2})$/.exec(pathname);
@@ -78,47 +80,73 @@ async function readPlayers(db) {
     return { snapshot_date: date, players, player_names: names ? JSON.parse(names.payload_json) : { by_wta_id: {}, by_name: {} } };
 }
 
-async function readChampions(db) {
-    const [metadata, records] = await Promise.all([
+async function readChampions(db, state) {
+    const [metadata, records, refresh] = await Promise.all([
         snapshotRow(db, "champions", "metadata"),
         db.prepare("SELECT title_json FROM wta_titles ORDER BY end_date, json_extract(title_json, '$.start_date'), tournament_id").all(),
+        state,
     ]);
     if (!metadata && !records.results.length) return null;
     const champions = records.results.map(row => JSON.parse(row.title_json));
-    return { ...(metadata ? JSON.parse(metadata.payload_json) : {}), champion_count: champions.length, champions };
+    return { ...(metadata ? JSON.parse(metadata.payload_json) : {}),
+        ...(refresh?.last_success_at ? { updated_at: refresh.last_success_at } : {}),
+        champion_count: champions.length, champions };
 }
 
-async function readSnapshot(db, route, now = Date.now()) {
+function activeMatchSnapshot(kind, payload, now) {
+    if (kind === "results") return { ...payload,
+        matches: payload.matches.filter(match => Date.parse(match.completed_at) >= now - DAY && Date.parse(match.completed_at) <= now) };
+    return { ...payload, tournaments: payload.tournaments.filter(tournament =>
+        tournament.start_date.slice(0, 10) <= today(now) && tournament.end_date.slice(0, 10) >= today(now)) };
+}
+
+async function readSnapshot(db, route, now = Date.now(), state = null) {
     if (route.view === "players") return readPlayers(db);
-    if (route.view === "champions") return readChampions(db);
+    if (route.view === "champions") return readChampions(db, state);
     if (route.view === "ranking_weeks") {
         const { results } = await db.prepare("SELECT scope FROM wta_snapshots WHERE kind=? ORDER BY scope DESC")
             .bind(RANKING_WEEK).all();
         return { dates: results.map(row => row.scope) };
     }
+    if (route.view === "arg_ranking_weeks") {
+        const { results } = await db.prepare(`SELECT json_extract(r.value,'$.id') AS id,
+            min(s.scope) AS first, max(s.scope) AS last, max(json_extract(r.value,'$.name')) AS name,
+            max(json_extract(r.value,'$.dob')) AS dob FROM wta_snapshots s,json_each(s.payload_json,'$.rows') r
+            WHERE s.kind=? GROUP BY id`).bind(ARG_RANKING_WEEK).all();
+        return { players: results };
+    }
     const row = await snapshotRow(db, route.view, route.scope);
     if (!row || row.expires_at !== null && row.expires_at <= now) return null;
     const payload = JSON.parse(row.payload_json);
-    if (route.view === "calendar_source") return { ...payload, fetched_at: row.fetched_at };
-    if (route.view === "results") return { ...payload,
-        matches: payload.matches.filter(match => Date.parse(match.completed_at) >= now - DAY && Date.parse(match.completed_at) <= now) };
-    if (route.view === "draws") return { ...payload, tournaments: payload.tournaments.filter(tournament =>
-        tournament.start_date.slice(0, 10) <= today(now) && tournament.end_date.slice(0, 10) >= today(now)) };
+    if (route.view === "calendar_source") return Date.parse(row.fetched_at) + CALENDAR_TTL > now
+        ? { ...payload, fetched_at: row.fetched_at } : null;
+    if (route.view === "results" || route.view === "draws") {
+        const checkedAt = (await state)?.last_success_at || row.fetched_at;
+        const active = activeMatchSnapshot(route.view, payload, now);
+        if (route.view === "results") {
+            if (Date.parse(checkedAt) + DAY <= now) return null;
+            return { ...active, updated_at: checkedAt, window_start: iso(Date.parse(checkedAt) - DAY) };
+        }
+        if (!active.tournaments.length && Date.parse(checkedAt) + 300000 <= now) return null;
+        return { ...active, updated_at: checkedAt };
+    }
     return payload;
 }
 
 async function publicState(db, route, now = Date.now()) {
-    const [row, snapshot] = await Promise.all([readState(db, route), readSnapshot(db, route, now)]);
+    const state = readState(db, route);
+    const [row, snapshot] = await Promise.all([state, readSnapshot(db, route, now, state)]);
     const job = row?.job_json && row.job_expires_at > now ? JSON.parse(row.job_json) : null;
     return { snapshot, refreshing: !!job || (row?.lease_until || 0) > now,
         next_refresh_at: row?.next_refresh_at || 0, progress: job?.progress || "", error: row?.error || null };
 }
 
-function snapshotStatement(db, route, token, kind, scope, payload, fetchedAt, expiresAt = null) {
+function snapshotStatement(db, route, token, kind, scope, payload, fetchedAt, expiresAt = null, renew = false) {
     return db.prepare("INSERT INTO wta_snapshots (kind, scope, payload_json, fetched_at, expires_at) " +
         "SELECT ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM wta_refresh_state WHERE kind = ? AND scope = ? AND lease_token = ?) " +
-        "ON CONFLICT(kind, scope) DO UPDATE SET payload_json = excluded.payload_json, fetched_at = excluded.fetched_at, expires_at = excluded.expires_at")
-        .bind(kind, scope, jsonText(payload), fetchedAt, expiresAt, ...stateKey(route), token);
+        "ON CONFLICT(kind, scope) DO UPDATE SET payload_json = excluded.payload_json, fetched_at = excluded.fetched_at, expires_at = excluded.expires_at " +
+        "WHERE wta_snapshots.payload_json IS NOT excluded.payload_json OR wta_snapshots.expires_at IS NOT excluded.expires_at OR ?")
+        .bind(kind, scope, jsonText(payload), fetchedAt, expiresAt, ...stateKey(route), token, Number(renew));
 }
 
 async function singlesArchiveUpdates(db, route, token, events, fetchedAt) {
@@ -178,15 +206,14 @@ function playerUpdates(previous, rankings, rankingDate, previousDate, nameIndex)
 async function publishResult(db, route, token, result, job, now) {
     const fetchedAt = job.started_at || iso(now);
     const statements = [];
-    const add = (kind, scope, payload, expiry = null) => statements.push(snapshotStatement(
-        db, route, token, kind, scope, payload, fetchedAt, expiry));
+    const add = (kind, scope, payload, expiry = null, renew = false) => statements.push(snapshotStatement(
+        db, route, token, kind, scope, payload, fetchedAt, expiry, renew));
     if (route.kind === "calendar") {
-        const [old, previous] = await Promise.all([snapshotRow(db, "calendar"), snapshotRow(db, "wtarg:calendar_previous")]);
-        const fallback = previous || await snapshotRow(db, "calendar_source");
+        const [old, saved] = await Promise.all([snapshotRow(db, "calendar"), snapshotRow(db, "calendar_source")]);
+        const fallback = saved || await snapshotRow(db, "wtarg:calendar_previous");
         const calendar = { ...result.calendar_source, changes: updateWtaCalendarChanges(
             fallback ? JSON.parse(fallback.payload_json) : null, result.calendar_source, now) };
-        add("calendar_source", "global", calendar, now + CALENDAR_TTL);
-        add("wtarg:calendar_previous", "global", calendar);
+        add("calendar_source", "global", calendar, null, true);
         add("calendar", "global", mergeCalendar(old ? JSON.parse(old.payload_json) : null, calendar));
     } else if (route.kind === "players") {
         const [old, metadata, names, previousRanking] = await Promise.all([
@@ -208,7 +235,7 @@ async function publishResult(db, route, token, result, job, now) {
             "ON CONFLICT(player_id) DO UPDATE SET profile_json = excluded.profile_json, updated_at = excluded.updated_at " +
             "WHERE wta_players.profile_json IS NOT excluded.profile_json")
             .bind(fetchedAt, jsonText(profiles), ...stateKey(route), token));
-        add("players", "metadata", { snapshot_date: result.ranking_date, complete });
+        add("players", "metadata", { snapshot_date: result.ranking_date, complete }, null, true);
         if (complete) {
             const current = { date: result.ranking_date, rows: result.rankings };
             const weeks = savedRanks && savedRanks.date < current.date ? [savedRanks, current] : [current];
@@ -221,7 +248,11 @@ async function publishResult(db, route, token, result, job, now) {
                 const growth = changes.reduce((sum, week) => sum + storageCharge(encoder.encode(jsonText(week)).length), 0);
                 if (Number.isSafeInteger(meta?.size_after) && meta.size_after > 0 &&
                     meta.size_after + growth + WTARG_RECOVERY_RESERVE <= DEFAULT_WTARG_STORAGE_LIMIT) {
-                    for (const week of changes) add(RANKING_WEEK, week.date, week);
+                    for (const week of changes) {
+                        add(RANKING_WEEK, week.date, week);
+                        add(ARG_RANKING_WEEK, week.date, { rows: week.rows.filter(row => row.country === "ARG")
+                            .map(({ id, name, dob }) => ({ id, name, dob })) });
+                    }
                 }
             }
             add("rankings_public", "global", current);
@@ -229,18 +260,17 @@ async function publishResult(db, route, token, result, job, now) {
         add("rankings", "singles:" + result.ranking_date, result.rankings.map(row =>
             ({ id: String(row.id), name: row.name, country: row.country || "-", rank: row.rank })), now + DAY);
     } else if (route.kind === "matches") {
-        add("results", "global", result.results, now + DAY);
-        const drawExpiry = result.draws.tournaments.reduce((latest, tournament) => Math.max(latest,
-            Date.parse(tournament.end_date.slice(0, 10) + "T00:00:00Z") + DAY), now + 300000);
-        add("draws", "global", result.draws, drawExpiry);
-        add("event_matches", "global", result.event_matches, now + 300000);
+        add("results", "global", { matches: result.results.matches });
+        add("draws", "global", { date: result.draws.date, tournaments: result.draws.tournaments });
         statements.push(...await singlesArchiveUpdates(db, route, token, result.event_matches, fetchedAt));
         add("title_tracking", "global", result.title_tracking);
         for (const title of result.champions) statements.push(db.prepare(
             "INSERT INTO wta_titles (tournament_id, year, champion_id, end_date, title_json) SELECT ?, ?, ?, ?, ? " +
             "WHERE EXISTS (SELECT 1 FROM wta_refresh_state WHERE kind = ? AND scope = ? AND lease_token = ?) " +
             "ON CONFLICT(tournament_id, year) DO UPDATE SET champion_id = excluded.champion_id, end_date = excluded.end_date, " +
-            "title_json = json_patch(wta_titles.title_json, excluded.title_json)")
+            "title_json = json_patch(wta_titles.title_json, excluded.title_json) " +
+            "WHERE wta_titles.champion_id IS NOT excluded.champion_id OR wta_titles.end_date IS NOT excluded.end_date " +
+            "OR wta_titles.title_json IS NOT json_patch(wta_titles.title_json, excluded.title_json)")
             .bind(String(title.tournament_id), title.year, String(title.champion.id), title.end_date,
                 jsonText(title), ...stateKey(route), token));
         const previous = await snapshotRow(db, "champions", "metadata");
@@ -252,11 +282,12 @@ async function publishResult(db, route, token, result, job, now) {
         }
         const latestTitleDate = result.champions.reduce((latest, title) => title.end_date > latest ? title.end_date : latest, "");
         if (latestTitleDate && (!metadata.through || latestTitleDate > metadata.through)) metadata.through = latestTitleDate;
-        add("champions", "metadata", { ...metadata, updated_at: iso(now) });
+        delete metadata.updated_at;
+        add("champions", "metadata", metadata);
     } else add("player_form", route.scope, result, now + 300000);
     statements.push(db.prepare("UPDATE wta_refresh_state SET next_refresh_at = max(next_refresh_at, ?), job_json = NULL, job_expires_at = 0, " +
         "lease_token = NULL, lease_until = 0, last_success_at = ?, error = NULL WHERE kind = ? AND scope = ? AND lease_token = ?")
-        .bind(now + COOLDOWN, iso(now), ...stateKey(route), token));
+        .bind(now + COOLDOWN, route.kind === "matches" ? fetchedAt : iso(now), ...stateKey(route), token));
     await db.batch(statements);
 }
 
@@ -316,7 +347,7 @@ export async function sharedDataResponse(request, env, headers = {}, ioFactory =
     if (request.method !== (route.refresh ? "POST" : "GET")) return json({ error: "Method not allowed." }, 405);
     if (!env.ENTRY_LISTS_DB) return json({ error: "Shared data storage is not configured." }, 503);
     try {
-        if (route.view === RANKING_WEEK || route.view === "ranking_weeks") {
+        if (route.view === RANKING_WEEK || route.view === "ranking_weeks" || route.view === "arg_ranking_weeks") {
             const { origin, pathname } = new URL(request.url);
             const key = new Request(origin + pathname);
             const cache = globalThis.caches?.default;
@@ -342,8 +373,7 @@ export async function sharedDataResponse(request, env, headers = {}, ioFactory =
 export async function pruneSharedData(db, now = Date.now()) {
     const expired = await db.prepare("SELECT kind, scope, payload_json FROM wta_snapshots WHERE kind IN ('results', 'draws')").all();
     for (const row of expired.results) {
-        const route = { kind: "matches", scope: "global", view: row.kind };
-        const payload = await readSnapshot(db, route, now);
+        const payload = activeMatchSnapshot(row.kind, JSON.parse(row.payload_json), now);
         if (payload && jsonText(payload) !== row.payload_json) await db.prepare(
             "UPDATE wta_snapshots SET payload_json = ? WHERE kind = ? AND scope = ? AND payload_json = ? " +
             "AND NOT EXISTS (SELECT 1 FROM wta_refresh_state WHERE kind = 'matches' AND scope = 'global' AND lease_until > ?)")
@@ -385,7 +415,7 @@ export async function scheduledSharedRefresh(env, ioFactory = createSharedIO) {
             const due = kind === "players"
                 ? rankingDue(now, createSharedJob("players", "global", now).ranking_date, sourceDate, saved?.fetched_at)
                 : kind === "calendar" ? calendarDue(now, saved?.fetched_at)
-                    : !saved || now - Date.parse(saved.fetched_at) >= interval;
+                    : !saved || now - Date.parse(gate?.last_success_at || saved.fetched_at) >= interval;
             if (due && (gate?.lease_until || 0) <= now && (gate?.next_refresh_at || 0) <= now &&
                 !candidates.some(candidate => candidate.route.kind === kind && candidate.route.scope === "global")) {
                 candidates.push({ route, nextRefresh: gate?.next_refresh_at || 0 });

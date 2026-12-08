@@ -58,7 +58,8 @@ test("before-image drift and a lease lost immediately before SQL cannot publish 
     const change = { table: "wtarg_players", key: { player_key: "wta:1" }, before,
         after: { ...before, display_name: "New Name" } };
     await db.prepare("UPDATE wtarg_players SET country='FRA' WHERE player_key='wta:1'").run();
-    await assert.rejects(applyDelta(db, call([change], 1), now), /conflicted/);
+    await assert.rejects(applyDelta(db, call([insert("wta:2"), change], 1), now), /conflicted/);
+    assert.equal(await db.prepare("SELECT * FROM wtarg_players WHERE player_key='wta:2'").first(), null);
     assert.equal((await deltaJournal(db, identity.jobId)).length, 1);
     const late = { prepare: db.prepare.bind(db), async batch(statements) {
         await db.prepare("UPDATE wtarg_jobs SET lease_until=? WHERE job_key='wtarg:collector:global'").bind(now).run();

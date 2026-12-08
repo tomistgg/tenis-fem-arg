@@ -3,6 +3,10 @@ import { getSharedRoute, sharedDataResponse, scheduledSharedRefresh } from "./sh
 import { getWtargRoute, wtargDataResponse } from "./wtarg-store.mjs";
 import { getWtargCollectorRoute, wtargCollectorResponse } from "./wtarg-collector.mjs";
 import { scheduledItfDrawSource } from "./itf-draw-source.mjs";
+import { scheduledWtaDrawSource } from "./wta-draw-source.mjs";
+import { scheduledItfCalendarEntries } from "./itf-calendar-entries.mjs";
+import { scheduledItfProfiles } from "./itf-profile-source.mjs";
+import { scheduledBjkcSource } from "./bjkc-source.mjs";
 
 // Both GitHub Pages websites share this origin, even though their paths differ.
 const ALLOWED_ORIGIN = "https://tomistgg.github.io";
@@ -245,12 +249,25 @@ export default {
         }
     },
     async scheduled(controller, env, ctx) {
-        ctx.waitUntil(scheduledItfDrawSource(env).catch(() => {
-            console.error("The ITF drawsheet source could not advance its scheduled job.");
-        }));
+        ctx.waitUntil((async () => {
+            const nextItfRequest = await (async () => await scheduledItfCalendarEntries(env) || await scheduledItfProfiles(env))()
+                .catch(() => { console.warn("The ITF calendar, acceptance-list or profile job could not advance."); });
+            if (nextItfRequest > Date.now()) {
+                await new Promise(resolve => setTimeout(resolve, nextItfRequest - Date.now()));
+            }
+            await scheduledItfDrawSource(env).catch(() => {
+                console.error("The ITF drawsheet source could not advance its scheduled job.");
+            });
+        })());
         ctx.waitUntil((async () => {
             await scheduledSharedRefresh(env);
             await scheduledEntryRefresh(env);
         })());
+        ctx.waitUntil(scheduledWtaDrawSource(env).catch(() => {
+            console.warn("The WTA bracket source could not advance its scheduled job.");
+        }));
+        ctx.waitUntil(scheduledBjkcSource(env).catch(() => {
+            console.warn("The BJK Cup source could not advance its seasonal job.");
+        }));
     },
 };

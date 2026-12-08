@@ -33,7 +33,7 @@ test("the default daily reserve can cover insertion and retirement of one measur
     const weeklyPlayers = 1556;
     const operations = weeklyPlayers * 2;
     const batches = Math.ceil(operations / 8);
-    const reservedWithRollback = operations * 12 + batches * 8;
+    const reservedWithRollback = operations * 10 + batches * 8;
     assert.ok(reservedWithRollback < DEFAULT_COLLECTOR_WRITE_BUDGET);
     assert.ok(DEFAULT_COLLECTOR_WRITE_BUDGET <= 80000);
 });
@@ -117,7 +117,7 @@ async function setup(t) {
     return { mf, db, env, save, call, claim, cleanup, preflight, stage, upload, source, texts, manifest, raw, gzip, part };
 }
 
-async function rankingAssetsFixture(f) {
+async function rankingAssetsFixture(f, includeHistory = false) {
     const raw = Buffer.from("week_date,id,rank,points,player,country,dob\r\n2026-11-09,1,001,,Player,ARG,\r\n");
     const packed = gzipSync(raw), part = { sha256: hash(packed), bytes: packed.length };
     const description = { rawSha256: hash(raw), rawBytes: raw.length, gzipSha256: hash(packed), gzipBytes: packed.length, parts: [part] };
@@ -132,6 +132,7 @@ async function rankingAssetsFixture(f) {
     await f.save("wtarg:read_manifest", oldId, old);
     await f.save("wtarg:read_accepted", oldId, { schemaVersion: 1, releaseId: oldId, manifestSha256: hash(json(old)) });
     const texts = { "rankings-latest": '{"p":["Player"],"d":{"2026-11-09":[[1,null]]}}' };
+    if (includeHistory) texts.history = f.texts.history;
     const resources = Object.fromEntries(Object.entries(texts).map(([name, text]) => [name, {
         sha256: hash(text), bytes: Buffer.byteLength(text), parts: [{ sha256: hash(text), bytes: Buffer.byteLength(text) }],
     }]));
@@ -160,7 +161,8 @@ async function rankingAssetsFixture(f) {
         const pathname = new URL(request.url).pathname;
         if (pathname === "/manifest.json") return state.corrupt ? Response.json({}) : Response.json(bundle);
         if (pathname === `/source/${part.sha256}.bin`) return new Response(packed);
-        if (pathname === "/public/rankings-latest/0.json") return Response.json({ text: texts["rankings-latest"] });
+        const resource = /^\/public\/(rankings-latest|history)\/0\.json$/.exec(pathname)?.[1];
+        if (resource && Object.hasOwn(texts, resource)) return Response.json({ text: texts[resource] });
         return new Response("missing", { status: 404 });
     } };
     return { source, manifest, texts, bundle, reference, packed, part, state };
@@ -605,7 +607,7 @@ test("preflight leaves the saved release intact when the full update exceeds tod
     assert.equal((await f.call("/wtarg/v1/status", undefined, nearMidnight)).data.currentReleaseId, oldId);
     const accepted = await f.call("preflight", body, nearMidnight + 1000);
     assert.equal(accepted.status, 200, json(accepted.data));
-    assert.equal(accepted.data.reservedWrites, 73932 + 20 + 4 * Object.keys(f.texts).length);
+    assert.equal(accepted.data.reservedWrites, 62558 + 20 + 4 * Object.keys(f.texts).length);
 });
 
 test("write budget exhaustion keeps the old accepted version and does not prevent prepaid rollback", async t => {
@@ -914,23 +916,25 @@ test("eight distinct normalized tables and reverse recovery remain within the Fr
     assert.ok(queries <= 50, `rollback prepared ${queries} queries`);
 });
 
-test("external ranking files publish without D1 payload copies and remain available through pinned readers", async t => {
-    const f = await setup(t), assets = await rankingAssetsFixture(f), lease = await f.claim();
+test("external ranking and history files publish without D1 copies and remain available through pinned readers", async t => {
+    const f = await setup(t), assets = await rankingAssetsFixture(f, true), lease = await f.claim();
     const prepared = await f.preflight(lease, [], assets.manifest, assets.source);
     assert.equal(prepared.data.sourceGrowthBytes, 0);
     assert.equal((await f.call("stage", { ...lease, manifest: assets.manifest, sourceManifest: assets.source,
         expectedBatches: 0, deltaHashes: [] })).status, 200);
-    const nonRankings = Object.fromEntries(Object.entries(f.texts).filter(([name]) => name !== "rankings-latest"));
-    await f.upload(lease, nonRankings);
+    await f.upload(lease, Object.fromEntries(Object.entries(f.texts).filter(([name]) => !Object.hasOwn(assets.texts, name))));
     assert.equal((await f.call("part", { ...lease, resource: "rankings-latest", index: 0,
         text: assets.texts["rankings-latest"] })).status, 400);
     const commit = await f.call("commit", lease);
     assert.equal(commit.status, 200, json(commit.data));
     await f.cleanup();
-    assert.equal((await f.db.prepare("SELECT count(*) AS count FROM wta_snapshots WHERE kind='wtarg:read_part' " +
-        "AND substr(scope,1,64)=? AND substr(scope,66,9)='rankings-'").bind(nextId).first()).count, 0);
-    const response = await wtargDataResponse(new Request(`https://example.workers.dev/wtarg/v1/releases/${nextId}/resources/rankings-latest/parts/0`), f.env);
-    assert.equal(response.status, 200); assert.deepEqual(await response.json(), { text: assets.texts["rankings-latest"] });
+    for (const [name, text] of Object.entries(assets.texts)) {
+        assert.equal(await f.db.prepare("SELECT 1 FROM wta_snapshots WHERE kind='wtarg:read_part' AND scope=?")
+            .bind(`${nextId}:${name}:0`).first(), null);
+        const response = await wtargDataResponse(new Request(`https://example.workers.dev/wtarg/v1/releases/${nextId}/resources/${name}/parts/0`), f.env);
+        assert.equal(response.status, 200);
+        assert.deepEqual(await response.json(), { text });
+    }
     const source = await f.call("source/blobs/" + assets.part.sha256);
     assert.equal(source.status, 200); assert.equal(source.data.base64, assets.packed.toString("base64"));
     for (const request of assets.state.requests) assert.equal(request.headers.has("Authorization"), false);

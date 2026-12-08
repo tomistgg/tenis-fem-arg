@@ -90,7 +90,8 @@ test("shared routes validate identities and read imported player/title/calendar 
 });
 
 test("one match refresh serves results, draws, champions, visitors and reloads with one cooldown", async t => {
-    const { db } = await setup(t);
+    let time = now;
+    const { db } = await setup(t, () => time);
     const priorEdition = { ...oldTitle, tournament_id: "100", year: 2026,
         champion: { id: "2", name: "Previous Winner" }, country: "ARG", source_url: "https://example.test/saved-title" };
     await db.prepare("INSERT INTO wta_titles VALUES ('100', 2026, '2', '2020-01-05', ?)")
@@ -122,8 +123,15 @@ test("one match refresh serves results, draws, champions, visitors and reloads w
     assert.equal(titlePayload.country, "ARG");
     await db.prepare("UPDATE wta_snapshots SET payload_json = json_set(payload_json, '$.through', '2026-12-31') " +
         "WHERE kind = 'champions' AND scope = 'metadata'").run();
+    const unchanged = await db.prepare("SELECT kind, payload_json, fetched_at FROM wta_snapshots " +
+        "WHERE kind IN ('results', 'draws', 'title_tracking') ORDER BY kind").all();
+    time += 60000;
     await db.prepare("UPDATE wta_refresh_state SET next_refresh_at = 0 WHERE kind = 'matches'").run();
     await api.finish("/data/champions/refresh");
+    const repeated = await db.prepare("SELECT kind, payload_json, fetched_at FROM wta_snapshots " +
+        "WHERE kind IN ('results', 'draws', 'title_tracking') ORDER BY kind").all();
+    assert.deepEqual(repeated.results, unchanged.results);
+    assert.equal((await (await api.call("/data/results")).json()).snapshot.updated_at, new Date(time).toISOString());
     assert.equal((await (await api.call("/data/champions")).json()).snapshot.through, "2026-12-31",
         "a later saved coverage date must never move backward");
     assert.equal((await db.prepare("SELECT count(*) AS count FROM wta_titles").first()).count, 2, "repeated finals cannot duplicate titles");
@@ -411,7 +419,13 @@ test("automatic calendar collection runs at 20:00 and 10:00 Madrid and keeps the
     const saved = await db.prepare("SELECT fetched_at,expires_at FROM wta_snapshots " +
         "WHERE kind='calendar_source' AND scope='global'").first();
     assert.equal(saved.fetched_at, new Date(current).toISOString());
-    assert.equal(saved.expires_at, current + CALENDAR_TTL);
+    assert.equal(saved.expires_at, null, "one durable source supplies both the public cache and calendar history");
+    assert.equal((await db.prepare("SELECT count(*) AS count FROM wta_snapshots WHERE kind='wtarg:calendar_previous'")
+        .first()).count, 0);
+    const { call } = service(db, io());
+    assert.ok((await (await call("/data/wta-calendar")).json()).snapshot);
+    current += CALENDAR_TTL;
+    assert.equal((await (await call("/data/wta-calendar")).json()).snapshot, null);
 });
 
 test("calendar changes persist across refreshes and respect coverage and retention", async t => {

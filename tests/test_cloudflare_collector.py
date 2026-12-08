@@ -217,6 +217,44 @@ def test_normalized_metadata_only_change_does_not_mass_rewrite_rows(tmp_path):
     assert list(delta.delta_operations(before, after)) == []
 
 
+def test_stable_entry_keys_survive_reordering_and_legacy_slots_remain_compatible(tmp_path):
+    before, after = tmp_path / "before.sqlite", tmp_path / "after.sqlite"
+    model(before)
+    shutil.copy2(before, after)
+    for path, order in ((before, ("41", "42")), (after, ("42", "41"))):
+        with closing(sqlite3.connect(path)) as db, db:
+            for key in ("legacy", "stable"):
+                db.executemany(
+                    "INSERT INTO wtarg_entries(list_key,list_version,row_key,list_type,source_player_id,name) "
+                    "VALUES (?,1,?,'ALT',?,?)",
+                    [(key, f"row:{slot}", player, player) for slot, player in enumerate(order)],
+                )
+    with closing(sqlite3.connect(after)) as db, db:
+        db.execute("INSERT INTO wtarg_entries(list_key,list_version,row_key,list_type,source_player_id,name) "
+                   "VALUES ('new',1,'row:0','ALT','43','43')")
+    assert delta.stabilize_entry_keys(before, after, ["stable"]) == ["new", "stable"]
+    changes = list(delta.delta_operations(before, after))
+    assert [row["key"]["list_key"] for row in changes] == ["legacy", "legacy", "new"]
+    assert changes[-1]["key"]["row_key"].startswith("player:")
+
+
+def test_runtime_delta_keeps_withdrawals_but_omits_duplicate_checkpoint_baselines(tmp_path):
+    before, after = tmp_path / "before.sqlite", tmp_path / "after.sqlite"
+    model(before)
+    shutil.copy2(before, after)
+    with closing(sqlite3.connect(after)) as db, db:
+        db.executemany(
+            "INSERT INTO wtarg_entry_changes(change_key,tournament_key,list_key,source,action,list_type,name) "
+            "VALUES (?,'event','list','itf',?,'ALT','Player')",
+            [("last-seen", "baseline"), ("confirmed", "withdrawn")],
+        )
+    target = tmp_path / "delta.json"
+    report = delta.write_delta_plan(before, after, target, checkpoint_entry_baselines=True)
+    assert report["operationsByTable"] == {"wtarg_entry_changes": 1}
+    assert json.loads(target.read_text(encoding="utf-8"))[0][0]["after"]["action"] == "withdrawn"
+    assert len(list(delta.delta_operations(before, after))) == 2
+
+
 def test_disabled_runner_preserves_recovered_wtn_without_calling_service(tmp_path, monkeypatch):
     monkeypatch.setattr(runner, "PENDING", tmp_path / "pending.json")
     monkeypatch.setattr(runner, "SUMMARY", tmp_path / "summary.json")

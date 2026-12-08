@@ -9,6 +9,14 @@ import worker from "./worker-source.mjs";
 
 const now = Date.parse("2026-11-12T12:15:00Z");
 const payload = { koGroups: [{ rounds: [{ matches: [{ teams: [{ players: [{ nationality: "ARG" }] }, {}] }] }] }] };
+const timestamp = time => new Date(time).toISOString();
+const runAt = (env, time, fetcher) => scheduledItfDrawSource(env, { now: time, clock: () => time, fetcher });
+
+async function readAttempts(db) {
+    const { results } = await db.prepare("SELECT scope,payload_json FROM wta_snapshots " +
+        "WHERE kind='wtarg:itf_drawsheet_attempts' ORDER BY scope").all();
+    return results.flatMap(row => JSON.parse(row.payload_json).map(entry => ({ day: row.scope.slice(0, 10), ...entry })));
+}
 
 async function setup(t) {
     const mf = new Miniflare({ script: "export default {fetch() {return new Response('local')}}", modules: true,
@@ -35,12 +43,12 @@ async function setup(t) {
 test("the Worker fetches eligible singles once per slot and saves the shared response", async t => {
     const env = await setup(t), urls = [];
     const fetcher = async url => { urls.push(url); return Response.json(payload); };
-    await scheduledItfDrawSource(env, { now: now - 60000, fetcher });
-    await scheduledItfDrawSource(env, { now, fetcher });
-    await scheduledItfDrawSource(env, { now: now + 1000, fetcher });
+    await runAt(env, now - 60000, fetcher);
+    await runAt(env, now, fetcher);
+    await runAt(env, now + 1000, fetcher);
     await pruneSharedData(env.ENTRY_LISTS_DB, now + 60000);
-    await scheduledItfDrawSource(env, { now: now + 60000, fetcher });
-    await scheduledItfDrawSource(env, { now: now + 120000, fetcher });
+    await runAt(env, now + 60000, fetcher);
+    await runAt(env, now + 120000, fetcher);
     assert.deepEqual(urls.map(url => [url.hostname, url.searchParams.get("tournamentId"),
         url.searchParams.get("eventClassificationCode"), url.searchParams.get("matchTypeCode")]),
     [["www.world.tennis", "100", "Q", "S"], ["www.world.tennis", "100", "M", "S"]]);
@@ -52,9 +60,11 @@ test("the Worker fetches eligible singles once per slot and saves the shared res
     assert.equal(getWtargCollectorRoute("/wtarg/internal/v1/itf-drawsheet/100_D_0"), null);
     const daily = await env.ENTRY_LISTS_DB.prepare("SELECT payload_json FROM wta_snapshots " +
         "WHERE kind='wtarg:itf_drawsheet_daily' AND scope='2026-11-12'").first();
-    assert.deepEqual(JSON.parse(daily.payload_json), {
-        slots_started: 1, draws_queued: 2, requests: 2, valid_draws: 2, draws_saved: 2, draws_checked: 2,
-    });
+    assert.deepEqual(JSON.parse(daily.payload_json), { slots_started: 1, draws_queued: 2 });
+    assert.deepEqual(await readAttempts(env.ENTRY_LISTS_DB), ["Q", "M"].map((draw, index) => ({
+        day: "2026-11-12", timestamp: timestamp(now + index * 60000), event_id: "100", draw, week: 0,
+        outcome: "valid_draws", http_status: 200, counts: { requests: 1, valid_draws: 1, draws_saved: 1, draws_checked: 1 },
+    })));
 });
 
 test("the public menu and bracket appear from ITF collection before a site release", async t => {
@@ -139,43 +149,44 @@ test("the public menu and bracket appear from ITF collection before a site relea
 test("a blocked response waits before its one retry and keeps the last good drawsheet", async t => {
     const env = await setup(t);
     const fetcher = async () => Response.json(payload);
-    await scheduledItfDrawSource(env, { now, fetcher });
-    await scheduledItfDrawSource(env, { now: now + 60000, fetcher });
+    await runAt(env, now, fetcher);
+    await runAt(env, now + 60000, fetcher);
     const slot = now + 30 * 60000;
     let attempts = 0;
     const blocked = async () => { attempts++; return new Response("<html>blocked</html>"); };
-    await scheduledItfDrawSource(env, { now: slot, fetcher: blocked });
-    await scheduledItfDrawSource(env, { now: slot + 13000, fetcher: blocked });
+    await runAt(env, slot, blocked);
+    await runAt(env, slot + 13000, blocked);
     assert.equal(attempts, 1);
     assert.equal((await readItfDrawSource(env.ENTRY_LISTS_DB, env, "100_Q_0", slot + 13000)).retry, false);
-    await scheduledItfDrawSource(env, { now: slot + 60000, fetcher: blocked });
+    await runAt(env, slot + 60000, blocked);
     assert.equal(attempts, 2);
     const kept = await readItfDrawSource(env.ENTRY_LISTS_DB, env, "100_Q_0", slot + 60000);
     assert.equal(kept.retry, true);
     assert.deepEqual(kept.data, payload);
     assert.equal(kept.fetched_at, new Date(now).toISOString());
+    const blocks = (await readAttempts(env.ENTRY_LISTS_DB)).filter(entry => entry.outcome === "html_blocks");
+    assert.deepEqual(blocks.map(entry => [entry.timestamp, entry.http_status, entry.counts.retries ?? 0,
+        entry.counts.blocked_after_retry ?? 0]),
+    [[timestamp(slot), 200, 0, 0], [timestamp(slot + 60000), 200, 1, 1]]);
 });
 
 test("redirects and network errors allow native fallback without following redirects", async t => {
     const env = await setup(t);
-    await scheduledItfDrawSource(env, { now, fetcher: async (_url, options) => {
+    await runAt(env, now, async (_url, options) => {
         assert.equal(options.redirect, "manual");
         return Response.redirect("https://example.net/drawsheet");
-    } });
+    });
     const nextMinute = now + 60000;
-    await scheduledItfDrawSource(env, { now: nextMinute, fetcher: async () => {
+    await runAt(env, nextMinute, async () => {
         throw new TypeError("Network connection failed");
-    } });
+    });
     for (const code of ["M", "Q"]) {
         const result = await readItfDrawSource(env.ENTRY_LISTS_DB, env, `100_${code}_0`, nextMinute);
         assert.equal(result.retry, true);
     }
-    const daily = await env.ENTRY_LISTS_DB.prepare("SELECT payload_json FROM wta_snapshots " +
-        "WHERE kind='wtarg:itf_drawsheet_daily' AND scope='2026-11-12'").first();
-    assert.deepEqual(JSON.parse(daily.payload_json), {
-        slots_started: 1, draws_queued: 2, requests: 2, redirects: 1, network_errors: 1,
-        fallback_eligible: 2, draws_checked: 2,
-    });
+    assert.deepEqual((await readAttempts(env.ENTRY_LISTS_DB)).map(entry =>
+        [entry.outcome, entry.http_status, entry.counts.fallback_eligible]),
+    [["redirects", 302, 1], ["network_errors", null, 1]]);
 });
 
 test("busy slots use a second request only after the shared 13-second delay", async t => {
@@ -186,21 +197,26 @@ test("busy slots use a second request only after the shared 13-second delay", as
     await scheduledItfDrawSource(env, { now, clock: () => current, wait: async delay => { current += delay; },
         fetcher: async () => { timestamps.push(current); return Response.json(payload); } });
     assert.deepEqual(timestamps, [now, now + 13000]);
+    assert.deepEqual((await readAttempts(env.ENTRY_LISTS_DB)).map(entry => entry.timestamp), timestamps.map(timestamp));
 });
 
 test("daily data uses Madrid dates and distinguishes HTTP blocks, recovered retries and unpublished draws", async t => {
     const env = await setup(t);
     const evening = Date.parse("2026-11-12T22:45:00Z");
-    await scheduledItfDrawSource(env, { now: evening, fetcher: async () => new Response(null, { status: 429 }) });
+    await runAt(env, evening, async () => new Response(null, { status: 429 }));
     const localMidnight = Date.parse("2026-11-12T23:00:00Z");
-    await scheduledItfDrawSource(env, { now: localMidnight, fetcher: async () => Response.json(payload) });
-    await scheduledItfDrawSource(env, { now: localMidnight + 60000,
-        fetcher: async () => Response.json({ koGroups: [] }) });
-    const { results } = await env.ENTRY_LISTS_DB.prepare("SELECT scope,payload_json FROM wta_snapshots " +
-        "WHERE kind='wtarg:itf_drawsheet_daily' ORDER BY scope").all();
-    assert.deepEqual(results.map(row => [row.scope, JSON.parse(row.payload_json)]), [
-        ["2026-11-12", { slots_started: 1, draws_queued: 2, requests: 1, http_429: 1 }],
-        ["2026-11-13", { requests: 2, retries: 1, valid_draws: 1, draws_saved: 1, recovered_after_block: 1,
-            draws_checked: 2, unpublished_draws: 1 }],
+    await runAt(env, localMidnight, async () => Response.json(payload));
+    await runAt(env, localMidnight + 60000, async () => Response.json({ koGroups: [] }));
+    const log = await readAttempts(env.ENTRY_LISTS_DB);
+    assert.deepEqual(log.map(entry => [entry.day, entry.timestamp, entry.outcome, entry.http_status]), [
+        ["2026-11-12", timestamp(evening), "http_429", 429],
+        ["2026-11-13", timestamp(localMidnight), "valid_draws", 200],
+        ["2026-11-13", timestamp(localMidnight + 60000), "unpublished_draws", 200],
     ]);
+    assert.equal(log[0].counts.retries, undefined);
+    assert.equal(log[1].counts.recovered_after_block, 1);
+    assert.equal(log[1].counts.retries, 1);
+    await pruneSharedData(env.ENTRY_LISTS_DB, localMidnight + 35 * 86400000);
+    assert.deepEqual((await readAttempts(env.ENTRY_LISTS_DB)).map(entry => entry.timestamp),
+        [timestamp(localMidnight), timestamp(localMidnight + 60000)]);
 });

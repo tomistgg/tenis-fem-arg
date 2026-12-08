@@ -1,0 +1,218 @@
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import test from "node:test";
+import { build } from "esbuild";
+import { Miniflare } from "miniflare";
+import { scheduledItfCalendarEntries } from "./itf-calendar-entries.mjs";
+import { scheduledItfDrawSource } from "./itf-draw-source.mjs";
+import { scheduledBjkcSource } from "./bjkc-source.mjs";
+import { scheduledItfProfiles } from "./itf-profile-source.mjs";
+import worker from "./worker-source.mjs";
+
+const event = { tournamentName: "W35 Nuevo", tournamentKey: "W-ITF-ARG-2026-004", category: "W35",
+    hostNationCode: "ARG", surfaceDesc: "Clay", startDate: "2026-11-09T00:00:00", endDate: "2026-11-15T00:00:00" };
+const tournament = { tournamentGroup: { id: 10, name: "Example" }, year: 2026, city: "Example", level: "WTA 125",
+    countryCode: "ARG", startDate: "2026-11-09", endDate: "2026-11-15" };
+const calendar = (items = [event], totalItems = items.length) => Response.json({ items, totalItems });
+const blocked = () => new Response("<html>Unavailable</html>", { headers: { "Content-Type": "text/html" } });
+const player = (id, name, country) => ({ playerId: id, givenName: "Ana", familyName: name, nationalityCode: country, worldRating: "12.30" });
+const entry = (pos, p, information = "") => ({ positionDisplay: pos, players: [p], information });
+const acceptance = (withdrawn = "04 Nov 2026") => Response.json([{ playerTypeDesc: "Women's", entryClassifications: [
+    { entryClassificationCode: "MDA", entries: [entry("1", player(800, "Dos", "ARG")),
+        { positionDisplay: "2", players: null, isExemption: true }] },
+    { entryClassificationCode: "W", entries: [entry("1", player(801, "Uno", "ITA"), `Withdrawal ${withdrawn}`)] },
+] }]);
+
+async function setup(t, script) {
+    const mf = new Miniflare({ modules: true, script: script || "export default {fetch() {return new Response('local')}}",
+        compatibilityDate: "2026-07-30", d1Databases: { ENTRY_LISTS_DB: "native-catalogues" },
+        bindings: { WTARG_WTA_DRAW_SOURCE_ENABLED: "true" } });
+    t.after(() => mf.dispose());
+    const db = await mf.getD1Database("ENTRY_LISTS_DB");
+    for (const name of ["shared-schema.sql", "wtarg-schema.sql"]) {
+        const sql = await readFile(new URL(name, import.meta.url), "utf8");
+        for (const statement of sql.replace(/^--.*$/gm, "").split(";").filter(part => part.trim())) {
+            await db.prepare(statement).run();
+        }
+    }
+    return { mf, db, env: { ENTRY_LISTS_DB: db, WTARG_ITF_CALENDAR_ENABLED: "true",
+        WTARG_ITF_ENTRIES_ENABLED: "true", WTARG_ITF_DRAW_SOURCE_ENABLED: "true" } };
+}
+
+async function read(path, env) {
+    const response = await worker.fetch(new Request(`https://relay.example/wtarg/v1/${path}`), env);
+    assert.equal(response.status, 200);
+    return (await response.json()).snapshot;
+}
+
+test("only a complete calendar becomes visible and a blocked page preserves accepted dates", async t => {
+    const { env } = await setup(t);
+    const advance = (when, fetcher) => scheduledItfCalendarEntries(env, { now: Date.parse(when), fetcher });
+    const older = { ...event, tournamentKey: "W-ITF-ARG-2026-003", tournamentName: "W35 Earlier" };
+    await advance("2026-11-08T06:00:00Z", async url => {
+        assert.equal(url.searchParams.get("skip"), "0");
+        return calendar([older, older], 3);
+    });
+    assert.equal(await read("itf-calendar", env), null);
+    await advance("2026-11-08T06:01:00Z", async url => {
+        assert.equal(url.searchParams.get("skip"), "2");
+        return calendar([event], 3);
+    });
+    const accepted = await read("itf-calendar", env);
+    assert.equal(accepted.items.length, 2);
+    assert.deepEqual(accepted.changes, []);
+    await advance("2026-11-08T18:00:00Z", async () => blocked());
+    assert.deepEqual(await read("itf-calendar", env), accepted);
+    await advance("2026-11-08T18:15:00Z", async () => calendar([{ ...older, surfaceDesc: "Hard" }, event]));
+    assert.deepEqual((await read("itf-calendar", env)).changes[0].changes[0].fields, ["surface"]);
+});
+
+test("acceptance lists use Madrid slots and the existing Wednesday withdrawals boundary", async t => {
+    const { env, db } = await setup(t);
+    await db.prepare(`INSERT INTO wtarg_tournaments(tournament_key,source,name,start_date,end_date,category,updated_at)
+        VALUES('test','itf','W35 Nuevo','2026-11-09','2026-11-15','W35','2026-11-01')`).run();
+    await db.prepare("INSERT INTO wtarg_tournament_sources(source,source_event_key,tournament_key) VALUES('itf',?,'test')")
+        .bind("w-itf-arg-2026-004").run();
+    t.mock.method(Date, "now", () => Date.parse("2026-11-08T07:00:00Z"));
+    const advance = (when, fetcher) => scheduledItfCalendarEntries(env, { now: Date.parse(when), fetcher });
+    await advance("2026-11-08T04:59:00Z", () => assert.fail("Before the Madrid slot"));
+    await advance("2026-11-08T05:00:00Z", async url => {
+        assert.equal(url.pathname.split("/").at(-1), "GetAcceptanceList");
+        return acceptance("27 Oct 2026");
+    });
+    const [{ deadline, withdrawals, players }] = (await read("itf-entries", env)).models;
+    assert.equal(deadline, "2026-10-28");
+    assert.deepEqual(withdrawals, []);
+    assert.equal(players[0].player_id, "800");
+    assert.equal(players[1].name, "(Special Exempt)");
+    await advance("2026-11-08T05:10:00Z", () => assert.fail("This slot already finished"));
+    await advance("2026-11-08T07:00:00Z", async () => acceptance());
+    assert.equal((await read("itf-entries", env)).models[0].withdrawals[0].date, "2026-11-04");
+    const prior = await read("itf-entries", env);
+    await advance("2026-11-08T09:00:00Z", async () => blocked());
+    assert.deepEqual(await read("itf-entries", env), prior);
+});
+
+test("an ITF tournament can reach the draw picker before the native collector knows its ID", async t => {
+    const { env } = await setup(t);
+    const now = Date.parse("2026-11-08T06:15:00Z");
+    t.mock.method(Date, "now", () => now);
+    await scheduledItfCalendarEntries(env, { now: now - 15 * 60000, fetcher: async () => calendar() });
+    const match = { matchId: 1, matchTypeCode: "S", teams: [
+        { players: [{ ...player(800, "Dos", "ARG"), nationality: "ARG" }] },
+        { players: [{ ...player(801, "Uno", "ITA"), nationality: "ITA" }] },
+    ] };
+    const calls = [];
+    const fetcher = async url => {
+        const path = url.pathname.split("/").at(-1);
+        calls.push(path);
+        return path === "GetEventFilters" ? Response.json({ tournamentId: 700, circuitCode: "WT", filters: [
+            { valueCode: "S", subFilter: [{ valueCode: "M" }] },
+        ] }) : Response.json({ koGroups: [{ rounds: [{ roundDesc: "Final", matches: [match] }] }] });
+    };
+    for (const minute of [0, 1]) await scheduledItfDrawSource(env, { now: now + minute * 60000,
+        clock: () => now + minute * 60000, fetcher });
+    assert.deepEqual(calls, ["GetEventFilters", "GetDrawsheet"]);
+    assert.equal((await read("itf-draws", env)).tournaments[0].key, "w-itf-arg-2026-004");
+    assert.equal((await read("draw-results/itf/w-itf-arg-2026-004/MDS", env)).draw.players.length, 2);
+});
+
+const team = (id, name, score, winning = false) => `<tr class="match-table__row ${winning ? "is-winner" : ""}">
+    <th><a class="match-table__player" data-player-id="${id}"><span class="match-table__player-fullname">${name}</span>
+    <span class="match-table__player-flag"><img alt="ARG"></span></a></th>
+    <td class="match-table__score-cell js-score-set-1a">${score}</td></tr>`;
+const draw = (type, participants) => `<div class="tournament-draw__tab" data-event-type="${type}">
+    <div class="js-round-container" data-round-index="0"><h2 class="tournament-draw__round-title">Final</h2>
+    <div class="js-match-status js-match-10-2026-${type}001" data-status="F" data-winner-id="1"><table>${participants}</table></div>
+    </div></div>`;
+
+test("the official WTA draw page supplies new qualifying and main brackets without a site release", async t => {
+    const source = `<div data-widget="tournament-draw/draw-controller" data-event-id="10" data-event-year="2026">
+        ${draw("LS", team(1, "A. Dos", 6, true) + team(2, "B. Uno", 4))}
+        ${draw("RS", team(3, "C. Tres", 4) + team(4, "D. Cuatro", 6, true))}</div>`;
+    const now = Date.parse("2026-11-08T12:00:00Z");
+    const bundle = await build({ bundle: true, format: "esm", platform: "browser", write: false,
+        stdin: { resolveDir: import.meta.dirname, contents: `
+            import { scheduledWtaDrawSource } from './wta-draw-source.mjs';
+            import worker from './worker-source.mjs';
+            export default { async fetch(request, env) {
+                Date.now = () => ${now};
+                if (request.method === 'POST') {
+                    await scheduledWtaDrawSource(env, {fetcher: async url => {
+                        if (!url.endsWith('/10/example/2026/draws/')) throw new Error('Wrong official draw URL');
+                        return new Response(request.body, {headers: {'Content-Type':'text/html'}});
+                    }});
+                    return new Response(null, {status:204});
+                }
+                return worker.fetch(request, env);
+            } };
+        ` } });
+    const { mf, db } = await setup(t, bundle.outputFiles[0].text);
+    await db.prepare("INSERT INTO wta_snapshots(kind,scope,payload_json,fetched_at) VALUES('wtarg:calendar_previous','global',?,?)")
+        .bind(JSON.stringify({ items: [tournament] }), new Date(now - 3600000).toISOString()).run();
+    const post = await mf.dispatchFetch("https://relay.example/", { method: "POST", body: source });
+    assert.equal(post.status, 204, await post.text());
+    const menu = await (await mf.dispatchFetch("https://relay.example/wtarg/v1/wta-draws")).json();
+    assert.deepEqual(menu.snapshot.tournaments[0].types, ["MDS", "QS"]);
+    const result = await (await mf.dispatchFetch("https://relay.example/wtarg/v1/draw-results/wta/10/2026/QS")).json();
+    assert.equal(result.snapshot.draw.matches[0].score, "64");
+    assert.equal(result.snapshot.draw.matches[0].winner_pos, 2);
+    const roster = await (await mf.dispatchFetch("https://relay.example/wtarg/v1/wta-schedule")).json();
+    assert.deepEqual(roster.snapshot.rosters.map(draw => [draw.type, draw.players.length, draw.complete]),
+        [["MDS", 2, true], ["QS", 2, true]]);
+});
+
+test("the BJK Cup job waits for April or November and publishes verified ties once per Madrid day", async t => {
+    const { env } = await setup(t);
+    env.WTARG_BJKC_SOURCE_ENABLED = "true";
+    const id = "b8f2f667-14a0-4a0c-acfb-26056799af35", match = "0709266e-00e4-46ff-81b7-8168495a307b";
+    const side = (id, name, country, score) => ({ id, sideSets: [{ setNumber: 1, setScore: score }],
+        sidePlayer: [{ player: { _admin_name: name, person: { lastName: name, country: { ISOcode: country } } } }] });
+    const fetcher = async url => url.pathname.includes("wcotDrawsModeled") ? Response.json({ data: [{ events: [
+        { name: "Qualifiers", draws: [{ content: JSON.stringify([{ ties: [{ id, homeNation: { nationISO: "ARG" },
+            awayNation: { nationISO: "JPN", nation: "Japan" } }] }]) }] },
+    ] }] }) : Response.json({ data: { tie: { id, _name: "W-FC-2026-ARG-JPN", endDate: "2026-11-22T23:59:59Z",
+        matches: [{ id: match, winnerSideId: "arg", dateStartLocal: "2026-11-21", actualStartDate: "2026-11-21T02:00:00Z",
+            sides: [side("arg", "Ana", "ARG", 6), side("jpn", "Bea", "JPN", 4)] }],
+    } } });
+    const run = (time, fetch) => scheduledBjkcSource(env, { now: Date.parse(time), fetcher: fetch });
+    await run("2026-09-06T00:00:00Z", () => assert.fail("Outside the two collection months"));
+    await run("2026-11-22T12:00:00Z", fetcher);
+    assert.equal(await read("bjkc-results", env), null);
+    await run("2026-11-22T12:01:00Z", fetcher);
+    const published = await read("bjkc-results", env);
+    assert.equal(published.ties[0].matches[0].date, "2026-11-21");
+    assert.equal(published.ties[0].matches[0].score, "6-4");
+    await run("2026-11-22T20:00:00Z", () => assert.fail("Already completed this Madrid day"));
+    await run("2026-11-23T12:00:00Z", async () => blocked());
+    assert.deepEqual(await read("bjkc-results", env), published);
+});
+
+test("ITF profiles at 02:00 Madrid select singles players and a provider block pauses the job", async t => {
+    const { db, env } = await setup(t);
+    env.WTARG_ITF_PROFILES_ENABLED = "true";
+    await db.prepare("INSERT INTO wtarg_tournaments(tournament_key,source,name,updated_at) VALUES('t','itf','W15 Test','2026-11-20')").run();
+    for (const [index, discipline] of [[1, "D"], [2, "S"], [3, "S"], [4, "S"]]) {
+        const key = String(index);
+        await db.prepare("INSERT INTO wtarg_players(player_key,display_name,name_key,country,updated_at) VALUES(?,?,?,'ARG','2026-11-20')")
+            .bind(key, `Player ${index}`, `PLAYER ${index}`).run();
+        await db.prepare("INSERT INTO wtarg_player_ids(source,source_id,player_key,is_primary) VALUES('itf',?,?,1)")
+            .bind(`80000000${index}`, key).run();
+        await db.prepare(`INSERT INTO wtarg_matches(source,source_match_key,tournament_key,played_on,discipline,updated_at)
+            VALUES('itf',?,'t','2026-11-20',?,'2026-11-20')`).bind(key, discipline).run();
+        await db.prepare(`INSERT INTO wtarg_match_participants(source,source_match_key,side,position,player_key,name,country)
+            VALUES('itf',?,0,1,?,?,'ARG')`).bind(key, key, `Player ${index}`).run();
+    }
+    const run = (time, fetcher) => scheduledItfProfiles(env, { now: Date.parse(time), fetcher });
+    await run("2026-11-21T00:59:00Z", () => assert.fail("Before the Madrid slot"));
+    await run("2026-11-21T01:00:00Z", async url => {
+        assert.equal(url.searchParams.get("playerId"), "800000002");
+        return Response.json({ playerId: 800000002, FullName: "Player Two", birthYear: 2005, playHand: "R" });
+    });
+    await run("2026-11-21T01:01:00Z", async url => {
+        assert.equal(url.searchParams.get("playerId"), "800000003");
+        return blocked();
+    });
+    await run("2026-11-21T01:03:00Z", () => assert.fail("Provider is blocked for the rest of the slot"));
+    assert.deepEqual((await read("itf-profiles", env)).profiles, { "800000002": { year: 2005, name: "Player Two" } });
+});

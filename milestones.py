@@ -612,4 +612,10 @@ def build_milestones_data(
                 "expiredRows": expired_rows,
             }
         )
-    return {"historical": historical, "active": active}
+    ranking_facts = [
+        [display_names.get(key, key.title()), first_ranked.get(key, ""), last_ranked.get(key, ""), dobs.get(key, "")]
+        for key in sorted(set(first_ranked) | set(dobs))
+    ]
+    return {"historical": historical, "active": active, "liveInputs": {
+        "rankingFacts": ranking_facts, "schedules": schedules,
+    }}

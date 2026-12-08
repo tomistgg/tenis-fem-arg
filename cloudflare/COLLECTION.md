@@ -85,22 +85,108 @@ consumes the saved response and can make its normal fallback request after a fai
 Keep the existing publication runs while checking that draw, match-date and retention behavior
 matches the native baseline.
 
+### Cloudflare previews for tournament data
+
+The Worker can run three new source jobs with the existing D1 binding. The flags below are off in
+the production configuration. The scheduled GitHub jobs continue to provide the accepted baseline
+during validation.
+
+| Worker variable | Cloudflare source and site behavior |
+| --- | --- |
+| `WTARG_ITF_CALENDAR_ENABLED=true` | Collect all pages of the official ITF calendar at **07:00 and 19:00 Madrid**. Publish the complete calendar and three days of changes together. Eligible new tournaments can resolve their event IDs and enter the existing ITF draw queue. |
+| `WTARG_ITF_ENTRIES_ENABLED=true` | Collect eligible ITF entries at **06:00, 08:00, and 10:00 Madrid**. Share the existing ITF pacing gate, stop at draw publication, and use the official dated withdrawals and existing Wednesday cutoff. |
+| `WTARG_WTA_DRAW_SOURCE_ENABLED=true` | Check official WTA draw pages every **30 minutes**. Serve qualifying, main singles and doubles brackets directly once the published draw structure validates. The saved PDF bracket is available when a live draw cannot be validated. |
+
+All three reuse the existing database and storage reserve. A blocked or incomplete provider response
+keeps the previous accepted data. Use the existing [Worker dry run](worker/DEPLOY.md) before enabling a
+flag. Verify provider reachability, pre-event WTA bracket parity, and actual production CPU and D1
+usage within the Free limits before retiring the matching native collection. The canonical ITF
+calendar API and calendar webpage returned block HTML in the December 8 check.
+
+### Cloudflare previews for Schedule, points, and national team history
+
+Schedule and Tour Planner can combine the saved site baseline with the shared WTA calendar and
+rankings, accepted ITF calendar and entries, and published singles rosters. Points Breakdown and
+Tour Planner use draw sizes carried by verified live results and rosters. Firsts & Points can rebuild
+its career and ranking-window tables in the browser from the accepted match archive, the live
+additions, birth years and compact Argentine ranking observations. All of these reads use saved data.
+
+Fed/BJK Cup keeps the reviewed series, captains, and debut order from the accepted baseline. In
+April and November, `WTARG_BJKC_SOURCE_ENABLED=true` lets the Worker check Argentina's ties once per
+Madrid day, one provider response per invocation. New debuts use the provider's venue-local match
+date and start time. Players who debut in the same doubles match receive consecutive numbers in
+surname order. Existing reviewed rows keep their numbers.
+
+`WTARG_ITF_PROFILES_ENABLED=true` makes eligible singles profile details due at **02:00 Madrid**.
+The Worker uses the existing ITF pacing gate and reads the saved profile if the provider is blocked.
+The December 8 official player-details check returned block HTML. The official BJK Cup series and
+tie requests returned valid JSON, including the match's venue-local date.
+
+After the live Worker feeds are verified, set the corresponding GitHub repository variables
+`WTARG_BJKC_SOURCE_ENABLED` and `WTARG_ITF_PROFILES_ENABLED` to `true` to stop those native fetches.
+`WTARG_DRAW_SIZES_FROM_CLOUDFLARE=true` on GitHub skips the native draw-size updater after saved
+and live draw-size coverage has been checked. The settings currently default to the existing
+collector. The tournament-feed rollout above is required to exercise the complete live path.
+
+### ITF drawsheet request log
+
+The Worker records each outbound drawsheet attempt, including retries, for 35 days. Each record
+has the request start time in UTC, tournament ID, draw, week, HTTP status when available, and
+outcome. Valid responses, HTML blocks, HTTP 403 and 429, and other outcomes remain distinct.
+The same record tracks whether the drawsheet was saved or the draw became eligible for native
+fallback. The log covers the Worker's requests.
+
+The records are appended to hourly buckets in the existing D1 table. Each request uses one log
+update, and the existing expiry cleanup removes old buckets. The daily records retain their
+queue totals and the aggregate counts from before individual logging began.
+
+Run this read-only query to list every recorded request for a Madrid date. Set the two scope
+bounds to the start of that date and the next date. The time gap is measured between consecutive
+recorded requests in the selected window.
+
+```sql
+WITH requests AS (
+    SELECT json_extract(a.value, '$.timestamp') AS timestamp_utc,
+        json_extract(a.value, '$.event_id') AS event_id,
+        json_extract(a.value, '$.draw') AS draw,
+        json_extract(a.value, '$.week') AS edition_week,
+        json_extract(a.value, '$.outcome') AS outcome,
+        json_extract(a.value, '$.http_status') AS http_status,
+        coalesce(json_extract(a.value, '$.counts.retries'), 0) AS retry,
+        coalesce(json_extract(a.value, '$.counts.draws_saved'), 0) AS saved
+    FROM wta_snapshots s CROSS JOIN json_each(s.payload_json) a
+    WHERE s.kind = 'wtarg:itf_drawsheet_attempts' AND s.scope >= '2026-12-08' AND s.scope < '2026-12-09'
+)
+SELECT *, round(86400 * (julianday(timestamp_utc) -
+    julianday(lag(timestamp_utc) OVER (ORDER BY timestamp_utc))), 3) AS seconds_since_previous
+FROM requests ORDER BY timestamp_utc;
+```
+
 ### Daily ITF drawsheet report
 
-The Worker keeps one counter record per Madrid day for 35 days. It counts provider attempts,
-including retries, and distinguishes HTTP 403, HTTP 429 and HTML block pages from unpublished
-draws, invalid data, redirects, timeouts and other errors. A successful fetch and a saved response
-are tracked separately. Failed draws are eligible for native fallback once the Worker finishes
-trying. The counters record that eligibility and count the Worker's requests.
-
 Run this read-only query on the shared D1 database for the December 7–13, 2026 rollout week.
-Each row represents one Madrid day. A day with no counter record is labeled `no data`.
+It combines the earlier daily counters with the new request records, including on the deployment
+date. Each row represents one Madrid day. A day with no counter or request record is labeled
+`no data`.
 
 ```sql
 WITH RECURSIVE days(day) AS (
     VALUES('2026-12-07') UNION ALL SELECT date(day, '+1 day') FROM days WHERE day < '2026-12-13'
+), metrics AS (
+    SELECT d.day, c.key, c.value
+    FROM days d JOIN wta_snapshots s ON s.kind = 'wtarg:itf_drawsheet_daily' AND s.scope = d.day
+    CROSS JOIN json_each(s.payload_json) c
+    UNION ALL
+    SELECT d.day, c.key, c.value
+    FROM days d JOIN wta_snapshots s ON s.kind = 'wtarg:itf_drawsheet_attempts'
+        AND s.scope >= d.day AND s.scope < date(d.day, '+1 day')
+    CROSS JOIN json_each(s.payload_json) a CROSS JOIN json_each(a.value, '$.counts') c
+), totals AS (
+    SELECT day, json_group_object(key, total) AS payload_json
+    FROM (SELECT day, key, sum(value) AS total FROM metrics GROUP BY day, key)
+    GROUP BY day
 ), daily AS (
-    SELECT day, CASE WHEN scope IS NULL THEN 'no data' ELSE 'recorded' END AS status,
+    SELECT d.day, CASE WHEN totals.day IS NULL THEN 'no data' ELSE 'recorded' END AS status,
         json_extract(payload_json, '$.slots_started') AS slots_started,
         json_extract(payload_json, '$.draws_queued') AS draws_queued,
         json_extract(payload_json, '$.draws_checked') AS draws_checked,
@@ -121,7 +207,7 @@ WITH RECURSIVE days(day) AS (
         coalesce(json_extract(payload_json, '$.network_errors'), 0) AS network_errors,
         coalesce(json_extract(payload_json, '$.other_http_errors'), 0) AS other_http_errors,
         coalesce(json_extract(payload_json, '$.storage_errors'), 0) AS storage_errors
-    FROM days LEFT JOIN wta_snapshots ON kind = 'wtarg:itf_drawsheet_daily' AND scope = day
+    FROM days d LEFT JOIN totals ON totals.day = d.day
 )
 SELECT *, round(100.0 * (http_403 + http_429 + html_blocks) / nullif(requests, 0), 1) AS blocked_percent
 FROM daily ORDER BY day;
@@ -240,6 +326,19 @@ across the account. Before writing normalized rows, the collector checks that th
 fits its remaining reserve, including new source chunks, public parts and commit overhead. The
 local delta planner also checks its own allowance. The undo journal has a 20 MiB ceiling, and
 storage, body and response limits apply before acceptance.
+
+The Worker checks the lease, journal totals and every row in one guard statement per batch.
+The reserve allows ten writes per changed row and eight per batch, including rollback.
+New entry lists use provider IDs for row identity when available. Existing positional keys
+stay valid until their rows naturally retire. Routine collectors retain the last-seen entry
+baselines in the lossless source checkpoint and publish confirmed withdrawals to D1.
+The private run report includes planned changes by table.
+
+After deploying a Worker that advertises static history support, set the GitHub Actions
+repository variable `WTARG_STATIC_HISTORY_ENABLED` to `true` to include public match history in
+the existing immutable Pages bundle. The collector verifies newly uploaded history parts before
+accepting the release. A history change can trigger a Pages deployment, so review deployment
+volume during rollout. Runners keep using the D1 publication path when this setting is off.
 
 Cleanup is bounded and restricted to this collector's snapshot namespaces. It preserves current
 and previous accepted generations, static backing proofs, active staging, pending undo and verified

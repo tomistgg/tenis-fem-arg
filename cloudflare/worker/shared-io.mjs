@@ -157,7 +157,7 @@ export function createSharedIO(db, { now = Date.now, fetch: upstream = globalThi
     async function cached(kind, scope, ttl) {
         try {
             const row = await db.prepare("SELECT payload_json, fetched_at, expires_at FROM wta_snapshots " +
-                "WHERE kind = ? AND scope = ? AND expires_at > ?").bind(kind, scope, now()).first();
+                "WHERE kind = ? AND scope = ? AND (expires_at IS NULL OR expires_at > ?)").bind(kind, scope, now()).first();
             const fetched = Date.parse(row?.fetched_at);
             if (!row || !Number.isFinite(fetched) || fetched > now() + 1000 || now() - fetched >= ttl) return null;
             return JSON.parse(row.payload_json);

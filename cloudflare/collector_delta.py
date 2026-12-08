@@ -5,6 +5,7 @@ from __future__ import annotations
 import gc
 import json
 import sqlite3
+from collections import Counter
 from contextlib import closing
 from pathlib import Path
 
@@ -12,6 +13,7 @@ from canonical_data import PlayerIdentityIndex
 from cloudflare.assess_import import ARCHIVE_FIELDS, ROOT, insert, json_text, ranking_weeks, read_json
 from cloudflare.import_rankings import _raw_weeks, ranking_archive_reference
 from cloudflare.rehearse_import import TABLE_ORDER, prepare_records, schema_keys
+from cloudflare.source_checkpoint import MAX_STABLE_ENTRY_LISTS, digest
 
 TABLES = tuple(name for name in TABLE_ORDER if name != "wta_snapshots")
 DELETABLE = {"wtarg_rankings", "wtarg_entry_lists", "wtarg_entries", "wtarg_calendar_changes", "wtarg_source_state"}
@@ -71,9 +73,37 @@ def runtime_ranking_archives(before_path: Path, after_path: Path, previous: dict
     return result
 
 
+def stabilize_entry_keys(before_path: Path, after_path: Path, saved_lists: list[str]) -> list[str]:
+    """Keep accepted positional keys for legacy lists and assign stable IDs to new lists."""
+    with (closing(sqlite3.connect(before_path.resolve().as_uri() + "?mode=rw", uri=True)) as before,
+          closing(sqlite3.connect(after_path.resolve().as_uri() + "?mode=rw", uri=True)) as after,
+          before, after):
+        existing = {key for (key,) in before.execute("SELECT DISTINCT list_key FROM wtarg_entries")}
+        following = {key for (key,) in after.execute("SELECT DISTINCT list_key FROM wtarg_entries")}
+        saved = set(saved_lists)
+        retained = saved & following
+        available = MAX_STABLE_ENTRY_LISTS - len(retained)
+        next_lists = retained | set(sorted(following - existing - retained)[:available])
+        for db, keys in ((before, saved), (after, next_lists)):
+            occurrences = Counter()
+            rows = db.execute(
+                "SELECT list_key,list_version,row_key,source_player_id FROM wtarg_entries "
+                "WHERE source_player_id IS NOT NULL AND source_player_id <> '' "
+                "AND list_key IN (SELECT value FROM json_each(?)) "
+                "ORDER BY list_key,list_version,length(row_key),row_key",
+                (json_text(sorted(keys)),),
+            ).fetchall()
+            for key, version, slot, identifier in rows:
+                identity = (key, version, identifier)
+                occurrences[identity] += 1
+                stable = "player:" + digest(json_text([identifier, occurrences[identity]]).encode("utf-8"))
+                db.execute("UPDATE wtarg_entries SET row_key=? WHERE list_key=? AND list_version=? AND row_key=?",
+                           (stable, key, version, slot))
+    return sorted(next_lists)
+
+
 def resolve_checkpoint_ranking(directory: Path, week: str, checksum: str) -> bytes:
     """Reconstruct the exact nullable-points archive from accepted, lossless historical CSVs."""
-    from cloudflare.source_checkpoint import digest
 
     identities = PlayerIdentityIndex(read_json(directory / "player_aliases_wta_itf.json"))
     raw_sources = {}
@@ -173,14 +203,20 @@ def delta_operations(before_path: Path, after_path: Path):
                     yield operation
 
 
-def write_delta_plan(before_path: Path, after_path: Path, target: Path, *, max_writes: int = 40000) -> dict:
+def write_delta_plan(before_path: Path, after_path: Path, target: Path, *, max_writes: int = 40000,
+                     checkpoint_entry_baselines: bool = False) -> dict:
     """The planning ceiling includes indexes and journal overhead; actual billing is still measured separately."""
     if not 1 <= max_writes <= 60000:
         raise ValueError("The normalized-write planning allowance must be between 1 and 60000.")
-    batches, batch, size, changes, estimated = [], [], 0, 0, 0
+    batches, batch, size, estimated = [], [], 0, 0
+    changes = Counter()
     with closing(_readonly(before_path)) as db:
         index_cost = {table: 1 + len(db.execute(f'PRAGMA index_list("{table}")').fetchall()) for table in TABLES}
     for operation in delta_operations(before_path, after_path):
+        if (checkpoint_entry_baselines and operation["table"] == "wtarg_entry_changes"
+                and operation["after"] is not None and operation["after"]["action"] == "baseline"):
+            # The lossless source checkpoint already keeps every last-seen entry.
+            continue
         body = json_text(operation)
         encoded_size = len(body.encode("utf-8"))
         if encoded_size > MAX_BATCH_BYTES:
@@ -190,13 +226,14 @@ def write_delta_plan(before_path: Path, after_path: Path, target: Path, *, max_w
             batch, size = [], 0
         batch.append(operation)
         size += encoded_size
-        changes += 1
-        estimated += index_cost[operation["table"]] + 4
+        table = operation["table"]
+        changes[table] += 1
+        estimated += index_cost[table] + 4
         if estimated > max_writes:
             raise ValueError("Normalized changes exceed the reserved write budget; the update remains unpublished.")
     if batch:
         batches.append(batch)
     with target.open("x", encoding="utf-8") as handle:
         json.dump(batches, handle, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
-    return {"operations": changes, "batches": len(batches), "estimatedWrites": estimated,
-            "planningAllowance": max_writes, "path": str(target)}
+    return {"operations": changes.total(), "operationsByTable": dict(changes), "batches": len(batches),
+            "estimatedWrites": estimated, "planningAllowance": max_writes, "path": str(target)}

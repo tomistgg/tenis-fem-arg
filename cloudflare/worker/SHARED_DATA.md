@@ -81,6 +81,10 @@ The WTA calendar and its changes refresh at 10:00 and 20:00 Madrid time. Entry l
 changes are due every 30 minutes. WTA results, draws and titles keep the five-minute cadence.
 Completed WTA singles are saved separately by tournament edition; Grand Slam history follows its
 dedicated manual path. The collector skips unchanged archive rows and keeps space for WTARG recovery.
+Results and draws use the shared match job's last successful refresh time. Their stored payloads
+and confirmed champions only update when their contents change. The shared WTA source calendar
+also supplies WTARG's calendar comparison and draw scheduling, with the old calendar copy serving
+as a fallback until the next successful refresh.
 
 Singles rankings are due on Monday at 10:00 Madrid time, with hourly attempts until a complete week
 is accepted, followed by a single Thursday 20:00 correction check. WTARG reads the same complete

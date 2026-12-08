@@ -11,6 +11,7 @@ export const RANKING_SOURCE_FILES = new Set([
     "wta_rankings_83_99.csv", "wta_rankings_00_09.csv", "wta_rankings_10_19.csv", "wta_rankings_20_29.csv",
 ]);
 export const isRankingResource = name => RANKING.test(name);
+export const isBundledPublicResource = name => name === "history" || isRankingResource(name);
 
 export function validRankingAssetRef(value, project) {
     if (!object(value) || value.schemaVersion !== 1 || !checksum(value.bundleId) || typeof value.origin !== "string") return false;
@@ -79,12 +80,13 @@ export async function validateRankingAssets(env, manifest, sourceManifest) {
             !["rawSha256", "rawBytes", "gzipSha256", "gzipBytes"].every(key => saved[key] === source[key]) ||
             !equalParts(saved.parts, source.parts)) fail("Ranking source asset differs from the accepted checkpoint plan.");
     }
-    const expectedNames = Object.keys(manifest.resources).filter(isRankingResource).sort();
+    const expectedNames = [...new Set([...Object.keys(manifest.resources).filter(isRankingResource),
+        ...externalResources.map(([name]) => name)])].sort();
     if (externalResources.length !== expectedNames.length || !expectedNames.includes("rankings-latest") ||
         Object.keys(bundle.resources).sort().join("|") !== expectedNames.join("|")) fail("Ranking public asset inventory differs.");
     for (const [name, resource] of externalResources) {
         const saved = bundle.resources[name];
-        if (!isRankingResource(name) || resource.storage !== "asset" || resource.assetReleaseId !== reference.bundleId ||
+        if (!isBundledPublicResource(name) || resource.storage !== "asset" || resource.assetReleaseId !== reference.bundleId ||
             !object(saved) || !validParts(saved.parts, 1000000) || saved.sha256 !== resource.sha256 ||
             saved.bytes !== resource.bytes || !equalParts(saved.parts, resource.parts)) fail("Ranking public asset differs from its release plan.");
     }
@@ -103,7 +105,7 @@ export async function validateRankingAssets(env, manifest, sourceManifest) {
 }
 
 export async function rankingPublicPart(env, reference, resource, index) {
-    if (!isRankingResource(resource) || !Number.isInteger(index) || index < 0 || index > 255) fail("Invalid ranking public part.");
+    if (!isBundledPublicResource(resource) || !Number.isInteger(index) || index < 0 || index > 255) fail("Invalid bundled public part.");
     const value = parse(await assetBytes(env, reference, `/public/${resource}/${index}.json`, 1900000));
     if (!object(value) || typeof value.text !== "string") fail("Invalid ranking public content.");
     return value;

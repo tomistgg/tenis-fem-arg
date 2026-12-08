@@ -524,6 +524,10 @@ def test_generated_site_loads_rankings_bundle_offline(offline_generated_site):
                         fetched_at: new Date().toISOString(), items: [event], changes: [{date: today, changes: [
                             {action: 'added', after: {...event, country: 'ARG'}},
                         ]}]};
+                    if (resource === 'itfCalendar') return {schema_version: 1, from: date(-7), to: date(20),
+                        fetched_at: new Date().toISOString(), items: [{key: 'itf:w-itf-arg-2026-123',
+                            name: 'W35 Live ITF Event', level: 'W35', country: 'ARG', surface: 'Clay',
+                            startDate: date(14), endDate: date(20)}], changes: []};
                     return original(resource);
                 };
                 try {
@@ -545,7 +549,7 @@ def test_generated_site_loads_rankings_bundle_offline(offline_generated_site):
             })().then(done).catch(error => done({error: String(error)}));
         ''')
         assert calendar_ranking == {
-            "calendar": ["Manual EventITF Event", "WTA 250 Fixture City"],
+            "calendar": ["Manual EventITF Event", "WTA 250 Fixture City", "W35 Live ITF Event"],
             "changed": True, "archivedYear": True, "archived": True,
         }
 
@@ -660,8 +664,15 @@ def test_generated_site_loads_rankings_bundle_offline(offline_generated_site):
                 window.readLiveItfDraws = async () => [];
                 liveItfCatalogueCheck = null;
                 await refreshLiveItfCatalogue();
-                return {qualifying, main, expired: !Array.from(select.options).some(option => option.value === key),
-                    fallback: fallback.isConnected};
+                const expired = !Array.from(select.options).some(option => option.value === key);
+                const wta = 'https://www.wtatennis.com/tournaments/90150/fixture-open/2026/player-list';
+                window.readLiveDrawCatalogue = async source => source === 'wta' ? [
+                    {...event, key: wta, name: 'Live WTA Draw', types: ['QS', 'MDS', 'MDD']},
+                ] : [];
+                liveItfCatalogueCheck = null;
+                await restoreDrawsUrlState(new URLSearchParams({t: wta, type: 'QS'}));
+                return {qualifying, main, expired, fallback: fallback.isConnected,
+                    wta: {selected: select.value === wta, types: types()}};
             })().then(done).catch(error => done({error: String(error)}));
         ''')
         assert catalogue == {
@@ -669,6 +680,77 @@ def test_generated_site_loads_rankings_bundle_offline(offline_generated_site):
             "main": {"name": "W15 Live Lima", "types": ["QS", "MDS"], "players": ["ALFA, Ana", "BETA, Bea"]},
             "expired": True,
             "fallback": True,
+            "wta": {"selected": True, "types": ["QS", "MDS", "MDD"]},
+        }
+
+        acceptance = driver.execute_script(r'''
+            const key = 'w-itf-arg-2026-123';
+            applySharedItfEntries({schema_version: 1, saved_at: new Date().toISOString(), models: [{
+                key, name: 'W35 Live ITF Event', level: 'W35', country: 'ARG', startDate: '2026-12-14',
+                deadline: '2026-12-02',
+                players: [{name: 'Fixture Entrant', type: 'MAIN', player_id: '98901', country: 'ARG', wtn: '12.30'}],
+                withdrawals: [{name: 'Fixture Withdrawal', player_id: '98902', country: 'ITA', type: 'QUAL',
+                    pos: '2', date: '2026-12-03', rank: '333'}],
+            }]});
+            const menu = document.querySelector(`.entry-menu-item[data-key="${key}"]`);
+            const table = document.createElement('tbody');
+            renderEntryWithdrawals(key, table);
+            return {listed: Boolean(menu), wtn: entryPlayers(key)[0].wtn,
+                withdrawal: table.rows[0].cells[0].textContent};
+        ''')
+        assert acceptance == {"listed": True, "wtn": "12.30", "withdrawal": "2-Q"}
+
+        live_views = driver.execute_async_script(r'''
+            const done = arguments[arguments.length - 1];
+            (async () => {
+                const now = new Date();
+                const today = new Intl.DateTimeFormat('en-CA', {timeZone: 'Europe/Madrid', year: 'numeric',
+                    month: '2-digit', day: '2-digit'}).format(now);
+                const day = offset => new Date(Date.parse(today) + offset * 86400000).toISOString().slice(0, 10);
+                const event = {key: 'itf:w-itf-arg-2026-148', name: 'W35 Live Planner', level: 'W35',
+                    startDate: day(14), endDate: day(20), country: 'ARG', surface: 'Clay'};
+                const player = {name: 'Fixture Pro', id: '800990001', country: 'ARG', surname: 'Pro'};
+                const partner = {name: 'Fixture Ace', id: '800990002', country: 'ARG', surname: 'Ace'};
+                const opponent = {name: 'Fixture Opponent', id: '800990003', country: 'ITA'};
+                const basis = {rankingFacts: [[player.name, '', '', '2004']], schedules: {
+                    periods: [{from: '1980-01-01', to: '2099-12-31', itf: 'current'}], exceptions: [],
+                    profiles: {current: [{category: 'W35', draw: 32, R16: 1, QR1: 0}]},
+                }};
+                window.WTARG_DATA.milestones.liveInputs = basis;
+                window.readSharedWtaSnapshot = async resource => ({
+                    itfCalendar: {schema_version: 1, from: day(0), to: day(100),
+                        fetched_at: now.toISOString(), items: [event]},
+                    itfProfiles: {schema_version: 1, profiles: {[player.id]: {year: 2005, name: player.name}}},
+                    argRankingWeeks: {players: [{id: '97999', name: player.name, first: day(-1), last: day(-1)}]},
+                    bjkc: {schema_version: 1, saved_at: now.toISOString(), ties: [{key: 'W-FC-FIXTURE-ONLY',
+                        title: 'Fixture Cup', country: 'ITA', date: today, opponent: 'Italy',
+                        matches: [{id: 'fixture-only',
+                            order: 1, date: today, started: now.toISOString(), result: 'W', score: '6-4 6-4',
+                            players: [player, partner], opponents: [opponent], status: ''}]}]},
+                }[resource] || null);
+                window.loadMatchHistory = async () => [{MATCH_TYPE: 'ITF', CATEGORY: 'W35', DRAW: 'M', DATE: today,
+                    TOURNAMENT: 'W35 Existing Result', TOURNAMENT_ID: '333333', ROUND: '1st Round', SCORE: '6-4 6-4',
+                    _winnerName: player.name, _winnerCountry: 'ARG', _winnerId: player.id, _loserName: opponent.name,
+                    _loserId: opponent.id, _loserCountry: 'ITA', _mainDrawSize: 32}];
+                switchTab('planner');
+                await window.initPlanner();
+                const planner = window.WTARG_DATA.planner.events.some(item => item.sourceId === 'w-itf-arg-2026-148');
+                switchTab('information');
+                await window.refreshMilestones();
+                const milestones = window.WTARG_DATA.milestones;
+                const active = milestones.active.find(item => item.name === player.name);
+                const first = milestones.historical.find(item => item.year === 2005)?.proWin[0]?.name;
+                switchTab('fedbcup');
+                await refreshFedBjk();
+                const newTie = document.querySelector('[data-tie-key="W-FC-FIXTURE-ONLY"]');
+                const results = newTie?.querySelectorAll('[data-result="W"]').length;
+                const debuts = [...document.querySelectorAll('[data-live-debut]')].map(row => row.cells[1].textContent);
+                return {planner, livePoints: active?.livePoints, first, results, debuts};
+            })().then(done).catch(error => done({error: String(error)}));
+        ''')
+        assert live_views == {
+            "planner": True, "livePoints": 1, "first": "Fixture Pro", "results": 1,
+            "debuts": ["Fixture Ace Debuted together", "Fixture Pro Debuted together"],
         }
 
         messages = "\n".join(entry["message"] for entry in driver.get_log("browser"))

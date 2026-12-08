@@ -3,6 +3,7 @@
             let currentDrawType = 'MDS';
             const liveDraws = new Map();
             let liveItfEvents = new Map();
+            let liveWtaEvents = new Map();
             let liveItfCatalogueCheck = null;
 
             function setDrawTournamentPickerLabel(container, option) {
@@ -135,17 +136,18 @@
                 picker._rebuildDrawOptions();
             }
 
-            function applyLiveItfCatalogue(events) {
-                if (JSON.stringify(events) === JSON.stringify([...liveItfEvents.values()])) return;
+            function applyLiveDrawCatalogue(itf, wta) {
+                const events = [...(itf || liveItfEvents.values()), ...(wta || liveWtaEvents.values())];
+                if (JSON.stringify(events) === JSON.stringify([...liveItfEvents.values(), ...liveWtaEvents.values()])) return;
                 const picker = document.getElementById('draws-tournament-picker');
                 const select = document.getElementById('draws-tournament-select');
                 if (!picker || !select) return;
                 initDrawTournamentPicker();
-                liveItfEvents = new Map(events.map(event => [event.key, event]));
+                if (itf) liveItfEvents = new Map(itf.map(event => [event.key, event]));
+                if (wta) liveWtaEvents = new Map(wta.map(event => [event.key, event]));
                 select.querySelectorAll('option[data-live-itf]').forEach(option => {
-                    if (!liveItfEvents.has(option.value)) {
-                        liveDraws.delete(option.value + '|MDS');
-                        liveDraws.delete(option.value + '|QS');
+                    if (!liveItfEvents.has(option.value) && !liveWtaEvents.has(option.value)) {
+                        for (const type of ['MDS', 'QS', 'MDD']) liveDraws.delete(option.value + '|' + type);
                         option.remove();
                     }
                 });
@@ -189,15 +191,17 @@
             async function refreshLiveItfCatalogue() {
                 if (_currentTabName !== 'draws' || document.visibilityState === 'hidden' || !window.readLiveItfDraws) return;
                 if (!liveItfCatalogueCheck || Date.now() - liveItfCatalogueCheck.started >= 60000) {
-                    liveItfCatalogueCheck = { started: Date.now(), pending: window.readLiveItfDraws() };
+                    liveItfCatalogueCheck = { started: Date.now(), pending: Promise.all([
+                        window.readLiveItfDraws(), window.readLiveDrawCatalogue?.('wta'),
+                    ]) };
                 }
-                const events = await liveItfCatalogueCheck.pending;
-                if (events && _currentTabName === 'draws') applyLiveItfCatalogue(events);
+                const [itf, wta] = await liveItfCatalogueCheck.pending;
+                if ((itf || wta) && _currentTabName === 'draws') applyLiveDrawCatalogue(itf, wta);
             }
 
             function drawTypesFor(key) {
                 const saved = new Set(drawsTournamentInfo[key]?.types || []);
-                for (const type of liveItfEvents.get(key)?.types || []) saved.add(type);
+                for (const type of (liveItfEvents.get(key) || liveWtaEvents.get(key))?.types || []) saved.add(type);
                 return ['QS', 'MDS', 'MDD'].filter(type => saved.has(type));
             }
 
@@ -248,7 +252,18 @@
                 const key = currentDrawTKey + '|' + currentDrawType;
                 const snapshot = liveDraws.get(key)?.snapshot;
                 const saved = drawsData[key];
-                const data = saved?.players?.length ? saved : snapshot?.draw;
+                const wta = liveWtaEvents.has(currentDrawTKey);
+                let data = wta && snapshot?.draw || (saved?.players?.length ? saved : snapshot?.draw);
+                if (wta && data === snapshot?.draw && saved?.players?.length) {
+                    const byPosition = new Map(saved.players.map(player => [player.pos, player]));
+                    data = { ...data, players: data.players.map(player => {
+                        const previous = byPosition.get(player.pos);
+                        const matches = previous && (String(previous.wta_id || '') === player.wta_id ||
+                            isMatchWinner(previous.name, player.name));
+                        return matches ? { ...player, name: previous.name, entry: player.entry || previous.entry,
+                            wtn: previous.wtn } : player;
+                    }) };
+                }
                 const bracket = document.getElementById('draw-bracket');
                 bracket.classList.toggle('draw-wtn', _drawWtnVisible && ['MDS', 'QS'].includes(currentDrawType));
                 if (!data || !data.players || data.players.length === 0) {
@@ -263,12 +278,12 @@
                 const tournament = currentDrawTKey, type = currentDrawType;
                 const key = tournament + '|' + type;
                 if (!window.readLiveDrawResults || !drawsData[key]?.players?.length &&
-                    !liveItfEvents.get(tournament)?.types.includes(type)) return;
+                    !(liveItfEvents.get(tournament) || liveWtaEvents.get(tournament))?.types.includes(type)) return;
                 const state = liveDraws.get(key) || {};
                 if (Date.now() - (state.checked || 0) < 60000) return;
                 state.checked = Date.now();
                 liveDraws.set(key, state);
-                const snapshot = await window.readLiveDrawResults(tournament, type);
+                const snapshot = await window.readLiveDrawResults(tournament, type, liveWtaEvents.has(tournament));
                 if (!snapshot || !snapshot.matches.length && !snapshot.draw?.players?.length ||
                     snapshot.fetched_at === state.snapshot?.fetched_at) return;
                 state.snapshot = snapshot;

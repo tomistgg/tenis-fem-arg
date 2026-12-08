@@ -38,6 +38,7 @@ MAX_ASSET_FILES = 20000
 MAX_MANIFEST_BYTES = 1_900_000
 MAX_DEPLOY_OUTPUT = 4 * 1024 * 1024
 RANKING_RESOURCE = re.compile(r"rankings-(?:latest|\d{4})")
+PUBLIC_ASSET_RESOURCE = re.compile(r"(?:rankings-(?:latest|\d{4})|history)")
 PROJECT = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?")
 DEFAULT_PROJECT = "wtarg-ranking-files"
 
@@ -101,7 +102,7 @@ def _validate_core(core: dict) -> dict:
             or sum(source["gzipBytes"] for source in core["sources"].values()) > MAX_GZIP_BYTES):
         raise ValueError("Ranking source totals exceed their lossless recovery limits.")
     for name, resource in core["resources"].items():
-        if (not RANKING_RESOURCE.fullmatch(name) or not isinstance(resource, dict)
+        if (not PUBLIC_ASSET_RESOURCE.fullmatch(name) or not isinstance(resource, dict)
                 or set(resource) != {"sha256", "bytes", "parts"}
                 or not isinstance(resource["sha256"], str) or not HASH.fullmatch(resource["sha256"])
                 or type(resource["bytes"]) is not int or not 0 < resource["bytes"] <= 32 * 1024 * 1024
@@ -125,7 +126,7 @@ def _validate_core(core: dict) -> dict:
 
 
 def build_ranking_assets(data_dir: Path, resources: dict, source_manifest: dict,
-                         archive_dir: Path, output: Path) -> dict:
+                         archive_dir: Path, output: Path, *, include_history: bool = False) -> dict:
     """Build verified public JSON and exact CSV recovery chunks without altering collector inputs."""
     data_dir, archive_dir, output = Path(data_dir).resolve(), Path(archive_dir).resolve(), Path(output).resolve()
     if output.is_relative_to(data_dir) or data_dir.is_relative_to(output):
@@ -158,7 +159,7 @@ def build_ranking_assets(data_dir: Path, resources: dict, source_manifest: dict,
         source_files[name] = source
     public = {}
     for name in sorted(resources):
-        if not RANKING_RESOURCE.fullmatch(name):
+        if not RANKING_RESOURCE.fullmatch(name) and not (include_history and name == "history"):
             continue
         raw = encoded(resources[name])
         parts = []
@@ -285,12 +286,22 @@ def _remote_bytes(url: str, requester, headers: dict | None = None) -> bytes:
         raise ValueError("Ranking publication could not be reached for verification.") from None
 
 
-def _verify_reference(reference: dict, bundle_id: str, project: str, requester) -> dict:
+def _verify_reference(reference: dict, bundle_id: str, project: str, requester, *, check_history: bool = False) -> dict:
     validate_ranking_reference(reference, project)
     if reference["bundleId"] != bundle_id:
         raise ValueError("Ranking deployment and prepared bundle differ.")
-    if digest(_remote_bytes(reference["origin"] + "/manifest.json", requester)) != bundle_id:
+    origin = reference["origin"]
+    manifest = _remote_bytes(origin + "/manifest.json", requester)
+    if digest(manifest) != bundle_id:
         raise ValueError("The immutable ranking deployment failed its manifest checksum.")
+    if check_history:
+        history = json.loads(manifest)["resources"].get("history")
+        for index, part in enumerate(history["parts"] if history else ()):
+            envelope = json.loads(_remote_bytes(f"{origin}/public/history/{index}.json", requester))
+            text = envelope.get("text") if isinstance(envelope, dict) else None
+            body = text.encode("utf-8") if isinstance(text, str) else b""
+            if len(body) != part["bytes"] or digest(body) != part["sha256"]:
+                raise ValueError("The immutable match history failed its published checksum.")
     return reference
 
 
@@ -377,4 +388,4 @@ def publish_ranking_assets(package: dict, source_revision: str, *, previous: dic
         heartbeat.check()
     _checked_package(package)
     return _verify_reference({"schemaVersion": 1, "bundleId": bundle_id, "origin": origins.pop()},
-                             bundle_id, project, requester)
+                             bundle_id, project, requester, check_history=True)

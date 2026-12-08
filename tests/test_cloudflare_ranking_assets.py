@@ -82,6 +82,30 @@ def test_external_sources_restore_every_original_byte_without_d1_ranking_blobs(p
         assert json.loads(raw) == prepared["resources"][name]
 
 
+def test_opted_in_public_history_uses_the_same_verified_bundle(prepared):
+    history = {"matches": [["Fixture"]]}
+    public = {**prepared["resources"], "history": history}
+    package = assets.build_ranking_assets(prepared["data"], public, prepared["source"], prepared["archives"],
+                                         prepared["tmp"] / "with-history", include_history=True)
+    files = Path(package["assets"])
+    assert json.loads(json.loads((files / "public/history/0.json").read_bytes())["text"]) == history
+    assert set(package["manifest"]["resources"]) == {"rankings-latest", "rankings-2026", "history"}
+    assert not (files / "public/bootstrap").exists()
+    ref = {"schemaVersion": 1, "bundleId": package["bundle_id"], "origin": ORIGIN}
+
+    def requester(url, **_kwargs):
+        body = (files / url.removeprefix(ORIGIN + "/")).read_bytes()
+        return Response(body)
+
+    assert assets._verify_reference(ref, ref["bundleId"], "wtarg-ranking-files", requester, check_history=True) == ref
+
+    def corrupt_history(url, **kwargs):
+        return Response(b'{"text":"corrupt"}') if "/public/history/" in url else requester(url, **kwargs)
+
+    with pytest.raises(ValueError, match="history.*checksum"):
+        assets._verify_reference(ref, ref["bundleId"], "wtarg-ranking-files", corrupt_history, check_history=True)
+
+
 def test_source_storage_migration_never_loses_recovery_bytes(prepared):
     data = prepared["data"]
     legacy, legacy_blobs = checkpoint.checkpoint_sources(data, REVISION, normalized_at=STAMP, captured_at=STAMP)

@@ -130,16 +130,17 @@ test("accepted static ranking reads use their immutable Pages origin while ordin
     assert.equal((await f.call(path)).status, 503);
 });
 
-test("ranking asset references cannot target other public resources or lose their bundle binding", () => {
+test("Pages bundle references only cover rankings and history and retain their bundle binding", () => {
     const f = fixture(), first = f.seed();
     const rankingAssets = { schemaVersion: 1, bundleId: hash("ranking bundle"), origin: "https://1234abcd.wtarg-ranking-files.pages.dev" };
     const resource = { ...first.manifest.resources.history, assetStore: "rankings", assetReleaseId: rankingAssets.bundleId };
     const valid = { ...first.manifest, rankingAssets, resources: { ...first.manifest.resources, "rankings-latest": resource } };
     assert.equal(validWtargManifest(valid, id), true);
+    assert.equal(validWtargManifest({ ...valid, resources: { ...valid.resources, history: resource } }, id), true);
     for (const changed of [
         { ...valid, rankingAssets: undefined },
         { ...valid, rankingAssets: { ...rankingAssets, origin: "https://ranking-files.wtarg-ranking-files.pages.dev" } },
-        { ...valid, resources: { ...valid.resources, history: resource } },
+        { ...valid, resources: { ...valid.resources, identities: resource } },
         { ...valid, resources: { ...valid.resources, "rankings-latest": { ...resource, assetReleaseId: hash("different bundle") } } },
     ]) assert.equal(validWtargManifest(changed, id), false);
 });

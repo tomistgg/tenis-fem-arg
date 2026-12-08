@@ -16,7 +16,12 @@ from pathlib import Path
 
 from cloudflare.assess_import import ROOT, fingerprints, json_text, read_json
 from cloudflare.collector_client import CollectorClient, CollectorError, Heartbeat
-from cloudflare.collector_delta import normalized_model, runtime_ranking_archives, write_delta_plan
+from cloudflare.collector_delta import (
+    normalized_model,
+    runtime_ranking_archives,
+    stabilize_entry_keys,
+    write_delta_plan,
+)
 from cloudflare.prepare_read_release import digest, encoded, resources_from_site, text_parts
 from cloudflare.ranking_assets import build_ranking_assets, publish_ranking_assets
 from cloudflare.source_checkpoint import (
@@ -257,12 +262,14 @@ def independent_profiles(client: CollectorClient, source_response: dict) -> dict
     return merge_observations(observations)
 
 
-def make_read_release(resources: dict, source: dict, current: dict) -> tuple[dict, list[dict]]:
+def make_read_release(
+    resources: dict, source: dict, current: dict, *, static_history: bool = False,
+) -> tuple[dict, list[dict]]:
     descriptions, uploads = {}, []
     ranking_assets = source.get("rankingAssets")
     for name, value in resources.items():
         raw = encoded(value)
-        if ranking_assets and name.startswith("rankings-"):
+        if ranking_assets and (name.startswith("rankings-") or name == "history" and static_history):
             parts = list(text_parts(raw.decode("utf-8")))
             descriptions[name] = {"storage": "asset", "assetStore": "rankings",
                                   "assetReleaseId": ranking_assets["bundleId"],
@@ -271,7 +278,7 @@ def make_read_release(resources: dict, source: dict, current: dict) -> tuple[dic
                                              "bytes": len(part.encode("utf-8"))} for part in parts]}
             continue
         old = current.get("resources", {}).get(name)
-        if old and old["sha256"] == digest(raw):
+        if old and old["sha256"] == digest(raw) and old.get("assetStore") != "rankings":
             backing = "assetReleaseId" if old["storage"] == "asset" else "d1ReleaseId"
             descriptions[name] = {**old, backing: old.get(backing, current["releaseId"])}
             continue
@@ -507,21 +514,28 @@ def collect(*, client: CollectorClient | None = None, pipeline=run_pipeline, ass
         history = reconcile_tournament_history(after_model, prior_history, before_model=before_model)
         if any(history.values()):
             updated_source["tournamentHistory"] = history
+        stable_lists = stabilize_entry_keys(before_model, after_model, source.get("stableEntryLists", []))
+        if stable_lists:
+            updated_source["stableEntryLists"] = stable_lists
         updated_source["rankingCheckpointWeeks"] = runtime_ranking_archives(
             before_model, after_model, source.get("rankingCheckpointWeeks", {}),
         )
-        plan = write_delta_plan(before_model, after_model, work / "normalized-deltas.json")
+        plan = write_delta_plan(before_model, after_model, work / "normalized-deltas.json",
+                                checkpoint_entry_baselines=True)
         summary["normalized_delta"] = plan
         resources = resources_from_site(work / "site")
+        static_history = (claim.get("staticHistorySupported") is True
+                          and os.environ.get("WTARG_STATIC_HISTORY_ENABLED") == "true")
+        asset_options = {"include_history": True} if static_history else {}
         package = build_ranking_assets(work / "data", resources, updated_source, after_model.parent,
-                                       work / "ranking-assets")
-        heartbeat.update("Verifying immutable ranking files")
+                                       work / "ranking-assets", **asset_options)
+        heartbeat.update("Verifying immutable release files")
         verify_source_head(revision, client.origin)
         updated_source["rankingAssets"] = asset_publisher(package, revision, previous=source.get("rankingAssets"),
                                                          heartbeat=heartbeat)
         summary["ranking_assets"] = {"bundle_id": package["bundle_id"],
                                      "reused": source.get("rankingAssets") == updated_source["rankingAssets"]}
-        manifest, parts = make_read_release(resources, updated_source, current)
+        manifest, parts = make_read_release(resources, updated_source, current, static_history=static_history)
         verify_source_head(revision, client.origin)
         batches = read_json(Path(plan["path"]))
         summary["storage_plan"] = client.call("POST", "/preflight", {

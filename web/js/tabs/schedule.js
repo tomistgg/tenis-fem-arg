@@ -24,13 +24,22 @@
         return 'cal-' + (['clay', 'carpet', 'grass'].find(item => lower.includes(item)) || 'hard');
     };
 
-    function scheduleData(base, wta, itf, today) {
+    function scheduleData(base, wta, itf, today, { itfEntries, wtaRosters, rankings } = {}) {
         const first = monday(today) + (new Date(today).getUTCDay() === 1 ? 0 : 7 * DAY);
         const events = new Map(Object.entries(base.events));
         const wtaKeys = new Map([...events.keys()].flatMap(key => wtaId(key) ? [[wtaId(key), key]] : []));
         const excluded = new Set(base.wtaExcludedIds);
         const players = new Map(base.players.map(player => [nameKey(player.key), player]));
         let rows = base.rows.map(row => ({ ...row, player: nameKey(row.player) }));
+
+        if (rankings?.rows?.length >= 1000 && rankings.rows.some(player => Number(player.rank) === 1)) {
+            for (const [key, player] of players) players.set(key, { ...player, ranked: false });
+            for (const player of rankings.rows) {
+                if (player.country !== 'ARG' || typeof player.name !== 'string' || !player.name.trim()) continue;
+                const name = getDisplayNameForIdentity('wta', player.id, player.name);
+                players.set(nameKey(name), { name, ranked: true });
+            }
+        }
 
         function rowFor(event, key, type, name, position) {
             const player = nameKey(name);
@@ -83,12 +92,40 @@
             events.set(key, event);
         }
 
+        if (itfEntries?.schema_version === 1) for (const model of itfEntries.models || []) {
+            const key = model?.key, start = dateNumber(model?.startDate);
+            if (!/^w-itf-[a-z]{3}-\d{4}-\d{1,6}$/.test(key) || !Number.isFinite(start) || monday(start) < first ||
+                typeof model.name !== 'string' || typeof model.level !== 'string' || !Array.isArray(model.players)) continue;
+            const saved = events.get(key);
+            if (saved?.closed) continue;
+            const event = { name: saved?.name || formatName(model.name), week: dateString(monday(start)), level: model.level,
+                country: model.country || saved?.country, surface: model.surface || saved?.surface };
+            for (const type of ['MAIN', 'QUAL', 'ALT']) {
+                const list = model.players.filter(player => player.type === type && player.player_id);
+                const known = row => row.key === key && row.type === type;
+                const complete = model.sections?.includes(type) && list.every(player => /^[A-Z]{3}$/.test(player.country));
+                const replacements = list.filter(player => player.country === 'ARG' && player.name).map(player => ({
+                    ...rowFor(event, key, type, getDisplayNameForIdentity('itf', player.player_id, player.name), player.pos_num),
+                    priority: Number(player.priority) || 9999,
+                }));
+                const names = new Set(replacements.map(row => row.player));
+                rows = rows.filter(row => !known(row) || row.confirmed || !complete && !names.has(row.player));
+                rows.push(...replacements);
+            }
+            events.set(key, event);
+        }
+
         const drawEvents = new Map();
-        for (const draw of itf || []) {
-            const week = dateString(monday(dateNumber(draw.start_date)));
+        for (const draw of [...(itf || []), ...(wtaRosters || [])]) {
+            const id = wtaId(draw.key);
+            if (id && excluded.has(id.split(':')[0])) continue;
+            const key = wtaKeys.get(id) || draw.key;
+            const start = dateNumber(draw.start_date);
+            const week = events.get(key)?.week || dateString(monday(start) +
+                (id && [0, 6].includes(new Date(start).getUTCDay()) ? 7 * DAY : 0));
             if (dateNumber(week) < first || /cancel/i.test(draw.name)) continue;
-            if (!drawEvents.has(draw.key)) drawEvents.set(draw.key, []);
-            drawEvents.get(draw.key).push({ ...draw, week });
+            if (!drawEvents.has(key)) drawEvents.set(key, []);
+            drawEvents.get(key).push({ ...draw, week, source: id ? 'wta' : 'itf' });
         }
         for (const [key, draws] of drawEvents) {
             const firstDraw = draws[0];
@@ -101,7 +138,7 @@
                 const pieces = draws.filter(draw => draw.type === code);
                 const acceptedDraw = new Map();
                 pieces.flatMap(draw => draw.players).forEach((player, index) => {
-                    const name = drawName('itf', player.id, player.name);
+                    const name = drawName(firstDraw.source, player.id, player.name);
                     if (name) {
                         const row = rowFor(event, key, type, name, index + 1);
                         acceptedDraw.set(row.player, { ...row, confirmed: true });
@@ -216,25 +253,32 @@
     }
 
     let active = null, lastCheck = 0, lastPayload = '';
-    let savedWta = null, savedItf = null;
+    let savedWta = null, savedItf = null, savedItfEntries = null, savedWtaRosters = null, savedRankings = null;
     window.refreshSchedule = async function () {
         const base = window.WTARG_DATA?.schedule;
         if (!base?.rows || _currentTabName !== 'upcoming' || document.visibilityState === 'hidden') return;
         if (!active || Date.now() - lastCheck >= 120000) {
             lastCheck = Date.now();
-            active = Promise.all([window.readSharedWtaSnapshot?.('entries'), window.readLiveItfSchedule?.()]);
+            active = Promise.all([window.readSharedWtaSnapshot?.('entries'), window.readLiveItfSchedule?.(),
+                window.readSharedWtaSnapshot?.('itfEntries'), window.readLiveScheduleRosters?.('wta'),
+                window.readSharedWtaSnapshot?.('rankings')]);
         }
         const attempt = active;
-        const [wta, itf] = await attempt;
+        const [wta, itf, itfEntries, wtaRosters, rankings] = await attempt;
         if (attempt !== active || _currentTabName !== 'upcoming') return;
         const age = Date.now() - Date.parse(wta?.saved_at);
         if (Array.isArray(wta?.models) && age >= 0 && age < 7200000) savedWta = wta;
         if (itf) savedItf = itf;
-        if (!savedWta && !savedItf?.length) return;
+        if (itfEntries?.schema_version === 1 && Array.isArray(itfEntries.models)) savedItfEntries = itfEntries;
+        if (wtaRosters) savedWtaRosters = wtaRosters;
+        if (Array.isArray(rankings?.rows)) savedRankings = rankings;
+        if (!savedWta && !savedItf?.length && !savedItfEntries && !savedWtaRosters?.length && !savedRankings) return;
         const today = madridDate.format(new Date());
-        const payload = JSON.stringify([today, savedWta?.saved_at, savedItf]);
+        const payload = JSON.stringify([today, savedWta?.saved_at, savedItf, savedItfEntries?.saved_at,
+            savedItfEntries?.models.length, savedWtaRosters, savedRankings?.rows.filter(player => player.country === 'ARG')]);
         if (payload === lastPayload) return;
-        renderSchedule(scheduleData(base, savedWta, savedItf, dateNumber(today)));
+        renderSchedule(scheduleData(base, savedWta, savedItf, dateNumber(today),
+            { itfEntries: savedItfEntries, wtaRosters: savedWtaRosters, rankings: savedRankings }));
         lastPayload = payload;
     };
     setInterval(() => { void window.refreshSchedule(); }, 120000);

@@ -20,6 +20,7 @@ CHUNK_BYTES = 192 * 1024
 MAX_FILE_BYTES = 128 * 1024 * 1024
 MAX_TOTAL_BYTES = 256 * 1024 * 1024
 MAX_GZIP_BYTES = 96 * 1024 * 1024
+MAX_STABLE_ENTRY_LISTS = 10000
 HASH = re.compile(r"^[a-f0-9]{64}$")
 AO_FILES = frozenset({"ao27_md_race.json", "ao27_q_race.json"})
 ITF_RANKING_FILE = "itf_rankings_cache.json"
@@ -76,6 +77,11 @@ def validate_manifest(manifest: dict) -> dict:
         validate_ranking_reference(manifest["rankingAssets"])
     if "tournamentHistory" in manifest:
         validate_tournament_history(manifest["tournamentHistory"])
+    stable_lists = manifest.get("stableEntryLists", [])
+    if (not isinstance(stable_lists, list) or len(stable_lists) > MAX_STABLE_ENTRY_LISTS
+            or any(not isinstance(key, str) or not re.fullmatch(r"[^\x00-\x1f]{1,300}", key) for key in stable_lists)
+            or len(set(stable_lists)) != len(stable_lists)):
+        raise ValueError("Invalid stable entry-list keys in the source checkpoint.")
     for key in ("normalizedAt", "capturedAt", "matchHistorySince"):
         if key in manifest:
             if not isinstance(manifest[key], str):

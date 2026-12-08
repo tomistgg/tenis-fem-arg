@@ -258,8 +258,11 @@ def _get_chrome_major_version():
 def _run_hourly_preflight(*, scheduled_itf=False):
     """Run the same data-refresh scripts the hourly workflow used to call separately."""
     timeout_seconds = int(os.getenv("WTARG_PREFLIGHT_TIMEOUT_SECONDS", "1500"))
+    cloudflare_profiles = os.getenv("WTARG_ITF_PROFILES_ENABLED") == "true"
     for label, script_path in HOURLY_PREFLIGHT_SCRIPTS:
-        if scheduled_itf and label == "ITF player details updater":
+        if label == "ITF player details updater" and (scheduled_itf or cloudflare_profiles):
+            continue
+        if label == "draw sizes updater" and os.getenv("WTARG_DRAW_SIZES_FROM_CLOUDFLARE") == "true":
             continue
         logger.info(f"Running {label} preflight...")
         subprocess.run(
@@ -268,7 +271,7 @@ def _run_hourly_preflight(*, scheduled_itf=False):
             env=_subprocess_env(),
             timeout=timeout_seconds,
         )
-    if run_madrid_date().month in {4, 11}:
+    if run_madrid_date().month in {4, 11} and os.getenv("WTARG_BJKC_SOURCE_ENABLED") != "true":
         subprocess.run(
             [sys.executable, os.path.join(BASE_DIR, "populate_data", "bjkc_load_new.py"), "--seasonal"],
             check=True,

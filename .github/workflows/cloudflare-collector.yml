@@ -34,7 +34,10 @@ concurrency:
 
 jobs:
   collect:
-    if: vars.WTARG_CLOUDFLARE_ENABLED == 'true' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    if: >-
+      vars.WTARG_CLOUDFLARE_ENABLED == 'true' &&
+      github.ref == format('refs/heads/{0}', github.event.repository.default_branch) &&
+      (github.event.schedule != '0 2 * * *' || vars.WTARG_ITF_PROFILES_ENABLED != 'true')
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     outputs:
@@ -46,6 +49,9 @@ jobs:
     env:
       WTARG_API_URL: ${{ vars.WTARG_API_URL }}
       WTARG_COLLECTOR_ENABLED: "1"
+      WTARG_ITF_PROFILES_ENABLED: ${{ vars.WTARG_ITF_PROFILES_ENABLED }}
+      WTARG_BJKC_SOURCE_ENABLED: ${{ vars.WTARG_BJKC_SOURCE_ENABLED }}
+      WTARG_DRAW_SIZES_FROM_CLOUDFLARE: ${{ vars.WTARG_DRAW_SIZES_FROM_CLOUDFLARE }}
       PYTHONDONTWRITEBYTECODE: "1"
 
     steps:
@@ -90,6 +96,7 @@ jobs:
           WTARG_COLLECTOR_TOKEN: ${{ secrets.WTARG_COLLECTOR_TOKEN }}
           WTARG_RANKING_PUBLISH_ENABLED: "1"
           WTARG_RANKING_PAGES_PROJECT: ${{ vars.WTARG_RANKING_PAGES_PROJECT }}
+          WTARG_STATIC_HISTORY_ENABLED: ${{ vars.WTARG_STATIC_HISTORY_ENABLED }}
           CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_PAGES_API_TOKEN }}
           CHROME_BINARY: ${{ steps.chrome.outputs.chrome-path }}

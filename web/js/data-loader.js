@@ -102,6 +102,8 @@
     const sharedReads = new Map();
     global.readSharedWtaSnapshot = function readSharedWtaSnapshot(resource) {
         const path = { entries: '/entry-lists', rankings: '/data/rankings', calendar: '/data/wta-calendar',
+            itfCalendar: '/wtarg/v1/itf-calendar', itfEntries: '/wtarg/v1/itf-entries',
+            itfProfiles: '/wtarg/v1/itf-profiles', bjkc: '/wtarg/v1/bjkc-results', argRankingWeeks: '/wtarg/v1/arg-ranking-weeks',
             rankingWeeks: '/data/rankings/weeks' }[resource] ||
             (/^\d{4}-\d{2}-\d{2}$/.test(resource) ? '/data/rankings/' + resource : null);
         const config = meta('wtarg-api');
@@ -115,15 +117,15 @@
         return pending;
     };
 
-    global.readLiveDrawResults = async function readLiveDrawResults(tournament, type) {
+    global.readLiveDrawResults = async function readLiveDrawResults(tournament, type, hasLiveWtaDraw = false) {
         const config = meta('wtarg-api');
         if (!config) return null;
         let path;
         if (/^w-itf-[a-z]{3}-\d{4}-\d{1,6}$/.test(tournament) && ['MDS', 'QS'].includes(type)) {
             path = `itf/${tournament}/${type}`;
-        } else if (type === 'MDS') {
+        } else if (type === 'MDS' || hasLiveWtaDraw && ['QS', 'MDD'].includes(type)) {
             const wta = /^https:\/\/www\.wtatennis\.com\/tournaments\/([1-9]\d{0,9})\/[^/]+\/(\d{4})\/player-list$/.exec(tournament);
-            if (wta) path = `wta/${wta[1]}/${wta[2]}`;
+            if (wta) path = `wta/${wta[1]}/${wta[2]}${hasLiveWtaDraw ? '/' + type : ''}`;
         }
         if (!path) return null;
         try {
@@ -137,30 +139,36 @@
         }
     };
 
-    global.readLiveItfDraws = async function readLiveItfDraws() {
+    global.readLiveDrawCatalogue = async function readLiveDrawCatalogue(source) {
         const config = meta('wtarg-api');
-        if (!config) return null;
+        if (!config || !['itf', 'wta'].includes(source)) return null;
         try {
-            const response = await fetchJson(`${apiOrigin(config)}/wtarg/v1/itf-draws`, 128 * 1024, 6000);
+            const response = await fetchJson(`${apiOrigin(config)}/wtarg/v1/${source}-draws`, 128 * 1024, 6000);
             const tournaments = response?.snapshot?.tournaments;
             if (!Array.isArray(tournaments)) return null;
-            return tournaments.filter(event => record(event) && /^w-itf-[a-z]{3}-\d{4}-\d{1,6}$/.test(event.key) &&
+            const key = source === 'itf' ? /^w-itf-[a-z]{3}-\d{4}-\d{1,6}$/ :
+                /^https:\/\/www\.wtatennis\.com\/tournaments\/[1-9]\d{0,9}\/[a-z\d-]+\/\d{4}\/player-list$/;
+            const types = source === 'itf' ? ['QS', 'MDS'] : ['QS', 'MDS', 'MDD'];
+            return tournaments.filter(event => record(event) && key.test(event.key) &&
                 typeof event.name === 'string' && typeof event.country === 'string' &&
                 /^\d{4}-\d{2}-\d{2}$/.test(event.start_date) && Number.isFinite(Date.parse(event.start_date)) &&
-                Array.isArray(event.types) && event.types.length && event.types.every(type => ['QS', 'MDS'].includes(type)));
+                Array.isArray(event.types) && event.types.length && event.types.every(type => types.includes(type)));
         } catch {
             return null;
         }
     };
+    global.readLiveItfDraws = () => global.readLiveDrawCatalogue('itf');
 
-    global.readLiveItfSchedule = async function readLiveItfSchedule() {
+    global.readLiveScheduleRosters = async function readLiveScheduleRosters(source) {
         const config = meta('wtarg-api');
-        if (!config) return null;
+        if (!config || !['itf', 'wta'].includes(source)) return null;
         try {
-            const response = await fetchJson(`${apiOrigin(config)}/wtarg/v1/itf-schedule`, 256 * 1024, 6000);
+            const response = await fetchJson(`${apiOrigin(config)}/wtarg/v1/${source}-schedule`, 256 * 1024, 6000);
             const rosters = response?.snapshot?.rosters;
             if (!Array.isArray(rosters) || rosters.length > 256) return null;
-            return rosters.filter(draw => record(draw) && /^w-itf-[a-z]{3}-\d{4}-\d{1,6}$/.test(draw.key) &&
+            const key = source === 'itf' ? /^w-itf-[a-z]{3}-\d{4}-\d{1,6}$/ :
+                /^https:\/\/www\.wtatennis\.com\/tournaments\/[1-9]\d{0,9}\/[a-z\d-]+\/\d{4}\/player-list$/;
+            return rosters.filter(draw => record(draw) && key.test(draw.key) &&
                 /^\d{4}-\d{2}-\d{2}$/.test(draw.start_date) && Number.isFinite(Date.parse(draw.start_date)) &&
                 ['MDS', 'QS'].includes(draw.type) && typeof draw.name === 'string' && typeof draw.complete === 'boolean' &&
                 typeof draw.country === 'string' && Array.isArray(draw.players) && draw.players.length <= 256 &&
@@ -170,11 +178,13 @@
             return null;
         }
     };
+    global.readLiveItfSchedule = () => global.readLiveScheduleRosters('itf');
 
     global.readLiveMatchHistory = async function readLiveMatchHistory() {
         const config = meta('wtarg-api');
         if (!config) return null;
         const rows = [];
+        const bjkc = global.readSharedWtaSnapshot('bjkc');
         const frozen = Date.parse(global.WTARG_READ_API?.manifest?.sourceFrozenAt);
         const since = Number.isFinite(frozen) ? new Date(frozen - 60 * 86400000).toISOString().slice(0, 10) : '';
         let after = '';
@@ -191,6 +201,19 @@
                     (row._winnerCountry === 'ARG' || row._loserCountry === 'ARG')));
                 after = response.next;
             } while (after);
+            const cup = await bjkc;
+            for (const tie of cup?.ties || []) for (const match of tie.matches || []) {
+                if (!match.score || !match.players?.length || !match.opponents?.length) continue;
+                const arg = match.result === 'W';
+                const winner = arg ? match.players : match.opponents, loser = arg ? match.opponents : match.players;
+                const score = arg ? match.score : match.score.replace(/(\d+)-(\d+)/g, '$2-$1');
+                rows.push({ MATCH_TYPE: 'Fed/BJK Cup', CATEGORY: 'Fed/BJK Cup', TOURNAMENT: tie.title,
+                    TOURNAMENT_ID: tie.key, DATE: tie.date, ROUND: '', DRAW: match.players.length === 2 ? 'D' : 'M',
+                    SURFACE: tie.surface, TOURNAMENT_COUNTRY: tie.venueCountry, SCORE: score, _matchId: match.id,
+                    _winnerName: winner.map(player => player.name).join(' / '), _winnerCountry: winner[0].country,
+                    _winnerId: winner[0].id, _loserName: loser.map(player => player.name).join(' / '),
+                    _loserCountry: loser[0].country, _loserId: loser[0].id, _resultStatusDesc: match.status });
+            }
             return rows;
         } catch {
             return null;

@@ -70,6 +70,7 @@ _FRONTEND_ASSETS = {
     "js/tabs/draws.js": "assets/js/tabs/draws.js",
     "js/tabs/schedule.js": "assets/js/tabs/schedule.js",
     "js/tabs/calendar.js": "assets/js/tabs/calendar.js",
+    "js/tabs/milestones.js": "assets/js/tabs/milestones.js",
     "js/tabs/roadtogs.js": "assets/js/tabs/roadtogs.js",
     "js/tabs/tstrength.js": "assets/js/tabs/tstrength.js",
     "js/tabs/planner.js": "assets/js/tabs/planner.js",
@@ -2200,14 +2201,16 @@ def generate_html(
                         _all_bjkc_players.add(_data_player)
                 _data_result = ("W" if _arg_won else "L") if _has_result else ""
 
-                _rows_html += f"""<tr data-player="{escape(_data_player)}" data-type="{_data_type}" data-result="{_data_result}">
+                _match_key = escape(str(_mr.get("matchId") or ""), quote=True)
+                _rows_html += f"""<tr data-player="{escape(_data_player)}" data-type="{_data_type}"
+                        data-result="{_data_result}" data-match-id="{_match_key}">
                         <td style="font-weight:bold;white-space:nowrap;">{_fmt_name(_arg_player)}</td>
                         <td class="{_score_class}" style="white-space:nowrap;">{_score_display}</td>
                         <td style="white-space:nowrap;">{_fmt_name(_opp_player)}</td>
                     </tr>"""
 
             _open_attr = " open" if _tie_index == 0 else ""
-            bjkc_series_html += f"""<details class="bjkc-series-block"{_open_attr}>
+            bjkc_series_html += f"""<details class="bjkc-series-block" data-tie-key="{escape(str(_tid), quote=True)}"{_open_attr}>
                 <summary class="bjkc-series-header">
                     <span class="bjkc-header-date">{escape(_tie_date)}</span>
                     <span class="bjkc-header-title">{escape(_header_text)} {_opp_flag}</span>

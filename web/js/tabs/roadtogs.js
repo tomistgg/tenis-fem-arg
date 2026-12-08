@@ -121,7 +121,7 @@
                 const wta = ['WTA 1000', 'WTA 500', 'WTA 250', 'WTA 125', '125K', '125K Series'].includes(t.category);
                 const id = String(parseInt(t.tournamentId) || t.tournamentId || '');
                 const saved = itf ? _rtgs_itfDrawLookup[t.tournament + '|' + t.date] : wta ? _rtgs_wtaDrawLookup[id] : null;
-                const live = _rtgsLiveDrawSizes.get(_rtgsEditionKey(t.matchType, t.tournamentId, t.date));
+                const live = t.drawSizes || _rtgsLiveDrawSizes.get(_rtgsEditionKey(t.matchType, t.tournamentId, t.date));
                 let description = saved?.description || _rtgs_categoryToDesc[t.category] || '';
                 let size = saved?.mainDrawSize || _rtgs_categoryDrawSize[t.category] || 32;
                 if (itf && live?.main) {

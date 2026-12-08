@@ -5,11 +5,16 @@ import { changedHistory, itfHistoryEvents } from "./wtarg-live-history.mjs";
 const KIND = "wtarg:itf_drawsheet";
 const FAILED = "wtarg:itf_drawsheet_failed";
 export const ITF_DRAW_INDEX = "wtarg:itf_draw_index";
+export const ITF_LIVE_CALENDAR = "wtarg:itf_calendar_live";
+export const ITF_EVENT_ID = "wtarg:itf_event_id";
 const JOB = "itf_drawsheet_source";
 const DAILY = "wtarg:itf_drawsheet_daily";
+const ATTEMPTS = "wtarg:itf_drawsheet_attempts";
 const SLOT = 30 * 60 * 1000;
+const HOUR = 60 * 60 * 1000;
 const DAY = 24 * 60 * 60 * 1000;
-const DELAY = 13000;
+const LOG_RETENTION = 35 * DAY;
+export const ITF_REQUEST_GAP = 13000;
 const BACKOFF = 60000;
 const MAX_DRAW_BYTES = 500000;
 const dateInMadrid = new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Madrid",
@@ -29,9 +34,26 @@ async function recordDay(db, now, counts) {
                         UNION ALL SELECT key,value FROM json_each(excluded.payload_json)
                     ) GROUP BY key
                 )
-            )`).bind(DAILY, dateInMadrid.format(new Date(now)), JSON.stringify(counts), iso(now), now + 35 * DAY).run();
+            )`).bind(DAILY, dateInMadrid.format(new Date(now)), JSON.stringify(counts), iso(now), now + LOG_RETENTION).run();
     } catch {
         console.warn("ITF drawsheet daily counters could not be saved.");
+    }
+}
+
+async function recordAttempt(db, now, job, result, counts) {
+    const timestamp = iso(now);
+    const hour = `${dateInMadrid.format(new Date(now))}:${timestamp.slice(0, 13)}`;
+    const expires = (Math.floor(now / HOUR) + 1) * HOUR + LOG_RETENTION;
+    const attempt = { timestamp, event_id: job.id, draw: job.code, week: job.week,
+        outcome: result.outcome, http_status: result.httpStatus ?? null, counts };
+    const payload = JSON.stringify(attempt);
+    try {
+        await db.prepare(`INSERT INTO wta_snapshots(kind,scope,payload_json,fetched_at,expires_at)
+            VALUES(?,?,json_array(json(?)),?,?) ON CONFLICT(kind,scope) DO UPDATE SET
+            fetched_at=max(fetched_at,excluded.fetched_at),payload_json=json_insert(wta_snapshots.payload_json,'$[#]',json(?))`)
+            .bind(ATTEMPTS, hour, payload, timestamp, expires, payload).run();
+    } catch {
+        console.warn("ITF drawsheet request could not be saved to D1.", attempt);
     }
 }
 
@@ -59,17 +81,18 @@ async function fetchDrawsheet(job, fetcher) {
         tournamentId: job.id, weekNumber: String(job.week) });
     const response = await fetcher(url, { headers: { Accept: "application/json" }, redirect: "manual",
         signal: AbortSignal.timeout(15000), cache: "no-store" });
-    if (response.status >= 300 && response.status < 400) return { outcome: "redirects" };
-    if ([403, 429].includes(response.status)) return { blocked: true, outcome: `http_${response.status}` };
-    if (!response.ok) return { outcome: "other_http_errors" };
-    if (!response.body) return { outcome: "invalid_payloads" };
+    const httpStatus = response.status;
+    if (httpStatus >= 300 && httpStatus < 400) return { outcome: "redirects", httpStatus };
+    if ([403, 429].includes(httpStatus)) return { blocked: true, outcome: `http_${httpStatus}`, httpStatus };
+    if (!response.ok) return { outcome: "other_http_errors", httpStatus };
+    if (!response.body) return { outcome: "invalid_payloads", httpStatus };
     const reader = response.body.getReader(), chunks = [];
     let length = 0;
     while (true) {
         const { done, value } = await reader.read();
         if (done) break;
         length += value.length;
-        if (length > MAX_DRAW_BYTES) { await reader.cancel(); return { outcome: "invalid_payloads" }; }
+        if (length > MAX_DRAW_BYTES) { await reader.cancel(); return { outcome: "invalid_payloads", httpStatus }; }
         chunks.push(value);
     }
     const raw = new Uint8Array(length);
@@ -77,15 +100,15 @@ async function fetchDrawsheet(job, fetcher) {
     for (const chunk of chunks) { raw.set(chunk, offset); offset += chunk.length; }
     try {
         const text = new TextDecoder("utf-8", { fatal: true }).decode(raw).trim();
-        if (text.startsWith("<")) return { blocked: true, outcome: "html_blocks" };
+        if (text.startsWith("<")) return { blocked: true, outcome: "html_blocks", httpStatus };
         const data = parseDrawsheet(text);
-        return data ? { data, outcome: "valid_draws" } : { outcome: "unpublished_draws" };
+        return { data, outcome: data ? "valid_draws" : "unpublished_draws", httpStatus };
     } catch {
-        return { outcome: "invalid_payloads" };
+        return { outcome: "invalid_payloads", httpStatus };
     }
 }
 
-async function buildQueue(db, now) {
+async function buildQueue(db, now, includeLiveCalendar) {
     const localDate = dateInMadrid.format(new Date(now));
     const date = Date.parse(localDate + "T00:00:00Z");
     const weekday = (new Date(date).getUTCDay() + 6) % 7;
@@ -122,15 +145,74 @@ async function buildQueue(db, now) {
             queue.set(drawKey(job), job);
         }
     }
+    if (includeLiveCalendar) {
+        const { results: finished } = await db.prepare("SELECT scope FROM wta_snapshots WHERE kind=? AND expires_at>? " +
+            "AND json_extract(payload_json,'$.complete')=1 LIMIT 512").bind(ITF_DRAW_INDEX, now).all();
+        const complete = new Set(finished.map(row => row.scope));
+        for (const [key] of queue) if (complete.has(key)) queue.delete(key);
+        const { results: events } = await db.prepare(`SELECT t.value AS event,d.payload_json AS provider
+            FROM wta_snapshots c, json_each(c.payload_json,'$.items') t
+            LEFT JOIN wta_snapshots d ON d.kind=? AND d.scope=substr(json_extract(t.value,'$.key'),5)
+            WHERE c.kind=? AND c.scope='global' AND coalesce(json_extract(t.value,'$.cancelled'),0)=0
+            AND json_extract(t.value,'$.startDate')<=? AND json_extract(t.value,'$.endDate')>=?
+            AND NOT EXISTS(SELECT 1 FROM wtarg_tournament_sources s WHERE s.source='itf'
+                AND s.source_event_key=substr(json_extract(t.value,'$.key'),5) AND s.event_id IS NOT NULL)
+            LIMIT 48`).bind(ITF_EVENT_ID, ITF_LIVE_CALENDAR, next, from).all();
+        for (const row of events) {
+            const event = JSON.parse(row.event);
+            const key = event.key.slice(4);
+            if (!/^w-itf-[a-z]{3}-\d{4}-\d{1,6}$/.test(key)) continue;
+            const info = { key, name: event.name, start_date: event.startDate, end_date: event.endDate,
+                category: event.level, surface: event.surface, indoor: Boolean(event.indoor) };
+            const provider = row.provider ? JSON.parse(row.provider) : null;
+            if (!provider) queue.set(key, { resolve: true, event: info, multiweek: Boolean(event.multiweek) });
+            else for (const job of discoveredDraws(provider, info)) {
+                if (!complete.has(drawKey(job))) queue.set(drawKey(job), job);
+            }
+        }
+    }
     return [...queue.values()];
 }
 
-async function reserveItf(db, now) {
+function discoveredDraws(provider, event) {
+    if (!/^\d{1,15}$/.test(provider.id)) return [];
+    return (provider.multiweek ? [1, 2] : [0]).flatMap(week =>
+        provider.codes.map(code => ({ id: provider.id, code, week, event })));
+}
+
+async function resolveDrawEvent(db, queue, fetcher, now) {
+    const job = queue.shift();
+    const url = new URL("https://www.world.tennis/tennis/api/TournamentApi/GetEventFilters");
+    url.searchParams.set("tournamentKey", job.event.key);
+    const response = await fetcher(url, { headers: { Accept: "application/json" }, redirect: "error", signal: AbortSignal.timeout(15000) });
+    const content = response.headers.get("content-type") || "";
+    if ([403, 429].includes(response.status) || content.includes("text/html")) {
+        await response.body?.cancel();
+        await db.prepare("UPDATE wtarg_source_state SET backoff_until=max(backoff_until,?) " +
+            "WHERE source='wtarg:pace' AND scope='itf'").bind(now + BACKOFF).run();
+        return;
+    }
+    if (!response.ok || !content.includes("json")) return;
+    const source = await response.text();
+    if (source.length > 30000) return;
+    const data = JSON.parse(source);
+    const id = String(data.tournamentId || "");
+    const codes = data.filters?.find(filter => filter.valueCode === "S")?.subFilter
+        ?.map(filter => filter.valueCode).filter(code => code === "Q" || code === "M");
+    if (!/^\d{1,15}$/.test(id) || data.circuitCode !== "WT" || !codes?.length) return;
+    const provider = { id, codes: [...new Set(codes)], multiweek: job.multiweek };
+    await db.prepare(`INSERT INTO wta_snapshots(kind,scope,payload_json,fetched_at,expires_at) VALUES(?,?,?,?,?)
+        ON CONFLICT(kind,scope) DO UPDATE SET payload_json=excluded.payload_json,fetched_at=excluded.fetched_at,expires_at=excluded.expires_at`)
+        .bind(ITF_EVENT_ID, job.event.key, JSON.stringify(provider), iso(now), Date.parse(job.event.end_date) + 2 * DAY).run();
+    queue.push(...discoveredDraws(provider, job.event));
+}
+
+export async function reserveItf(db, now) {
     return db.prepare(`INSERT INTO wtarg_source_state(source,scope,not_before,last_checked_at)
         VALUES('wtarg:pace','itf',?,?) ON CONFLICT(source,scope) DO UPDATE
         SET not_before=excluded.not_before,last_checked_at=excluded.last_checked_at
         WHERE not_before<=? AND backoff_until<=? AND (last_checked_at IS NULL OR last_checked_at<=?)
-        RETURNING not_before`).bind(now + DELAY, iso(now), now, now, iso(now - DELAY)).first();
+        RETURNING not_before`).bind(now + ITF_REQUEST_GAP, iso(now), now, now, iso(now - ITF_REQUEST_GAP)).first();
 }
 
 export async function scheduledItfDrawSource(env, { now = Date.now(), fetcher = fetch, clock = Date.now,
@@ -155,7 +237,7 @@ export async function scheduledItfDrawSource(env, { now = Date.now(), fetcher = 
         if (lease.job_json && lease.next_refresh_at >= slot - SLOT) {
             queue = JSON.parse(lease.job_json);
         } else {
-            queue = await buildQueue(db, now);
+            queue = await buildQueue(db, now, env.WTARG_ITF_CALENDAR_ENABLED === "true");
             await recordDay(db, now, { slots_started: 1, draws_queued: queue.length });
         }
         const remainingTicks = Math.ceil((slot + SLOT - now) / 60000);
@@ -163,12 +245,13 @@ export async function scheduledItfDrawSource(env, { now = Date.now(), fetcher = 
         let started = now;
         for (let step = 0; step < steps && queue.length; step++) {
             if (step) {
-                await wait(Math.max(0, started + DELAY - clock()));
+                await wait(Math.max(0, started + ITF_REQUEST_GAP - clock()));
                 started = clock();
                 if (started >= slot + SLOT) return;
             }
             if (!await reserveItf(db, started)) return;
-            if (await collectDrawsheet(db, env, queue, fetcher, started)) return;
+            if (queue[0].resolve) await resolveDrawEvent(db, queue, fetcher, started);
+            else if (await collectDrawsheet(db, env, queue, fetcher, started, clock())) return;
         }
     } finally {
         if (queue) await db.prepare("UPDATE wta_refresh_state SET job_json=?,next_refresh_at=?,lease_token=NULL,lease_until=0,error=NULL " +
@@ -194,7 +277,8 @@ function drawIndexStatement(db, job, key, data, now) {
     const fresh = "EXISTS (SELECT 1 FROM wta_snapshots WHERE kind = ? AND scope = ? AND fetched_at = ?)";
     const index = JSON.stringify({ key: event.key, name: event.name, start_date: event.start_date, end_date: event.end_date,
         country: match[1].toUpperCase(), type: job.code === "M" ? "MDS" : "QS", complete, players,
-        surface: event.surface || "", level: event.category || "" });
+        surface: event.surface || "", level: event.category || "", event_id: job.id,
+        draw_size: Math.max(...rosters.map(roster => roster?.draw_size || 0)) });
     return db.prepare(`INSERT INTO wta_snapshots(kind,scope,payload_json,fetched_at,expires_at) SELECT ?,?,?,?,? WHERE ${fresh}
         ON CONFLICT(kind,scope) DO UPDATE SET payload_json=excluded.payload_json,
         fetched_at=excluded.fetched_at,expires_at=excluded.expires_at
@@ -203,7 +287,7 @@ function drawIndexStatement(db, job, key, data, now) {
         .bind(ITF_DRAW_INDEX, key, index, iso(now), ends + 2 * DAY, ...saved, Number(complete));
 }
 
-async function collectDrawsheet(db, env, queue, fetcher, now) {
+async function collectDrawsheet(db, env, queue, fetcher, now, requestedAt) {
     const job = queue[0], key = drawKey(job);
     let result;
     try { result = await fetchDrawsheet(job, fetcher); }
@@ -253,7 +337,7 @@ async function collectDrawsheet(db, env, queue, fetcher, now) {
         counts.storage_errors = 1;
         throw error;
     } finally {
-        await recordDay(db, now, counts);
+        await recordAttempt(db, requestedAt, job, result, counts);
     }
 }
 

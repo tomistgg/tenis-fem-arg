@@ -186,7 +186,7 @@ function collectorWriteBudget(env) {
 }
 
 function deltaWriteReservation(operations, batches) {
-    return operations * 12 + batches * 8;
+    return operations * 10 + batches * 8;
 }
 
 async function reserveWrites(db, body, count, env, now, required = count) {
@@ -237,6 +237,7 @@ async function claim(db, env, body, now) {
     if (claimed.lease_token !== token) return { jobId: null, nextCollectionAt: (await gateRow(db)).not_before, sourceManifest: null };
     return { jobId, leaseToken: token, leaseUntil: now + LEASE, baseSourceVersion: next.baseSourceVersion,
         baseReleaseId: next.baseReleaseId, sourceManifest: source, repairing,
+        staticHistorySupported: true,
         itfDrawSourceEnabled: itfDrawSourceEnabled(env),
         nextCollectionAt: startsFullCollection ? now + INTERVAL : gate.not_before };
 }
@@ -266,6 +267,9 @@ async function validateSource(manifest) {
         manifest.gitIdentityHash !== undefined && !HASH.test(manifest.gitIdentityHash) ||
         manifest.tournamentHistory !== undefined && !validTournamentHistory(manifest.tournamentHistory) ||
         manifest.rankingAssets !== undefined && !validRankingAssetRef(manifest.rankingAssets) ||
+        manifest.stableEntryLists !== undefined && (!Array.isArray(manifest.stableEntryLists) ||
+            manifest.stableEntryLists.length > 10000 || new Set(manifest.stableEntryLists).size !== manifest.stableEntryLists.length ||
+            manifest.stableEntryLists.some(key => typeof key !== "string" || !/^[^\x00-\x1f]{1,300}$/u.test(key))) ||
         manifest.identityPatchRevision !== undefined && (!/^[a-f0-9]{40}$/.test(manifest.identityPatchRevision) ||
             manifest.identityPatchRevision !== manifest.sourceRevision) ||
         manifest.canonicalKeyOverrides !== undefined && (!object(manifest.canonicalKeyOverrides) ||

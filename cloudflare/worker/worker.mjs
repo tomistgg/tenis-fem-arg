@@ -2,10 +2,10 @@
 
 // entry-utils.mjs
 var DAY = 864e5;
-var dateString = (date2) => new Date(date2).toISOString().slice(0, 10);
-var addDays = (date2, days) => dateString(Date.parse(date2) + days * DAY);
-function monday(date2) {
-  return addDays(date2, -((new Date(date2).getUTCDay() + 6) % 7));
+var dateString = (date4) => new Date(date4).toISOString().slice(0, 10);
+var addDays = (date4, days) => dateString(Date.parse(date4) + days * DAY);
+function monday(date4) {
+  return addDays(date4, -((new Date(date4).getUTCDay() + 6) % 7));
 }
 function rankingDates(start, today2) {
   const weekend = [0, 6].includes(new Date(start).getUTCDay());
@@ -95,8 +95,8 @@ var CHAR_REMAP = (() => {
     remap[code] = code - 60;
   return remap;
 })();
-function exactKey(text2, nameStart, length) {
-  return text2.charCodeAt(nameStart) << 25 | text2.charCodeAt(nameStart + 1) << 18 | text2.charCodeAt(nameStart + length - 2) << 11 | CHAR_REMAP[text2.charCodeAt(nameStart + length - 1)] << 5 | length;
+function exactKey(text4, nameStart, length) {
+  return text4.charCodeAt(nameStart) << 25 | text4.charCodeAt(nameStart + 1) << 18 | text4.charCodeAt(nameStart + length - 2) << 11 | CHAR_REMAP[text4.charCodeAt(nameStart + length - 1)] << 5 | length;
 }
 function pairIndex(c0, c12) {
   return (c0 * 3 << 3 ^ c12) & PAIR_TABLE_SIZE - 1;
@@ -207,20 +207,20 @@ function emitHtmlValue(packed) {
   const off = packed >> 2;
   return (packed & 1) === 0 ? htmlValues.charAt(off) : htmlValues.slice(off, off + (packed & 1) + 1);
 }
-function findSlotHtml(text2, start, length) {
-  const c0 = text2.charCodeAt(start);
-  const c12 = text2.charCodeAt(start + 1);
-  const c2 = text2.charCodeAt(start + length - 2);
-  const c3 = text2.charCodeAt(start + length - 1);
+function findSlotHtml(text4, start, length) {
+  const c0 = text4.charCodeAt(start);
+  const c12 = text4.charCodeAt(start + 1);
+  const c2 = text4.charCodeAt(start + length - 2);
+  const c3 = text4.charCodeAt(start + length - 1);
   if ((c0 | c12 | c2 | c3) > 127)
     return -1;
   const key = c0 << 25 | c12 << 18 | c2 << 11 | CHAR_REMAP[c3] << 5 | length;
   let slot = 2 * ((Math.imul(key, BUCKET_HASH_1) >>> 16) * htmlBuckets >>> 16);
   for (let attempt = 0; ; attempt++) {
-    if (htmlKeys[slot] === key && (length <= 4 || isMidMatchHtml(slot, text2, start, length))) {
+    if (htmlKeys[slot] === key && (length <= 4 || isMidMatchHtml(slot, text4, start, length))) {
       return slot;
     }
-    if (htmlKeys[slot + 1] === key && (length <= 4 || isMidMatchHtml(slot + 1, text2, start, length))) {
+    if (htmlKeys[slot + 1] === key && (length <= 4 || isMidMatchHtml(slot + 1, text4, start, length))) {
       return slot + 1;
     }
     if (attempt === 1)
@@ -228,16 +228,16 @@ function findSlotHtml(text2, start, length) {
     slot = 2 * ((Math.imul(key, BUCKET_HASH_2) >>> 16) * htmlBuckets >>> 16);
   }
 }
-function isMidMatchHtml(slot, text2, start, length) {
+function isMidMatchHtml(slot, text4, start, length) {
   let wordIndex = htmlSlotMidOff[slot];
   let index = start + 2;
   const end = start + length - 2;
   while (index + 1 < end) {
-    if ((text2.charCodeAt(index) | text2.charCodeAt(index + 1) << 16) !== htmlMiddles[wordIndex++])
+    if ((text4.charCodeAt(index) | text4.charCodeAt(index + 1) << 16) !== htmlMiddles[wordIndex++])
       return false;
     index += 2;
   }
-  return index === end || text2.charCodeAt(index) === (htmlMiddles[wordIndex] & 65535);
+  return index === end || text4.charCodeAt(index) === (htmlMiddles[wordIndex] & 65535);
 }
 var NUMERIC_CONSUMED_SHIFT = 21;
 var NUMERIC_CODE_POINT_MASK = 2097151;
@@ -452,7 +452,7 @@ var EncodingMode;
 var LEVELS = /* @__PURE__ */ new Set(["WTA 125", "WTA 250", "WTA 500", "WTA 1000", "Finals", "WTA Finals", "Grand Slam"]);
 var titleCase = (value) => String(value).toLowerCase().replace(/(^|[\s'-])\p{L}/gu, (letter) => letter.toUpperCase());
 var legacyId = (label) => label.replaceAll(" ", "_").replaceAll(".", "").replaceAll("-", "_").replaceAll("'", "").toUpperCase();
-var validDate = (date2) => /^\d{4}-\d{2}-\d{2}$/.test(date2) && Number.isFinite(Date.parse(date2)) && new Date(date2).toISOString().slice(0, 10) === date2;
+var validDate = (date4) => /^\d{4}-\d{2}-\d{2}$/.test(date4) && Number.isFinite(Date.parse(date4)) && new Date(date4).toISOString().slice(0, 10) === date4;
 function createEntryJob(nowMs = Date.now()) {
   const parts = Object.fromEntries(new Intl.DateTimeFormat("en", {
     timeZone: "Europe/Madrid",
@@ -605,7 +605,7 @@ function compactRanking(row) {
     rank: Number(row.ranking) > 0 ? Number(row.ranking) : null
   };
 }
-function applyRankings(job, date2, rows) {
+function applyRankings(job, date4, rows) {
   if (!Array.isArray(rows) || !rows.length) throw new Error("The WTA deadline-week rankings are unavailable.");
   const ranked = new Map(rows.map((row) => [row.id, row]));
   if (ranked.size !== rows.length || rows.some((row) => !/^\d+$/.test(row.id) || typeof row.name !== "string" || typeof row.country !== "string" || row.rank !== null && !(Number.isFinite(row.rank) && row.rank > 0))) {
@@ -613,7 +613,7 @@ function applyRankings(job, date2, rows) {
   }
   for (const model of job.models) {
     for (const side of ["main", "qualifying"]) {
-      if (model.dates[side] !== date2) continue;
+      if (model.dates[side] !== date4) continue;
       model[side] = model[side].map((player) => {
         const row = ranked.get(player.id);
         const name = row?.name || player.name;
@@ -696,11 +696,11 @@ async function advanceEntryJob(job, io) {
         job.progress = "Entry lists are ready to save.";
         return { job, done: true, models: job.models };
       }
-      const date2 = job.ranking_dates[job.ranking_index];
+      const date4 = job.ranking_dates[job.ranking_index];
       if (!job.ranking_page) {
-        const cached = await io.loadRankings(date2);
+        const cached = await io.loadRankings(date4);
         if (cached) {
-          applyRankings(job, date2, cached);
+          applyRankings(job, date4, cached);
           job.ranking_index++;
           continue;
         }
@@ -711,7 +711,7 @@ async function advanceEntryJob(job, io) {
         metric: "SINGLES",
         type: "rankSingles",
         sort: "asc",
-        at: date2,
+        at: date4,
         pageSize: 100,
         page
       });
@@ -737,8 +737,8 @@ async function advanceEntryJob(job, io) {
       job.ranking_page++;
       job.progress = `Loading deadline-week rankings (${job.ranking_index + 1}/${job.ranking_dates.length}, page ${job.ranking_page})\u2026`;
       if (rows.length < 100 || count === job.ranking_total) {
-        await io.saveRankings(date2, job.ranking_rows);
-        applyRankings(job, date2, job.ranking_rows);
+        await io.saveRankings(date4, job.ranking_rows);
+        applyRankings(job, date4, job.ranking_rows);
         job.ranking_index++;
         job.ranking_page = 0;
         job.ranking_rows = [];
@@ -752,18 +752,18 @@ async function advanceEntryJob(job, io) {
 
 // entry-history.mjs
 var baseline = (players) => players.map(({ id, name, country: country2, rank }, index) => ({ id, name, country: country2, rank, pos: index + 1 }));
-function signature(date2, change) {
+function signature(date4, change) {
   const name = change.name.normalize("NFKD").replace(/[\u0300-\u036f]/g, "").toUpperCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
-  return [date2, change.draw, change.action, name].join("|");
+  return [date4, change.draw, change.action, name].join("|");
 }
 function withLegacyHistory(model, legacy, savedAt) {
   const changes = model.changes || [];
-  const known = new Set(changes.flatMap((change) => [change.date, change.at.slice(0, 10)].map((date2) => signature(date2, change))));
+  const known = new Set(changes.flatMap((change) => [change.date, change.at.slice(0, 10)].map((date4) => signature(date4, change))));
   const imported = legacy.filter((change) => change.date >= model.dates.main && change.at <= savedAt && !known.has(signature(change.date, change)));
   return { ...model, changes: [...changes, ...imported].sort((a, b) => b.at.localeCompare(a.at)) };
 }
-function previousEntryModels(snapshot2) {
-  return snapshot2?.models || [];
+function previousEntryModels(snapshot3) {
+  return snapshot3?.models || [];
 }
 function withEntryHistory(models, previous, detectedAt) {
   const at = new Date(detectedAt).toISOString();
@@ -773,7 +773,7 @@ function withEntryHistory(models, previous, detectedAt) {
     month: "2-digit",
     day: "2-digit"
   }).formatToParts(new Date(at)).map((part) => [part.type, part.value]));
-  const date2 = `${parts.year}-${parts.month}-${parts.day}`;
+  const date4 = `${parts.year}-${parts.month}-${parts.day}`;
   const saved = new Map(previousEntryModels(previous).map((model) => [model.id + ":" + model.week, model]));
   return models.map((model) => {
     const old = saved.get(model.id + ":" + model.week);
@@ -791,7 +791,7 @@ function withEntryHistory(models, previous, detectedAt) {
         const record = (player, action) => changes.push({
           id: `${at}:${draw}:${action}:${player.id}`,
           at,
-          date: date2,
+          date: date4,
           draw,
           action,
           player_id: player.id,
@@ -950,14 +950,14 @@ async function responseJSON(response) {
     data.set(chunk, offset);
     offset += chunk.byteLength;
   }
-  let text2;
+  let text4;
   try {
-    text2 = new TextDecoder("utf-8", { fatal: true }).decode(data);
+    text4 = new TextDecoder("utf-8", { fatal: true }).decode(data);
   } catch {
-    text2 = new TextDecoder("windows-1252").decode(data);
+    text4 = new TextDecoder("windows-1252").decode(data);
   }
   try {
-    return JSON.parse(text2);
+    return JSON.parse(text4);
   } catch {
     throw new Error("WTA returned invalid JSON.");
   }
@@ -965,7 +965,7 @@ async function responseJSON(response) {
 function createSharedIO(db, { now = Date.now, fetch: upstream = globalThis.fetch } = {}) {
   async function cached(kind, scope, ttl) {
     try {
-      const row = await db.prepare("SELECT payload_json, fetched_at, expires_at FROM wta_snapshots WHERE kind = ? AND scope = ? AND expires_at > ?").bind(kind, scope, now()).first();
+      const row = await db.prepare("SELECT payload_json, fetched_at, expires_at FROM wta_snapshots WHERE kind = ? AND scope = ? AND (expires_at IS NULL OR expires_at > ?)").bind(kind, scope, now()).first();
       const fetched = Date.parse(row?.fetched_at);
       if (!row || !Number.isFinite(fetched) || fetched > now() + 1e3 || now() - fetched >= ttl) return null;
       return JSON.parse(row.payload_json);
@@ -1084,10 +1084,10 @@ function storedJSON(value) {
   return json3;
 }
 function publicState(row, now = Date.now()) {
-  const snapshot2 = row.snapshot ? JSON.parse(row.snapshot) : null;
+  const snapshot3 = row.snapshot ? JSON.parse(row.snapshot) : null;
   const job = row.job && row.job_expires_at > now ? JSON.parse(row.job) : null;
   return {
-    snapshot: snapshot2,
+    snapshot: snapshot3,
     refreshing: !!job || row.lease_until > now,
     next_refresh_at: row.next_refresh_at,
     progress: job?.progress || (row.lease_until > now ? "Starting shared refresh\u2026" : ""),
@@ -1100,36 +1100,36 @@ async function readState(db) {
   return row;
 }
 async function includeLegacyHistory(db, state) {
-  const snapshot2 = state.snapshot;
-  if (!snapshot2?.models.length) return state;
-  const rows = await db.prepare("SELECT tournament_id, week, rows_json FROM entry_legacy_history WHERE (tournament_id, week) IN (SELECT json_extract(value, '$.id'), json_extract(value, '$.week') FROM json_each(?))").bind(JSON.stringify(snapshot2.models.map(({ id, week }) => ({ id, week })))).all();
+  const snapshot3 = state.snapshot;
+  if (!snapshot3?.models.length) return state;
+  const rows = await db.prepare("SELECT tournament_id, week, rows_json FROM entry_legacy_history WHERE (tournament_id, week) IN (SELECT json_extract(value, '$.id'), json_extract(value, '$.week') FROM json_each(?))").bind(JSON.stringify(snapshot3.models.map(({ id, week }) => ({ id, week })))).all();
   const legacy = new Map(rows.results.map((row) => [row.tournament_id + ":" + row.week, JSON.parse(row.rows_json)]));
-  return { ...state, snapshot: { ...snapshot2, models: snapshot2.models.map((model) => withLegacyHistory(model, legacy.get(model.id + ":" + model.week) || [], snapshot2.saved_at)) } };
+  return { ...state, snapshot: { ...snapshot3, models: snapshot3.models.map((model) => withLegacyHistory(model, legacy.get(model.id + ":" + model.week) || [], snapshot3.saved_at)) } };
 }
-async function saveEntrySnapshot(db, snapshot2, token) {
-  const keys = JSON.stringify(snapshot2.models.map(({ id, week }) => ({ id, week })));
+async function saveEntrySnapshot(db, snapshot3, token) {
+  const keys = JSON.stringify(snapshot3.models.map(({ id, week }) => ({ id, week })));
   await db.batch([
     db.prepare("DELETE FROM entry_legacy_history WHERE (tournament_id, week) NOT IN (SELECT json_extract(value, '$.id'), json_extract(value, '$.week') FROM json_each(?)) AND EXISTS (SELECT 1 FROM entry_list_state WHERE id = 1 AND lease_token = ?)").bind(keys, token),
-    db.prepare("UPDATE entry_list_state SET snapshot = ?, next_refresh_at = ?, job = NULL, job_expires_at = 0, lease_token = NULL, lease_until = 0, error = NULL WHERE id = 1 AND lease_token = ?").bind(storedJSON(snapshot2), Date.parse(snapshot2.saved_at) + COOLDOWN, token)
+    db.prepare("UPDATE entry_list_state SET snapshot = ?, next_refresh_at = ?, job = NULL, job_expires_at = 0, lease_token = NULL, lease_until = 0, error = NULL WHERE id = 1 AND lease_token = ?").bind(storedJSON(snapshot3), Date.parse(snapshot3.saved_at) + COOLDOWN, token)
   ]);
 }
 async function pruneExpiredEntryData(db, now = Date.now()) {
   const row = await readState(db);
   if (row.lease_until > now) return row;
   const window = createEntryJob(now);
-  const snapshot2 = row.snapshot ? JSON.parse(row.snapshot) : null;
-  if (snapshot2) {
-    snapshot2.models = snapshot2.models.filter((model) => model.week >= window.window_start && model.week < window.window_end);
-    snapshot2.window_start = window.window_start;
-    snapshot2.window_end = window.window_end;
-    delete snapshot2.hidden_models;
+  const snapshot3 = row.snapshot ? JSON.parse(row.snapshot) : null;
+  if (snapshot3) {
+    snapshot3.models = snapshot3.models.filter((model) => model.week >= window.window_start && model.week < window.window_end);
+    snapshot3.window_start = window.window_start;
+    snapshot3.window_end = window.window_end;
+    delete snapshot3.hidden_models;
   }
   const job = row.job ? JSON.parse(row.job) : null;
   const keepJob = job && row.job_expires_at > now && job.window_start === window.window_start;
-  const nextSnapshot = snapshot2 ? storedJSON(snapshot2) : null;
+  const nextSnapshot = snapshot3 ? storedJSON(snapshot3) : null;
   const nextJob = keepJob ? row.job : null;
   const nextExpiry = keepJob ? row.job_expires_at : 0;
-  const keys = JSON.stringify(snapshot2?.models.map(({ id, week }) => ({ id, week })) || []);
+  const keys = JSON.stringify(snapshot3?.models.map(({ id, week }) => ({ id, week })) || []);
   const guard = "EXISTS (SELECT 1 FROM entry_list_state WHERE id = 1 AND lease_until <= ? AND snapshot IS ? AND job IS ?)";
   const statements = [
     db.prepare("DELETE FROM entry_legacy_history WHERE (week < ? OR week >= ? OR (tournament_id, week) NOT IN (SELECT json_extract(value, '$.id'), json_extract(value, '$.week') FROM json_each(?)) ) AND " + guard).bind(
@@ -1189,8 +1189,8 @@ function collectionIO(db) {
       return shared.fetchJSON(path, params);
     },
     fetchHTML: (path) => wtaText(path),
-    loadRankings: (date2) => shared.loadRankings(date2),
-    saveRankings: (date2, rows) => shared.saveRankings(date2, rows)
+    loadRankings: (date4) => shared.loadRankings(date4),
+    saveRankings: (date4, rows) => shared.saveRankings(date4, rows)
   };
 }
 function retainPreviousMain(models, previous) {
@@ -1228,7 +1228,7 @@ async function advanceStoredRefresh(db) {
       const completedAt2 = Date.now();
       const previous = claimed.snapshot ? JSON.parse(claimed.snapshot) : null;
       const models = withEntryHistory(retainPreviousMain(result.models, previous), previous, completedAt2);
-      const snapshot2 = {
+      const snapshot3 = {
         schema_version: 1,
         fetched_at: result.job.started_at,
         saved_at: new Date(completedAt2).toISOString(),
@@ -1236,7 +1236,7 @@ async function advanceStoredRefresh(db) {
         window_end: result.job.window_end,
         models
       };
-      await saveEntrySnapshot(db, snapshot2, token);
+      await saveEntrySnapshot(db, snapshot3, token);
       await db.prepare("DELETE FROM entry_ranking_cache WHERE expires_at <= ?").bind(completedAt2).run().catch(() => {
       });
     } else {
@@ -1267,8 +1267,8 @@ async function scheduledEntryRefresh(env) {
   if (!env.ENTRY_LISTS_DB) return;
   try {
     const row = await pruneExpiredEntryData(env.ENTRY_LISTS_DB);
-    const snapshot2 = row.snapshot ? JSON.parse(row.snapshot) : null;
-    if (row.job || (!snapshot2 || createEntryJob(Date.parse(snapshot2.fetched_at)).window_start !== createEntryJob().window_start || Date.now() - Date.parse(snapshot2.fetched_at || snapshot2.saved_at) >= AUTO_REFRESH)) {
+    const snapshot3 = row.snapshot ? JSON.parse(row.snapshot) : null;
+    if (row.job || (!snapshot3 || createEntryJob(Date.parse(snapshot3.fetched_at)).window_start !== createEntryJob().window_start || Date.now() - Date.parse(snapshot3.fetched_at || snapshot3.saved_at) >= AUTO_REFRESH)) {
       if (row.next_refresh_at <= Date.now() || row.job) await advanceStoredRefresh(env.ENTRY_LISTS_DB);
     }
   } catch {
@@ -1524,9 +1524,9 @@ var KINDS = /* @__PURE__ */ new Set(["calendar", "players", "matches", "player_f
 var validDate2 = (value) => /^\d{4}-\d{2}-\d{2}$/.test(value) && Number.isFinite(Date.parse(value)) && new Date(value).toISOString().slice(0, 10) === value;
 var isoDate = (value) => new Date(value).toISOString().slice(0, 10);
 var monday3 = (value) => {
-  const date2 = new Date(value);
-  date2.setUTCDate(date2.getUTCDate() - (date2.getUTCDay() + 6) % 7);
-  return isoDate(date2);
+  const date4 = new Date(value);
+  date4.setUTCDate(date4.getUTCDate() - (date4.getUTCDay() + 6) % 7);
+  return isoDate(date4);
 };
 function madridDate(now) {
   const parts = Object.fromEntries(new Intl.DateTimeFormat("en", {
@@ -1881,27 +1881,27 @@ function localTime(time) {
   const parts = Object.fromEntries(madrid.formatToParts(time).map((part) => [part.type, part.value]));
   return { date: `${parts.year}-${parts.month}-${parts.day}`, hour: Number(parts.hour) };
 }
-function daysFrom(date2, days) {
-  return new Date(Date.parse(date2 + "T00:00:00Z") + days * 24 * HOUR).toISOString().slice(0, 10);
+function daysFrom(date4, days) {
+  return new Date(Date.parse(date4 + "T00:00:00Z") + days * 24 * HOUR).toISOString().slice(0, 10);
 }
 function calendarDue(now, fetchedAt) {
   const current = localTime(now);
-  const date2 = current.hour < 10 ? daysFrom(current.date, -1) : current.date;
+  const date4 = current.hour < 10 ? daysFrom(current.date, -1) : current.date;
   const hour = current.hour < 10 || current.hour >= 20 ? 20 : 10;
   const fetched = Date.parse(fetchedAt);
   if (!Number.isFinite(fetched) || fetched > now) return true;
   const previous = localTime(fetched);
-  return previous.date < date2 || previous.date === date2 && previous.hour < hour;
+  return previous.date < date4 || previous.date === date4 && previous.hour < hour;
 }
 function rankingDue(now, week, acceptedWeek, lastSuccess) {
-  const { date: date2, hour } = localTime(now);
-  if (date2 === daysFrom(week, 3) && hour === 20) {
+  const { date: date4, hour } = localTime(now);
+  if (date4 === daysFrom(week, 3) && hour === 20) {
     const successTime = Date.parse(lastSuccess);
     if (!Number.isFinite(successTime)) return true;
     const success = localTime(successTime);
-    return success.date !== date2 || success.hour < 20;
+    return success.date !== date4 || success.hour < 20;
   }
-  return acceptedWeek < week && (date2 !== week || hour >= 10);
+  return acceptedWeek < week && (date4 !== week || hour >= 10);
 }
 function nextRankingAttempt(now) {
   return Math.floor(now / HOUR) * HOUR + HOUR;
@@ -2091,7 +2091,7 @@ function itfHistoryEvents(job, data, now) {
   const groups = data.koGroups;
   const qualifying = job.code === "Q" ? [...new Map(groups.flatMap((group) => group.rounds).filter((round) => round.roundDesc).sort((a, b) => (a.roundNumber ?? 9999) - (b.roundNumber ?? 9999)).map((round) => [round.roundDesc, round])).keys()] : [];
   const rows = [];
-  const date2 = nyDate.format(new Date(now));
+  const date4 = nyDate.format(new Date(now));
   for (const group of groups) for (const round of group.rounds) for (const match of round.matches) {
     const code = match.resultStatusCode;
     if (match.teams.length !== 2 || match.MatchTypeCode && match.MatchTypeCode !== "S" || match.playStatusCode !== "PC" && !["BYE", "WO", "RET", "DEF"].includes(code)) continue;
@@ -2122,7 +2122,7 @@ function itfHistoryEvents(job, data, now) {
     const qRound = qualifying.indexOf(round.roundDesc);
     const row = historyRow(event, {
       id: text(match.matchId, 32),
-      date: date2,
+      date: date4,
       score,
       status,
       round: qRound >= 0 ? `QR${qRound + 1}` : text(round.roundDesc, 32)
@@ -2214,38 +2214,38 @@ function events(source) {
   }));
 }
 function updateWtaCalendarChanges(previous, source, now) {
-  const date2 = madrid2.format(new Date(now));
-  const oldest = new Date(Date.parse(date2) - 2 * DAY4).toISOString().slice(0, 10);
+  const date4 = madrid2.format(new Date(now));
+  const oldest = new Date(Date.parse(date4) - 2 * DAY4).toISOString().slice(0, 10);
   const before = events(previous);
   const after = events(source);
-  const visible = new Map((previous?.changes || []).filter((group) => oldest <= group.date && group.date <= date2).map((group) => [group.date, [...group.changes]]));
+  const visible = new Map((previous?.changes || []).filter((group) => oldest <= group.date && group.date <= date4).map((group) => [group.date, [...group.changes]]));
   const changes = [];
   if (previous && before.size) {
-    const covers = (window, day5) => window.from <= day5 && day5 <= window.to;
+    const covers = (window, day6) => window.from <= day6 && day6 <= window.to;
     for (const [key, old] of before) {
       const current = after.get(key);
       if (!current) {
-        if (old.startDate > date2 && covers(source, old.startDate)) {
+        if (old.startDate > date4 && covers(source, old.startDate)) {
           changes.push({ action: "cancelled", before: old });
         }
         continue;
       }
-      if (old.endDate < date2 && current.endDate < date2) continue;
+      if (old.endDate < date4 && current.endDate < date4) continue;
       const fields = trackedFields.filter((field) => old[field] && current[field] && String(old[field]).trim().toUpperCase() !== String(current[field]).trim().toUpperCase());
       if (fields.length) changes.push({ action: "changed", before: old, after: current, fields });
     }
     for (const [key, current] of after) {
-      if (!before.has(key) && current.startDate >= date2 && covers(previous, current.startDate)) {
+      if (!before.has(key) && current.startDate >= date4 && covers(previous, current.startDate)) {
         changes.push({ action: "added", after: current });
       }
     }
   }
   if (changes.length) {
-    const day5 = visible.get(date2) || [];
+    const day6 = visible.get(date4) || [];
     for (const change of changes) {
-      if (!day5.some((saved) => JSON.stringify(saved) === JSON.stringify(change))) day5.push(change);
+      if (!day6.some((saved) => JSON.stringify(saved) === JSON.stringify(change))) day6.push(change);
     }
-    visible.set(date2, day5);
+    visible.set(date4, day6);
   }
   return [...visible.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([groupDate, entries2]) => ({ date: groupDate, changes: entries2 }));
 }
@@ -2258,16 +2258,18 @@ var JOB_LIFETIME2 = 9e5;
 var BACKOFF = 15e3;
 var MAX_FORM_JOBS = 4;
 var RANKING_WEEK = "wtarg:wta_ranking_week";
+var ARG_RANKING_WEEK = "wtarg:arg_ranking_week";
 var encoder2 = new TextEncoder();
 var iso = (value) => new Date(value).toISOString();
 var today = (value) => iso(value).slice(0, 10);
 var stateKey = (route) => [route.kind, route.scope];
 function jsonText(value) {
-  const text2 = JSON.stringify(value);
-  if (encoder2.encode(text2).length > 19e5) throw new Error("Shared data exceeds the D1 row limit.");
-  return text2;
+  const text4 = JSON.stringify(value);
+  if (encoder2.encode(text4).length > 19e5) throw new Error("Shared data exceeds the D1 row limit.");
+  return text4;
 }
 function getSharedRoute(pathname) {
+  if (pathname === "/wtarg/v1/arg-ranking-weeks") return { kind: "players", scope: "global", view: "arg_ranking_weeks", refresh: false };
   if (pathname === "/data/rankings") return { kind: "players", scope: "global", view: "rankings_public", refresh: false };
   if (pathname === "/data/rankings/weeks") return { kind: "players", scope: "global", view: "ranking_weeks", refresh: false };
   const ranking = /^\/data\/rankings\/(\d{4}-\d{2}-\d{2})$/.exec(pathname);
@@ -2302,8 +2304,8 @@ async function readPlayers(db) {
     db.prepare("SELECT champion_id, title_json FROM wta_titles ORDER BY end_date, json_extract(title_json, '$.start_date'), tournament_id").all()
   ]);
   if (!metadata) return null;
-  const date2 = JSON.parse(metadata.payload_json).snapshot_date;
-  const cutoff = /* @__PURE__ */ new Date(date2 + "T00:00:00Z");
+  const date4 = JSON.parse(metadata.payload_json).snapshot_date;
+  const cutoff = /* @__PURE__ */ new Date(date4 + "T00:00:00Z");
   const cutoffMonth = cutoff.getUTCMonth();
   cutoff.setUTCFullYear(cutoff.getUTCFullYear() - 2);
   if (cutoff.getUTCMonth() !== cutoffMonth) cutoff.setUTCDate(0);
@@ -2329,48 +2331,74 @@ async function readPlayers(db) {
       latest_title: title?.tour || title?.wta125 || null
     };
   }).sort((a, b) => (a.rank ?? Infinity) - (b.rank ?? Infinity) || a.name.toLowerCase().localeCompare(b.name.toLowerCase()));
-  return { snapshot_date: date2, players, player_names: names ? JSON.parse(names.payload_json) : { by_wta_id: {}, by_name: {} } };
+  return { snapshot_date: date4, players, player_names: names ? JSON.parse(names.payload_json) : { by_wta_id: {}, by_name: {} } };
 }
-async function readChampions(db) {
-  const [metadata, records] = await Promise.all([
+async function readChampions(db, state) {
+  const [metadata, records, refresh] = await Promise.all([
     snapshotRow(db, "champions", "metadata"),
-    db.prepare("SELECT title_json FROM wta_titles ORDER BY end_date, json_extract(title_json, '$.start_date'), tournament_id").all()
+    db.prepare("SELECT title_json FROM wta_titles ORDER BY end_date, json_extract(title_json, '$.start_date'), tournament_id").all(),
+    state
   ]);
   if (!metadata && !records.results.length) return null;
   const champions = records.results.map((row) => JSON.parse(row.title_json));
-  return { ...metadata ? JSON.parse(metadata.payload_json) : {}, champion_count: champions.length, champions };
+  return {
+    ...metadata ? JSON.parse(metadata.payload_json) : {},
+    ...refresh?.last_success_at ? { updated_at: refresh.last_success_at } : {},
+    champion_count: champions.length,
+    champions
+  };
 }
-async function readSnapshot(db, route, now = Date.now()) {
+function activeMatchSnapshot(kind, payload, now) {
+  if (kind === "results") return {
+    ...payload,
+    matches: payload.matches.filter((match) => Date.parse(match.completed_at) >= now - DAY5 && Date.parse(match.completed_at) <= now)
+  };
+  return { ...payload, tournaments: payload.tournaments.filter((tournament2) => tournament2.start_date.slice(0, 10) <= today(now) && tournament2.end_date.slice(0, 10) >= today(now)) };
+}
+async function readSnapshot(db, route, now = Date.now(), state = null) {
   if (route.view === "players") return readPlayers(db);
-  if (route.view === "champions") return readChampions(db);
+  if (route.view === "champions") return readChampions(db, state);
   if (route.view === "ranking_weeks") {
     const { results } = await db.prepare("SELECT scope FROM wta_snapshots WHERE kind=? ORDER BY scope DESC").bind(RANKING_WEEK).all();
     return { dates: results.map((row2) => row2.scope) };
   }
+  if (route.view === "arg_ranking_weeks") {
+    const { results } = await db.prepare(`SELECT json_extract(r.value,'$.id') AS id,
+            min(s.scope) AS first, max(s.scope) AS last, max(json_extract(r.value,'$.name')) AS name,
+            max(json_extract(r.value,'$.dob')) AS dob FROM wta_snapshots s,json_each(s.payload_json,'$.rows') r
+            WHERE s.kind=? GROUP BY id`).bind(ARG_RANKING_WEEK).all();
+    return { players: results };
+  }
   const row = await snapshotRow(db, route.view, route.scope);
   if (!row || row.expires_at !== null && row.expires_at <= now) return null;
   const payload = JSON.parse(row.payload_json);
-  if (route.view === "calendar_source") return { ...payload, fetched_at: row.fetched_at };
-  if (route.view === "results") return {
-    ...payload,
-    matches: payload.matches.filter((match) => Date.parse(match.completed_at) >= now - DAY5 && Date.parse(match.completed_at) <= now)
-  };
-  if (route.view === "draws") return { ...payload, tournaments: payload.tournaments.filter((tournament2) => tournament2.start_date.slice(0, 10) <= today(now) && tournament2.end_date.slice(0, 10) >= today(now)) };
+  if (route.view === "calendar_source") return Date.parse(row.fetched_at) + CALENDAR_TTL > now ? { ...payload, fetched_at: row.fetched_at } : null;
+  if (route.view === "results" || route.view === "draws") {
+    const checkedAt = (await state)?.last_success_at || row.fetched_at;
+    const active = activeMatchSnapshot(route.view, payload, now);
+    if (route.view === "results") {
+      if (Date.parse(checkedAt) + DAY5 <= now) return null;
+      return { ...active, updated_at: checkedAt, window_start: iso(Date.parse(checkedAt) - DAY5) };
+    }
+    if (!active.tournaments.length && Date.parse(checkedAt) + 3e5 <= now) return null;
+    return { ...active, updated_at: checkedAt };
+  }
   return payload;
 }
 async function publicState2(db, route, now = Date.now()) {
-  const [row, snapshot2] = await Promise.all([readState2(db, route), readSnapshot(db, route, now)]);
+  const state = readState2(db, route);
+  const [row, snapshot3] = await Promise.all([state, readSnapshot(db, route, now, state)]);
   const job = row?.job_json && row.job_expires_at > now ? JSON.parse(row.job_json) : null;
   return {
-    snapshot: snapshot2,
+    snapshot: snapshot3,
     refreshing: !!job || (row?.lease_until || 0) > now,
     next_refresh_at: row?.next_refresh_at || 0,
     progress: job?.progress || "",
     error: row?.error || null
   };
 }
-function snapshotStatement(db, route, token, kind, scope, payload, fetchedAt, expiresAt = null) {
-  return db.prepare("INSERT INTO wta_snapshots (kind, scope, payload_json, fetched_at, expires_at) SELECT ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM wta_refresh_state WHERE kind = ? AND scope = ? AND lease_token = ?) ON CONFLICT(kind, scope) DO UPDATE SET payload_json = excluded.payload_json, fetched_at = excluded.fetched_at, expires_at = excluded.expires_at").bind(kind, scope, jsonText(payload), fetchedAt, expiresAt, ...stateKey(route), token);
+function snapshotStatement(db, route, token, kind, scope, payload, fetchedAt, expiresAt = null, renew = false) {
+  return db.prepare("INSERT INTO wta_snapshots (kind, scope, payload_json, fetched_at, expires_at) SELECT ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM wta_refresh_state WHERE kind = ? AND scope = ? AND lease_token = ?) ON CONFLICT(kind, scope) DO UPDATE SET payload_json = excluded.payload_json, fetched_at = excluded.fetched_at, expires_at = excluded.expires_at WHERE wta_snapshots.payload_json IS NOT excluded.payload_json OR wta_snapshots.expires_at IS NOT excluded.expires_at OR ?").bind(kind, scope, jsonText(payload), fetchedAt, expiresAt, ...stateKey(route), token, Number(renew));
 }
 async function singlesArchiveUpdates(db, route, token, events2, fetchedAt) {
   const active = events2.filter((event) => event.tournament.level !== "Grand Slam").map(({ tournament: tournament2, matches }) => ({
@@ -2447,7 +2475,7 @@ function playerUpdates(previous, rankings, rankingDate, previousDate, nameIndex)
 async function publishResult(db, route, token, result, job, now) {
   const fetchedAt = job.started_at || iso(now);
   const statements = [];
-  const add = (kind, scope, payload, expiry = null) => statements.push(snapshotStatement(
+  const add = (kind, scope, payload, expiry = null, renew = false) => statements.push(snapshotStatement(
     db,
     route,
     token,
@@ -2455,18 +2483,18 @@ async function publishResult(db, route, token, result, job, now) {
     scope,
     payload,
     fetchedAt,
-    expiry
+    expiry,
+    renew
   ));
   if (route.kind === "calendar") {
-    const [old, previous] = await Promise.all([snapshotRow(db, "calendar"), snapshotRow(db, "wtarg:calendar_previous")]);
-    const fallback = previous || await snapshotRow(db, "calendar_source");
+    const [old, saved] = await Promise.all([snapshotRow(db, "calendar"), snapshotRow(db, "calendar_source")]);
+    const fallback = saved || await snapshotRow(db, "wtarg:calendar_previous");
     const calendar = { ...result.calendar_source, changes: updateWtaCalendarChanges(
       fallback ? JSON.parse(fallback.payload_json) : null,
       result.calendar_source,
       now
     ) };
-    add("calendar_source", "global", calendar, now + CALENDAR_TTL);
-    add("wtarg:calendar_previous", "global", calendar);
+    add("calendar_source", "global", calendar, null, true);
     add("calendar", "global", mergeCalendar(old ? JSON.parse(old.payload_json) : null, calendar));
   } else if (route.kind === "players") {
     const [old, metadata, names, previousRanking] = await Promise.all([
@@ -2490,7 +2518,7 @@ async function publishResult(db, route, token, result, job, now) {
     statements.push(db.prepare(
       "INSERT INTO wta_players (player_id, profile_json, updated_at) SELECT json_extract(value, '$.id'), value, ? FROM json_each(?) WHERE EXISTS (SELECT 1 FROM wta_refresh_state WHERE kind = ? AND scope = ? AND lease_token = ?) ON CONFLICT(player_id) DO UPDATE SET profile_json = excluded.profile_json, updated_at = excluded.updated_at WHERE wta_players.profile_json IS NOT excluded.profile_json"
     ).bind(fetchedAt, jsonText(profiles), ...stateKey(route), token));
-    add("players", "metadata", { snapshot_date: result.ranking_date, complete });
+    add("players", "metadata", { snapshot_date: result.ranking_date, complete }, null, true);
     if (complete) {
       const current = { date: result.ranking_date, rows: result.rankings };
       const weeks = savedRanks && savedRanks.date < current.date ? [savedRanks, current] : [current];
@@ -2501,24 +2529,22 @@ async function publishResult(db, route, token, result, job, now) {
         const { meta } = await db.prepare("SELECT 1 AS ranking_archive_storage").run();
         const growth = changes.reduce((sum, week) => sum + storageCharge(encoder2.encode(jsonText(week)).length), 0);
         if (Number.isSafeInteger(meta?.size_after) && meta.size_after > 0 && meta.size_after + growth + WTARG_RECOVERY_RESERVE <= DEFAULT_WTARG_STORAGE_LIMIT) {
-          for (const week of changes) add(RANKING_WEEK, week.date, week);
+          for (const week of changes) {
+            add(RANKING_WEEK, week.date, week);
+            add(ARG_RANKING_WEEK, week.date, { rows: week.rows.filter((row) => row.country === "ARG").map(({ id, name, dob }) => ({ id, name, dob })) });
+          }
         }
       }
       add("rankings_public", "global", current);
     }
     add("rankings", "singles:" + result.ranking_date, result.rankings.map((row) => ({ id: String(row.id), name: row.name, country: row.country || "-", rank: row.rank })), now + DAY5);
   } else if (route.kind === "matches") {
-    add("results", "global", result.results, now + DAY5);
-    const drawExpiry = result.draws.tournaments.reduce((latest, tournament2) => Math.max(
-      latest,
-      Date.parse(tournament2.end_date.slice(0, 10) + "T00:00:00Z") + DAY5
-    ), now + 3e5);
-    add("draws", "global", result.draws, drawExpiry);
-    add("event_matches", "global", result.event_matches, now + 3e5);
+    add("results", "global", { matches: result.results.matches });
+    add("draws", "global", { date: result.draws.date, tournaments: result.draws.tournaments });
     statements.push(...await singlesArchiveUpdates(db, route, token, result.event_matches, fetchedAt));
     add("title_tracking", "global", result.title_tracking);
     for (const title of result.champions) statements.push(db.prepare(
-      "INSERT INTO wta_titles (tournament_id, year, champion_id, end_date, title_json) SELECT ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM wta_refresh_state WHERE kind = ? AND scope = ? AND lease_token = ?) ON CONFLICT(tournament_id, year) DO UPDATE SET champion_id = excluded.champion_id, end_date = excluded.end_date, title_json = json_patch(wta_titles.title_json, excluded.title_json)"
+      "INSERT INTO wta_titles (tournament_id, year, champion_id, end_date, title_json) SELECT ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM wta_refresh_state WHERE kind = ? AND scope = ? AND lease_token = ?) ON CONFLICT(tournament_id, year) DO UPDATE SET champion_id = excluded.champion_id, end_date = excluded.end_date, title_json = json_patch(wta_titles.title_json, excluded.title_json) WHERE wta_titles.champion_id IS NOT excluded.champion_id OR wta_titles.end_date IS NOT excluded.end_date OR wta_titles.title_json IS NOT json_patch(wta_titles.title_json, excluded.title_json)"
     ).bind(
       String(title.tournament_id),
       title.year,
@@ -2537,9 +2563,10 @@ async function publishResult(db, route, token, result, job, now) {
     }
     const latestTitleDate = result.champions.reduce((latest, title) => title.end_date > latest ? title.end_date : latest, "");
     if (latestTitleDate && (!metadata.through || latestTitleDate > metadata.through)) metadata.through = latestTitleDate;
-    add("champions", "metadata", { ...metadata, updated_at: iso(now) });
+    delete metadata.updated_at;
+    add("champions", "metadata", metadata);
   } else add("player_form", route.scope, result, now + 3e5);
-  statements.push(db.prepare("UPDATE wta_refresh_state SET next_refresh_at = max(next_refresh_at, ?), job_json = NULL, job_expires_at = 0, lease_token = NULL, lease_until = 0, last_success_at = ?, error = NULL WHERE kind = ? AND scope = ? AND lease_token = ?").bind(now + COOLDOWN2, iso(now), ...stateKey(route), token));
+  statements.push(db.prepare("UPDATE wta_refresh_state SET next_refresh_at = max(next_refresh_at, ?), job_json = NULL, job_expires_at = 0, lease_token = NULL, lease_until = 0, last_success_at = ?, error = NULL WHERE kind = ? AND scope = ? AND lease_token = ?").bind(now + COOLDOWN2, route.kind === "matches" ? fetchedAt : iso(now), ...stateKey(route), token));
   await db.batch(statements);
 }
 async function advanceRefresh(db, route, ioFactory, now = Date.now(), automatic = false) {
@@ -2607,15 +2634,15 @@ async function sharedDataResponse(request, env, headers = {}, ioFactory = create
   if (request.method !== (route.refresh ? "POST" : "GET")) return json3({ error: "Method not allowed." }, 405);
   if (!env.ENTRY_LISTS_DB) return json3({ error: "Shared data storage is not configured." }, 503);
   try {
-    if (route.view === RANKING_WEEK || route.view === "ranking_weeks") {
+    if (route.view === RANKING_WEEK || route.view === "ranking_weeks" || route.view === "arg_ranking_weeks") {
       const { origin, pathname } = new URL(request.url);
       const key = new Request(origin + pathname);
       const cache = globalThis.caches?.default;
       const existing = await cache?.match(key).catch(() => void 0);
       if (existing) return new Response(existing.body, { headers: { ...headers, "Content-Type": "application/json" } });
-      const snapshot2 = await readSnapshot(env.ENTRY_LISTS_DB, route);
-      const response2 = json3({ snapshot: snapshot2 });
-      if (cache && ctx && snapshot2) ctx.waitUntil(cache.put(key, new Response(response2.clone().body, {
+      const snapshot3 = await readSnapshot(env.ENTRY_LISTS_DB, route);
+      const response2 = json3({ snapshot: snapshot3 });
+      if (cache && ctx && snapshot3) ctx.waitUntil(cache.put(key, new Response(response2.clone().body, {
         headers: { "Content-Type": "application/json", "Cache-Control": "public, max-age=60" }
       })).catch(() => {
       }));
@@ -2633,8 +2660,7 @@ async function sharedDataResponse(request, env, headers = {}, ioFactory = create
 async function pruneSharedData(db, now = Date.now()) {
   const expired = await db.prepare("SELECT kind, scope, payload_json FROM wta_snapshots WHERE kind IN ('results', 'draws')").all();
   for (const row of expired.results) {
-    const route = { kind: "matches", scope: "global", view: row.kind };
-    const payload = await readSnapshot(db, route, now);
+    const payload = activeMatchSnapshot(row.kind, JSON.parse(row.payload_json), now);
     if (payload && jsonText(payload) !== row.payload_json) await db.prepare(
       "UPDATE wta_snapshots SET payload_json = ? WHERE kind = ? AND scope = ? AND payload_json = ? AND NOT EXISTS (SELECT 1 FROM wta_refresh_state WHERE kind = 'matches' AND scope = 'global' AND lease_until > ?)"
     ).bind(jsonText(payload), row.kind, row.scope, row.payload_json, now).run();
@@ -2667,7 +2693,7 @@ async function scheduledSharedRefresh(env, ioFactory = createSharedIO) {
       const [saved, gate] = await Promise.all([snapshotRow(db, snapshotKind, scope), readState2(db, route)]);
       const ranking = kind === "players" && saved ? JSON.parse(saved.payload_json) : null;
       const sourceDate = ranking?.complete === false ? "" : ranking?.snapshot_date || "";
-      const due = kind === "players" ? rankingDue(now, createSharedJob("players", "global", now).ranking_date, sourceDate, saved?.fetched_at) : kind === "calendar" ? calendarDue(now, saved?.fetched_at) : !saved || now - Date.parse(saved.fetched_at) >= interval;
+      const due = kind === "players" ? rankingDue(now, createSharedJob("players", "global", now).ranking_date, sourceDate, saved?.fetched_at) : kind === "calendar" ? calendarDue(now, saved?.fetched_at) : !saved || now - Date.parse(gate?.last_success_at || saved.fetched_at) >= interval;
       if (due && (gate?.lease_until || 0) <= now && (gate?.next_refresh_at || 0) <= now && !candidates.some((candidate) => candidate.route.kind === kind && candidate.route.scope === "global")) {
         candidates.push({ route, nextRefresh: gate?.next_refresh_at || 0 });
       }
@@ -2687,11 +2713,16 @@ async function scheduledSharedRefresh(env, ioFactory = createSharedIO) {
 var KIND = "wtarg:itf_drawsheet";
 var FAILED = "wtarg:itf_drawsheet_failed";
 var ITF_DRAW_INDEX = "wtarg:itf_draw_index";
+var ITF_LIVE_CALENDAR = "wtarg:itf_calendar_live";
+var ITF_EVENT_ID = "wtarg:itf_event_id";
 var JOB = "itf_drawsheet_source";
 var DAILY = "wtarg:itf_drawsheet_daily";
+var ATTEMPTS = "wtarg:itf_drawsheet_attempts";
 var SLOT = 30 * 60 * 1e3;
+var HOUR2 = 60 * 60 * 1e3;
 var DAY6 = 24 * 60 * 60 * 1e3;
-var DELAY = 13e3;
+var LOG_RETENTION = 35 * DAY6;
+var ITF_REQUEST_GAP = 13e3;
 var BACKOFF2 = 6e4;
 var MAX_DRAW_BYTES = 5e5;
 var dateInMadrid = new Intl.DateTimeFormat("en-CA", {
@@ -2713,9 +2744,31 @@ async function recordDay(db, now, counts) {
                         UNION ALL SELECT key,value FROM json_each(excluded.payload_json)
                     ) GROUP BY key
                 )
-            )`).bind(DAILY, dateInMadrid.format(new Date(now)), JSON.stringify(counts), iso2(now), now + 35 * DAY6).run();
+            )`).bind(DAILY, dateInMadrid.format(new Date(now)), JSON.stringify(counts), iso2(now), now + LOG_RETENTION).run();
   } catch {
     console.warn("ITF drawsheet daily counters could not be saved.");
+  }
+}
+async function recordAttempt(db, now, job, result, counts) {
+  const timestamp2 = iso2(now);
+  const hour = `${dateInMadrid.format(new Date(now))}:${timestamp2.slice(0, 13)}`;
+  const expires = (Math.floor(now / HOUR2) + 1) * HOUR2 + LOG_RETENTION;
+  const attempt = {
+    timestamp: timestamp2,
+    event_id: job.id,
+    draw: job.code,
+    week: job.week,
+    outcome: result.outcome,
+    http_status: result.httpStatus ?? null,
+    counts
+  };
+  const payload = JSON.stringify(attempt);
+  try {
+    await db.prepare(`INSERT INTO wta_snapshots(kind,scope,payload_json,fetched_at,expires_at)
+            VALUES(?,?,json_array(json(?)),?,?) ON CONFLICT(kind,scope) DO UPDATE SET
+            fetched_at=max(fetched_at,excluded.fetched_at),payload_json=json_insert(wta_snapshots.payload_json,'$[#]',json(?))`).bind(ATTEMPTS, hour, payload, timestamp2, expires, payload).run();
+  } catch {
+    console.warn("ITF drawsheet request could not be saved to D1.", attempt);
   }
 }
 function parseDrawsheet(body) {
@@ -2749,10 +2802,11 @@ async function fetchDrawsheet(job, fetcher) {
     signal: AbortSignal.timeout(15e3),
     cache: "no-store"
   });
-  if (response.status >= 300 && response.status < 400) return { outcome: "redirects" };
-  if ([403, 429].includes(response.status)) return { blocked: true, outcome: `http_${response.status}` };
-  if (!response.ok) return { outcome: "other_http_errors" };
-  if (!response.body) return { outcome: "invalid_payloads" };
+  const httpStatus = response.status;
+  if (httpStatus >= 300 && httpStatus < 400) return { outcome: "redirects", httpStatus };
+  if ([403, 429].includes(httpStatus)) return { blocked: true, outcome: `http_${httpStatus}`, httpStatus };
+  if (!response.ok) return { outcome: "other_http_errors", httpStatus };
+  if (!response.body) return { outcome: "invalid_payloads", httpStatus };
   const reader = response.body.getReader(), chunks = [];
   let length = 0;
   while (true) {
@@ -2761,7 +2815,7 @@ async function fetchDrawsheet(job, fetcher) {
     length += value.length;
     if (length > MAX_DRAW_BYTES) {
       await reader.cancel();
-      return { outcome: "invalid_payloads" };
+      return { outcome: "invalid_payloads", httpStatus };
     }
     chunks.push(value);
   }
@@ -2772,20 +2826,20 @@ async function fetchDrawsheet(job, fetcher) {
     offset += chunk.length;
   }
   try {
-    const text2 = new TextDecoder("utf-8", { fatal: true }).decode(raw).trim();
-    if (text2.startsWith("<")) return { blocked: true, outcome: "html_blocks" };
-    const data = parseDrawsheet(text2);
-    return data ? { data, outcome: "valid_draws" } : { outcome: "unpublished_draws" };
+    const text4 = new TextDecoder("utf-8", { fatal: true }).decode(raw).trim();
+    if (text4.startsWith("<")) return { blocked: true, outcome: "html_blocks", httpStatus };
+    const data = parseDrawsheet(text4);
+    return { data, outcome: data ? "valid_draws" : "unpublished_draws", httpStatus };
   } catch {
-    return { outcome: "invalid_payloads" };
+    return { outcome: "invalid_payloads", httpStatus };
   }
 }
-async function buildQueue(db, now) {
+async function buildQueue(db, now, includeLiveCalendar) {
   const localDate = dateInMadrid.format(new Date(now));
-  const date2 = Date.parse(localDate + "T00:00:00Z");
-  const weekday = (new Date(date2).getUTCDay() + 6) % 7;
-  const from = iso2(date2 - (weekday <= 1 ? 7 : 0) * DAY6).slice(0, 10);
-  const next = iso2(date2 + 2 * DAY6).slice(0, 10);
+  const date4 = Date.parse(localDate + "T00:00:00Z");
+  const weekday = (new Date(date4).getUTCDay() + 6) % 7;
+  const from = iso2(date4 - (weekday <= 1 ? 7 : 0) * DAY6).slice(0, 10);
+  const next = iso2(date4 + 2 * DAY6).slice(0, 10);
   const { results } = await db.prepare(`SELECT t.name, t.start_date, t.end_date, t.category, t.surface,
         json_extract(t.payload_json,'$.catalog_records[0].indoorOrOutDoor')='Indoor' AS indoor,
         s.source_event_key, s.event_id,
@@ -2805,7 +2859,7 @@ async function buildQueue(db, now) {
             AND EXISTS(SELECT 1 FROM wtarg_entries e WHERE e.list_key=l.list_key AND e.list_version=l.version)
             AND NOT EXISTS(SELECT 1 FROM wtarg_entries e WHERE e.list_key=l.list_key AND e.list_version=l.version
                 AND upper(e.country) IN ('ARG','')))
-        ORDER BY t.start_date, s.event_id LIMIT 160`).bind(next, from, iso2(date2 - 21 * DAY6).slice(0, 10)).all();
+        ORDER BY t.start_date, s.event_id LIMIT 160`).bind(next, from, iso2(date4 - 21 * DAY6).slice(0, 10)).all();
   const queue = /* @__PURE__ */ new Map();
   for (const event of results) {
     if (!/^\d{1,15}$/.test(event.event_id) || event.main_complete) continue;
@@ -2823,14 +2877,73 @@ async function buildQueue(db, now) {
       queue.set(drawKey(job), job);
     }
   }
+  if (includeLiveCalendar) {
+    const { results: finished } = await db.prepare("SELECT scope FROM wta_snapshots WHERE kind=? AND expires_at>? AND json_extract(payload_json,'$.complete')=1 LIMIT 512").bind(ITF_DRAW_INDEX, now).all();
+    const complete = new Set(finished.map((row) => row.scope));
+    for (const [key] of queue) if (complete.has(key)) queue.delete(key);
+    const { results: events2 } = await db.prepare(`SELECT t.value AS event,d.payload_json AS provider
+            FROM wta_snapshots c, json_each(c.payload_json,'$.items') t
+            LEFT JOIN wta_snapshots d ON d.kind=? AND d.scope=substr(json_extract(t.value,'$.key'),5)
+            WHERE c.kind=? AND c.scope='global' AND coalesce(json_extract(t.value,'$.cancelled'),0)=0
+            AND json_extract(t.value,'$.startDate')<=? AND json_extract(t.value,'$.endDate')>=?
+            AND NOT EXISTS(SELECT 1 FROM wtarg_tournament_sources s WHERE s.source='itf'
+                AND s.source_event_key=substr(json_extract(t.value,'$.key'),5) AND s.event_id IS NOT NULL)
+            LIMIT 48`).bind(ITF_EVENT_ID, ITF_LIVE_CALENDAR, next, from).all();
+    for (const row of events2) {
+      const event = JSON.parse(row.event);
+      const key = event.key.slice(4);
+      if (!/^w-itf-[a-z]{3}-\d{4}-\d{1,6}$/.test(key)) continue;
+      const info = {
+        key,
+        name: event.name,
+        start_date: event.startDate,
+        end_date: event.endDate,
+        category: event.level,
+        surface: event.surface,
+        indoor: Boolean(event.indoor)
+      };
+      const provider = row.provider ? JSON.parse(row.provider) : null;
+      if (!provider) queue.set(key, { resolve: true, event: info, multiweek: Boolean(event.multiweek) });
+      else for (const job of discoveredDraws(provider, info)) {
+        if (!complete.has(drawKey(job))) queue.set(drawKey(job), job);
+      }
+    }
+  }
   return [...queue.values()];
+}
+function discoveredDraws(provider, event) {
+  if (!/^\d{1,15}$/.test(provider.id)) return [];
+  return (provider.multiweek ? [1, 2] : [0]).flatMap((week) => provider.codes.map((code) => ({ id: provider.id, code, week, event })));
+}
+async function resolveDrawEvent(db, queue, fetcher, now) {
+  const job = queue.shift();
+  const url = new URL("https://www.world.tennis/tennis/api/TournamentApi/GetEventFilters");
+  url.searchParams.set("tournamentKey", job.event.key);
+  const response = await fetcher(url, { headers: { Accept: "application/json" }, redirect: "error", signal: AbortSignal.timeout(15e3) });
+  const content = response.headers.get("content-type") || "";
+  if ([403, 429].includes(response.status) || content.includes("text/html")) {
+    await response.body?.cancel();
+    await db.prepare("UPDATE wtarg_source_state SET backoff_until=max(backoff_until,?) WHERE source='wtarg:pace' AND scope='itf'").bind(now + BACKOFF2).run();
+    return;
+  }
+  if (!response.ok || !content.includes("json")) return;
+  const source = await response.text();
+  if (source.length > 3e4) return;
+  const data = JSON.parse(source);
+  const id = String(data.tournamentId || "");
+  const codes = data.filters?.find((filter) => filter.valueCode === "S")?.subFilter?.map((filter) => filter.valueCode).filter((code) => code === "Q" || code === "M");
+  if (!/^\d{1,15}$/.test(id) || data.circuitCode !== "WT" || !codes?.length) return;
+  const provider = { id, codes: [...new Set(codes)], multiweek: job.multiweek };
+  await db.prepare(`INSERT INTO wta_snapshots(kind,scope,payload_json,fetched_at,expires_at) VALUES(?,?,?,?,?)
+        ON CONFLICT(kind,scope) DO UPDATE SET payload_json=excluded.payload_json,fetched_at=excluded.fetched_at,expires_at=excluded.expires_at`).bind(ITF_EVENT_ID, job.event.key, JSON.stringify(provider), iso2(now), Date.parse(job.event.end_date) + 2 * DAY6).run();
+  queue.push(...discoveredDraws(provider, job.event));
 }
 async function reserveItf(db, now) {
   return db.prepare(`INSERT INTO wtarg_source_state(source,scope,not_before,last_checked_at)
         VALUES('wtarg:pace','itf',?,?) ON CONFLICT(source,scope) DO UPDATE
         SET not_before=excluded.not_before,last_checked_at=excluded.last_checked_at
         WHERE not_before<=? AND backoff_until<=? AND (last_checked_at IS NULL OR last_checked_at<=?)
-        RETURNING not_before`).bind(now + DELAY, iso2(now), now, now, iso2(now - DELAY)).first();
+        RETURNING not_before`).bind(now + ITF_REQUEST_GAP, iso2(now), now, now, iso2(now - ITF_REQUEST_GAP)).first();
 }
 async function scheduledItfDrawSource(env, {
   now = Date.now(),
@@ -2857,7 +2970,7 @@ async function scheduledItfDrawSource(env, {
     if (lease.job_json && lease.next_refresh_at >= slot - SLOT) {
       queue = JSON.parse(lease.job_json);
     } else {
-      queue = await buildQueue(db, now);
+      queue = await buildQueue(db, now, env.WTARG_ITF_CALENDAR_ENABLED === "true");
       await recordDay(db, now, { slots_started: 1, draws_queued: queue.length });
     }
     const remainingTicks = Math.ceil((slot + SLOT - now) / 6e4);
@@ -2865,12 +2978,13 @@ async function scheduledItfDrawSource(env, {
     let started = now;
     for (let step = 0; step < steps && queue.length; step++) {
       if (step) {
-        await wait(Math.max(0, started + DELAY - clock()));
+        await wait(Math.max(0, started + ITF_REQUEST_GAP - clock()));
         started = clock();
         if (started >= slot + SLOT) return;
       }
       if (!await reserveItf(db, started)) return;
-      if (await collectDrawsheet(db, env, queue, fetcher, started)) return;
+      if (queue[0].resolve) await resolveDrawEvent(db, queue, fetcher, started);
+      else if (await collectDrawsheet(db, env, queue, fetcher, started, clock())) return;
     }
   } finally {
     if (queue) await db.prepare("UPDATE wta_refresh_state SET job_json=?,next_refresh_at=?,lease_token=NULL,lease_until=0,error=NULL WHERE kind=? AND scope='global' AND lease_token=?").bind(queue.length ? JSON.stringify(queue) : null, slot + SLOT, JOB, token).run();
@@ -2898,7 +3012,9 @@ function drawIndexStatement(db, job, key, data, now) {
     complete,
     players,
     surface: event.surface || "",
-    level: event.category || ""
+    level: event.category || "",
+    event_id: job.id,
+    draw_size: Math.max(...rosters.map((roster) => roster?.draw_size || 0))
   });
   return db.prepare(`INSERT INTO wta_snapshots(kind,scope,payload_json,fetched_at,expires_at) SELECT ?,?,?,?,? WHERE ${fresh}
         ON CONFLICT(kind,scope) DO UPDATE SET payload_json=excluded.payload_json,
@@ -2906,7 +3022,7 @@ function drawIndexStatement(db, job, key, data, now) {
         WHERE (wta_snapshots.payload_json<>excluded.payload_json OR wta_snapshots.expires_at<>excluded.expires_at)
         AND (? OR coalesce(json_extract(wta_snapshots.payload_json, '$.complete'), 0)=0)`).bind(ITF_DRAW_INDEX, key, index, iso2(now), ends + 2 * DAY6, ...saved, Number(complete));
 }
-async function collectDrawsheet(db, env, queue, fetcher, now) {
+async function collectDrawsheet(db, env, queue, fetcher, now, requestedAt) {
   const job = queue[0], key = drawKey(job);
   let result;
   try {
@@ -2956,7 +3072,7 @@ async function collectDrawsheet(db, env, queue, fetcher, now) {
     counts.storage_errors = 1;
     throw error;
   } finally {
-    await recordDay(db, now, counts);
+    await recordAttempt(db, requestedAt, job, result, counts);
   }
 }
 async function readItfDrawSource(db, env, key, now) {
@@ -2972,9 +3088,276 @@ async function readItfDrawSource(db, env, key, now) {
   };
 }
 
-// wtarg-live-draws.mjs
+// wta-draw-source.mjs
+var TYPES = { LS: "MDS", RS: "QS", LD: "MDD" };
+var KIND2 = "wtarg:wta_bracket";
 var DAY7 = 864e5;
+var INTERVAL = 30 * 6e4;
+var MAX_HTML_BYTES = 3 * 1024 * 1024;
 var madrid3 = new Intl.DateTimeFormat("en-CA", {
+  timeZone: "Europe/Madrid",
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit"
+});
+var date2 = (value) => /^\d{4}-\d{2}-\d{2}$/.test(value) && Number.isFinite(Date.parse(value)) && new Date(value).toISOString().slice(0, 10) === value;
+var clean = (value) => decodeHTML(value.trim()).replace(/\s+/g, " ");
+var wtaDrawSourceEnabled = (env) => env.WTARG_WTA_DRAW_SOURCE_ENABLED === "true";
+function displayName(label) {
+  const name = clean(label);
+  const parts = /^((?:\p{L}[.-]\s*)+)\s+(.+)$/u.exec(name);
+  return parts ? `${parts[2]}, ${parts[1]}` : name;
+}
+function drawScore(winner, loser) {
+  const sets = winner.sets.map((set, index) => {
+    const other = loser.sets[index];
+    const a = set?.games.trim(), b = other?.games.trim();
+    if (!/^\d{1,2}$/.test(a) || !/^\d{1,2}$/.test(b)) return "";
+    if (Number(a) >= 10 || Number(b) >= 10) return `${a}-${b}`;
+    const tiebreak = (Number(a) > Number(b) ? other : set).tiebreak.trim();
+    return a + b + (/^\d{1,2}$/.test(tiebreak) ? `(${tiebreak})` : "");
+  }).filter(Boolean);
+  return sets.join(" ");
+}
+function projectDraw(type, rounds) {
+  const first = rounds[0]?.matches;
+  if (!first?.length || first.length > 64 || (first.length & first.length - 1) !== 0 || rounds.length > Math.log2(first.length) + 1 || type !== "QS" && rounds.length !== Math.log2(first.length) + 1) return null;
+  const players = [], byes = [], qualifiers = [], matches = [], positions = /* @__PURE__ */ new Map(), ids = /* @__PURE__ */ new Set();
+  for (const [index, round] of rounds.entries()) {
+    if (!round || round.matches.length !== first.length / 2 ** index) return null;
+    for (const [slot, match] of round.matches.entries()) {
+      if (!match.id || ids.has(match.id) || match.teams.length !== 2) return null;
+      ids.add(match.id);
+      const teams = match.teams.map((team) => {
+        const members = team.members.map(({ id, name, country: country2 }) => ({ id, name: displayName(name), country: country2 }));
+        return {
+          ...team,
+          members,
+          key: members.map((player) => player.id).sort().join(":"),
+          name: members.map((player) => player.name).join(" / ")
+        };
+      });
+      if (teams.some((team) => team.members.some((member) => !member.name) || team.members.length && team.members.length !== (type === "MDD" ? 2 : 1))) return null;
+      if (index === 0) {
+        for (const [side, team] of teams.entries()) {
+          const pos = slot * 2 + side + 1;
+          if (team.bye) byes.push(pos);
+          else if (team.key) {
+            if (positions.has(team.key)) return null;
+            positions.set(team.key, pos);
+            players.push({
+              pos,
+              name: team.name,
+              country: team.members[0].country,
+              seed: clean(team.seed).replace(/[()]/g, ""),
+              entry: clean(team.entry).replace(/[()]/g, ""),
+              ...type === "MDD" ? { members: team.members } : { wta_id: team.key }
+            });
+          } else if (team.placeholder) qualifiers.push(pos);
+          else return null;
+        }
+      }
+      if (match.status !== "F") continue;
+      const winner = teams.find((team) => team.winner || team.members.some((member) => member.id === match.winnerId));
+      const loser = teams.find((team) => team !== winner);
+      if (!winner?.key || !loser?.key || !positions.has(winner.key) || !positions.has(loser.key)) continue;
+      const score = drawScore(winner, loser);
+      const status = match.result.trim().toUpperCase();
+      if (!score && !["WO", "W/O"].includes(status)) continue;
+      const winnerPos = positions.get(winner.key);
+      const width = 2 ** (index + 1);
+      if (winnerPos <= slot * width || winnerPos > (slot + 1) * width) return null;
+      matches.push({
+        round: index + 1,
+        match_num: slot,
+        winner_pos: winnerPos,
+        winner_name: winner.name,
+        score: [score, status].filter(Boolean).join(" ")
+      });
+    }
+  }
+  if (!players.length) return null;
+  return {
+    players,
+    byes,
+    qualifiers,
+    matches,
+    draw_size: first.length * 2,
+    round_labels: rounds.map((round) => clean(round.label)),
+    num_rounds: rounds.length,
+    complete: matches.filter((match) => match.round === rounds.length).length === rounds.at(-1).matches.length
+  };
+}
+async function parseWtaBrackets(response, event) {
+  if (!response.ok || !response.headers.get("content-type")?.includes("text/html") || Number(response.headers.get("content-length")) > MAX_HTML_BYTES || !response.body) return {};
+  const sections = /* @__PURE__ */ new Map();
+  const identifier = new RegExp(`^js-match-${event.id}-${event.year}-((?:LS|RS|LD)\\d+)$`);
+  let active = false, rounds, round, match, team, player, set, total = 0;
+  const bounded = response.body.pipeThrough(new TransformStream({ transform(chunk, controller) {
+    total += chunk.byteLength;
+    if (total > MAX_HTML_BYTES) throw new Error("The WTA draw page exceeded its size limit.");
+    controller.enqueue(chunk);
+  } }));
+  const rewriter = new HTMLRewriter().on('[data-widget="tournament-draw/draw-controller"]', { element(node) {
+    active = node.getAttribute("data-event-id") === event.id && node.getAttribute("data-event-year") === event.year;
+    node.onEndTag(() => {
+      active = false;
+    });
+  } }).on(".tournament-draw__tab[data-event-type]", { element(node) {
+    const type = TYPES[node.getAttribute("data-event-type")];
+    if (!active || !type || sections.has(type)) return;
+    rounds = [];
+    sections.set(type, rounds);
+    node.onEndTag(() => {
+      rounds = null;
+    });
+  } }).on(".js-round-container[data-round-index]", { element(node) {
+    const index = Number(node.getAttribute("data-round-index"));
+    if (!rounds || !Number.isInteger(index) || index !== rounds.length || index >= 7) return;
+    round = { matches: [], label: "" };
+    rounds.push(round);
+    node.onEndTag(() => {
+      round = null;
+    });
+  } }).on(".tournament-draw__round-title", { text(chunk) {
+    if (round) round.label += chunk.text;
+  } }).on(".js-match-status", { element(node) {
+    if (!round || round.matches.length >= 64) return;
+    const id = (node.getAttribute("class") || "").split(/\s+/).map((value) => identifier.exec(value)?.[1]).find(Boolean);
+    if (!id) return;
+    match = { id, teams: [], status: node.getAttribute("data-status"), winnerId: node.getAttribute("data-winner-id"), result: "" };
+    round.matches.push(match);
+    node.onEndTag(() => {
+      match = null;
+    });
+  } }).on(".match-table__row", { element(node) {
+    if (!match) return;
+    team = {
+      members: [],
+      sets: [],
+      seed: "",
+      entry: "",
+      bye: false,
+      placeholder: false,
+      winner: (node.getAttribute("class") || "").split(/\s+/).includes("is-winner")
+    };
+    match.teams.push(team);
+    node.onEndTag(() => {
+      team = null;
+    });
+  } }).on(".match-table__player[data-player-id]", { element(node) {
+    const id = node.getAttribute("data-player-id");
+    if (!team || !/^\d+$/.test(id)) return;
+    player = { id, name: "", country: "" };
+    team.members.push(player);
+    node.onEndTag(() => {
+      player = null;
+    });
+  } }).on(".match-table__player-fullname", { text(chunk) {
+    if (player) player.name += chunk.text;
+  } }).on(".match-table__player-flag img", { element(node) {
+    const code = node.getAttribute("alt");
+    if (player && /^[A-Z]{3}$/.test(code)) player.country = code;
+  } }).on(".match-table__player-name--bye", { element() {
+    if (team) team.bye = true;
+  } }).on(".match-table__player-lname", { text(chunk) {
+    if (team && /^(?:qualifier|qualifying|tbd|to be determined)$/i.test(clean(chunk.text))) team.placeholder = true;
+  } }).on(".match-table__player-seed", { text(chunk) {
+    if (team) team.seed += chunk.text;
+  } }).on(".match-table__player-entry", { text(chunk) {
+    if (team) team.entry += chunk.text;
+  } }).on(".match-table__score-cell", { element(node) {
+    const index = /\bjs-score-set-([1-5])[ab]\b/.exec(node.getAttribute("class") || "");
+    if (!team || !index) return;
+    set = { games: "", tiebreak: "", inTiebreak: false };
+    team.sets[Number(index[1]) - 1] = set;
+    node.onEndTag(() => {
+      set = null;
+    });
+  }, text(chunk) {
+    if (set && !set.inTiebreak) set.games += chunk.text;
+  } }).on(".match-table__tie-break", { element(node) {
+    if (!set) return;
+    set.inTiebreak = true;
+    node.onEndTag(() => {
+      if (set) set.inTiebreak = false;
+    });
+  }, text(chunk) {
+    if (set) set.tiebreak += chunk.text;
+  } }).on(".match-table__result-status", { text(chunk) {
+    if (match) match.result += chunk.text;
+  } });
+  const parsed2 = rewriter.transform(new Response(bounded));
+  await parsed2.body.pipeTo(new WritableStream({ write() {
+  } }));
+  return Object.fromEntries([...sections].flatMap(([type, value]) => {
+    const draw = projectDraw(type, value);
+    return draw ? [[type, draw]] : [];
+  }));
+}
+async function scheduledWtaDrawSource(env, { now = Date.now(), fetcher = fetch } = {}) {
+  const db = env.ENTRY_LISTS_DB;
+  if (!db || !wtaDrawSourceEnabled(env)) return;
+  if (await db.prepare("SELECT 1 FROM wta_snapshots WHERE kind='wtarg:admin_lock' AND scope='global'").first()) return;
+  const today2 = madrid3.format(now);
+  const slot = Math.floor(now / INTERVAL) * INTERVAL;
+  const eligible = await db.prepare(`SELECT t.value AS event FROM wta_snapshots c, json_each(c.payload_json,'$.items') t
+        LEFT JOIN wta_snapshots d ON d.kind=? AND d.scope=printf('%s:%s',json_extract(t.value,'$.tournamentGroup.id'),json_extract(t.value,'$.year'))
+        WHERE c.kind=(CASE WHEN EXISTS(SELECT 1 FROM wta_snapshots WHERE kind='calendar_source' AND scope='global')
+            THEN 'calendar_source' ELSE 'wtarg:calendar_previous' END) AND c.scope='global'
+        AND json_extract(t.value,'$.startDate')<=? AND json_extract(t.value,'$.endDate')>=?
+        AND CAST(json_extract(t.value,'$.tournamentGroup.id') AS TEXT) NOT IN ('903','904','905')
+        AND lower(json_extract(t.value,'$.level')) NOT IN ('finals','wta finals')
+        AND NOT EXISTS(SELECT 1 FROM json_each(t.value,'$.tournamentGroup.metadata.cancelledSeasons')
+            WHERE instr(CAST(value AS TEXT), CAST(json_extract(t.value,'$.year') AS TEXT))>0)
+        AND (d.fetched_at IS NULL OR d.fetched_at<?)
+        AND (d.payload_json IS NULL OR json_extract(d.payload_json,'$.complete') IS NOT 1)
+        ORDER BY d.fetched_at LIMIT 1`).bind(KIND2, addDays(today2, 2), addDays(today2, -1), new Date(slot).toISOString()).first("event");
+  if (!eligible) return;
+  const item = JSON.parse(eligible);
+  const id = String(item.tournamentGroup.id), year = String(item.year), start = item.startDate, end = item.endDate;
+  const name = (item.city || item.tournamentGroup.name).trim();
+  const path = `/tournaments/${id}/${slug(item.tournamentGroup.name)}/${year}`;
+  if (!date2(start) || !date2(end) || !/^\d{1,10}$/.test(id) || !/^\d{4}$/.test(year) || !/^\/tournaments\/\d+\/[a-z\d-]+\/\d{4}$/.test(path) || /finals/i.test(item.level) || String(item.tournamentGroup.metadata?.cancelledSeasons || "").split(/\D+/).includes(year)) return;
+  const country2 = item.countryCode || /,\s*([A-Z]{3})$/.exec(item.title)?.[1] || item.country || "";
+  const key = `${id}:${year}`, fetchedAt = new Date(now).toISOString(), expires = Date.parse(end) + 3 * DAY7;
+  const initial = {
+    key: `https://www.wtatennis.com${path}/player-list`,
+    name: `${item.level} ${name}`,
+    level: item.level,
+    surface: item.surface || "",
+    country: /^[A-Z]{3}$/.test(country2) ? country2 : "",
+    start_date: start,
+    end_date: end,
+    draws: {}
+  };
+  const row = await db.prepare(`INSERT INTO wta_snapshots(kind,scope,payload_json,fetched_at,expires_at) VALUES (?,?,?,?,?)
+        ON CONFLICT(kind,scope) DO UPDATE SET fetched_at=excluded.fetched_at WHERE fetched_at<? RETURNING payload_json`).bind(KIND2, key, JSON.stringify(initial), fetchedAt, expires, new Date(slot).toISOString()).first("payload_json");
+  if (!row) return;
+  const response = await fetcher(`https://www.wtatennis.com${path}/draws/`, {
+    redirect: "error",
+    headers: { Accept: "text/html" },
+    signal: AbortSignal.timeout(15e3)
+  });
+  const draws = await parseWtaBrackets(response, { id, year });
+  if (!Object.keys(draws).length) return;
+  const saved = JSON.parse(row);
+  for (const [type, draw] of Object.entries(draws)) {
+    if (draw.matches.length >= (saved.draws[type]?.matches.length || 0)) saved.draws[type] = draw;
+  }
+  const complete = (Object.keys(saved.draws).length === Object.keys(TYPES).length || end < today2) && Object.values(saved.draws).every((draw) => draw.complete);
+  const payload = JSON.stringify({ ...initial, draws: saved.draws, complete, saved_at: fetchedAt });
+  await requireWtargStorage(db, env, storageCharge(Math.max(0, payloadBytes(payload) - payloadBytes(row))));
+  await db.prepare("UPDATE wta_snapshots SET payload_json=?,expires_at=? WHERE kind=? AND scope=? AND fetched_at=?").bind(payload, expires, KIND2, key, fetchedAt).run();
+}
+async function readWtaBrackets(db, key, start, end) {
+  const { results } = key ? await db.prepare("SELECT payload_json FROM wta_snapshots WHERE kind=? AND scope=?").bind(KIND2, key).all() : await db.prepare("SELECT payload_json FROM wta_snapshots WHERE kind=? LIMIT 36").bind(KIND2).all();
+  return results.map((row) => JSON.parse(row.payload_json)).filter((row) => row.saved_at && row.start_date <= end && row.end_date >= start);
+}
+
+// wtarg-live-draws.mjs
+var DAY8 = 864e5;
+var madrid4 = new Intl.DateTimeFormat("en-CA", {
   timeZone: "Europe/Madrid",
   year: "numeric",
   month: "2-digit",
@@ -2986,10 +3369,12 @@ var itfKey = /^w-itf-[a-z]{3}-\d{4}-\d{1,6}$/;
 function getLiveDrawRoute(path) {
   if (path === "/wtarg/v1/itf-draws") return { source: "itf", index: true };
   if (path === "/wtarg/v1/itf-schedule") return { source: "itf", index: true, schedule: true };
+  if (path === "/wtarg/v1/wta-draws") return { source: "wta", index: true };
+  if (path === "/wtarg/v1/wta-schedule") return { source: "wta", index: true, schedule: true };
   const itf = /^\/wtarg\/v1\/draw-results\/itf\/(w-itf-[a-z]{3}-\d{4}-\d{1,6})\/(MDS|QS)$/.exec(path);
   if (itf) return { source: "itf", key: itf[1], type: itf[2] };
-  const wta = /^\/wtarg\/v1\/draw-results\/wta\/([1-9]\d{0,9})\/(\d{4})$/.exec(path);
-  return wta ? { source: "wta", key: `${wta[1]}:${wta[2]}` } : null;
+  const wta = /^\/wtarg\/v1\/draw-results\/wta\/([1-9]\d{0,9})\/(\d{4})(?:\/(MDS|QS|MDD))?$/.exec(path);
+  return wta ? { source: "wta", key: `${wta[1]}:${wta[2]}`, ...wta[3] ? { type: wta[3] } : {} } : null;
 }
 function formatSet(winner, loser, tiebreak) {
   if (![winner, loser].every((value) => Number.isInteger(value) && value >= 0 && value <= 99)) return "";
@@ -3030,12 +3415,15 @@ function projectItfDraw(draw) {
 }
 async function readItfResults(db, env, route, start, end, now) {
   if (!itfDrawSourceEnabled(env)) return null;
-  const event = await db.prepare(`SELECT s.event_id,
+  let event = await db.prepare(`SELECT s.event_id,
         EXISTS(SELECT 1 FROM json_each(t.payload_json, '$.catalog_records')
             WHERE instr(lower(json_extract(value, '$.category')), 'multi-week') > 0) AS multi_week
         FROM wtarg_tournament_sources s JOIN wtarg_tournaments t ON s.tournament_key = t.tournament_key
         WHERE s.source = 'itf' AND s.source_event_key = ? AND t.source = 'itf'
         AND t.start_date <= ? AND t.end_date >= ? AND instr(lower(t.name), 'cancel') = 0`).bind(route.key, end, start).first();
+  if (!playerId.test(String(event?.event_id || "")) && env.WTARG_ITF_CALENDAR_ENABLED === "true") {
+    event = await db.prepare("SELECT json_extract(payload_json,'$.id') AS event_id,json_extract(payload_json,'$.multiweek') AS multi_week FROM wta_snapshots WHERE kind=? AND scope=? AND expires_at>?").bind(ITF_EVENT_ID, route.key, now).first();
+  }
   if (!playerId.test(String(event?.event_id || ""))) return null;
   const code = route.type === "QS" ? "Q" : "M";
   for (const week of event.multi_week ? [1, 2] : [0]) {
@@ -3057,10 +3445,36 @@ async function readItfIndex(db, env, start, end, now, schedule) {
   const tournaments = /* @__PURE__ */ new Map();
   const rosters = [];
   for (const row of results) {
-    const { key, name, country: country2, start_date, end_date, type, players, complete, surface, level } = JSON.parse(row.payload_json);
+    const {
+      key,
+      name,
+      country: country2,
+      start_date,
+      end_date,
+      type,
+      players,
+      complete,
+      surface,
+      level,
+      draw_size,
+      event_id
+    } = JSON.parse(row.payload_json);
     if (!itfKey.test(key) || start_date > end || end_date < start) continue;
     if (schedule) {
-      if (Array.isArray(players)) rosters.push({ key, name, country: country2, start_date, type, players, complete, surface, level });
+      if (Array.isArray(players)) rosters.push({
+        key,
+        name,
+        country: country2,
+        start_date,
+        end_date,
+        type,
+        players,
+        complete,
+        surface,
+        level,
+        draw_size,
+        event_id
+      });
       continue;
     }
     if (Array.isArray(players) && !players.length) continue;
@@ -3081,7 +3495,7 @@ async function readWtaResults(db, route, start, end, now) {
     const node = /^LS0*([1-9]\d{0,2})$/.exec(String(match?.MatchID || ""));
     if (!node || match.DrawLevelType !== "M" || ["R", "RR"].includes(match.RoundID)) continue;
     try {
-      const result = parseMatch(match, tournament2, now, Date.parse(tournament2.startDate) - DAY7);
+      const result = parseMatch(match, tournament2, now, Date.parse(tournament2.startDate) - DAY8);
       if (!result) continue;
       const sets = result.sets.map((set) => formatSet(set.winner, set.loser, set.tiebreak)).filter(Boolean);
       if (!sets.length) continue;
@@ -3093,17 +3507,42 @@ async function readWtaResults(db, route, start, end, now) {
   }
   return { fetched_at: row.fetched_at, matches: results };
 }
+async function readWtaDraw(db, env, route, start, end, now) {
+  if (wtaDrawSourceEnabled(env) && (route.index || route.type)) {
+    const brackets = await readWtaBrackets(db, route.key, start, end);
+    if (route.schedule) return { rosters: brackets.flatMap(({ draws, saved_at, complete, ...event2 }) => ["MDS", "QS"].flatMap((type) => {
+      const draw2 = draws[type];
+      if (!draw2) return [];
+      const players = draw2.players.filter((player) => player.country === "ARG").map((player) => ({ id: player.wta_id, name: player.name }));
+      return [{
+        ...event2,
+        type,
+        players,
+        draw_size: draw2.draw_size,
+        complete: draw2.players.length + draw2.byes.length === draw2.draw_size && draw2.players.every((player) => /^[A-Z]{3}$/.test(player.country))
+      }];
+    })) };
+    if (route.index) return { tournaments: brackets.map(({ draws, saved_at, ...event2 }) => ({
+      ...event2,
+      types: Object.keys(draws)
+    })) };
+    const event = brackets[0];
+    const draw = event?.draws[route.type];
+    if (draw) return { fetched_at: event.saved_at, draw, matches: [] };
+  }
+  return route.index || route.type && route.type !== "MDS" ? null : readWtaResults(db, route, start, end, now);
+}
 async function liveDrawResponse(request, env, headers, route, ctx) {
   const url = new URL(request.url);
   const cache = globalThis.caches?.default;
   const key = new Request(`${url.origin}${url.pathname}`);
   const cached = await cache?.match(key).catch(() => void 0);
   if (cached) return new Response(cached.body, { headers: { ...headers, "Content-Type": "application/json" } });
-  const now = Date.now(), today2 = Date.parse(madrid3.format(new Date(now)) + "T00:00:00Z");
-  const start = day2(today2 - DAY7), end = day2(today2 + 2 * DAY7);
+  const now = Date.now(), today2 = Date.parse(madrid4.format(new Date(now)) + "T00:00:00Z");
+  const start = day2(today2 - DAY8), end = day2(today2 + 2 * DAY8);
   const db = env.ENTRY_LISTS_DB;
-  const snapshot2 = route.index ? await readItfIndex(db, env, start, end, now, route.schedule) : route.source === "itf" ? await readItfResults(db, env, route, start, end, now) : await readWtaResults(db, route, start, end, now);
-  const response = Response.json({ snapshot: snapshot2 }, { headers });
+  const snapshot3 = route.source === "wta" ? await readWtaDraw(db, env, route, start, end, now) : route.index ? await readItfIndex(db, env, start, end, now, route.schedule) : await readItfResults(db, env, route, start, end, now);
+  const response = Response.json({ snapshot: snapshot3 }, { headers });
   if (cache && ctx) {
     const copy = new Response(response.clone().body, {
       headers: { "Content-Type": "application/json", "Cache-Control": `public, max-age=${route.schedule ? 120 : route.index ? 60 : 30}` }
@@ -3112,6 +3551,613 @@ async function liveDrawResponse(request, env, headers, route, ctx) {
     }));
   }
   return response;
+}
+
+// itf-calendar-entries.mjs
+var DAY9 = 864e5;
+var PAGE_SIZE2 = 125;
+var ENTRIES = "wtarg:itf_entries_live";
+var ITF_API = "https://www.world.tennis/tennis/api/TournamentApi/";
+var madrid5 = new Intl.DateTimeFormat("en-CA", {
+  timeZone: "Europe/Madrid",
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+  hour: "2-digit",
+  hourCycle: "h23"
+});
+var iso3 = (now) => new Date(now).toISOString();
+var validKey = (key) => /^w-itf-[a-z]{3}-\d{4}-\d{1,6}$/.test(key);
+var text2 = (value, limit = 100) => String(value ?? "").trim().slice(0, limit);
+var date3 = (value) => /^\d{4}-\d{2}-\d{2}$/.test(value) && Number.isFinite(Date.parse(value)) && iso3(Date.parse(value)).slice(0, 10) === value;
+var itfCalendarEnabled = (env) => env.WTARG_ITF_CALENDAR_ENABLED === "true";
+var itfEntriesEnabled = (env) => env.WTARG_ITF_ENTRIES_ENABLED === "true";
+function madridSlot(now, hours) {
+  const time = (stamp) => {
+    const parts = Object.fromEntries(madrid5.formatToParts(stamp).map(({ type, value }) => [type, value]));
+    return { date: `${parts.year}-${parts.month}-${parts.day}`, hour: Number(parts.hour) };
+  };
+  const current = time(now);
+  const hour = hours.findLast((hour2) => hour2 <= current.hour);
+  if (hour === void 0 || current.hour >= hour + 1) return null;
+  return { day: current.date, id: `${current.date}T${String(hour).padStart(2, "0")}`, hour };
+}
+function normalizeItfCalendarPage(page, job) {
+  if (!Array.isArray(page?.items) || !Number.isInteger(page.totalItems) || page.totalItems < 1 || page.totalItems > 2500 || job.total != null && page.totalItems !== job.total || !page.items.length || page.items.length > PAGE_SIZE2 || job.offset + page.items.length > page.totalItems) throw new Error("Incomplete ITF calendar page.");
+  const events2 = page.items.map((item) => {
+    const key = text2(item.tournamentKey, 40).toLowerCase();
+    const startDate = text2(item.startDate, 10), endDate = text2(item.endDate, 10);
+    const name = text2(item.tournamentName);
+    const level = /\bW(?:100|75|60|50|35|25|15)\b/i.exec(`${item.category || ""} ${name}`)?.[0].toUpperCase();
+    if (!validKey(key) || !date3(startDate) || !date3(endDate) || startDate > endDate || !name || !level) {
+      throw new Error("Unrecognized ITF calendar event.");
+    }
+    const status = [
+      item.status,
+      item.tournamentStatus,
+      item.statusDesc,
+      item.tournamentStatusDesc,
+      item.tourStatusCode,
+      item.tourStatusDesc,
+      name
+    ].join(" ");
+    return {
+      key: `itf:${key}`,
+      name,
+      level,
+      startDate,
+      endDate,
+      surface: text2(item.surfaceDesc || item.surface, 30),
+      country: text2(item.hostNationCode || item.countryCode, 3).toUpperCase(),
+      ...item.indoorOrOutDoor === "Indoor" ? { indoor: true } : {},
+      .../\bCN\b|cancel/i.test(status) ? { cancelled: true } : {},
+      .../multi[- ]week/i.test(`${item.category || ""} ${name}`) ? { multiweek: true } : {}
+    };
+  });
+  const combined = new Map(job.items.map((event) => [event.key, event]));
+  for (const event of events2) {
+    const previous = combined.get(event.key);
+    if (previous && JSON.stringify(previous) !== JSON.stringify(event)) throw new Error("Conflicting ITF calendar editions.");
+    combined.set(event.key, event);
+  }
+  if (combined.size === job.items.length) throw new Error("ITF calendar repeated an entire page.");
+  return { ...job, total: page.totalItems, offset: job.offset + events2.length, items: [...combined.values()] };
+}
+function calendarChanges(previous, current, day6) {
+  const changes = (previous?.changes || []).filter((group) => group.date >= addDays(day6, -2) && group.date <= day6);
+  if (!previous) return changes;
+  const before = new Map(previous.items.map((event) => [event.key, event]));
+  const after = new Map(current.items.map((event) => [event.key, event]));
+  const records = [];
+  for (const [key, event] of before) {
+    const newer = after.get(key);
+    if (event.cancelled || event.endDate < day6) continue;
+    if (newer?.cancelled || !newer && event.startDate >= current.from && event.endDate <= current.to) {
+      records.push({ key, action: "cancelled", before: event });
+    } else if (newer) {
+      const fields = ["startDate", "endDate", "name", "country", "surface", "level"].filter((name) => newer[name] !== event[name]);
+      if (fields.length) records.push({ key, action: "changed", fields, before: event, after: newer });
+    }
+  }
+  for (const [key, event] of after) {
+    if (event.cancelled || event.endDate < day6 || event.startDate < previous.from || event.endDate > previous.to) continue;
+    if (!before.has(key) || before.get(key).cancelled) records.push({ key, action: "added", after: event });
+  }
+  if (records.length) {
+    const existing = changes.find((group) => group.date === day6);
+    if (existing) existing.changes.push(...records);
+    else changes.push({ date: day6, changes: records });
+  }
+  return changes;
+}
+var mainCodes = /* @__PURE__ */ new Set(["MDA", "DA", "CA", "JR", "JA", "JE", "SE", "WC"]);
+var months = "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split(" ");
+function withdrawalDate(information) {
+  const match = /\b(\d{1,2})\s+([A-Za-z]{3})\s+(\d{4})\b/.exec(information || "");
+  if (!match) return "";
+  const month = months.indexOf(match[2][0].toUpperCase() + match[2].slice(1).toLowerCase()) + 1;
+  const value = `${match[3]}-${String(month).padStart(2, "0")}-${match[1].padStart(2, "0")}`;
+  return date3(value) ? value : "";
+}
+function normalizeItfAcceptance(data, event, previous, day6) {
+  const groups = Array.isArray(data) && data.filter((group) => /^women['’]s$/i.test(group?.playerTypeDesc || ""));
+  if (groups?.length !== 1 || !Array.isArray(groups[0].entryClassifications)) throw new Error("Unrecognized ITF acceptance list.");
+  const old = new Map((previous?.players || []).filter((player) => player.player_id).map((player) => [player.player_id, player]));
+  const deadline = addDays(monday(event.startDate), -12);
+  const withdrawals = new Map((previous?.withdrawals || []).filter((row) => row.date >= deadline).map((row) => [row.player_id, row]));
+  const players = [], sections = /* @__PURE__ */ new Set();
+  for (const group of groups[0].entryClassifications) {
+    const code = group?.entryClassificationCode;
+    const type = mainCodes.has(code) ? "MAIN" : code === "Q" ? "QUAL" : code === "A" ? "ALT" : "";
+    if (!type && code !== "W") continue;
+    if (!Array.isArray(group.entries) || group.entries.length > 2e3) throw new Error("Incomplete ITF acceptance section.");
+    if (type) sections.add(type);
+    for (const entry of group.entries) {
+      if (!entry || entry.players != null && (!Array.isArray(entry.players) || entry.players.length > 1)) {
+        throw new Error("Invalid ITF singles entry.");
+      }
+      const player = entry.players?.[0];
+      const pos = text2(entry.positionDisplay, 12) || "-";
+      const pos_num = Number(pos.replace(/\D/g, "")) || 999;
+      const priority = text2(entry.priority, 4);
+      if (!player) {
+        if (type && (entry.isAvailableSlot || entry.isExemption)) players.push({
+          pos,
+          pos_num,
+          priority,
+          type,
+          name: entry.isAvailableSlot ? "(Available Slot)" : "(Special Exempt)",
+          country: "-",
+          rank: "-",
+          wtn: "-",
+          entry: ""
+        });
+        continue;
+      }
+      if (player.hiddenPlayer) continue;
+      const player_id = text2(player.playerId || player.playerID || player.id, 16);
+      const name = text2(`${player.givenName || ""} ${player.familyName || ""}`);
+      const country2 = text2(player.nationalityCode, 3).toUpperCase() || "-";
+      if (!/^\d{1,15}$/.test(player_id) || !name) throw new Error("ITF entry is missing its player identity.");
+      const wtn = text2(player.worldRating, 12) || "-";
+      const itfRank = text2(player.itfWorldTennisRanking || player.itfBTRank, 12);
+      const ranking = text2(player.atpWtaRank, 12);
+      const rank = ranking || (itfRank ? `ITF ${itfRank}` : wtn === "-" ? "-" : `WTN ${wtn}`);
+      if (code === "W") {
+        const observed = withdrawalDate(entry.information);
+        if (!observed || observed < deadline || observed > day6) continue;
+        const saved = withdrawals.get(player_id);
+        const former = saved?.date === observed ? saved : old.get(player_id);
+        withdrawals.set(player_id, {
+          player_id,
+          name,
+          country: country2,
+          date: observed,
+          pos: former?.pos || "",
+          type: former?.type || "",
+          rank: former?.rank && former.rank !== "-" ? former.rank : rank
+        });
+        continue;
+      }
+      const special = type === "MAIN" && code !== "DA" && code !== "MDA" ? code : "";
+      players.push({
+        player_id,
+        name,
+        country: country2,
+        type,
+        pos,
+        pos_num,
+        priority,
+        wtn,
+        rank: special ? `${special} (${ranking || "-"})` : rank,
+        entry: special
+      });
+    }
+  }
+  if (!players.some((player) => player.player_id)) throw new Error("ITF acceptance list is unpublished or empty.");
+  for (const player of previous?.players || []) if (!sections.has(player.type)) players.push(player);
+  players.sort((a, b) => ["MAIN", "QUAL", "ALT"].indexOf(a.type) - ["MAIN", "QUAL", "ALT"].indexOf(b.type) || Number(Boolean(b.player_id)) - Number(Boolean(a.player_id)) || a.pos_num - b.pos_num);
+  const seen = /* @__PURE__ */ new Set();
+  return {
+    ...event,
+    key: event.key.replace(/^itf:/, ""),
+    deadline,
+    sections: [...sections],
+    players: players.filter((player) => !player.player_id || !seen.has(player.player_id) && seen.add(player.player_id)),
+    withdrawals: [...withdrawals.values()]
+  };
+}
+async function providerJson(db, fetcher, now, endpoint, query) {
+  const url = new URL(endpoint, ITF_API);
+  url.search = new URLSearchParams(query);
+  return fetchItfData(db, fetcher, now, url);
+}
+async function fetchItfData(db, fetcher, now, url) {
+  const response = await fetcher(url, { headers: { Accept: "application/json" }, redirect: "error", signal: AbortSignal.timeout(15e3) });
+  const contentType = response.headers.get("content-type") || "";
+  if (response.status === 403 || response.status === 429 || contentType.includes("text/html")) {
+    await response.body?.cancel();
+    await db.prepare("UPDATE wtarg_source_state SET backoff_until=max(backoff_until,?) WHERE source='wtarg:pace' AND scope='itf'").bind(now + 6e4).run();
+    throw Object.assign(new Error("ITF blocked the request."), { blocked: true });
+  }
+  if (!response.ok || !contentType.includes("json")) throw new Error("ITF did not return JSON.");
+  const value = await response.text();
+  if (value.length > 15e5) throw new Error("The ITF response exceeded its size limit.");
+  return JSON.parse(value);
+}
+async function snapshot(db, kind, key = "global") {
+  const value = await db.prepare("SELECT payload_json FROM wta_snapshots WHERE kind=? AND scope=?").bind(kind, key).first("payload_json");
+  return value ? JSON.parse(value) : null;
+}
+function upsert(db, kind, key, payload, now, expires = null) {
+  return db.prepare(`INSERT INTO wta_snapshots(kind,scope,payload_json,fetched_at,expires_at) VALUES (?,?,?,?,?)
+        ON CONFLICT(kind,scope) DO UPDATE SET payload_json=excluded.payload_json,fetched_at=excluded.fetched_at,expires_at=excluded.expires_at
+        WHERE wta_snapshots.fetched_at<excluded.fetched_at`).bind(kind, key, JSON.stringify(payload), iso3(now), expires);
+}
+async function advanceCalendar(db, fetcher, job, slot, now) {
+  const year = Number(slot.day.slice(0, 4));
+  const state = job || { from: `${year}-01-01`, to: `${year + 1}-12-31`, offset: 0, items: [] };
+  const page = await providerJson(db, fetcher, now, "GetCalendar", {
+    circuitCode: "WT",
+    searchString: "",
+    skip: state.offset,
+    take: PAGE_SIZE2,
+    dateFrom: state.from,
+    dateTo: state.to,
+    isOrderAscending: "true",
+    orderField: "startDate"
+  });
+  const next = normalizeItfCalendarPage(page, state);
+  if (next.offset !== next.total) return { job: next };
+  const previous = await snapshot(db, ITF_LIVE_CALENDAR);
+  const data = {
+    schema_version: 1,
+    fetched_at: iso3(now),
+    from: next.from,
+    to: next.to,
+    items: next.items,
+    changes: calendarChanges(previous, next, slot.day)
+  };
+  return { publish: upsert(db, ITF_LIVE_CALENDAR, "global", data, now), growth: storageCharge(payloadBytes(data)) };
+}
+async function acceptanceQueue(db, slot) {
+  const upcoming = (await snapshot(db, ITF_LIVE_CALENDAR))?.items;
+  const { results } = await db.prepare(`SELECT t.name,t.start_date AS startDate,t.end_date AS endDate,
+        t.category AS level,t.surface,s.source_event_key AS key,
+        t.country,
+        EXISTS(SELECT 1 FROM wtarg_draws d WHERE d.tournament_key=t.tournament_key AND d.draw_code IN ('MDS','QS')
+            AND d.status IN ('active','complete') AND d.roster_hash IS NOT NULL) AS closed
+        FROM wtarg_tournaments t INDEXED BY wtarg_tournaments_by_start
+        JOIN wtarg_tournament_sources s ON s.tournament_key=t.tournament_key AND s.source='itf'
+        WHERE t.source='itf' AND t.start_date BETWEEN ? AND ? ORDER BY t.start_date,s.source_event_key LIMIT 128`).bind(addDays(slot.day, -14), addDays(slot.day, 23)).all();
+  const saved = new Map(results.map((event) => [event.key, event]));
+  const events2 = (upcoming || results).flatMap((event) => {
+    const key = event.key.replace(/^itf:/, "");
+    return validKey(key) && date3(event.startDate) && date3(event.endDate) && !event.cancelled && !saved.get(key)?.closed && slot.day <= event.endDate && addDays(monday(event.startDate), -17) <= slot.day ? [{ ...event, key }] : [];
+  });
+  const { results: draws } = await db.prepare("SELECT DISTINCT json_extract(payload_json,'$.key') AS key FROM wta_snapshots WHERE kind='wtarg:itf_draw_index' AND expires_at>?").bind(Date.parse(slot.day)).all();
+  const closed = new Set(draws.map((draw) => draw.key));
+  return events2.filter((event) => !closed.has(event.key)).slice(0, 52);
+}
+async function advanceEntries(db, fetcher, job, slot, now) {
+  const queue = job || await acceptanceQueue(db, slot);
+  if (!queue.length) return {};
+  const [event, ...remaining] = queue;
+  try {
+    const data = await providerJson(db, fetcher, now, "GetAcceptanceList", { tournamentKey: event.key, circuitCode: "WT" });
+    const accepted = normalizeItfAcceptance(data, event, await snapshot(db, ENTRIES, event.key), slot.day);
+    return {
+      job: remaining.length ? remaining : null,
+      growth: storageCharge(payloadBytes(accepted)),
+      publish: upsert(db, ENTRIES, event.key, accepted, now, Date.parse(event.endDate) + 2 * DAY9)
+    };
+  } catch (error) {
+    return { job: remaining.length ? remaining : null, error: error.message };
+  }
+}
+async function scheduledItfCalendarEntries(env, { now = Date.now(), fetcher = fetch } = {}) {
+  const db = env.ENTRY_LISTS_DB;
+  if (!db) return;
+  const calendarSlot = itfCalendarEnabled(env) && madridSlot(now, [7, 19]);
+  const entriesSlot = itfEntriesEnabled(env) && madridSlot(now, [6, 8, 10]);
+  if (!calendarSlot && !entriesSlot) return;
+  const kind = calendarSlot ? ITF_LIVE_CALENDAR : ENTRIES, slot = calendarSlot || entriesSlot;
+  const current = await db.prepare("SELECT * FROM wta_refresh_state WHERE kind=? AND scope='global'").bind(kind).first();
+  const stored = current?.job_json ? JSON.parse(current.job_json) : null;
+  if (current?.lease_until > now || stored?.slot === slot.id && !stored.queue || current?.next_refresh_at > now) return;
+  if (await db.prepare("SELECT 1 FROM wta_snapshots WHERE kind='wtarg:admin_lock' AND scope='global'").first()) return;
+  const reservation = await reserveItf(db, now);
+  if (!reservation) return;
+  const token = crypto.randomUUID();
+  const lease = await db.prepare(`INSERT INTO wta_refresh_state(kind,scope,lease_until,lease_token) VALUES (?,'global',?,?)
+        ON CONFLICT(kind,scope) DO UPDATE SET lease_until=excluded.lease_until,lease_token=excluded.lease_token
+        WHERE lease_until<=? RETURNING lease_token`).bind(kind, now + 45e3, token, now).first();
+  if (!lease) return;
+  const job = stored?.slot === slot.id ? stored.queue : null;
+  let result;
+  try {
+    result = await (calendarSlot ? advanceCalendar : advanceEntries)(db, fetcher, job, slot, now);
+    if (result.publish) await requireWtargStorage(db, env, result.growth);
+  } catch (error) {
+    const year = Number(slot.day.slice(0, 4));
+    result = {
+      job: job || (calendarSlot ? { from: `${year}-01-01`, to: `${year + 1}-12-31`, offset: 0, items: [] } : null),
+      error: error.message,
+      retry: now + 15 * 6e4
+    };
+  }
+  const finish2 = db.prepare(`UPDATE wta_refresh_state SET job_json=?,next_refresh_at=?,last_success_at=coalesce(?,last_success_at),
+        lease_token=NULL,lease_until=0,error=? WHERE kind=? AND scope='global' AND lease_token=?`).bind(
+    JSON.stringify({ slot: slot.id, queue: result.job || null }),
+    result.retry || 0,
+    result.publish ? iso3(now) : null,
+    result.error || null,
+    kind,
+    token
+  );
+  await db.batch(result.publish ? [result.publish, finish2] : [finish2]);
+  return reservation.not_before;
+}
+async function itfCalendarEntriesResponse(request, env, headers) {
+  const db = env.ENTRY_LISTS_DB;
+  const calendar = new URL(request.url).pathname.endsWith("/itf-calendar");
+  if (!db || !(calendar ? itfCalendarEnabled(env) : itfEntriesEnabled(env))) return Response.json({ snapshot: null }, { headers });
+  if (calendar) return Response.json({ snapshot: await snapshot(db, ITF_LIVE_CALENDAR) }, { headers });
+  const { results } = await db.prepare("SELECT payload_json,fetched_at FROM wta_snapshots WHERE kind=? AND expires_at>? LIMIT 96").bind(ENTRIES, Date.now()).all();
+  const saved_at = results.map((row) => row.fetched_at).sort().at(-1);
+  return Response.json({ snapshot: {
+    schema_version: 1,
+    models: results.map((row) => JSON.parse(row.payload_json)),
+    saved_at: saved_at || ""
+  } }, { headers });
+}
+
+// itf-profile-source.mjs
+var KIND3 = "wtarg:itf_profile";
+var DAY10 = 864e5;
+var madrid6 = new Intl.DateTimeFormat("en-CA", {
+  timeZone: "Europe/Madrid",
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+  hour: "2-digit",
+  hourCycle: "h23"
+});
+var iso4 = (now) => new Date(now).toISOString();
+var isId = (value) => /^800\d{1,12}$/.test(value);
+async function findPlayer(db, now) {
+  return db.prepare(`WITH candidates(id,name) AS (
+        SELECT i.source_id, coalesce(nullif(p.presentation_name,''),p.display_name)
+        FROM wtarg_player_ids i JOIN wtarg_players p ON p.player_key=i.player_key
+        WHERE i.source='itf' AND i.is_primary=1 AND p.country='ARG' AND EXISTS (
+            SELECT 1 FROM wtarg_match_participants s INDEXED BY wtarg_matches_by_participant
+            JOIN wtarg_matches m ON m.source=s.source AND m.source_match_key=s.source_match_key
+            WHERE s.player_key=p.player_key AND m.discipline='S' AND m.played_on>='2014-01-01')
+        UNION
+        SELECT json_extract(m.value,'$._winnerId'),json_extract(m.value,'$._winnerName')
+        FROM wta_snapshots h,json_each(h.payload_json,'$.rows') m
+        WHERE h.kind=? AND h.scope>=? AND json_extract(m.value,'$.MATCH_TYPE')='ITF'
+        AND json_extract(m.value,'$._winnerCountry')='ARG'
+        UNION
+        SELECT json_extract(m.value,'$._loserId'),json_extract(m.value,'$._loserName')
+        FROM wta_snapshots h,json_each(h.payload_json,'$.rows') m
+        WHERE h.kind=? AND h.scope>=? AND json_extract(m.value,'$.MATCH_TYPE')='ITF'
+        AND json_extract(m.value,'$._loserCountry')='ARG'
+    )
+    SELECT c.id,c.name,json_extract(n.payload_json,'$.failures') AS failures
+    FROM candidates c
+    LEFT JOIN wtarg_source_state s ON s.source='itf_player_details' AND s.scope=c.id
+    LEFT JOIN wta_snapshots n ON n.kind=? AND n.scope=c.id
+    WHERE c.id GLOB '800[0-9]*' AND c.id NOT GLOB '*[^0-9]*'
+    AND (s.payload_json IS NULL OR (json_extract(s.payload_json,'$.profile.fetchStatus')='unavailable'
+        AND coalesce(json_extract(s.payload_json,'$.profile.retryAfter'),'')<=?))
+    AND (n.payload_json IS NULL OR json_extract(n.payload_json,'$.retryAt')<=?)
+    ORDER BY n.fetched_at,c.id LIMIT 1`).bind(
+    LIVE_HISTORY,
+    iso4(now - 45 * DAY10).slice(0, 10),
+    LIVE_HISTORY,
+    iso4(now - 45 * DAY10).slice(0, 10),
+    KIND3,
+    iso4(now),
+    iso4(now)
+  ).first();
+}
+async function scheduledItfProfiles(env, { now = Date.now(), fetcher = fetch } = {}) {
+  const db = env.ENTRY_LISTS_DB;
+  if (!db || env.WTARG_ITF_PROFILES_ENABLED !== "true" || !madrid6.format(now).endsWith("02")) return;
+  if (await db.prepare("SELECT 1 FROM wta_snapshots WHERE kind='wtarg:admin_lock' AND scope='global'").first()) return;
+  if (await db.prepare("SELECT 1 FROM wta_snapshots WHERE kind=? AND scope='paused' AND expires_at>?").bind(KIND3, now).first()) return;
+  const player = await findPlayer(db, now);
+  if (!player || !isId(player.id)) return;
+  const reservation = await reserveItf(db, now);
+  if (!reservation) return;
+  const url = new URL("https://www.world.tennis/tennis/api/PlayerApi/GetHeadToHeadPlayerDetails");
+  url.search = new URLSearchParams({ circuitCode: "WT", playerId: player.id });
+  let profile;
+  try {
+    const data = await fetchItfData(db, fetcher, now, url);
+    if (!data || Array.isArray(data) || String(data.playerId || "") !== player.id) throw new Error("Invalid ITF profile identity.");
+    const year = Number(data.birthYear);
+    profile = {
+      birthYear: Number.isInteger(year) && year >= 1900 && year < Number(iso4(now).slice(0, 4)) ? year : null,
+      name: String(data.FullName || player.name).trim().slice(0, 100),
+      playHand: String(data.playHand || "").trim().slice(0, 30),
+      backHandStyle: String(data.backHandStyle || "").trim().slice(0, 30)
+    };
+  } catch (error) {
+    const failures = (player.failures || 0) + 1;
+    profile = { failures, retryAt: iso4(now + Math.min(7, 2 ** Math.min(failures - 1, 3)) * DAY10), error: error.message };
+    if (error.blocked) await db.prepare(`INSERT INTO wta_snapshots(kind,scope,payload_json,fetched_at,expires_at) VALUES(?,'paused','{}',?,?)
+            ON CONFLICT(kind,scope) DO UPDATE SET fetched_at=excluded.fetched_at,expires_at=excluded.expires_at`).bind(KIND3, iso4(now), now + 60 * 6e4).run();
+  }
+  await db.prepare(`INSERT INTO wta_snapshots(kind,scope,payload_json,fetched_at) VALUES(?,?,?,?)
+        ON CONFLICT(kind,scope) DO UPDATE SET payload_json=excluded.payload_json,fetched_at=excluded.fetched_at
+        WHERE wta_snapshots.fetched_at<excluded.fetched_at`).bind(KIND3, player.id, JSON.stringify(profile), iso4(now)).run();
+  return reservation.not_before;
+}
+async function itfProfileResponse(env, headers) {
+  const db = env.ENTRY_LISTS_DB;
+  if (!db) return Response.json({ snapshot: null }, { headers });
+  const { results } = await db.prepare(`SELECT scope AS id,json_extract(payload_json,'$.profile.birthYear') AS year,
+        coalesce(json_extract(payload_json,'$.profile.displayName'),json_extract(payload_json,'$.profile.fullName')) AS name
+        FROM wtarg_source_state WHERE source='itf_player_details'
+        AND CAST(json_extract(payload_json,'$.profile.birthYear') AS INTEGER) BETWEEN 1900 AND 2100
+        UNION ALL
+        SELECT scope,json_extract(payload_json,'$.birthYear'),json_extract(payload_json,'$.name')
+        FROM wta_snapshots WHERE kind=? AND json_type(payload_json,'$.birthYear')='integer' LIMIT 1000`).bind(KIND3).all();
+  const profiles = Object.fromEntries(results.filter((row) => isId(row.id)).map((row) => [row.id, { year: Number(row.year), name: row.name }]));
+  return Response.json({ snapshot: { schema_version: 1, profiles } }, { headers });
+}
+
+// bjkc-source.mjs
+var ORIGIN = "https://api.itf-production.sports-data.stadion.io/custom/";
+var KIND4 = "wtarg:bjkc_results";
+var JOB2 = "wtarg:bjkc_collection";
+var HOUR3 = 36e5;
+var madrid7 = new Intl.DateTimeFormat("en-CA", {
+  timeZone: "Europe/Madrid",
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit"
+});
+var uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
+var iso5 = (now) => new Date(now).toISOString();
+var text3 = (value, limit = 100) => typeof value === "string" ? value.trim().slice(0, limit) : "";
+var day3 = (value) => {
+  const date4 = text3(value, 10);
+  return /^\d{4}-\d{2}-\d{2}$/.test(date4) && Number.isFinite(Date.parse(date4)) && iso5(Date.parse(date4)).startsWith(date4) ? date4 : "";
+};
+var arg = (value) => value?.nationISO === "ARG" || value?.nation === "Argentina";
+function argentinaTies(data) {
+  if (!Array.isArray(data?.data) || !data.data.length) throw new Error("Unrecognized BJK Cup series response.");
+  const result = /* @__PURE__ */ new Map();
+  let recognized = false;
+  for (const block of data.data) for (const event of block.events || []) for (const draw of event.draws || []) {
+    const content = typeof draw.content === "string" ? JSON.parse(draw.content || "null") : draw.content;
+    if (!content) continue;
+    const rows = Array.isArray(content) ? content.flatMap((round) => round.ties || []) : content.recent;
+    if (!Array.isArray(rows)) continue;
+    recognized = true;
+    for (const tie of rows) {
+      if (!arg(tie.homeNation) && !arg(tie.awayNation)) continue;
+      if (!uuid.test(tie.id)) throw new Error("Invalid Argentine BJK Cup tie ID.");
+      const opponent = arg(tie.homeNation) ? tie.awayNation : tie.homeNation;
+      result.set(tie.id, {
+        id: tie.id,
+        title: text3(event.name),
+        draw: text3(draw.name),
+        opponent: text3(opponent?.nation),
+        country: text3(opponent?.nationISO, 3)
+      });
+    }
+  }
+  if (!recognized || result.size > 32) throw new Error("Incomplete BJK Cup series coverage.");
+  return [...result.values()];
+}
+function parseSide(side) {
+  const players = (side.sidePlayer || []).flatMap(({ player }) => {
+    const name = text3(player?._admin_name || player?.person?._admin_name);
+    return name ? [{
+      name,
+      country: text3(player.person?.country?.ISOcode, 3),
+      surname: text3(player.person?.lastName),
+      id: text3(player.id, 36)
+    }] : [];
+  });
+  return { players, sets: new Map((side.sideSets || []).map((set) => [set.setNumber, set])) };
+}
+function parseBjkcTie(data, event, year) {
+  const tie = data?.data?.tie;
+  const date4 = day3(tie?.endDate || tie?.startDate);
+  if (tie?.id !== event.id || !Array.isArray(tie.matches) || tie.matches.length > 10 || !date4.startsWith(`${year}-`)) {
+    throw new Error("Unrecognized BJK Cup tie details.");
+  }
+  const key = text3(tie._name);
+  if (!key) throw new Error("The BJK Cup tie is missing its edition key.");
+  const matches = [];
+  for (const match of tie.matches) {
+    if (!match.winnerSideId) continue;
+    if (!uuid.test(match.id) || !Array.isArray(match.sides) || match.sides.length !== 2) throw new Error("Invalid BJK Cup match.");
+    const winner = match.sides.findIndex((side) => side.id === match.winnerSideId);
+    const sides = match.sides.map(parseSide);
+    const arg2 = sides.findIndex((side) => side.players.some((player) => player.country === "ARG"));
+    if (winner < 0 || arg2 < 0 || !sides[arg2].players.length || !sides[1 - arg2].players.length) {
+      throw new Error("A completed BJK Cup match is missing its sides.");
+    }
+    const sets = [...sides[arg2].sets].sort(([a], [b]) => a - b).flatMap(([number, left]) => {
+      const right = sides[1 - arg2].sets.get(number);
+      if (![left?.setScore, right?.setScore].every((value) => Number.isInteger(value) && value >= 0 && value <= 99)) return [];
+      const a = left.setScore, b = right.setScore;
+      const tb = a === 7 && b === 6 ? right.setTieBreakScore : a === 6 && b === 7 ? left.setTieBreakScore : null;
+      return [`${a}-${b}${Number.isInteger(tb) ? `(${tb})` : ""}`];
+    });
+    matches.push({
+      id: match.id,
+      order: Number(match.orderInRound) || 999,
+      date: day3(match.dateStartLocal),
+      started: text3(match.actualStartDate, 32),
+      score: sets.join(" "),
+      status: text3(match.resultStatusDesc, 40),
+      players: sides[arg2].players,
+      opponents: sides[1 - arg2].players,
+      result: winner === arg2 ? "W" : "L"
+    });
+  }
+  return {
+    ...event,
+    key,
+    date: date4,
+    surface: text3(tie.surfaceFriendlyName, 30) || "Clay",
+    venueCountry: text3(tie.venue?.country?.ISOcode, 3),
+    matches: matches.sort((a, b) => a.order - b.order || a.id.localeCompare(b.id))
+  };
+}
+async function requestJson(fetcher, path) {
+  const response = await fetcher(new URL(path, ORIGIN), {
+    headers: { Accept: "application/json" },
+    redirect: "error",
+    signal: AbortSignal.timeout(15e3)
+  });
+  if (!response.ok || !response.headers.get("content-type")?.includes("json")) throw new Error("BJK Cup data was unavailable.");
+  const content = await response.text();
+  if (content.length > 15e5) throw new Error("BJK Cup response exceeded its size limit.");
+  return JSON.parse(content);
+}
+async function scheduledBjkcSource(env, { now = Date.now(), fetcher = fetch } = {}) {
+  const db = env.ENTRY_LISTS_DB;
+  if (!db || env.WTARG_BJKC_SOURCE_ENABLED !== "true") return;
+  const today2 = madrid7.format(now);
+  if (!["04", "11"].includes(today2.slice(5, 7))) return;
+  if (await db.prepare("SELECT 1 FROM wta_snapshots WHERE kind='wtarg:admin_lock' AND scope='global'").first()) return;
+  const state = await db.prepare("SELECT job_json,next_refresh_at,lease_until,last_success_at FROM wta_refresh_state WHERE kind=? AND scope='global'").bind(JOB2).first();
+  if (state?.last_success_at === today2 || state?.next_refresh_at > now || state?.lease_until > now) return;
+  const token = crypto.randomUUID();
+  const lease = await db.prepare(`INSERT INTO wta_refresh_state(kind,scope,lease_until,lease_token) VALUES(?,'global',?,?)
+        ON CONFLICT(kind,scope) DO UPDATE SET lease_until=excluded.lease_until,lease_token=excluded.lease_token
+        WHERE lease_until<=? AND next_refresh_at<=? AND last_success_at IS NOT ? RETURNING job_json`).bind(JOB2, now + 45e3, token, now, now, today2).first();
+  if (!lease) return;
+  const year = today2.slice(0, 4), previous = lease.job_json && JSON.parse(lease.job_json);
+  let job = previous?.day === today2 ? previous : null, error = null, published = null, finished = false;
+  try {
+    if (!job) {
+      const series = await requestJson(fetcher, `wcotDrawsModeled/bjkc/${year}`);
+      job = { day: today2, remaining: argentinaTies(series), ties: [] };
+    } else if (job.remaining.length) {
+      const event = job.remaining[0];
+      const tie = parseBjkcTie(await requestJson(fetcher, `tieCentre/${event.id}`), event, year);
+      job = { ...job, remaining: job.remaining.slice(1), ties: [...job.ties, tie] };
+    }
+    if (!job.remaining.length) {
+      const saved = await db.prepare("SELECT payload_json FROM wta_snapshots WHERE kind=? AND scope=?").bind(KIND4, year).first("payload_json");
+      const ties = new Map((saved ? JSON.parse(saved) : []).map((tie) => [tie.id, tie]));
+      for (const tie of job.ties) if (tie.matches.length) {
+        const matches = new Map((ties.get(tie.id)?.matches || []).map((match) => [match.id, match]));
+        for (const match of tie.matches) matches.set(match.id, match);
+        ties.set(tie.id, { ...tie, matches: [...matches.values()].sort((a, b) => a.order - b.order || a.id.localeCompare(b.id)) });
+      }
+      const payload = JSON.stringify([...ties.values()]);
+      if (ties.size && payload !== saved) {
+        await requireWtargStorage(db, env, storageCharge(Math.max(0, payloadBytes(payload) - payloadBytes(saved || ""))));
+        published = db.prepare(`INSERT INTO wta_snapshots(kind,scope,payload_json,fetched_at)
+                    SELECT ?,?,?,? WHERE EXISTS(SELECT 1 FROM wta_refresh_state WHERE kind=? AND scope='global' AND lease_token=?)
+                    ON CONFLICT(kind,scope) DO UPDATE SET payload_json=excluded.payload_json,fetched_at=excluded.fetched_at`).bind(KIND4, year, payload, iso5(now), JOB2, token);
+      }
+      finished = true;
+    }
+  } catch (issue) {
+    error = issue.message;
+  }
+  const finish2 = db.prepare(`UPDATE wta_refresh_state SET job_json=?,last_success_at=coalesce(?,last_success_at),
+        error=?,next_refresh_at=?,lease_token=NULL,lease_until=0 WHERE kind=? AND scope='global' AND lease_token=?`).bind(finished || !job ? null : JSON.stringify(job), finished ? today2 : null, error, error ? now + 2 * HOUR3 : 0, JOB2, token);
+  await db.batch(published ? [published, finish2] : [finish2]);
+}
+async function bjkcSourceResponse(env, headers) {
+  const db = env.ENTRY_LISTS_DB;
+  if (!db || env.WTARG_BJKC_SOURCE_ENABLED !== "true") return Response.json({ snapshot: null }, { headers });
+  const { results } = await db.prepare("SELECT payload_json,fetched_at FROM wta_snapshots WHERE kind=? ORDER BY scope DESC LIMIT 50").bind(KIND4).all();
+  const saved_at = results.map((row) => row.fetched_at).sort().at(-1);
+  const ties = results.flatMap((row) => JSON.parse(row.payload_json));
+  return Response.json({ snapshot: saved_at ? { schema_version: 1, saved_at, ties } : null }, { headers });
 }
 
 // wtarg-ranking-assets.mjs
@@ -3131,6 +4177,7 @@ var RANKING_SOURCE_FILES = /* @__PURE__ */ new Set([
   "wta_rankings_20_29.csv"
 ]);
 var isRankingResource = (name) => RANKING.test(name);
+var isBundledPublicResource = (name) => name === "history" || isRankingResource(name);
 function validRankingAssetRef(value, project) {
   if (!object2(value) || value.schemaVersion !== 1 || !checksum(value.bundleId) || typeof value.origin !== "string") return false;
   try {
@@ -3181,7 +4228,7 @@ function parse(bytes3) {
 }
 var equalParts = (left, right) => Array.isArray(left) && Array.isArray(right) && left.length === right.length && left.every((part, index) => part.sha256 === right[index].sha256 && part.bytes === right[index].bytes);
 var validParts = (parts, limit) => Array.isArray(parts) && parts.length > 0 && parts.length <= 1024 && parts.every((part) => object2(part) && checksum(part.sha256) && Number.isInteger(part.bytes) && part.bytes > 0 && part.bytes <= limit);
-var day3 = (value) => typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value) && Number.isFinite(Date.parse(value)) && new Date(value).toISOString().slice(0, 10) === value;
+var day4 = (value) => typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value) && Number.isFinite(Date.parse(value)) && new Date(value).toISOString().slice(0, 10) === value;
 async function validateRankingAssets(env, manifest, sourceManifest) {
   const externalSources = sourceManifest.files.filter((file) => file.storage === "ranking-assets");
   const externalResources = Object.entries(manifest.resources).filter(([, resource]) => resource.assetStore === "rankings");
@@ -3198,24 +4245,27 @@ async function validateRankingAssets(env, manifest, sourceManifest) {
     const saved = bundle.sources[source.name];
     if (!object2(saved) || !validParts(saved.parts, 196608) || !["rawSha256", "rawBytes", "gzipSha256", "gzipBytes"].every((key) => saved[key] === source[key]) || !equalParts(saved.parts, source.parts)) fail("Ranking source asset differs from the accepted checkpoint plan.");
   }
-  const expectedNames = Object.keys(manifest.resources).filter(isRankingResource).sort();
+  const expectedNames = [.../* @__PURE__ */ new Set([
+    ...Object.keys(manifest.resources).filter(isRankingResource),
+    ...externalResources.map(([name]) => name)
+  ])].sort();
   if (externalResources.length !== expectedNames.length || !expectedNames.includes("rankings-latest") || Object.keys(bundle.resources).sort().join("|") !== expectedNames.join("|")) fail("Ranking public asset inventory differs.");
   for (const [name, resource] of externalResources) {
     const saved = bundle.resources[name];
-    if (!isRankingResource(name) || resource.storage !== "asset" || resource.assetReleaseId !== reference.bundleId || !object2(saved) || !validParts(saved.parts, 1e6) || saved.sha256 !== resource.sha256 || saved.bytes !== resource.bytes || !equalParts(saved.parts, resource.parts)) fail("Ranking public asset differs from its release plan.");
+    if (!isBundledPublicResource(name) || resource.storage !== "asset" || resource.assetReleaseId !== reference.bundleId || !object2(saved) || !validParts(saved.parts, 1e6) || saved.sha256 !== resource.sha256 || saved.bytes !== resource.bytes || !equalParts(saved.parts, resource.parts)) fail("Ranking public asset differs from its release plan.");
   }
   const weeks = /* @__PURE__ */ new Map();
   for (const week of bundle.weeks) {
-    if (!object2(week) || !day3(week.week_date) || weeks.has(week.week_date) || !checksum(week.sha256) || week.path !== `history/${week.week_date}-${week.sha256}.json` || !Number.isInteger(week.bytes) || week.bytes < 1 || week.bytes > 25 * 1024 * 1024 || !Number.isInteger(week.rows) || week.rows < 1 || !RANKING_SOURCE_FILES.has(week.source_file)) fail("Invalid lossless ranking archive inventory.");
+    if (!object2(week) || !day4(week.week_date) || weeks.has(week.week_date) || !checksum(week.sha256) || week.path !== `history/${week.week_date}-${week.sha256}.json` || !Number.isInteger(week.bytes) || week.bytes < 1 || week.bytes > 25 * 1024 * 1024 || !Number.isInteger(week.rows) || week.rows < 1 || !RANKING_SOURCE_FILES.has(week.source_file)) fail("Invalid lossless ranking archive inventory.");
     weeks.set(week.week_date, week);
   }
-  for (const [date2, checksum2] of Object.entries(sourceManifest.rankingCheckpointWeeks || {})) {
-    if (weeks.get(date2)?.sha256 !== checksum2) fail("Ranking archive metadata differs from its immutable file.");
+  for (const [date4, checksum2] of Object.entries(sourceManifest.rankingCheckpointWeeks || {})) {
+    if (weeks.get(date4)?.sha256 !== checksum2) fail("Ranking archive metadata differs from its immutable file.");
   }
   return bundle;
 }
 async function rankingPublicPart(env, reference, resource, index) {
-  if (!isRankingResource(resource) || !Number.isInteger(index) || index < 0 || index > 255) fail("Invalid ranking public part.");
+  if (!isBundledPublicResource(resource) || !Number.isInteger(index) || index < 0 || index > 255) fail("Invalid bundled public part.");
   const value = parse(await assetBytes(env, reference, `/public/${resource}/${index}.json`, 19e5));
   if (!object2(value) || typeof value.text !== "string") fail("Invalid ranking public content.");
   return value;
@@ -3246,8 +4296,11 @@ var MAX_PART_BYTES = 1e6;
 var MAX_RESOURCE_BYTES = 32 * 1024 * 1024;
 var encoder3 = new TextEncoder();
 var object3 = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
-var digest = async (text2) => Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", encoder3.encode(text2)))).map((value) => value.toString(16).padStart(2, "0")).join("");
+var digest = async (text4) => Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", encoder3.encode(text4)))).map((value) => value.toString(16).padStart(2, "0")).join("");
 function getWtargRoute(pathname) {
+  if (["/wtarg/v1/itf-calendar", "/wtarg/v1/itf-entries"].includes(pathname)) return { itfCalendarEntries: true };
+  if (pathname === "/wtarg/v1/itf-profiles") return { itfProfiles: true };
+  if (pathname === "/wtarg/v1/bjkc-results") return { bjkc: true };
   if (pathname === "/wtarg/v1/match-history") return { liveHistory: true };
   const liveDraw = getLiveDrawRoute(pathname);
   if (liveDraw) return { liveDraw };
@@ -3260,7 +4313,7 @@ function validWtargManifest(manifest, releaseId) {
   if (!object3(manifest) || manifest.schemaVersion !== 1 || manifest.releaseId !== releaseId || !ID.test(manifest.applicationVersion) || !ID.test(manifest.sourceVersion) || typeof manifest.sourceFrozenAt !== "string" || !Number.isFinite(Date.parse(manifest.sourceFrozenAt)) || typeof manifest.preparedAt !== "string" || !Number.isFinite(Date.parse(manifest.preparedAt)) || !object3(manifest.resources) || !manifest.resources.bootstrap || manifest.rankingAssets !== void 0 && !validRankingAssetRef(manifest.rankingAssets)) return false;
   const entries2 = Object.entries(manifest.resources);
   if (!entries2.length || entries2.length > 64) return false;
-  return entries2.every(([name, resource]) => RESOURCE.test(name) && object3(resource) && ["d1", "asset"].includes(resource.storage) && (name !== "bootstrap" || resource.storage === "d1") && (resource.assetStore === void 0 || resource.assetStore === "rankings" && isRankingResource(name) && resource.storage === "asset" && resource.assetReleaseId === manifest.rankingAssets?.bundleId) && (manifest.rankingAssets === void 0 || !isRankingResource(name) || resource.assetStore === "rankings") && (resource.assetReleaseId === void 0 || resource.storage === "asset" && typeof resource.assetReleaseId === "string" && ID.test(resource.assetReleaseId)) && (resource.d1ReleaseId === void 0 || resource.storage === "d1" && typeof resource.d1ReleaseId === "string" && ID.test(resource.d1ReleaseId)) && ID.test(resource.sha256) && Number.isInteger(resource.bytes) && resource.bytes > 0 && resource.bytes <= MAX_RESOURCE_BYTES && Array.isArray(resource.parts) && resource.parts.length > 0 && resource.parts.length <= 256 && resource.parts.every((part) => object3(part) && ID.test(part.sha256) && Number.isInteger(part.bytes) && part.bytes > 0 && part.bytes <= MAX_PART_BYTES && (part.storedBytes === void 0 || Number.isInteger(part.storedBytes) && part.storedBytes > 0 && part.storedBytes <= 19e5)) && resource.parts.reduce((total, part) => total + part.bytes, 0) === resource.bytes);
+  return entries2.every(([name, resource]) => RESOURCE.test(name) && object3(resource) && ["d1", "asset"].includes(resource.storage) && (name !== "bootstrap" || resource.storage === "d1") && (resource.assetStore === void 0 || resource.assetStore === "rankings" && isBundledPublicResource(name) && resource.storage === "asset" && resource.assetReleaseId === manifest.rankingAssets?.bundleId) && (manifest.rankingAssets === void 0 || !isRankingResource(name) || resource.assetStore === "rankings") && (resource.assetReleaseId === void 0 || resource.storage === "asset" && typeof resource.assetReleaseId === "string" && ID.test(resource.assetReleaseId)) && (resource.d1ReleaseId === void 0 || resource.storage === "d1" && typeof resource.d1ReleaseId === "string" && ID.test(resource.d1ReleaseId)) && ID.test(resource.sha256) && Number.isInteger(resource.bytes) && resource.bytes > 0 && resource.bytes <= MAX_RESOURCE_BYTES && Array.isArray(resource.parts) && resource.parts.length > 0 && resource.parts.length <= 256 && resource.parts.every((part) => object3(part) && ID.test(part.sha256) && Number.isInteger(part.bytes) && part.bytes > 0 && part.bytes <= MAX_PART_BYTES && (part.storedBytes === void 0 || Number.isInteger(part.storedBytes) && part.storedBytes > 0 && part.storedBytes <= 19e5)) && resource.parts.reduce((total, part) => total + part.bytes, 0) === resource.bytes);
 }
 function validateWtargResourceBackings(_db, manifest, baseManifest) {
   if (!validWtargManifest(manifest, manifest?.releaseId) || !validWtargManifest(baseManifest, baseManifest?.releaseId)) {
@@ -3330,6 +4383,20 @@ async function wtargDataResponse(request, env, headers = {}, ctx) {
   if (!env.ENTRY_LISTS_DB) return json3({ error: "WTARG data is not available yet." }, 503);
   try {
     if (route.liveDraw) return await liveDrawResponse(request, env, headers, route.liveDraw, ctx);
+    if (route.itfCalendarEntries) return await itfCalendarEntriesResponse(request, env, headers);
+    if (route.itfProfiles || route.bjkc) {
+      const cache = globalThis.caches?.default;
+      const { origin, pathname } = new URL(request.url);
+      const key = new Request(origin + pathname);
+      const cached = await cache?.match(key).catch(() => void 0);
+      if (cached) return new Response(cached.body, { headers: { ...headers, "Content-Type": "application/json" } });
+      const response = await (route.itfProfiles ? itfProfileResponse : bjkcSourceResponse)(env, headers);
+      if (response.ok && cache && ctx) ctx.waitUntil(cache.put(key, new Response(response.clone().body, {
+        headers: { "Content-Type": "application/json", "Cache-Control": "public, max-age=120" }
+      })).catch(() => {
+      }));
+      return response;
+    }
     if (route.liveHistory) return await liveHistoryResponse(request, env.ENTRY_LISTS_DB, headers, ctx);
     let releaseId = route.releaseId;
     if (route.current) {
@@ -3395,7 +4462,7 @@ var RETIRABLE = /* @__PURE__ */ new Set([
   "wtarg_source_state"
 ]);
 var JOB_KEY = "wtarg:collector:global";
-var KIND2 = "wtarg:delta_journal";
+var KIND5 = "wtarg:delta_journal";
 var MAX_JOURNAL_BYTES = 20 * 1024 * 1024;
 var object4 = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
 var hash2 = async (value) => [...new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value)))].map((byte) => byte.toString(16).padStart(2, "0")).join("");
@@ -3443,31 +4510,35 @@ function validateOperation(operation, schema, restoring = false) {
   }
   if (!restoring && before?.frozen === 1 && json(schema.columns.map((name) => before[name])) !== json(schema.columns.map((name) => after?.[name]))) throw failure2("A frozen metric cannot be replaced.");
 }
-function predicate(schema, row, key) {
+function predicate(table, schema, row, key, index) {
   const fields = row === null ? schema.keys : schema.columns;
   const values = fields.map((name) => (row || key)[name]);
-  const condition = fields.map((name) => `${quote(name)} IS ?`).join(" AND ");
-  return { sql: `${row === null ? "NOT " : ""}EXISTS (SELECT 1 FROM TABLE WHERE ${condition})`, values };
+  const condition = fields.map((name, field) => `${quote(name)} IS json_extract(expected.rows, '$[${index}][${field}]')`).join(" AND ");
+  return { sql: `${row === null ? "NOT " : ""}EXISTS (SELECT 1 FROM ${quote(table)} WHERE ${condition})`, values };
 }
 function mutation(db, table, schema, row, key) {
   if (row === null) return db.prepare(`DELETE FROM ${quote(table)} WHERE ` + schema.keys.map((name) => `${quote(name)} IS ?`).join(" AND ")).bind(...schema.keys.map((name) => key[name]));
   const update = schema.columns.filter((name) => !schema.keys.includes(name));
   return db.prepare(`INSERT INTO ${quote(table)} (${schema.columns.map(quote).join(",")}) VALUES (` + schema.columns.map(() => "?").join(",") + `) ON CONFLICT (${schema.keys.map(quote).join(",")}) ` + (update.length ? "DO UPDATE SET " + update.map((name) => `${quote(name)}=excluded.${quote(name)}`).join(",") : "DO NOTHING")).bind(...schema.columns.map((name) => row[name]));
 }
-function guardStart(db, body, now, scope) {
-  return db.prepare("INSERT INTO wta_snapshots(kind,scope,payload_json,fetched_at,expires_at) VALUES ('wtarg:delta_guard',?,CASE WHEN " + fence + " THEN '{}' ELSE '[' END,?,NULL)").bind(scope, ...fenceValues(body, now), new Date(now).toISOString());
-}
-function guardRow(db, operation, schema, expected, scope) {
-  const condition = predicate(schema, expected, operation.key);
-  return db.prepare("UPDATE wta_snapshots SET payload_json = CASE WHEN " + condition.sql.replace("FROM TABLE", `FROM ${quote(operation.table)}`) + " THEN '{}' ELSE '[' END WHERE kind='wtarg:delta_guard' AND scope=?").bind(...condition.values, scope);
+function guardBatch(db, body, now, scope, totals, operations, schemas, expected) {
+  const checks = operations.map((operation, index) => predicate(operation.table, schemas.get(operation.table), operation[expected], operation.key, index));
+  return db.prepare("WITH expected(rows) AS (VALUES (?)) INSERT INTO wta_snapshots(kind,scope,payload_json,fetched_at,expires_at) SELECT 'wtarg:delta_guard',?,CASE WHEN " + fence + " AND (SELECT payload_json FROM wta_snapshots WHERE kind='wtarg:delta_totals' AND scope=?) IS ? AND " + checks.map((check) => check.sql).join(" AND ") + " THEN '{}' ELSE '[' END,?,NULL FROM expected").bind(
+    json(checks.map((check) => check.values)),
+    scope,
+    ...fenceValues(body, now),
+    body.jobId,
+    totals.raw,
+    new Date(now).toISOString()
+  );
 }
 async function deltaJournal(db, jobId) {
   if (!/^[A-Za-z0-9-]{1,44}$/.test(jobId || "")) throw failure2("Invalid collector job identity.", 400);
-  const { results } = await db.prepare("SELECT scope,json_extract(payload_json,'$.batchId') AS batchId,json_extract(payload_json,'$.operationsHash') AS operationsHash FROM wta_snapshots WHERE kind=? AND scope>=? AND scope<? ORDER BY scope").bind(KIND2, jobId + ":", jobId + ";").all();
+  const { results } = await db.prepare("SELECT scope,json_extract(payload_json,'$.batchId') AS batchId,json_extract(payload_json,'$.operationsHash') AS operationsHash FROM wta_snapshots WHERE kind=? AND scope>=? AND scope<? ORDER BY scope").bind(KIND5, jobId + ":", jobId + ";").all();
   return results;
 }
 async function lastJournal(db, jobId) {
-  const row = await db.prepare("SELECT scope,payload_json FROM wta_snapshots WHERE kind=? AND scope>=? AND scope<? ORDER BY scope DESC LIMIT 1").bind(KIND2, jobId + ":", jobId + ";").first();
+  const row = await db.prepare("SELECT scope,payload_json FROM wta_snapshots WHERE kind=? AND scope>=? AND scope<? ORDER BY scope DESC LIMIT 1").bind(KIND5, jobId + ":", jobId + ";").first();
   return row ? { scope: row.scope, ...JSON.parse(row.payload_json) } : null;
 }
 async function totalsRow(db, jobId) {
@@ -3483,9 +4554,6 @@ async function deltaSummary(db, jobId) {
   const total = await totalsRow(db, jobId);
   return { batches: total.batches, bytes: total.bytes, operations: total.operations, operationBytes: total.operationBytes };
 }
-function guardTotals(db, jobId, previous, scope) {
-  return db.prepare("UPDATE wta_snapshots SET payload_json=CASE WHEN (SELECT payload_json FROM wta_snapshots WHERE kind='wtarg:delta_totals' AND scope=?) IS ? THEN '{}' ELSE '[' END WHERE kind='wtarg:delta_guard' AND scope=?").bind(jobId, previous.raw, scope);
-}
 function writeTotals(db, jobId, total, now) {
   return db.prepare("INSERT INTO wta_snapshots(kind,scope,payload_json,fetched_at,expires_at) VALUES('wtarg:delta_totals',?,?,?,NULL) ON CONFLICT(kind,scope) DO UPDATE SET payload_json=excluded.payload_json,fetched_at=excluded.fetched_at").bind(jobId, json(total), new Date(now).toISOString());
 }
@@ -3494,7 +4562,7 @@ async function applyDelta(db, body, now = Date.now(), approvedBudget = null) {
   if (!Number.isInteger(body.batchId) || body.batchId < 0 || body.batchId > 9999 || !Array.isArray(body.operations) || body.operations.length < 1 || body.operations.length > 8 || new TextEncoder().encode(json(body.operations)).length > 9e5) throw failure2("Invalid canonical batch.", 400);
   const operationsHash = await hash2(json(body.operations));
   const scope = journalScope(body.jobId, body.batchId);
-  const saved = await db.prepare("SELECT payload_json FROM wta_snapshots WHERE kind=? AND scope=?").bind(KIND2, scope).first();
+  const saved = await db.prepare("SELECT payload_json FROM wta_snapshots WHERE kind=? AND scope=?").bind(KIND5, scope).first();
   if (saved) {
     if (JSON.parse(saved.payload_json).operationsHash !== operationsHash) throw failure2("Canonical batch content changed.");
     return { applied: false, batchId: body.batchId };
@@ -3528,13 +4596,12 @@ async function applyDelta(db, body, now = Date.now(), approvedBudget = null) {
     if (seen.has(identity)) throw failure2("Repeated row in canonical batch.", 400);
     seen.add(identity);
   }
-  const statements = [guardStart(db, body, now, scope), guardTotals(db, body.jobId, totals, scope)];
+  const statements = [guardBatch(db, body, now, scope, totals, body.operations, schemas, "before")];
   for (const operation of body.operations) {
     const schema = schemas.get(operation.table);
-    statements.push(guardRow(db, operation, schema, operation.before, scope));
     statements.push(mutation(db, operation.table, schema, operation.after, operation.key));
   }
-  statements.push(db.prepare("INSERT INTO wta_snapshots(kind,scope,payload_json,fetched_at,expires_at) VALUES(?,?,?,?,NULL)").bind(KIND2, scope, payload, new Date(now).toISOString()));
+  statements.push(db.prepare("INSERT INTO wta_snapshots(kind,scope,payload_json,fetched_at,expires_at) VALUES(?,?,?,?,NULL)").bind(KIND5, scope, payload, new Date(now).toISOString()));
   statements.push(writeTotals(db, body.jobId, {
     batches: totals.batches + 1,
     bytes: totals.bytes + payloadBytes2,
@@ -3564,15 +4631,15 @@ async function rollbackDelta(db, body, now = Date.now()) {
   })).length;
   if (totals.bytes < payloadBytes2) throw failure2("Canonical recovery counters are inconsistent.");
   const schemas = /* @__PURE__ */ new Map();
-  const statements = [guardStart(db, body, now, last.scope), guardTotals(db, body.jobId, totals, last.scope)];
+  const mutations = [];
   for (const operation of [...last.operations].reverse()) {
     if (!schemas.has(operation.table)) schemas.set(operation.table, await layout(db, operation.table));
     const schema = schemas.get(operation.table);
     validateOperation(operation, schema, true);
-    statements.push(guardRow(db, operation, schema, operation.after, last.scope));
-    statements.push(mutation(db, operation.table, schema, operation.before, operation.key));
+    mutations.push(mutation(db, operation.table, schema, operation.before, operation.key));
   }
-  statements.push(db.prepare("DELETE FROM wta_snapshots WHERE kind=? AND scope=?").bind(KIND2, last.scope));
+  const statements = [guardBatch(db, body, now, last.scope, totals, last.operations, schemas, "after"), ...mutations];
+  statements.push(db.prepare("DELETE FROM wta_snapshots WHERE kind=? AND scope=?").bind(KIND5, last.scope));
   statements.push(writeTotals(db, body.jobId, {
     batches: totals.batches - 1,
     bytes: totals.bytes - payloadBytes2,
@@ -3589,10 +4656,10 @@ async function rollbackDelta(db, body, now = Date.now()) {
 }
 
 // wtarg-collector.mjs
-var JOB2 = "wtarg:collector:global";
+var JOB3 = "wtarg:collector:global";
 var CONTROL = "wtarg:collector";
 var NO_ADMIN = "NOT EXISTS (SELECT 1 FROM wta_snapshots WHERE kind='wtarg:admin_lock' AND scope='global')";
-var INTERVAL = 2 * 60 * 60 * 1e3;
+var INTERVAL2 = 2 * 60 * 60 * 1e3;
 var LEASE3 = 18e4;
 var BODY_LIMIT = 14e5;
 var PART_LIMIT = 1e6;
@@ -3601,15 +4668,15 @@ var HASH2 = /^[a-f0-9]{64}$/;
 var JOB_ID = /^[a-f0-9-]{36}$/;
 var encoder4 = new TextEncoder();
 var object5 = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
-var iso3 = (now) => new Date(now).toISOString();
+var iso6 = (now) => new Date(now).toISOString();
 var bytes2 = (value) => encoder4.encode(value).length;
 var hash3 = async (value) => Array.from(new Uint8Array(await crypto.subtle.digest(
   "SHA-256",
   typeof value === "string" ? encoder4.encode(value) : value
 )), (v) => v.toString(16).padStart(2, "0")).join("");
 var timestamp = (value) => typeof value === "string" && /T.*(?:Z|[+-]\d\d:\d\d)$/.test(value) && Number.isFinite(Date.parse(value));
-var day4 = (value) => typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value) && Number.isFinite(Date.parse(value)) && new Date(value).toISOString().slice(0, 10) === value;
-var historyTimestamp = (value) => timestamp(value) && day4(value.slice(0, 10)) && /^(?!0000)\d{4}-\d{2}-\d{2}T(?:[01]\d|2[0-3]):/.test(value);
+var day5 = (value) => typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value) && Number.isFinite(Date.parse(value)) && new Date(value).toISOString().slice(0, 10) === value;
+var historyTimestamp = (value) => timestamp(value) && day5(value.slice(0, 10)) && /^(?!0000)\d{4}-\d{2}-\d{2}T(?:[01]\d|2[0-3]):/.test(value);
 var historyInstant = (value) => BigInt(Date.parse(value)) * 1000n + BigInt((value.match(/\.(\d+)/)?.[1] || "").padEnd(6, "0").slice(3, 6));
 var safeMessage = (value) => typeof value === "string" ? value.replace(/[\x00-\x1f]/g, " ").slice(0, 240) : "";
 var FILES = /* @__PURE__ */ new Set([
@@ -3683,13 +4750,13 @@ function fail2(message, status = 400) {
   throw error;
 }
 function json2(value) {
-  const text2 = JSON.stringify(value);
-  if (bytes2(text2) > 19e5) fail2("Collector payload exceeds its storage limit.");
-  return text2;
+  const text4 = JSON.stringify(value);
+  if (bytes2(text4) > 19e5) fail2("Collector payload exceeds its storage limit.");
+  return text4;
 }
-var snapshot = (db, kind, scope = "global") => db.prepare("SELECT payload_json FROM wta_snapshots WHERE kind=? AND scope=?").bind(kind, scope).first();
+var snapshot2 = (db, kind, scope = "global") => db.prepare("SELECT payload_json FROM wta_snapshots WHERE kind=? AND scope=?").bind(kind, scope).first();
 var parsed = (row) => row ? JSON.parse(row.payload_json) : null;
-var jobRow = (db) => db.prepare("SELECT * FROM wtarg_jobs WHERE job_key=?").bind(JOB2).first();
+var jobRow = (db) => db.prepare("SELECT * FROM wtarg_jobs WHERE job_key=?").bind(JOB3).first();
 var gateRow = (db) => db.prepare("SELECT * FROM wtarg_source_state WHERE source=? AND scope='global'").bind(CONTROL).first();
 var fence2 = "EXISTS (SELECT 1 FROM wtarg_jobs WHERE job_key='wtarg:collector:global' AND lease_token=? AND lease_until>? AND job_expires_at>? AND json_extract(payload_json,'$.jobId')=?) AND " + NO_ADMIN;
 var fenceValues2 = (body, now) => [body.leaseToken, now, now, body.jobId];
@@ -3702,22 +4769,22 @@ function put(db, kind, scope, value, body, now, expiry = null) {
     kind,
     scope,
     json2(value),
-    iso3(now),
+    iso6(now),
     expiry,
     ...fenceValues2(body, now),
     ...fenceValues2(body, now)
   );
 }
 async function immutablePut(db, kind, scope, value, body, now) {
-  const existing = await snapshot(db, kind, scope);
-  const text2 = json2(value);
+  const existing = await snapshot2(db, kind, scope);
+  const text4 = json2(value);
   if (existing) {
-    if (existing.payload_json !== text2) fail2("Immutable collector content already has different bytes.", 409);
+    if (existing.payload_json !== text4) fail2("Immutable collector content already has different bytes.", 409);
     return false;
   }
-  await db.prepare("INSERT INTO wta_snapshots(kind,scope,payload_json,fetched_at,expires_at) SELECT ?,?,?,?,NULL WHERE " + fence2 + " ON CONFLICT(kind,scope) DO NOTHING").bind(kind, scope, text2, iso3(now), ...fenceValues2(body, now)).run();
-  const saved = await snapshot(db, kind, scope);
-  if (!saved || saved.payload_json !== text2) fail2("The collector lease changed while saving content.", 409);
+  await db.prepare("INSERT INTO wta_snapshots(kind,scope,payload_json,fetched_at,expires_at) SELECT ?,?,?,?,NULL WHERE " + fence2 + " ON CONFLICT(kind,scope) DO NOTHING").bind(kind, scope, text4, iso6(now), ...fenceValues2(body, now)).run();
+  const saved = await snapshot2(db, kind, scope);
+  if (!saved || saved.payload_json !== text4) fail2("The collector lease changed while saving content.", 409);
   return true;
 }
 function getWtargCollectorRoute(pathname) {
@@ -3773,9 +4840,9 @@ async function authorized(request, env) {
   }
 }
 async function currentSource(db) {
-  const pointer = parsed(await snapshot(db, "wtarg:source_current"));
+  const pointer = parsed(await snapshot2(db, "wtarg:source_current"));
   if (!pointer || !HASH2.test(pointer.sourceVersion)) return null;
-  const manifest = parsed(await snapshot(db, "wtarg:source_manifest", pointer.checkpointId || pointer.sourceVersion));
+  const manifest = parsed(await snapshot2(db, "wtarg:source_manifest", pointer.checkpointId || pointer.sourceVersion));
   try {
     return manifest && manifest.sourceVersion === pointer.sourceVersion ? await validateSource(manifest) : null;
   } catch {
@@ -3786,9 +4853,9 @@ async function statusState(db, env, now) {
   const [row, gate, current, source, maintenance] = await Promise.all([
     jobRow(db),
     gateRow(db),
-    snapshot(db, "wtarg:read_current"),
+    snapshot2(db, "wtarg:read_current"),
     currentSource(db),
-    snapshot(db, "wtarg:admin_lock")
+    snapshot2(db, "wtarg:admin_lock")
   ]);
   const state = parsed(row) || {};
   const enabled = env.WTARG_COLLECTION_ENABLED === "true" && typeof env.WTARG_COLLECTOR_TOKEN === "string" && env.WTARG_COLLECTOR_TOKEN.length >= 32 && !!source && !maintenance;
@@ -3812,7 +4879,7 @@ async function statusState(db, env, now) {
 }
 async function initialize(db) {
   await db.batch([
-    db.prepare("INSERT OR IGNORE INTO wtarg_jobs(job_key,source,kind,scope,payload_json) SELECT ?,?,?,?,? WHERE " + NO_ADMIN).bind(JOB2, "wtarg", "collector_cycle", "global", "{}"),
+    db.prepare("INSERT OR IGNORE INTO wtarg_jobs(job_key,source,kind,scope,payload_json) SELECT ?,?,?,?,? WHERE " + NO_ADMIN).bind(JOB3, "wtarg", "collector_cycle", "global", "{}"),
     db.prepare("INSERT OR IGNORE INTO wtarg_source_state(source,scope) SELECT ?,'global' WHERE " + NO_ADMIN).bind(CONTROL)
   ]);
 }
@@ -3833,11 +4900,11 @@ function collectorWriteBudget(env) {
   return limit;
 }
 function deltaWriteReservation(operations, batches) {
-  return operations * 12 + batches * 8;
+  return operations * 10 + batches * 8;
 }
 async function reserveWrites(db, body, count, env, now, required = count) {
   const limit = collectorWriteBudget(env);
-  const scope = "write-budget:" + iso3(now).slice(0, 10);
+  const scope = "write-budget:" + iso6(now).slice(0, 10);
   await db.prepare("INSERT OR IGNORE INTO wtarg_source_state(source,scope,payload_json) SELECT ?,?,? WHERE " + fence2).bind(CONTROL, scope, '{"reserved":0}', ...fenceValues2(body, now)).run();
   const reserved = await db.prepare("UPDATE wtarg_source_state SET payload_json=json_set(payload_json,'$.reserved',COALESCE(json_extract(payload_json,'$.reserved'),0)+?) WHERE source=? AND scope=? AND COALESCE(json_extract(payload_json,'$.reserved'),0)+?<=? AND " + fence2 + " RETURNING payload_json").bind(count, CONTROL, scope, required, limit, ...fenceValues2(body, now)).first();
   if (!reserved) fail2("The collector's daily write reserve is exhausted; saved data was kept.", 429);
@@ -3850,8 +4917,8 @@ async function claim(db, env, body, now) {
     jobRow(db),
     gateRow(db),
     currentSource(db),
-    snapshot(db, "wtarg:read_current"),
-    snapshot(db, "wtarg:source_current")
+    snapshot2(db, "wtarg:read_current"),
+    snapshot2(db, "wtarg:source_current")
   ]);
   const old = parsed(row) || {};
   if (row.lease_until > now) return { jobId: null, nextCollectionAt: gate.not_before, sourceManifest: null };
@@ -3874,8 +4941,8 @@ async function claim(db, env, body, now) {
     baseReleaseId: parsed(current)?.releaseId || null
   };
   const sourceGuard = startsFullCollection ? "EXISTS (SELECT 1 FROM wtarg_source_state WHERE source='wtarg:collector' AND scope='global' AND not_before<=?)" : "1";
-  const statements = [db.prepare("UPDATE wtarg_jobs SET status='running',lease_token=?,lease_until=?,job_expires_at=?,attempt_count=attempt_count+1,payload_json=?,error=NULL WHERE job_key=? AND payload_json=? AND lease_until<=? AND " + sourceGuard + " AND " + NO_ADMIN).bind(token, now + LEASE3, now + INTERVAL, json2(next), JOB2, row.payload_json, now, ...startsFullCollection ? [now] : [])];
-  if (startsFullCollection) statements.push(db.prepare("UPDATE wtarg_source_state SET not_before=?,last_checked_at=? WHERE source=? AND scope='global' AND EXISTS(SELECT 1 FROM wtarg_jobs WHERE job_key=? AND lease_token=?) AND " + NO_ADMIN).bind(now + INTERVAL, iso3(now), CONTROL, JOB2, token));
+  const statements = [db.prepare("UPDATE wtarg_jobs SET status='running',lease_token=?,lease_until=?,job_expires_at=?,attempt_count=attempt_count+1,payload_json=?,error=NULL WHERE job_key=? AND payload_json=? AND lease_until<=? AND " + sourceGuard + " AND " + NO_ADMIN).bind(token, now + LEASE3, now + INTERVAL2, json2(next), JOB3, row.payload_json, now, ...startsFullCollection ? [now] : [])];
+  if (startsFullCollection) statements.push(db.prepare("UPDATE wtarg_source_state SET not_before=?,last_checked_at=? WHERE source=? AND scope='global' AND EXISTS(SELECT 1 FROM wtarg_jobs WHERE job_key=? AND lease_token=?) AND " + NO_ADMIN).bind(now + INTERVAL2, iso6(now), CONTROL, JOB3, token));
   await db.batch(statements);
   const claimed = await jobRow(db);
   if (claimed.lease_token !== token) return { jobId: null, nextCollectionAt: (await gateRow(db)).not_before, sourceManifest: null };
@@ -3887,8 +4954,9 @@ async function claim(db, env, body, now) {
     baseReleaseId: next.baseReleaseId,
     sourceManifest: source,
     repairing,
+    staticHistorySupported: true,
     itfDrawSourceEnabled: itfDrawSourceEnabled(env),
-    nextCollectionAt: startsFullCollection ? now + INTERVAL : gate.not_before
+    nextCollectionAt: startsFullCollection ? now + INTERVAL2 : gate.not_before
   };
 }
 function validTournamentHistory(history) {
@@ -3896,13 +4964,13 @@ function validTournamentHistory(history) {
   const keys = Object.entries(history.keys), regions = Object.entries(history.regions);
   return keys.length <= 1e3 && regions.length <= 1e3 && keys.every(([identity, stable]) => {
     const match = /^(wta:[0-9]+:[0-9]{4}):([0-9]{4}-[0-9]{2}-[0-9]{2})$/.exec(identity);
-    return match && match[0] === identity && day4(match[2]) && !match[2].startsWith("0000-") && typeof stable === "string" && stable.length <= 250 && stable.startsWith(match[1] + ":") && stable.length > match[1].length + 1 && !/[^a-z0-9-]/.test(stable.slice(match[1].length + 1));
+    return match && match[0] === identity && day5(match[2]) && !match[2].startsWith("0000-") && typeof stable === "string" && stable.length <= 250 && stable.startsWith(match[1] + ":") && stable.length > match[1].length + 1 && !/[^a-z0-9-]/.test(stable.slice(match[1].length + 1));
   }) && regions.every(([checksum2, region]) => checksum2.length === 64 && HASH2.test(checksum2) && typeof region === "string" && !/[\x00-\x1f\x7f]/.test(region) && new TextEncoder().encode(region).byteLength <= 128);
 }
 async function validateSource(manifest) {
   const inventoryVersion = manifest?.inventoryVersion === void 0 ? 1 : manifest.inventoryVersion;
   const files = SOURCE_INVENTORIES.get(inventoryVersion);
-  if (!object5(manifest) || manifest.schemaVersion !== 1 || !HASH2.test(manifest.sourceVersion) || !files || !/^[a-f0-9]{40}$/.test(manifest.sourceRevision || "") || !Array.isArray(manifest.files) || manifest.files.length !== files.size || manifest.normalizedAt !== void 0 && !timestamp(manifest.normalizedAt) || manifest.capturedAt !== void 0 && !timestamp(manifest.capturedAt) || manifest.matchHistorySince !== void 0 && (!historyTimestamp(manifest.matchHistorySince) || !historyTimestamp(manifest.capturedAt) || historyInstant(manifest.matchHistorySince) > historyInstant(manifest.capturedAt)) || manifest.gitIdentityHash !== void 0 && !HASH2.test(manifest.gitIdentityHash) || manifest.tournamentHistory !== void 0 && !validTournamentHistory(manifest.tournamentHistory) || manifest.rankingAssets !== void 0 && !validRankingAssetRef(manifest.rankingAssets) || manifest.identityPatchRevision !== void 0 && (!/^[a-f0-9]{40}$/.test(manifest.identityPatchRevision) || manifest.identityPatchRevision !== manifest.sourceRevision) || manifest.canonicalKeyOverrides !== void 0 && (!object5(manifest.canonicalKeyOverrides) || Object.keys(manifest.canonicalKeyOverrides).length > 1e4 || Object.entries(manifest.canonicalKeyOverrides).some(([key, value]) => !key.length || key.length > 200 || /[\x00-\x1f]/.test(key) || typeof value !== "string" || !value.length || value.length > 200 || /[\x00-\x1f]/.test(value))) || manifest.rankingCheckpointWeeks !== void 0 && (!object5(manifest.rankingCheckpointWeeks) || Object.keys(manifest.rankingCheckpointWeeks).length > 1e4 || Object.entries(manifest.rankingCheckpointWeeks).some(([key, value]) => !day4(key) || !HASH2.test(value)))) {
+  if (!object5(manifest) || manifest.schemaVersion !== 1 || !HASH2.test(manifest.sourceVersion) || !files || !/^[a-f0-9]{40}$/.test(manifest.sourceRevision || "") || !Array.isArray(manifest.files) || manifest.files.length !== files.size || manifest.normalizedAt !== void 0 && !timestamp(manifest.normalizedAt) || manifest.capturedAt !== void 0 && !timestamp(manifest.capturedAt) || manifest.matchHistorySince !== void 0 && (!historyTimestamp(manifest.matchHistorySince) || !historyTimestamp(manifest.capturedAt) || historyInstant(manifest.matchHistorySince) > historyInstant(manifest.capturedAt)) || manifest.gitIdentityHash !== void 0 && !HASH2.test(manifest.gitIdentityHash) || manifest.tournamentHistory !== void 0 && !validTournamentHistory(manifest.tournamentHistory) || manifest.rankingAssets !== void 0 && !validRankingAssetRef(manifest.rankingAssets) || manifest.stableEntryLists !== void 0 && (!Array.isArray(manifest.stableEntryLists) || manifest.stableEntryLists.length > 1e4 || new Set(manifest.stableEntryLists).size !== manifest.stableEntryLists.length || manifest.stableEntryLists.some((key) => typeof key !== "string" || !/^[^\x00-\x1f]{1,300}$/u.test(key))) || manifest.identityPatchRevision !== void 0 && (!/^[a-f0-9]{40}$/.test(manifest.identityPatchRevision) || manifest.identityPatchRevision !== manifest.sourceRevision) || manifest.canonicalKeyOverrides !== void 0 && (!object5(manifest.canonicalKeyOverrides) || Object.keys(manifest.canonicalKeyOverrides).length > 1e4 || Object.entries(manifest.canonicalKeyOverrides).some(([key, value]) => !key.length || key.length > 200 || /[\x00-\x1f]/.test(key) || typeof value !== "string" || !value.length || value.length > 200 || /[\x00-\x1f]/.test(value))) || manifest.rankingCheckpointWeeks !== void 0 && (!object5(manifest.rankingCheckpointWeeks) || Object.keys(manifest.rankingCheckpointWeeks).length > 1e4 || Object.entries(manifest.rankingCheckpointWeeks).some(([key, value]) => !day5(key) || !HASH2.test(value)))) {
     fail2("Invalid collector source manifest.");
   }
   const overrides = new Map(Object.entries(manifest.canonicalKeyOverrides || {})), complete = /* @__PURE__ */ new Set();
@@ -3971,7 +5039,7 @@ function deltaBudget(value) {
   return value;
 }
 async function updatePlan(db, body) {
-  const plan = parsed(await snapshot(db, "wtarg:collector_preflight", body.jobId));
+  const plan = parsed(await snapshot2(db, "wtarg:collector_preflight", body.jobId));
   if (!plan) fail2("Approve the bounded storage plan before saving collector data.", 409);
   return plan;
 }
@@ -4025,14 +5093,14 @@ async function preflight(db, env, body, now) {
   const sourceManifest = await validateReleasePlan(db, env, body, source, state);
   const budget = deltaBudget(body.deltaBudget);
   const core = { manifest: body.manifest, sourceManifest, deltaBudget: budget };
-  const old = parsed(await snapshot(db, "wtarg:collector_preflight", body.jobId));
+  const old = parsed(await snapshot2(db, "wtarg:collector_preflight", body.jobId));
   if (old) {
     if (json2({ manifest: old.manifest, sourceManifest: old.sourceManifest, deltaBudget: old.deltaBudget }) !== json2(core)) {
       fail2("The approved collector storage plan cannot be replaced.", 409);
     }
     return { approved: true, unchanged: true, ...old.projection };
   }
-  const cleanup = parsed(await snapshot(db, "wtarg:collector_gc"));
+  const cleanup = parsed(await snapshot2(db, "wtarg:collector_gc"));
   if (!cleanup?.complete || cleanup.jobId !== body.jobId || cleanup.leaseHash !== await hash3(body.leaseToken) || cleanup.readReleaseId !== state.baseReleaseId || cleanup.checkpointId !== state.baseCheckpointId) {
     fail2("Complete a guarded cleanup sweep before preparing collector data.", 409);
   }
@@ -4055,7 +5123,7 @@ async function stage(db, env, body, now) {
     expectedBatches: body.expectedBatches,
     deltaHashes: body.deltaHashes
   };
-  const existing = await snapshot(db, "wtarg:collector_stage", body.jobId);
+  const existing = await snapshot2(db, "wtarg:collector_stage", body.jobId);
   if (existing) {
     if (existing.payload_json !== json2(value)) fail2("The staged collector data cannot be replaced.", 409);
     return { staged: true, unchanged: true };
@@ -4071,7 +5139,7 @@ async function stage(db, env, body, now) {
   return { staged: true };
 }
 async function savedStage(db, body) {
-  const value = parsed(await snapshot(db, "wtarg:collector_stage", body.jobId));
+  const value = parsed(await snapshot2(db, "wtarg:collector_stage", body.jobId));
   if (!value) fail2("Stage the collector manifests first.", 409);
   return value;
 }
@@ -4084,9 +5152,9 @@ async function uploadPart(db, env, body, now) {
   const textBytes = payloadBytes({ text: body.text });
   if (expected.storedBytes !== void 0 && expected.storedBytes !== textBytes) fail2("Stored resource size differs from its approved plan.");
   const scope = `${stage2.manifest.releaseId}:${body.resource}:${body.index}`;
-  const existing = await snapshot(db, "wtarg:read_part", scope);
+  const existing = await snapshot2(db, "wtarg:read_part", scope);
   if (existing && existing.payload_json !== json2({ text: body.text })) fail2("Immutable resource part already differs.", 409);
-  const meta = await snapshot(db, "wtarg:read_part_meta", scope);
+  const meta = await snapshot2(db, "wtarg:read_part_meta", scope);
   if (meta && meta.payload_json !== json2(expected)) fail2("Immutable resource receipt already differs.", 409);
   if (existing && meta) return { saved: true, unchanged: true };
   await requireWtargStorage(db, env, storageCharge((existing ? 0 : textBytes) + (meta ? 0 : payloadBytes(expected)), Number(!existing) + Number(!meta)));
@@ -4115,7 +5183,7 @@ async function uploadBlob(db, env, body, blobId, now) {
   const stage2 = await savedStage(db, body);
   if (!stage2.sourceManifest.files.some((file) => file.storage !== "ranking-assets" && file.parts.some((part) => part.sha256 === blobId && part.bytes === value.byteLength))) fail2("Source blob is not a D1 part in the staged checkpoint.");
   const stored = { sha256: blobId, bytes: value.byteLength, base64: body.base64 };
-  if (!await snapshot(db, "wtarg:source_blob", blobId)) {
+  if (!await snapshot2(db, "wtarg:source_blob", blobId)) {
     await requireWtargStorage(db, env, storageCharge(payloadBytes(stored)));
     await reserveWrites(db, body, 2, env, now);
   }
@@ -4142,7 +5210,7 @@ async function pace(db, body, now) {
     previous?.last_checked_at ? Date.parse(previous.last_checked_at) + interval : 0
   );
   if (available > now) return { granted: false, waitMs: available - now };
-  const granted = await db.prepare("UPDATE wtarg_source_state SET not_before=?,last_checked_at=? WHERE source=? AND scope=? AND last_checked_at IS ? AND not_before<=? AND backoff_until<=? AND " + fence2 + " RETURNING not_before").bind(now + interval, iso3(now), source, scope, previous?.last_checked_at || null, now, now, ...fenceValues2(body, now)).first();
+  const granted = await db.prepare("UPDATE wtarg_source_state SET not_before=?,last_checked_at=? WHERE source=? AND scope=? AND last_checked_at IS ? AND not_before<=? AND backoff_until<=? AND " + fence2 + " RETURNING not_before").bind(now + interval, iso6(now), source, scope, previous?.last_checked_at || null, now, now, ...fenceValues2(body, now)).first();
   if (granted) return { granted: true, waitMs: 0 };
   const row = await db.prepare("SELECT not_before,backoff_until FROM wtarg_source_state WHERE source=? AND scope=?").bind(source, scope).first();
   return { granted: false, waitMs: Math.max(1, Math.max(row?.not_before || 0, row?.backoff_until || 0) - now) };
@@ -4169,9 +5237,9 @@ async function verifiedWtn(db, env, body, now) {
     ]);
     if (!/^800\d+$/.test(item?.playerId || "") || !object5(observation) || Object.keys(observation).some((key) => !allowed.has(key)) || bytes2(json2(observation)) > 6e3) fail2("Only verified singles profile observations are accepted.");
     const value = Number(observation.wtn);
-    const negative = day4(observation.no_wtn_checked_at);
+    const negative = day5(observation.no_wtn_checked_at);
     const observed = observation.observed_on || (typeof observation.retrieved_at === "string" ? observation.retrieved_at.slice(0, 10) : "");
-    const positive = observation.source === "profile" && typeof observation.wtn !== "boolean" && Number.isFinite(value) && value > 0 && value <= 40 && day4(observed) && (day4(observation.retrieved_at) || timestamp(observation.retrieved_at));
+    const positive = observation.source === "profile" && typeof observation.wtn !== "boolean" && Number.isFinite(value) && value > 0 && value <= 40 && day5(observed) && (day5(observation.retrieved_at) || timestamp(observation.retrieved_at));
     if (!positive && !negative) fail2("WTN observation provenance is incomplete.");
     if (positive && observed > today2 || negative && observation.no_wtn_checked_at > today2) fail2("A verified profile observation cannot be dated in the future.");
     let url;
@@ -4183,7 +5251,7 @@ async function verifiedWtn(db, env, body, now) {
     if (url.protocol !== "https:" || !["www.itftennis.com", "www.world.tennis", "world.tennis"].includes(url.hostname) || url.username || url.password || url.search || url.hash || url.href.length > 500 || !new RegExp(`^/en/players/[a-z0-9-]+/${item.playerId}/[a-z]{2,3}/(?:wt/s/overview|jt/s)/?$`, "i").test(url.pathname)) {
       fail2("The verified profile link is not an official singles player profile.");
     }
-    const old = parsed(await snapshot(db, "wtarg:verified_wtn", item.playerId));
+    const old = parsed(await snapshot2(db, "wtarg:verified_wtn", item.playerId));
     const previous = old?.observation || {};
     const observationFields = ["wtn", "source", "source_key", "profile_url", "retrieved_at", "observed_on"];
     const priority = (record) => [String(record.observed_on || (record.source === "entry_list" ? "" : record.retrieved_at) || ""), record.source === "profile" ? "1" : "0"].join(":");
@@ -4201,7 +5269,7 @@ async function verifiedWtn(db, env, body, now) {
       merged.last_profile_url = observation.profile_url;
     }
     if (json2(merged) === json2(previous)) continue;
-    const valueToSave = { playerId: item.playerId, observation: merged, verifiedAt: iso3(now), jobId: body.jobId };
+    const valueToSave = { playerId: item.playerId, observation: merged, verifiedAt: iso6(now), jobId: body.jobId };
     await requireWtargStorage(db, env, storageCharge(payloadBytes(valueToSave)));
     await db.batch([put(db, "wtarg:verified_wtn", item.playerId, valueToSave, body, now)]);
     saved++;
@@ -4212,7 +5280,7 @@ async function heartbeat(db, body, now) {
   const { row, state } = await activeJob(db, body, now, true);
   if (body.state !== void 0 && !["collecting", "publishing"].includes(body.state)) fail2("Unknown collector progress state.");
   const progress = safeMessage(body.progress) || state.progress || "";
-  const renewed = await db.prepare("UPDATE wtarg_jobs SET lease_until=?,payload_json=json_set(payload_json,'$.phase',CASE WHEN json_extract(payload_json,'$.phase')='repairing' THEN 'repairing' ELSE ? END,'$.progress',?) WHERE job_key=? AND " + fence2 + " RETURNING lease_until").bind(Math.min(now + LEASE3, row.job_expires_at), body.state || state.phase, progress, JOB2, ...fenceValues2(body, now)).first();
+  const renewed = await db.prepare("UPDATE wtarg_jobs SET lease_until=?,payload_json=json_set(payload_json,'$.phase',CASE WHEN json_extract(payload_json,'$.phase')='repairing' THEN 'repairing' ELSE ? END,'$.progress',?) WHERE job_key=? AND " + fence2 + " RETURNING lease_until").bind(Math.min(now + LEASE3, row.job_expires_at), body.state || state.phase, progress, JOB3, ...fenceValues2(body, now)).first();
   if (!renewed) fail2("Collector lease expired or changed.", 409);
   return { leaseUntil: renewed.lease_until };
 }
@@ -4221,7 +5289,7 @@ async function finish(db, body, now) {
   if (body.state === "unchanged" && state.itfOnly) {
     if ((await journalState(db, body.jobId)).remaining) fail2("Unpublished changes require rollback.", 409);
     const next2 = { ...state, phase: "complete", progress: "Saved data is current." };
-    const closed = await db.prepare("UPDATE wtarg_jobs SET status='complete',payload_json=?,error=NULL,lease_token=NULL,lease_until=0 WHERE job_key=? AND " + fence2 + " RETURNING status").bind(json2(next2), JOB2, ...fenceValues2(body, now)).first();
+    const closed = await db.prepare("UPDATE wtarg_jobs SET status='complete',payload_json=?,error=NULL,lease_token=NULL,lease_until=0 WHERE job_key=? AND " + fence2 + " RETURNING status").bind(json2(next2), JOB3, ...fenceValues2(body, now)).first();
     if (!closed) fail2("Collector lease expired or changed.", 409);
     return { needsRollback: false };
   }
@@ -4240,8 +5308,8 @@ async function finish(db, body, now) {
     json2(next),
     error,
     needsRollback ? body.leaseToken : null,
-    needsRollback ? Math.min(now + LEASE3, now + INTERVAL) : 0,
-    JOB2,
+    needsRollback ? Math.min(now + LEASE3, now + INTERVAL2) : 0,
+    JOB3,
     ...fenceValues2(body, now)
   )];
   if (body.details !== void 0) {
@@ -4265,14 +5333,14 @@ async function rollback(db, body, now) {
   const journal = await journalState(db, body.jobId);
   if (!journal.remaining) {
     const next = { ...state, phase: state.failedState || "failed", progress: "The previous saved data was restored." };
-    await db.prepare("UPDATE wtarg_jobs SET status='failed',lease_token=NULL,lease_until=0,payload_json=? WHERE job_key=? AND " + fence2).bind(json2(next), JOB2, ...fenceValues2(body, now)).run();
+    await db.prepare("UPDATE wtarg_jobs SET status='failed',lease_token=NULL,lease_until=0,payload_json=? WHERE job_key=? AND " + fence2).bind(json2(next), JOB3, ...fenceValues2(body, now)).run();
   }
   return { ...result, remaining: journal.remaining, complete: journal.remaining === 0 };
 }
 async function commit(db, env, body, now) {
   const outcome = body.outcome || "success";
   if (!["success", "degraded"].includes(outcome)) fail2("Only a validated success or degraded transaction can be published.");
-  const receipt = parsed(await snapshot(db, "wtarg:collector_receipt", body.jobId || ""));
+  const receipt = parsed(await snapshot2(db, "wtarg:collector_receipt", body.jobId || ""));
   if (receipt && receipt.leaseHash === await hash3(body.leaseToken || "")) return {
     committed: true,
     releaseId: receipt.releaseId,
@@ -4303,9 +5371,9 @@ async function commit(db, env, body, now) {
       fail2("Staged public data or compressed source checkpoint is incomplete.", 409);
     }
   }
-  const existing = await snapshot(db, "wtarg:read_manifest", manifest.releaseId);
+  const existing = await snapshot2(db, "wtarg:read_manifest", manifest.releaseId);
   if (existing && existing.payload_json !== json2(manifest)) fail2("An accepted release cannot be replaced.", 409);
-  const sourceExisting = await snapshot(db, "wtarg:source_manifest", manifest.releaseId);
+  const sourceExisting = await snapshot2(db, "wtarg:source_manifest", manifest.releaseId);
   if (sourceExisting && sourceExisting.payload_json !== json2(staged.sourceManifest)) fail2("An accepted source checkpoint cannot be replaced.", 409);
   await requireWtargStorage(db, env, storageCharge(payloadBytes(manifest) + payloadBytes(staged.sourceManifest), 10));
   await reserveWrites(db, body, 12, env, now);
@@ -4322,7 +5390,7 @@ async function commit(db, env, body, now) {
     ...fenceValues2(body, now),
     state.baseSourceVersion,
     state.baseCheckpointId || state.baseSourceVersion,
-    iso3(now)
+    iso6(now)
   );
   await db.batch([
     guard,
@@ -4354,8 +5422,8 @@ async function commit(db, env, body, now) {
     db.prepare("DELETE FROM wta_snapshots WHERE kind='wtarg:delta_journal' AND scope>=? AND scope<? AND " + fence2).bind(body.jobId + ":", body.jobId + ";", ...fenceValues2(body, now)),
     db.prepare("DELETE FROM wta_snapshots WHERE kind='wtarg:delta_totals' AND scope=? AND " + fence2).bind(body.jobId, ...fenceValues2(body, now)),
     db.prepare("DELETE FROM wta_snapshots WHERE kind='wtarg:publish_guard' AND scope=?").bind(guardScope),
-    db.prepare("UPDATE wtarg_source_state SET last_success_at=? WHERE source=? AND scope='global' AND " + fence2).bind(iso3(now), CONTROL, ...fenceValues2(body, now)),
-    db.prepare("UPDATE wtarg_jobs SET status='complete',lease_token=NULL,lease_until=0,last_success_at=?,error=NULL,payload_json=? WHERE job_key=? AND " + fence2).bind(iso3(now), json2(next), JOB2, ...fenceValues2(body, now))
+    db.prepare("UPDATE wtarg_source_state SET last_success_at=? WHERE source=? AND scope='global' AND " + fence2).bind(iso6(now), CONTROL, ...fenceValues2(body, now)),
+    db.prepare("UPDATE wtarg_jobs SET status='complete',lease_token=NULL,lease_until=0,last_success_at=?,error=NULL,payload_json=? WHERE job_key=? AND " + fence2).bind(iso6(now), json2(next), JOB3, ...fenceValues2(body, now))
   ]);
   return { committed: true, releaseId: manifest.releaseId, sourceVersion: staged.sourceManifest.sourceVersion, outcome };
 }
@@ -4367,7 +5435,7 @@ async function privateSource(db, env, route, request) {
       const external = await rankingSourceBlob(env, source, route.blob);
       if (external) return external;
     }
-    const blob = parsed(await snapshot(db, "wtarg:source_blob", route.blob));
+    const blob = parsed(await snapshot2(db, "wtarg:source_blob", route.blob));
     if (!blob) fail2("Source blob is not available.", 404);
     return blob;
   }
@@ -4385,10 +5453,10 @@ async function garbageCollect(db, env, body, now) {
   if (!Number.isInteger(limit) || limit < 1 || limit > 50) fail2("Collector cleanup is limited to 50 rows per request.");
   const [row, currentRead, previousRead, currentCheckpoint, previousCheckpoint] = await Promise.all([
     jobRow(db),
-    snapshot(db, "wtarg:read_current"),
-    snapshot(db, "wtarg:read_previous"),
-    snapshot(db, "wtarg:source_current"),
-    snapshot(db, "wtarg:source_previous")
+    snapshot2(db, "wtarg:read_current"),
+    snapshot2(db, "wtarg:read_previous"),
+    snapshot2(db, "wtarg:source_current"),
+    snapshot2(db, "wtarg:source_previous")
   ]);
   const state = parsed(row) || {};
   const currentReadId = parsed(currentRead)?.releaseId;
@@ -4397,8 +5465,8 @@ async function garbageCollect(db, env, body, now) {
     fail2("An approved source and public baseline are required before cleanup.", 409);
   }
   const [stageRow, planRow] = state.jobId ? await Promise.all([
-    snapshot(db, "wtarg:collector_stage", state.jobId),
-    snapshot(db, "wtarg:collector_preflight", state.jobId)
+    snapshot2(db, "wtarg:collector_stage", state.jobId),
+    snapshot2(db, "wtarg:collector_preflight", state.jobId)
   ]) : [null, null];
   const pending = state.jobId ? await deltaSummary(db, state.jobId) : { batches: 0 };
   const live = row?.status === "running" && row.lease_until > now && row.job_expires_at > now;
@@ -4430,7 +5498,7 @@ async function garbageCollect(db, env, body, now) {
   for (const pointer of [currentSourcePointer, parsed(previousCheckpoint)].filter(Boolean)) {
     const id = pointer.checkpointId || pointer.sourceVersion;
     if (!HASH2.test(id || "")) fail2("Invalid accepted source pointer before cleanup.", 409);
-    const manifest = parsed(await snapshot(db, "wtarg:source_manifest", id));
+    const manifest = parsed(await snapshot2(db, "wtarg:source_manifest", id));
     if (!manifest || manifest.sourceVersion !== pointer.sourceVersion) fail2("Accepted source inventory is missing.", 409);
     await validateSource(manifest);
     sourceIds.add(id);
@@ -4453,7 +5521,7 @@ async function garbageCollect(db, env, body, now) {
     "wtarg:collector_diagnostic",
     "wtarg:collector_receipt"
   ];
-  const cursor = parsed(await snapshot(db, "wtarg:collector_gc")) || { kind: "", scope: "" };
+  const cursor = parsed(await snapshot2(db, "wtarg:collector_gc")) || { kind: "", scope: "" };
   const rows = await db.prepare("SELECT s.kind,s.scope,s.fetched_at,EXISTS(SELECT 1 FROM wta_snapshots a WHERE a.kind='wtarg:read_accepted' AND a.scope=substr(s.scope,1,64)) AS accepted FROM wta_snapshots s WHERE s.kind IN (" + kinds.map(() => "?").join(",") + ") AND (s.kind>? OR (s.kind=? AND s.scope>?)) ORDER BY s.kind,s.scope LIMIT 1000").bind(...kinds, cursor.kind, cursor.kind, cursor.scope).all();
   const deletions = [];
   let last = null;
@@ -4501,20 +5569,20 @@ async function garbageCollect(db, env, body, now) {
     ...pointerGuards.flatMap(([kind, scope, saved]) => [kind, scope, saved?.payload_json || null])
   ];
   const budgetLimit = collectorWriteBudget(env);
-  const budgetScope = "write-budget:" + iso3(now).slice(0, 10);
+  const budgetScope = "write-budget:" + iso6(now).slice(0, 10);
   const oldBudget = await db.prepare("SELECT payload_json FROM wtarg_source_state WHERE source=? AND scope=?").bind(CONTROL, budgetScope).first();
   const reserved = parsed(oldBudget)?.reserved || 0;
   const charge = deletions.length * 2 + 12;
   if (!Number.isSafeInteger(reserved) || reserved < 0 || reserved + charge > budgetLimit) {
     fail2("The collector cleanup write reserve is exhausted; collection remains stopped.", 429);
   }
-  const guard = db.prepare("INSERT INTO wta_snapshots(kind,scope,payload_json,fetched_at,expires_at) VALUES('wtarg:collector_gc_guard','global',CASE WHEN " + unchanged + " AND (SELECT payload_json FROM wtarg_source_state WHERE source=? AND scope=?) IS ? THEN '{}' ELSE '[' END,?,NULL)").bind(...values, CONTROL, budgetScope, oldBudget?.payload_json || null, iso3(now));
+  const guard = db.prepare("INSERT INTO wta_snapshots(kind,scope,payload_json,fetched_at,expires_at) VALUES('wtarg:collector_gc_guard','global',CASE WHEN " + unchanged + " AND (SELECT payload_json FROM wtarg_source_state WHERE source=? AND scope=?) IS ? THEN '{}' ELSE '[' END,?,NULL)").bind(...values, CONTROL, budgetScope, oldBudget?.payload_json || null, iso6(now));
   try {
     const results = await db.batch([
       guard,
       db.prepare("INSERT INTO wtarg_source_state(source,scope,payload_json) VALUES(?,?,?) ON CONFLICT(source,scope) DO UPDATE SET payload_json=excluded.payload_json").bind(CONTROL, budgetScope, json2({ reserved: reserved + charge })),
       db.prepare("DELETE FROM wta_snapshots WHERE (kind,scope,fetched_at) IN (SELECT json_extract(value,'$.kind'),json_extract(value,'$.scope'),json_extract(value,'$.fetched_at') FROM json_each(?))").bind(json2(deletions)),
-      db.prepare("INSERT INTO wta_snapshots(kind,scope,payload_json,fetched_at,expires_at) VALUES('wtarg:collector_gc','global',?,?,NULL) ON CONFLICT(kind,scope) DO UPDATE SET payload_json=excluded.payload_json,fetched_at=excluded.fetched_at").bind(json2(marker), iso3(now)),
+      db.prepare("INSERT INTO wta_snapshots(kind,scope,payload_json,fetched_at,expires_at) VALUES('wtarg:collector_gc','global',?,?,NULL) ON CONFLICT(kind,scope) DO UPDATE SET payload_json=excluded.payload_json,fetched_at=excluded.fetched_at").bind(json2(marker), iso6(now)),
       db.prepare("DELETE FROM wta_snapshots WHERE kind='wtarg:collector_gc_guard' AND scope='global'")
     ]);
     return { scanned: rows.results.length, deleted: results[2].meta?.changes || 0, continuation, complete: !continuation };
@@ -4536,7 +5604,7 @@ async function wtargCollectorResponse(request, env, headers = {}, now = Date.now
     if (!env.ENTRY_LISTS_DB) fail2("WTARG collection storage is unavailable.", 503);
     const db = env.ENTRY_LISTS_DB;
     if (route.operation === "status") return reply(await statusState(db, env, now));
-    if (request.method === "POST" && await snapshot(db, "wtarg:admin_lock")) {
+    if (request.method === "POST" && await snapshot2(db, "wtarg:admin_lock")) {
       fail2("WTARG migration maintenance is active. Saved data remains available.", 409);
     }
     if (route.operation === "storage") return reply(await wtargStorage(db, env));
@@ -4554,7 +5622,7 @@ async function wtargCollectorResponse(request, env, headers = {}, now = Date.now
       if (!Number.isInteger(body.batchId) || body.batchId < 0 || body.batchId >= 1e4) fail2("Unknown normalized batch.");
       const plan = await updatePlan(db, body);
       if (!Array.isArray(body.operations) || body.operations.length < 1 || body.operations.length > 8 || body.batchId >= plan.deltaBudget.batches) fail2("The normalized batch exceeds its approved storage plan.", 409);
-      const stage2 = parsed(await snapshot(db, "wtarg:collector_stage", body.jobId));
+      const stage2 = parsed(await snapshot2(db, "wtarg:collector_stage", body.jobId));
       if (stage2 && body.batchId >= stage2.expectedBatches) fail2("The normalized plan was already sealed.", 409);
       const journal = await deltaSummary(db, body.jobId);
       if (body.batchId >= journal.batches) {
@@ -4832,13 +5900,27 @@ var worker_source_default = {
     }
   },
   async scheduled(controller, env, ctx) {
-    ctx.waitUntil(scheduledItfDrawSource(env).catch(() => {
-      console.error("The ITF drawsheet source could not advance its scheduled job.");
-    }));
+    ctx.waitUntil((async () => {
+      const nextItfRequest = await (async () => await scheduledItfCalendarEntries(env) || await scheduledItfProfiles(env))().catch(() => {
+        console.warn("The ITF calendar, acceptance-list or profile job could not advance.");
+      });
+      if (nextItfRequest > Date.now()) {
+        await new Promise((resolve) => setTimeout(resolve, nextItfRequest - Date.now()));
+      }
+      await scheduledItfDrawSource(env).catch(() => {
+        console.error("The ITF drawsheet source could not advance its scheduled job.");
+      });
+    })());
     ctx.waitUntil((async () => {
       await scheduledSharedRefresh(env);
       await scheduledEntryRefresh(env);
     })());
+    ctx.waitUntil(scheduledWtaDrawSource(env).catch(() => {
+      console.warn("The WTA bracket source could not advance its scheduled job.");
+    }));
+    ctx.waitUntil(scheduledBjkcSource(env).catch(() => {
+      console.warn("The BJK Cup source could not advance its seasonal job.");
+    }));
   }
 };
 export {

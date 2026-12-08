@@ -1,4 +1,7 @@
 import { getLiveDrawRoute, liveDrawResponse } from "./wtarg-live-draws.mjs";
+import { itfCalendarEntriesResponse } from "./itf-calendar-entries.mjs";
+import { itfProfileResponse } from "./itf-profile-source.mjs";
+import { bjkcSourceResponse } from "./bjkc-source.mjs";
 import { liveHistoryResponse } from "./wtarg-live-history.mjs";
 
 const ID = /^[a-f0-9]{64}$/;
@@ -12,6 +15,9 @@ const digest = async text => Array.from(new Uint8Array(await crypto.subtle.diges
     .map(value => value.toString(16).padStart(2, "0")).join("");
 
 export function getWtargRoute(pathname) {
+    if (["/wtarg/v1/itf-calendar", "/wtarg/v1/itf-entries"].includes(pathname)) return { itfCalendarEntries: true };
+    if (pathname === "/wtarg/v1/itf-profiles") return { itfProfiles: true };
+    if (pathname === "/wtarg/v1/bjkc-results") return { bjkc: true };
     if (pathname === "/wtarg/v1/match-history") return { liveHistory: true };
     const liveDraw = getLiveDrawRoute(pathname);
     if (liveDraw) return { liveDraw };
@@ -32,7 +38,7 @@ export function validWtargManifest(manifest, releaseId) {
     if (!entries.length || entries.length > 64) return false;
     return entries.every(([name, resource]) => RESOURCE.test(name) && object(resource) &&
         ["d1", "asset"].includes(resource.storage) && (name !== "bootstrap" || resource.storage === "d1") &&
-        (resource.assetStore === undefined || resource.assetStore === "rankings" && isRankingResource(name) &&
+        (resource.assetStore === undefined || resource.assetStore === "rankings" && isBundledPublicResource(name) &&
             resource.storage === "asset" && resource.assetReleaseId === manifest.rankingAssets?.bundleId) &&
         (manifest.rankingAssets === undefined || !isRankingResource(name) || resource.assetStore === "rankings") &&
         (resource.assetReleaseId === undefined || resource.storage === "asset" &&
@@ -123,6 +129,19 @@ export async function wtargDataResponse(request, env, headers = {}, ctx) {
     if (!env.ENTRY_LISTS_DB) return json({ error: "WTARG data is not available yet." }, 503);
     try {
         if (route.liveDraw) return await liveDrawResponse(request, env, headers, route.liveDraw, ctx);
+        if (route.itfCalendarEntries) return await itfCalendarEntriesResponse(request, env, headers);
+        if (route.itfProfiles || route.bjkc) {
+            const cache = globalThis.caches?.default;
+            const { origin, pathname } = new URL(request.url);
+            const key = new Request(origin + pathname);
+            const cached = await cache?.match(key).catch(() => undefined);
+            if (cached) return new Response(cached.body, { headers: { ...headers, "Content-Type": "application/json" } });
+            const response = await (route.itfProfiles ? itfProfileResponse : bjkcSourceResponse)(env, headers);
+            if (response.ok && cache && ctx) ctx.waitUntil(cache.put(key, new Response(response.clone().body, {
+                headers: { "Content-Type": "application/json", "Cache-Control": "public, max-age=120" },
+            })).catch(() => {}));
+            return response;
+        }
         if (route.liveHistory) return await liveHistoryResponse(request, env.ENTRY_LISTS_DB, headers, ctx);
         let releaseId = route.releaseId;
         if (route.current) {
@@ -154,4 +173,4 @@ export async function wtargDataResponse(request, env, headers = {}, ctx) {
         return json({ error: "WTARG saved data could not be verified. Please try again." }, 503);
     }
 }
-import { isRankingResource, rankingPublicPart, validRankingAssetRef } from "./wtarg-ranking-assets.mjs";
+import { isBundledPublicResource, isRankingResource, rankingPublicPart, validRankingAssetRef } from "./wtarg-ranking-assets.mjs";

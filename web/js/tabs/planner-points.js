@@ -22,11 +22,11 @@
             ((row.tournamentId && String(row.tournamentId) === String(event.tournamentId || event.sourceId)) ||
             row.tournamentName === event.name));
         const level = event.level;
-        const description = known?.description || event.pointsDescription ||
+        const description = (event.liveSizes ? event.pointsDescription : known?.description) || event.pointsDescription ||
             (typeof _rtgs_categoryToDesc !== 'undefined' ? _rtgs_categoryToDesc[level] : null);
         const sizeMatch = String(description || '').match(/(\d+)M/);
         const standardSize = typeof _rtgs_categoryDrawSize !== 'undefined' ? _rtgs_categoryDrawSize[level] : null;
-        const size = known?.mainDrawSize || event.drawSize || Number(sizeMatch?.[1]) || standardSize || 32;
+        const size = event.liveSizes?.main || known?.mainDrawSize || event.drawSize || Number(sizeMatch?.[1]) || standardSize || 32;
         const firstRound = size > 64 ? 'R128' : size > 32 ? 'R64' : 'R32';
         return {row: rows.find(row => row.Description === description), firstRound};
     }

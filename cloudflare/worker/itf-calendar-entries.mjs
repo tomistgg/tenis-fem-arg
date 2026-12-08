@@ -1,0 +1,289 @@
+import { addDays, monday } from "./entry-utils.mjs";
+import { ITF_LIVE_CALENDAR as CALENDAR, reserveItf } from "./itf-draw-source.mjs";
+import { payloadBytes, requireWtargStorage, storageCharge } from "./wtarg-storage.mjs";
+
+const DAY = 86400000;
+const PAGE_SIZE = 125;
+const ENTRIES = "wtarg:itf_entries_live";
+const ITF_API = "https://www.world.tennis/tennis/api/TournamentApi/";
+const madrid = new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Madrid",
+    year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", hourCycle: "h23" });
+const iso = now => new Date(now).toISOString();
+const validKey = key => /^w-itf-[a-z]{3}-\d{4}-\d{1,6}$/.test(key);
+const text = (value, limit = 100) => String(value ?? "").trim().slice(0, limit);
+const date = value => /^\d{4}-\d{2}-\d{2}$/.test(value) && Number.isFinite(Date.parse(value)) && iso(Date.parse(value)).slice(0, 10) === value;
+
+export const itfCalendarEnabled = env => env.WTARG_ITF_CALENDAR_ENABLED === "true";
+export const itfEntriesEnabled = env => env.WTARG_ITF_ENTRIES_ENABLED === "true";
+
+function madridSlot(now, hours) {
+    const time = stamp => {
+        const parts = Object.fromEntries(madrid.formatToParts(stamp).map(({ type, value }) => [type, value]));
+        return { date: `${parts.year}-${parts.month}-${parts.day}`, hour: Number(parts.hour) };
+    };
+    const current = time(now);
+    const hour = hours.findLast(hour => hour <= current.hour);
+    if (hour === undefined || current.hour >= hour + 1) return null;
+    return { day: current.date, id: `${current.date}T${String(hour).padStart(2, "0")}`, hour };
+}
+
+export function normalizeItfCalendarPage(page, job) {
+    if (!Array.isArray(page?.items) || !Number.isInteger(page.totalItems) || page.totalItems < 1 || page.totalItems > 2500 ||
+        job.total != null && page.totalItems !== job.total || !page.items.length || page.items.length > PAGE_SIZE ||
+        job.offset + page.items.length > page.totalItems) throw new Error("Incomplete ITF calendar page.");
+    const events = page.items.map(item => {
+        const key = text(item.tournamentKey, 40).toLowerCase();
+        const startDate = text(item.startDate, 10), endDate = text(item.endDate, 10);
+        const name = text(item.tournamentName);
+        const level = /\bW(?:100|75|60|50|35|25|15)\b/i.exec(`${item.category || ""} ${name}`)?.[0].toUpperCase();
+        if (!validKey(key) || !date(startDate) || !date(endDate) || startDate > endDate || !name || !level) {
+            throw new Error("Unrecognized ITF calendar event.");
+        }
+        const status = [item.status, item.tournamentStatus, item.statusDesc, item.tournamentStatusDesc,
+            item.tourStatusCode, item.tourStatusDesc, name].join(" ");
+        return { key: `itf:${key}`, name, level, startDate, endDate,
+            surface: text(item.surfaceDesc || item.surface, 30), country: text(item.hostNationCode || item.countryCode, 3).toUpperCase(),
+            ...(item.indoorOrOutDoor === "Indoor" ? { indoor: true } : {}),
+            ...(/\bCN\b|cancel/i.test(status) ? { cancelled: true } : {}),
+            ...(/multi[- ]week/i.test(`${item.category || ""} ${name}`) ? { multiweek: true } : {}),
+        };
+    });
+    const combined = new Map(job.items.map(event => [event.key, event]));
+    for (const event of events) {
+        const previous = combined.get(event.key);
+        if (previous && JSON.stringify(previous) !== JSON.stringify(event)) throw new Error("Conflicting ITF calendar editions.");
+        combined.set(event.key, event);
+    }
+    if (combined.size === job.items.length) throw new Error("ITF calendar repeated an entire page.");
+    return { ...job, total: page.totalItems, offset: job.offset + events.length, items: [...combined.values()] };
+}
+
+function calendarChanges(previous, current, day) {
+    const changes = (previous?.changes || []).filter(group => group.date >= addDays(day, -2) && group.date <= day);
+    if (!previous) return changes;
+    const before = new Map(previous.items.map(event => [event.key, event]));
+    const after = new Map(current.items.map(event => [event.key, event]));
+    const records = [];
+    for (const [key, event] of before) {
+        const newer = after.get(key);
+        if (event.cancelled || event.endDate < day) continue;
+        if (newer?.cancelled || !newer && event.startDate >= current.from && event.endDate <= current.to) {
+            records.push({ key, action: "cancelled", before: event });
+        } else if (newer) {
+            const fields = ["startDate", "endDate", "name", "country", "surface", "level"]
+                .filter(name => newer[name] !== event[name]);
+            if (fields.length) records.push({ key, action: "changed", fields, before: event, after: newer });
+        }
+    }
+    for (const [key, event] of after) {
+        if (event.cancelled || event.endDate < day || event.startDate < previous.from || event.endDate > previous.to) continue;
+        if (!before.has(key) || before.get(key).cancelled) records.push({ key, action: "added", after: event });
+    }
+    if (records.length) {
+        const existing = changes.find(group => group.date === day);
+        if (existing) existing.changes.push(...records);
+        else changes.push({ date: day, changes: records });
+    }
+    return changes;
+}
+
+const mainCodes = new Set(["MDA", "DA", "CA", "JR", "JA", "JE", "SE", "WC"]);
+const months = "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split(" ");
+
+function withdrawalDate(information) {
+    const match = /\b(\d{1,2})\s+([A-Za-z]{3})\s+(\d{4})\b/.exec(information || "");
+    if (!match) return "";
+    const month = months.indexOf(match[2][0].toUpperCase() + match[2].slice(1).toLowerCase()) + 1;
+    const value = `${match[3]}-${String(month).padStart(2, "0")}-${match[1].padStart(2, "0")}`;
+    return date(value) ? value : "";
+}
+
+export function normalizeItfAcceptance(data, event, previous, day) {
+    const groups = Array.isArray(data) && data.filter(group => /^women['’]s$/i.test(group?.playerTypeDesc || ""));
+    if (groups?.length !== 1 || !Array.isArray(groups[0].entryClassifications)) throw new Error("Unrecognized ITF acceptance list.");
+    const old = new Map((previous?.players || []).filter(player => player.player_id).map(player => [player.player_id, player]));
+    const deadline = addDays(monday(event.startDate), -12);
+    const withdrawals = new Map((previous?.withdrawals || []).filter(row => row.date >= deadline).map(row => [row.player_id, row]));
+    const players = [], sections = new Set();
+    for (const group of groups[0].entryClassifications) {
+        const code = group?.entryClassificationCode;
+        const type = mainCodes.has(code) ? "MAIN" : code === "Q" ? "QUAL" : code === "A" ? "ALT" : "";
+        if (!type && code !== "W") continue;
+        if (!Array.isArray(group.entries) || group.entries.length > 2000) throw new Error("Incomplete ITF acceptance section.");
+        if (type) sections.add(type);
+        for (const entry of group.entries) {
+            if (!entry || (entry.players != null && (!Array.isArray(entry.players) || entry.players.length > 1))) {
+                throw new Error("Invalid ITF singles entry.");
+            }
+            const player = entry.players?.[0];
+            const pos = text(entry.positionDisplay, 12) || "-";
+            const pos_num = Number(pos.replace(/\D/g, "")) || 999;
+            const priority = text(entry.priority, 4);
+            if (!player) {
+                if (type && (entry.isAvailableSlot || entry.isExemption)) players.push({ pos, pos_num, priority, type,
+                    name: entry.isAvailableSlot ? "(Available Slot)" : "(Special Exempt)", country: "-", rank: "-", wtn: "-", entry: "" });
+                continue;
+            }
+            if (player.hiddenPlayer) continue;
+            const player_id = text(player.playerId || player.playerID || player.id, 16);
+            const name = text(`${player.givenName || ""} ${player.familyName || ""}`);
+            const country = text(player.nationalityCode, 3).toUpperCase() || "-";
+            if (!/^\d{1,15}$/.test(player_id) || !name) throw new Error("ITF entry is missing its player identity.");
+            const wtn = text(player.worldRating, 12) || "-";
+            const itfRank = text(player.itfWorldTennisRanking || player.itfBTRank, 12);
+            const ranking = text(player.atpWtaRank, 12);
+            const rank = ranking || (itfRank ? `ITF ${itfRank}` : wtn === "-" ? "-" : `WTN ${wtn}`);
+            if (code === "W") {
+                const observed = withdrawalDate(entry.information);
+                if (!observed || observed < deadline || observed > day) continue;
+                const saved = withdrawals.get(player_id);
+                const former = saved?.date === observed ? saved : old.get(player_id);
+                withdrawals.set(player_id, { player_id, name, country, date: observed, pos: former?.pos || "",
+                    type: former?.type || "", rank: former?.rank && former.rank !== "-" ? former.rank : rank });
+                continue;
+            }
+            const special = type === "MAIN" && code !== "DA" && code !== "MDA" ? code : "";
+            players.push({ player_id, name, country, type, pos, pos_num, priority, wtn,
+                rank: special ? `${special} (${ranking || "-"})` : rank, entry: special });
+        }
+    }
+    if (!players.some(player => player.player_id)) throw new Error("ITF acceptance list is unpublished or empty.");
+    for (const player of previous?.players || []) if (!sections.has(player.type)) players.push(player);
+    players.sort((a, b) => ["MAIN", "QUAL", "ALT"].indexOf(a.type) - ["MAIN", "QUAL", "ALT"].indexOf(b.type) ||
+        Number(Boolean(b.player_id)) - Number(Boolean(a.player_id)) || a.pos_num - b.pos_num);
+    const seen = new Set();
+    return { ...event, key: event.key.replace(/^itf:/, ""), deadline, sections: [...sections],
+        players: players.filter(player => !player.player_id || !seen.has(player.player_id) && seen.add(player.player_id)),
+        withdrawals: [...withdrawals.values()] };
+}
+
+async function providerJson(db, fetcher, now, endpoint, query) {
+    const url = new URL(endpoint, ITF_API);
+    url.search = new URLSearchParams(query);
+    return fetchItfData(db, fetcher, now, url);
+}
+
+export async function fetchItfData(db, fetcher, now, url) {
+    const response = await fetcher(url, { headers: { Accept: "application/json" }, redirect: "error", signal: AbortSignal.timeout(15000) });
+    const contentType = response.headers.get("content-type") || "";
+    if (response.status === 403 || response.status === 429 || contentType.includes("text/html")) {
+        await response.body?.cancel();
+        await db.prepare("UPDATE wtarg_source_state SET backoff_until=max(backoff_until,?) WHERE source='wtarg:pace' AND scope='itf'")
+            .bind(now + 60000).run();
+        throw Object.assign(new Error("ITF blocked the request."), { blocked: true });
+    }
+    if (!response.ok || !contentType.includes("json")) throw new Error("ITF did not return JSON.");
+    const value = await response.text();
+    if (value.length > 1500000) throw new Error("The ITF response exceeded its size limit.");
+    return JSON.parse(value);
+}
+
+async function snapshot(db, kind, key = "global") {
+    const value = await db.prepare("SELECT payload_json FROM wta_snapshots WHERE kind=? AND scope=?").bind(kind, key).first("payload_json");
+    return value ? JSON.parse(value) : null;
+}
+
+function upsert(db, kind, key, payload, now, expires = null) {
+    return db.prepare(`INSERT INTO wta_snapshots(kind,scope,payload_json,fetched_at,expires_at) VALUES (?,?,?,?,?)
+        ON CONFLICT(kind,scope) DO UPDATE SET payload_json=excluded.payload_json,fetched_at=excluded.fetched_at,expires_at=excluded.expires_at
+        WHERE wta_snapshots.fetched_at<excluded.fetched_at`).bind(kind, key, JSON.stringify(payload), iso(now), expires);
+}
+
+async function advanceCalendar(db, fetcher, job, slot, now) {
+    const year = Number(slot.day.slice(0, 4));
+    const state = job || { from: `${year}-01-01`, to: `${year + 1}-12-31`, offset: 0, items: [] };
+    const page = await providerJson(db, fetcher, now, "GetCalendar", { circuitCode: "WT", searchString: "",
+        skip: state.offset, take: PAGE_SIZE, dateFrom: state.from, dateTo: state.to, isOrderAscending: "true", orderField: "startDate" });
+    const next = normalizeItfCalendarPage(page, state);
+    if (next.offset !== next.total) return { job: next };
+    const previous = await snapshot(db, CALENDAR);
+    const data = { schema_version: 1, fetched_at: iso(now), from: next.from, to: next.to, items: next.items,
+        changes: calendarChanges(previous, next, slot.day) };
+    return { publish: upsert(db, CALENDAR, "global", data, now), growth: storageCharge(payloadBytes(data)) };
+}
+
+async function acceptanceQueue(db, slot) {
+    const upcoming = (await snapshot(db, CALENDAR))?.items;
+    const { results } = await db.prepare(`SELECT t.name,t.start_date AS startDate,t.end_date AS endDate,
+        t.category AS level,t.surface,s.source_event_key AS key,
+        t.country,
+        EXISTS(SELECT 1 FROM wtarg_draws d WHERE d.tournament_key=t.tournament_key AND d.draw_code IN ('MDS','QS')
+            AND d.status IN ('active','complete') AND d.roster_hash IS NOT NULL) AS closed
+        FROM wtarg_tournaments t INDEXED BY wtarg_tournaments_by_start
+        JOIN wtarg_tournament_sources s ON s.tournament_key=t.tournament_key AND s.source='itf'
+        WHERE t.source='itf' AND t.start_date BETWEEN ? AND ? ORDER BY t.start_date,s.source_event_key LIMIT 128`)
+        .bind(addDays(slot.day, -14), addDays(slot.day, 23)).all();
+    const saved = new Map(results.map(event => [event.key, event]));
+    const events = (upcoming || results).flatMap(event => {
+        const key = event.key.replace(/^itf:/, "");
+        return validKey(key) && date(event.startDate) && date(event.endDate) && !event.cancelled && !saved.get(key)?.closed &&
+            slot.day <= event.endDate && addDays(monday(event.startDate), -17) <= slot.day ? [{ ...event, key }] : [];
+    });
+    const { results: draws } = await db.prepare("SELECT DISTINCT json_extract(payload_json,'$.key') AS key FROM wta_snapshots " +
+        "WHERE kind='wtarg:itf_draw_index' AND expires_at>?").bind(Date.parse(slot.day)).all();
+    const closed = new Set(draws.map(draw => draw.key));
+    return events.filter(event => !closed.has(event.key)).slice(0, 52);
+}
+
+async function advanceEntries(db, fetcher, job, slot, now) {
+    const queue = job || await acceptanceQueue(db, slot);
+    if (!queue.length) return {};
+    const [event, ...remaining] = queue;
+    try {
+        const data = await providerJson(db, fetcher, now, "GetAcceptanceList", { tournamentKey: event.key, circuitCode: "WT" });
+        const accepted = normalizeItfAcceptance(data, event, await snapshot(db, ENTRIES, event.key), slot.day);
+        return { job: remaining.length ? remaining : null, growth: storageCharge(payloadBytes(accepted)),
+            publish: upsert(db, ENTRIES, event.key, accepted, now, Date.parse(event.endDate) + 2 * DAY) };
+    } catch (error) {
+        return { job: remaining.length ? remaining : null, error: error.message };
+    }
+}
+
+export async function scheduledItfCalendarEntries(env, { now = Date.now(), fetcher = fetch } = {}) {
+    const db = env.ENTRY_LISTS_DB;
+    if (!db) return;
+    const calendarSlot = itfCalendarEnabled(env) && madridSlot(now, [7, 19]);
+    const entriesSlot = itfEntriesEnabled(env) && madridSlot(now, [6, 8, 10]);
+    if (!calendarSlot && !entriesSlot) return;
+    const kind = calendarSlot ? CALENDAR : ENTRIES, slot = calendarSlot || entriesSlot;
+    const current = await db.prepare("SELECT * FROM wta_refresh_state WHERE kind=? AND scope='global'").bind(kind).first();
+    const stored = current?.job_json ? JSON.parse(current.job_json) : null;
+    if (current?.lease_until > now || (stored?.slot === slot.id && !stored.queue) || current?.next_refresh_at > now) return;
+    if (await db.prepare("SELECT 1 FROM wta_snapshots WHERE kind='wtarg:admin_lock' AND scope='global'").first()) return;
+    const reservation = await reserveItf(db, now);
+    if (!reservation) return;
+    const token = crypto.randomUUID();
+    const lease = await db.prepare(`INSERT INTO wta_refresh_state(kind,scope,lease_until,lease_token) VALUES (?,'global',?,?)
+        ON CONFLICT(kind,scope) DO UPDATE SET lease_until=excluded.lease_until,lease_token=excluded.lease_token
+        WHERE lease_until<=? RETURNING lease_token`).bind(kind, now + 45000, token, now).first();
+    if (!lease) return;
+    const job = stored?.slot === slot.id ? stored.queue : null;
+    let result;
+    try {
+        result = await (calendarSlot ? advanceCalendar : advanceEntries)(db, fetcher, job, slot, now);
+        if (result.publish) await requireWtargStorage(db, env, result.growth);
+    } catch (error) {
+        // Keep the accepted snapshot after interrupted or blocked calendar pagination.
+        const year = Number(slot.day.slice(0, 4));
+        result = { job: job || (calendarSlot ? { from: `${year}-01-01`, to: `${year + 1}-12-31`, offset: 0, items: [] } : null),
+            error: error.message, retry: now + 15 * 60000 };
+    }
+    const finish = db.prepare(`UPDATE wta_refresh_state SET job_json=?,next_refresh_at=?,last_success_at=coalesce(?,last_success_at),
+        lease_token=NULL,lease_until=0,error=? WHERE kind=? AND scope='global' AND lease_token=?`)
+        .bind(JSON.stringify({ slot: slot.id, queue: result.job || null }), result.retry || 0,
+            result.publish ? iso(now) : null, result.error || null, kind, token);
+    await db.batch(result.publish ? [result.publish, finish] : [finish]);
+    return reservation.not_before;
+}
+
+export async function itfCalendarEntriesResponse(request, env, headers) {
+    const db = env.ENTRY_LISTS_DB;
+    const calendar = new URL(request.url).pathname.endsWith("/itf-calendar");
+    if (!db || !(calendar ? itfCalendarEnabled(env) : itfEntriesEnabled(env))) return Response.json({ snapshot: null }, { headers });
+    if (calendar) return Response.json({ snapshot: await snapshot(db, CALENDAR) }, { headers });
+    const { results } = await db.prepare("SELECT payload_json,fetched_at FROM wta_snapshots WHERE kind=? AND expires_at>? LIMIT 96")
+        .bind(ENTRIES, Date.now()).all();
+    const saved_at = results.map(row => row.fetched_at).sort().at(-1);
+    return Response.json({ snapshot: { schema_version: 1, models: results.map(row => JSON.parse(row.payload_json)),
+        saved_at: saved_at || "" } }, { headers });
+}

@@ -14,6 +14,7 @@
     const compactName = name => name.replace(/\s*\(\s*moved\s+from\b[^)]*\)/gi, '').replace(/\s+\d+\s*$/, '').trim();
 
     function eventName(event, presentation) {
+        if (event.key?.startsWith('itf:')) return presentation.names[event.name] || event.name;
         const level = levelKey(event.level);
         if (level === 'finals' || level === 'wtafinals') return 'WTA Finals';
         const city = String(event.city || event.group || '').trim().toLowerCase()
@@ -46,9 +47,10 @@
     function calendarBadge(item, continent) {
         const badge = document.createElement('span');
         const level = levelKey(item.level);
+        const isItf = item.key.startsWith('itf:');
         const surface = ['clay', 'carpet', 'grass'].find(key => normalize(item.surface).includes(key)) || 'hard';
-        badge.className = `calendar-tournament cal-${surface} cal-tournament-bold cal-tournament-wta`;
-        badge.dataset.calFilter = level === 'grandslam' ? 'gs' : level === 'wta125' ? 'wta125' : 'wta_tour';
+        badge.className = `calendar-tournament cal-${surface}${isItf ? '' : ' cal-tournament-bold cal-tournament-wta'}`;
+        badge.dataset.calFilter = isItf ? 'itf' : level === 'grandslam' ? 'gs' : level === 'wta125' ? 'wta125' : 'wta_tour';
         badge.dataset.calContinent = continent;
         badge.dataset.calSurface = surface;
         if (item.country) badge.innerHTML = countryFlag(item.country, false) + ' ';
@@ -56,15 +58,24 @@
         return badge;
     }
 
-    function renderCalendar(table, source, presentation, firstWeek) {
+    function renderCalendar(table, source, itf, presentation, firstWeek) {
         const stored = [...table.querySelectorAll('[data-cal-key]')];
         const knownCountries = new Map(stored.map(item => [editionKey(item.dataset.calKey), item.dataset.calCountry]));
-        const items = calendarItems(source, presentation, knownCountries);
-        const covered = new Set(source.items.map(item => `wta:${item.tournamentGroup?.id}:${item.year}`));
+        const items = source ? calendarItems(source, presentation, knownCountries) : [];
+        const covered = new Set(source?.items.map(item => `wta:${item.tournamentGroup?.id}:${item.year}`));
+        const itfKeys = new Set(itf?.items.map(item => item.key));
+        for (const event of itf?.items || []) {
+            const start = dateNumber(event.startDate), end = dateNumber(event.endDate);
+            if (event.cancelled || !/^itf:w-itf-[a-z]{3}-\d{4}-\d{1,6}$/.test(event.key) ||
+                !Number.isFinite(start) || !Number.isFinite(end) || end < start || typeof event.name !== 'string') continue;
+            items.push({...event, name: eventName(event, presentation), start, end});
+        }
         for (const badge of stored) {
             const id = editionKey(badge.dataset.calKey);
             const start = badge.dataset.calStart;
-            if (id && (covered.has(id) || source.from <= start && start <= source.to)) badge.remove();
+            if (source && id && (covered.has(id) || source.from <= start && start <= source.to) ||
+                itf && /^itf:w-itf-/.test(badge.dataset.calKey) && (itfKeys.has(badge.dataset.calKey) ||
+                    itf.from <= start && start <= itf.to)) badge.remove();
         }
         const header = table.tHead.rows[0];
         const body = [...table.tBodies[0].rows];
@@ -89,8 +100,9 @@
             column.head.dataset.calWeek = date;
             column.head.textContent = weekLabel.format(dateNumber(date));
             for (const cell of column.cells) cell.className = 'cal-cell';
-            const events = (live.get(date) || []).sort((a, b) =>
-                levelOrder.indexOf(levelKey(a.item.level)) - levelOrder.indexOf(levelKey(b.item.level)));
+            const order = item => item.key.startsWith('itf:') ? 200 - (Number(item.level.slice(1)) || 0) :
+                levelOrder.indexOf(levelKey(item.level));
+            const events = (live.get(date) || []).sort((a, b) => order(a.item) - order(b.item));
             for (const [index, row] of body.entries()) {
                 const badges = events.filter(event => event.continent === row.dataset.calRowContinent)
                     .map(event => calendarBadge(event.item, event.continent));
@@ -111,9 +123,10 @@
         const actions = {
             startDate: `Moved to ${after.startDate}`, endDate: `End date changed to ${after.endDate}`,
             city: `Renamed to ${eventName(after, presentation)}`, level: `Category changed to ${after.level}`,
+            name: `Renamed to ${eventName(after, presentation)}`,
             surface: `Surface changed to ${after.surface}`, country: `Country changed to ${after.country}`,
         };
-        return ['startDate', 'endDate', 'level', 'city', 'surface', 'country']
+        return ['startDate', 'endDate', 'level', 'city', 'name', 'surface', 'country']
             .filter(field => change.fields?.includes(field) && (field !== 'endDate' || !change.fields.includes('startDate')))
             .map(field => actions[field]);
     }
@@ -181,12 +194,14 @@
     let originalTable, originalChanges, lastRender = '';
     window.refreshCalendar = async function () {
         if (_currentTabName !== 'calendar' || document.visibilityState === 'hidden') return;
-        const snapshot = await window.readSharedWtaSnapshot?.('calendar');
-        if (_currentTabName !== 'calendar' || snapshot?.schema_version !== 2 || !Array.isArray(snapshot.items) ||
-            !Number.isFinite(dateNumber(snapshot.from)) || !Number.isFinite(dateNumber(snapshot.to)) ||
-            !Number.isFinite(Date.parse(snapshot.fetched_at))) return;
+        const [wta, itf] = await Promise.all(['calendar', 'itfCalendar'].map(key => window.readSharedWtaSnapshot?.(key)));
+        const valid = value => Array.isArray(value?.items) && Number.isFinite(dateNumber(value.from)) &&
+            Number.isFinite(dateNumber(value.to)) && Number.isFinite(Date.parse(value.fetched_at));
+        const snapshot = wta?.schema_version === 2 && valid(wta) ? wta : null;
+        const itfSnapshot = itf?.schema_version === 1 && valid(itf) ? itf : null;
+        if (_currentTabName !== 'calendar' || !snapshot && !itfSnapshot) return;
         const today = madrid.format(new Date());
-        const version = today + '|' + snapshot.fetched_at;
+        const version = [today, snapshot?.fetched_at, itfSnapshot?.fetched_at].join('|');
         if (version === lastRender) return;
         const table = document.querySelector('#view-calendar .calendar-table');
         const panel = document.getElementById('calendar-changes-panel');
@@ -195,9 +210,9 @@
         originalTable ||= table.cloneNode(true);
         originalChanges ||= panel.cloneNode(true);
         const nextTable = originalTable.cloneNode(true);
-        renderCalendar(nextTable, snapshot, presentation, monday(dateNumber(today)) + 7 * DAY);
+        renderCalendar(nextTable, snapshot, itfSnapshot, presentation, monday(dateNumber(today)) + 7 * DAY);
         const changes = originalChanges.cloneNode(true);
-        renderChanges(changes, snapshot.changes, presentation, today);
+        renderChanges(changes, [...(snapshot?.changes || []), ...(itfSnapshot?.changes || [])], presentation, today);
         table.replaceWith(nextTable);
         panel.replaceChildren(...changes.childNodes);
         applyCalendarFilters();

@@ -1,5 +1,6 @@
-import { ITF_DRAW_INDEX, itfDrawSourceEnabled, readItfDrawSource } from "./itf-draw-source.mjs";
+import { ITF_DRAW_INDEX, ITF_EVENT_ID, itfDrawSourceEnabled, readItfDrawSource } from "./itf-draw-source.mjs";
 import { itfDrawRoster } from "./itf-draw-roster.mjs";
+import { readWtaBrackets, wtaDrawSourceEnabled } from "./wta-draw-source.mjs";
 import { parseMatch } from "./shared-models.mjs";
 
 const DAY = 86400000;
@@ -12,10 +13,12 @@ const itfKey = /^w-itf-[a-z]{3}-\d{4}-\d{1,6}$/;
 export function getLiveDrawRoute(path) {
     if (path === "/wtarg/v1/itf-draws") return { source: "itf", index: true };
     if (path === "/wtarg/v1/itf-schedule") return { source: "itf", index: true, schedule: true };
+    if (path === "/wtarg/v1/wta-draws") return { source: "wta", index: true };
+    if (path === "/wtarg/v1/wta-schedule") return { source: "wta", index: true, schedule: true };
     const itf = /^\/wtarg\/v1\/draw-results\/itf\/(w-itf-[a-z]{3}-\d{4}-\d{1,6})\/(MDS|QS)$/.exec(path);
     if (itf) return { source: "itf", key: itf[1], type: itf[2] };
-    const wta = /^\/wtarg\/v1\/draw-results\/wta\/([1-9]\d{0,9})\/(\d{4})$/.exec(path);
-    return wta ? { source: "wta", key: `${wta[1]}:${wta[2]}` } : null;
+    const wta = /^\/wtarg\/v1\/draw-results\/wta\/([1-9]\d{0,9})\/(\d{4})(?:\/(MDS|QS|MDD))?$/.exec(path);
+    return wta ? { source: "wta", key: `${wta[1]}:${wta[2]}`, ...(wta[3] ? { type: wta[3] } : {}) } : null;
 }
 
 function formatSet(winner, loser, tiebreak) {
@@ -55,13 +58,18 @@ function projectItfDraw(draw) {
 
 async function readItfResults(db, env, route, start, end, now) {
     if (!itfDrawSourceEnabled(env)) return null;
-    const event = await db.prepare(`SELECT s.event_id,
+    let event = await db.prepare(`SELECT s.event_id,
         EXISTS(SELECT 1 FROM json_each(t.payload_json, '$.catalog_records')
             WHERE instr(lower(json_extract(value, '$.category')), 'multi-week') > 0) AS multi_week
         FROM wtarg_tournament_sources s JOIN wtarg_tournaments t ON s.tournament_key = t.tournament_key
         WHERE s.source = 'itf' AND s.source_event_key = ? AND t.source = 'itf'
         AND t.start_date <= ? AND t.end_date >= ? AND instr(lower(t.name), 'cancel') = 0`)
         .bind(route.key, end, start).first();
+    if (!playerId.test(String(event?.event_id || "")) && env.WTARG_ITF_CALENDAR_ENABLED === "true") {
+        event = await db.prepare("SELECT json_extract(payload_json,'$.id') AS event_id," +
+            "json_extract(payload_json,'$.multiweek') AS multi_week FROM wta_snapshots WHERE kind=? AND scope=? AND expires_at>?")
+            .bind(ITF_EVENT_ID, route.key, now).first();
+    }
     if (!playerId.test(String(event?.event_id || ""))) return null;
     const code = route.type === "QS" ? "Q" : "M";
     for (const week of event.multi_week ? [1, 2] : [0]) {
@@ -86,10 +94,12 @@ async function readItfIndex(db, env, start, end, now, schedule) {
     const tournaments = new Map();
     const rosters = [];
     for (const row of results) {
-        const { key, name, country, start_date, end_date, type, players, complete, surface, level } = JSON.parse(row.payload_json);
+        const { key, name, country, start_date, end_date, type, players, complete, surface, level,
+            draw_size, event_id } = JSON.parse(row.payload_json);
         if (!itfKey.test(key) || start_date > end || end_date < start) continue;
         if (schedule) {
-            if (Array.isArray(players)) rosters.push({ key, name, country, start_date, type, players, complete, surface, level });
+            if (Array.isArray(players)) rosters.push({ key, name, country, start_date, end_date, type, players, complete,
+                surface, level, draw_size, event_id });
             continue;
         }
         if (Array.isArray(players) && !players.length) continue;
@@ -130,6 +140,29 @@ async function readWtaResults(db, route, start, end, now) {
     return { fetched_at: row.fetched_at, matches: results };
 }
 
+async function readWtaDraw(db, env, route, start, end, now) {
+    if (wtaDrawSourceEnabled(env) && (route.index || route.type)) {
+        const brackets = await readWtaBrackets(db, route.key, start, end);
+        if (route.schedule) return { rosters: brackets.flatMap(({ draws, saved_at, complete, ...event }) =>
+            ["MDS", "QS"].flatMap(type => {
+                const draw = draws[type];
+                if (!draw) return [];
+                const players = draw.players.filter(player => player.country === "ARG")
+                    .map(player => ({ id: player.wta_id, name: player.name }));
+                return [{ ...event, type, players, draw_size: draw.draw_size,
+                    complete: draw.players.length + draw.byes.length === draw.draw_size &&
+                        draw.players.every(player => /^[A-Z]{3}$/.test(player.country)) }];
+            })) };
+        if (route.index) return { tournaments: brackets.map(({ draws, saved_at, ...event }) => ({
+            ...event, types: Object.keys(draws),
+        })) };
+        const event = brackets[0];
+        const draw = event?.draws[route.type];
+        if (draw) return { fetched_at: event.saved_at, draw, matches: [] };
+    }
+    return route.index || route.type && route.type !== "MDS" ? null : readWtaResults(db, route, start, end, now);
+}
+
 export async function liveDrawResponse(request, env, headers, route, ctx) {
     const url = new URL(request.url);
     const cache = globalThis.caches?.default;
@@ -139,9 +172,9 @@ export async function liveDrawResponse(request, env, headers, route, ctx) {
     const now = Date.now(), today = Date.parse(madrid.format(new Date(now)) + "T00:00:00Z");
     const start = day(today - DAY), end = day(today + 2 * DAY);
     const db = env.ENTRY_LISTS_DB;
-    const snapshot = route.index ? await readItfIndex(db, env, start, end, now, route.schedule)
-        : route.source === "itf" ? await readItfResults(db, env, route, start, end, now)
-        : await readWtaResults(db, route, start, end, now);
+    const snapshot = route.source === "wta" ? await readWtaDraw(db, env, route, start, end, now)
+        : route.index ? await readItfIndex(db, env, start, end, now, route.schedule)
+        : await readItfResults(db, env, route, start, end, now);
     const response = Response.json({ snapshot }, { headers });
     if (cache && ctx) {
         const copy = new Response(response.clone().body, {
