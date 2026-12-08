@@ -14,11 +14,19 @@
         <link rel="icon" type="image/png" sizes="192x192" href="assets/favicon-192.png">
         <link rel="icon" type="image/png" sizes="32x32" href="assets/favicon-32.png">
         <link rel="icon" type="image/png" sizes="16x16" href="assets/favicon-16.png">
-        <script>(function(){ var t=localStorage.getItem('theme'); if(t==='dark') document.documentElement.setAttribute('data-theme','dark'); })();</script>
+        <script>
+            (function () {
+                const root = document.documentElement;
+                try { if (localStorage.getItem('theme') === 'dark') root.dataset.theme = 'dark'; } catch (error) {}
+                if (/\/entrylists(?:\/index\.html)?\/?$/i.test(location.pathname) || location.hash.toLowerCase() === '#entrylists') {
+                    root.dataset.entryRoute = '';
+                }
+            })();
+        </script>
         <base href="./">
         <link href="assets/vendor/select2-4.1.0-rc.0.min.css" rel="stylesheet" />
-        <script src="assets/vendor/jquery-3.6.0.min.js"></script>
-        <script src="assets/vendor/select2-4.1.0-rc.0.min.js"></script>
+        <script defer src="assets/vendor/jquery-3.6.0.min.js"></script>
+        <script defer src="assets/vendor/select2-4.1.0-rc.0.min.js"></script>
         <link rel="stylesheet" href="assets/app.css?v=20261108-race-column-order">
         <link rel="stylesheet" href="assets/planner.css?v=20261019-compact-breakdown">
         <link rel="stylesheet" href="assets/language.css?v=20261002-focus-contrast">
@@ -116,7 +124,16 @@
                     </div>
                 </div>
 
-                <div id="view-entrylists" style="display: none;">
+                <div id="view-entrylists" style="display: none;" data-entry-state="loading">
+                    <div class="entry-placeholder" id="entry-loading" role="status">
+                        <div id="entry-status">Loading entry lists...</div>
+                        <div class="entry-placeholder-rows" aria-hidden="true">
+                            <span class="skeleton-bar"></span>
+                            <span class="skeleton-bar"></span>
+                            <span class="skeleton-bar"></span>
+                            <span class="skeleton-bar"></span>
+                        </div>
+                    </div>
                     <div class="entry-layout">
                         <div class="entry-menu" data-wtarg-fragment="ENTRY_MENU_HTML">
                             <div class="entry-menu-header" data-wtarg-static>Tournaments</div>
@@ -134,7 +151,7 @@
                                 </div>
                             </div>
                             <div class="content-card">
-                                <table id="entrylists-table">
+                                <table id="entrylists-table" aria-busy="true">
                                     <thead>
                                         <tr>
                                             <th class="entry-pos-col" style="width:35px;min-width:35px">#</th>

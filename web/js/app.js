@@ -272,27 +272,41 @@
             }
 
             async function restoreEntryListUrlState(params) {
-                const [snapshot, itf] = await Promise.all(['entries', 'itfEntries'].map(key => window.readSharedWtaSnapshot?.(key)));
-                if (snapshot || itf) await window.__WTARG_APP_READY__;
                 if (_currentTabName !== 'entrylists') return;
-                if (snapshot) applySharedWtaEntries(snapshot);
-                if (itf) applySharedItfEntries(itf);
-                _entryWtnVisible = params.has('wtn');
+                const seq = _urlStateRestoreSeq;
                 const tSlug = params.get('t');
-                if (tSlug) {
-                    const item = Array.from(document.querySelectorAll('#view-entrylists .entry-menu-item')).find(el => {
-                        const key = el.getAttribute('data-key') || '';
-                        return stateSlugMatches(entryTournamentStateSlugFromKey(key), tSlug)
-                            || stateSlugMatches(key, tSlug)
-                            || stateSlugMatches(entryMenuNameForItem(el), tSlug);
-                    });
-                    if (item) selectEntryTournament(item);
-                }
-                if (params.has('prio')) {
-                    _prioFilterActive = ['1', 'true', 'yes'].includes((params.get('prio') || '').toLowerCase());
-                }
-                _entryWithdrawalsActive = params.get('view') === 'withdrawals';
-                updateEntryList();
+                const stillViewing = () => _currentTabName === 'entrylists' && _urlStateRestoreSeq === seq;
+                const renderSelection = settled => {
+                    const items = [...document.querySelectorAll('#view-entrylists .entry-menu-item')];
+                    const available = items.filter(item => entryPlayers(item.dataset.key)?.length);
+                    const requested = tSlug && available.find(item => [entryTournamentStateSlugFromKey(item.dataset.key),
+                        item.dataset.key, entryMenuNameForItem(item)].some(value => stateSlugMatches(value, tSlug)));
+                    const selected = requested || ((!tSlug || settled) &&
+                        (available.find(item => item.classList.contains('active')) || available[0]));
+                    if (!selected) return false;
+                    markEntryTournament(selected, Boolean(requested));
+                    _entrySelectedKey = selected.dataset.key;
+                    _entryWtnVisible = params.has('wtn');
+                    if (params.has('prio')) {
+                        _prioFilterActive = ['1', 'true', 'yes'].includes((params.get('prio') || '').toLowerCase());
+                    }
+                    _entryWithdrawalsActive = params.get('view') === 'withdrawals';
+                    updateEntryList(selected.dataset.key, entryMenuNameForItem(selected));
+                    return true;
+                };
+
+                let shown = renderSelection(false);
+                if (!shown) setEntryListState('loading');
+                await Promise.allSettled([['entries', applySharedWtaEntries], ['itfEntries', applySharedItfEntries]]
+                    .map(async ([resource, apply]) => {
+                        const snapshot = await window.readSharedWtaSnapshot?.(resource);
+                        if (!snapshot) return;
+                        await window.__WTARG_APP_READY__;
+                        if (!stillViewing() || !apply(snapshot)) return;
+                        if (shown) updateEntryList();
+                        else shown = renderSelection(false);
+                    }));
+                if (stillViewing() && !shown && !renderSelection(true)) setEntryListState('empty');
             }
 
             function collectCalendarUrlState() {
@@ -1134,8 +1148,6 @@
 
                 if (tabName === 'entrylists') {
                     setEntryMenuCollapsed(false);
-                    updateEntryMenuLabels();
-                    updateEntryList();
                 }
                 if (tabName === 'draws') updateDraw();
                 if (tabName === 'upcoming') void window.refreshSchedule?.();
@@ -2346,12 +2358,15 @@
                 syncEntryWithdrawalLabel();
             });
 
-            function selectEntryTournament(el) {
+            function markEntryTournament(el, collapse) {
                 document.querySelectorAll('#view-entrylists .entry-menu-item').forEach(item => item.classList.remove('active'));
                 el.classList.add('active');
-                if (isMobileEntryLists()) setEntryMenuCollapsed(true);
-                const nameEl = el.querySelector('.entry-menu-name');
-                updateEntryList(el.getAttribute('data-key'), nameEl ? nameEl.textContent : el.textContent);
+                if (collapse && isMobileEntryLists()) setEntryMenuCollapsed(true);
+            }
+
+            function selectEntryTournament(el) {
+                markEntryTournament(el, true);
+                updateEntryList(el.dataset.key, entryMenuNameForItem(el));
             }
             document.querySelector('#view-entrylists .entry-menu')?.addEventListener('click', event => {
                 const item = event.target.closest('.entry-menu-item');
@@ -2403,9 +2418,10 @@
 
             function applySharedWtaEntries(snapshot) {
                 const age = Date.now() - Date.parse(snapshot.saved_at);
-                if (!(age >= 0 && age < 2 * 3600000) || !Array.isArray(snapshot.models)) return;
+                if (snapshot.saved_at === _sharedEntriesSavedAt || !(age >= 0 && age < 2 * 3600000) ||
+                    !Array.isArray(snapshot.models)) return false;
                 const menu = document.querySelector('#view-entrylists .entry-menu');
-                if (!menu) return;
+                if (!menu) return false;
                 const saved = window.WTARG_DATA.tournaments || tournamentData;
                 const edition = key => /^https:\/\/www\.wtatennis\.com\/tournaments\/(\d+)\/[a-z\d-]+\/(\d{4})\/player-list$/i.exec(key)
                     ?.slice(1).join(':');
@@ -2464,6 +2480,7 @@
                 _sharedWithdrawals = withdrawals;
                 _sharedEntriesSavedAt = snapshot.saved_at;
                 if (!menu.querySelector('.entry-menu-item.active')) menu.querySelector('.entry-menu-item')?.classList.add('active');
+                return true;
             }
 
             function applySharedItfEntries(snapshot) {
@@ -2516,8 +2533,7 @@
                     .map(resource => window.readSharedWtaSnapshot?.(resource)));
                 if (_currentTabName !== tab) return;
                 if (tab === 'entrylists') {
-                    const wtaChanged = snapshot && snapshot.saved_at !== _sharedEntriesSavedAt;
-                    if (wtaChanged) applySharedWtaEntries(snapshot);
+                    const wtaChanged = snapshot && applySharedWtaEntries(snapshot);
                     const itfChanged = other && applySharedItfEntries(other);
                     if (wtaChanged || itfChanged) updateEntryList();
                 } else {
@@ -2658,10 +2674,22 @@
                     + '</tr></thead><tbody>' + rows + '</tbody></table>';
             }
 
+            function setEntryListState(state) {
+                const view = document.getElementById('view-entrylists');
+                if (view.dataset.entryState === state) return;
+                view.dataset.entryState = state;
+                document.getElementById('entrylists-table').setAttribute('aria-busy', String(state === 'loading'));
+                if (state !== 'ready') document.getElementById('entry-status').textContent = state === 'empty'
+                    ? 'No entry list available yet.' : 'Loading entry lists...';
+            }
+
             function updateEntryList(key, name) {
                 if (!key) {
-                    const active = document.querySelector('.entry-menu-item.active');
-                    if (!active) return;
+                    const active = document.querySelector('#view-entrylists .entry-menu-item.active');
+                    if (!active) {
+                        setEntryListState('empty');
+                        return;
+                    }
                     key = active.getAttribute('data-key');
                     name = entryMenuNameForItem(active);
                 }
@@ -2671,8 +2699,8 @@
                     _entrySelectedKey = key;
                 }
                 document.getElementById('entry-title').textContent = name || 'Entry List';
-                const players = entryPlayers(key);
-                if (!players) return;
+                const players = entryPlayers(key) || [];
+                setEntryListState('ready');
                 const isITF = !key.startsWith('http');
                 const withdrawalsAvailable = entryWithdrawalsAvailable(key);
                 if (withdrawalsAvailable) _prioFilterActive = false;
@@ -2809,7 +2837,7 @@
                         html += renderRows(alt, false, isITF, false, showSeed);
                     }
                 }
-                body.innerHTML = html;
+                body.innerHTML = html || `<tr><td colspan="${cols}" class="cell-state-info">No entry list available yet.</td></tr>`;
                 setEntryDrawStrength(displayMain, key, players, byPos);
                 updateEntryMenuLabels();
                 syncEntryMenuToggle();

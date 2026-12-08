@@ -162,6 +162,7 @@ window.WTARG_TRANSLATIONS = {
         "Select a player to view their matches": "Seleccioná una jugadora para ver sus partidos",
         "Select a player to view their results": "Seleccioná una jugadora para ver sus resultados",
         "Loading match history...": "Cargando historial de partidos...",
+        "Loading entry lists...": "Cargando listas de inscripción...",
         "Searching…": "Buscando…",
         "No results found": "No se encontraron resultados",
         "The results could not be loaded.": "No se pudieron cargar los resultados.",

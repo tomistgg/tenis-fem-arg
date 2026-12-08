@@ -352,14 +352,13 @@
         if (!HASH.test(applicationVersion)) throw new Error('The website code version is missing.');
         const manifest = validateManifest(await fetchJson(`${origin}/wtarg/v1/manifest`, 256 * 1024), applicationVersion);
         const read = releaseReader(origin, manifest);
-        const payload = await read('bootstrap');
+        const [payload, identities] = await Promise.all([read('bootstrap'), read('identities')]);
         for (const year of Object.keys(payload.data?.rankingsDatesIndex || {})) {
             if (!/^\d{4}$/.test(year) || !manifest.resources[`rankings-${year}`]) {
                 throw new Error('A saved ranking archive is missing.');
             }
         }
         const staged = stageBootstrap(payload, applicationVersion);
-        const identities = await read('identities');
         if (!Array.isArray(identities)) throw new Error('Saved player identities are invalid.');
         const reader = Object.freeze({releaseId: manifest.releaseId, manifest,
             async loadBundle(file) {
@@ -405,6 +404,7 @@
     function loadScript(source, integrity) {
         return new Promise((resolve, reject) => {
             const script = document.createElement('script');
+            script.async = false;
             script.src = source;
             if (integrity) {
                 script.integrity = integrity;
@@ -418,6 +418,10 @@
 
     async function start() {
         const config = meta('wtarg-api');
+        if (document.documentElement.hasAttribute('data-entry-route')) {
+            void global.readSharedWtaSnapshot('entries');
+            void global.readSharedWtaSnapshot('itfEntries');
+        }
         if (config) {
             try {
                 await activateRemote(config);
@@ -425,11 +429,16 @@
                 console.warn('Saved-data release was not activated:', error);
             }
         }
+        const scripts = [];
         for (const tag of document.querySelectorAll('script[type="application/wtarg-script"]')) {
             const source = tag.dataset.src;
             if (global.WTARG_READ_API && source.split('?')[0] === 'data/player_aliases_wta_itf_bundle.js') continue;
-            await loadScript(source, tag.dataset.integrity);
+            scripts.push(loadScript(source, tag.dataset.integrity));
         }
+        // Fetch scripts together while preserving their dependency order during execution.
+        const results = await Promise.allSettled(scripts);
+        const failed = results.find(result => result.status === 'rejected');
+        if (failed) throw failed.reason;
         global.renderHistoryTable?.();
     }
     global.__WTARG_APP_READY__ = new Promise(resolve => {
