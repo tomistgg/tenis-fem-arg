@@ -139,8 +139,8 @@ def test_entry_rank_uses_acceptance_list_rank_even_with_profile_wtn():
     source = (PROJECT_ROOT / "web/js/app.js").read_text(encoding="utf-8")
     script = """
         const source = require('fs').readFileSync(0, 'utf8');
-        const start = source.indexOf('function entryWtnToNumber(wtn)');
-        const end = source.indexOf('function entryDrawStrengthGM(players)', start);
+        const start = source.indexOf('function entryWtnToNumber(');
+        const end = source.indexOf('function entryDrawStrengthGM(', start);
         if (start < 0 || end < 0) throw new Error('Entry display functions missing');
         const {entryRankDisplay, entryWtnDisplay} = new Function(
             source.slice(start, end) + '; return {entryRankDisplay, entryWtnDisplay};'
