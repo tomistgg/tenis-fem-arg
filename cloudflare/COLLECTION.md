@@ -284,9 +284,11 @@ This is recovery storage, not just the public frontend feed.
 
 New accepted checkpoints also carry `matchHistorySince`, the earliest collection-start boundary
 still requiring reconciliation. Production sealing seeds it from the independently verified legacy
-producer job's start, not the later snapshot capture. Before provider/profile work, the runner
-refuses a boundary whose Madrid week falls outside either native match loader's current window.
-A successful native transaction advances the boundary to its start. The collector also advances
+producer job's start. The runner permits catch-up through the previous Madrid week. When a draw job
+finds a previous-week boundary, or a full job finds one after the ITF window narrows, it runs the two
+match loaders in a dedicated transaction. The ITF loader keeps the required week in scope and the
+other full-cycle work resumes after the recovered checkpoint is accepted.
+A successful full or catch-up transaction advances the boundary to its start. The collector also advances
 it when the only warnings concern missing singles WTN coverage. Other degraded runs keep the
 previous boundary. Historical checkpoints without this metadata remain restorable, but
 cannot start Cloudflare collection until a reviewed boundary is supplied by production sealing.

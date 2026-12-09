@@ -36,7 +36,7 @@ from lazy_browser import LazyBrowserSession
 from pipeline_errors import DataValidationError, PipelineError
 from run_state import record_run_issue, report_run_issue
 from runtime_logging import get_logger
-from time_utils import madrid_today, new_york_today
+from time_utils import itf_match_window, madrid_today, new_york_today
 from transactional_io import atomic_write_dataframe
 from utils import (
     expand_draws_store_cache,
@@ -155,14 +155,6 @@ def _record_draw_outcome(
         },
     )
     record_run_issue("itf-loader", error, severity=severity)
-
-
-def get_week_start_end(today=None):
-    if today is None:
-        today = madrid_today()
-    week_start = today - timedelta(days=today.weekday())  # Monday
-    week_end = week_start + timedelta(days=6)  # Sunday
-    return week_start, week_end
 
 
 def _itf_draw_polling_open(start_date_str, today=None):
@@ -1161,13 +1153,13 @@ def _load_cached_tournament_ids():
     return {k.lower(): str(v) for k, v in data.items() if v and str(v).strip().lower() not in ("none", "null", "")}
 
 
-def _load_cached_calendar_tournaments(week_start, week_end):
+def _load_cached_calendar_tournaments(week_start, week_end, *, required=False):
     """Load ITF tournament entries from the persistent calendar cache that fall
     within [week_start, week_end].  Returns a list of raw tournament dicts in
     the same shape as the live GetCalendar API response so they can be fed
     directly into create_tournament_df().
     """
-    if not os.path.exists(ITF_CALENDAR_CACHE_FILE):
+    if not required and not os.path.exists(ITF_CALENDAR_CACHE_FILE):
         return []
     try:
         with open(ITF_CALENDAR_CACHE_FILE, encoding="utf-8") as f:
@@ -1180,6 +1172,8 @@ def _load_cached_calendar_tournaments(week_start, week_end):
             context={"path": ITF_CALENDAR_CACHE_FILE, "cause": str(exc)},
         ) from exc
     items = data.get("items", []) if isinstance(data, dict) else (data or [])
+    if required and (not isinstance(items, list) or not items):
+        raise DataValidationError("itf-loader", "load calendar cache", "Catch-up requires an accepted ITF calendar.")
 
     results = []
     for item in items:
@@ -1204,23 +1198,10 @@ if __name__ == "__main__":
         raise SystemExit(run_current_script_transaction(__file__))
 
     update_csv_smart("itf_matches_arg.csv", pd.DataFrame())
-    week_start, week_end = get_week_start_end()
-    # Day-of-week tapered window: early-week keeps last week in scope for
-    # late-arriving results, mid-week narrows to just this week, late-week
-    # reaches forward to pick up the next week's entry lists & draws.
-    weekday = madrid_today().weekday()  # 0=Mon, 6=Sun
-    if weekday <= 1:  # Mon, Tue
-        window_start = week_start - timedelta(days=7)
-        window_end = week_end
-        window_label = "last+this week"
-    elif weekday <= 3:  # Wed, Thu
-        window_start = week_start
-        window_end = week_end
-        window_label = "this week"
-    else:  # Fri, Sat, Sun
-        window_start = week_start
-        window_end = week_end + timedelta(days=7)
-        window_label = "this+next week"
+    required_start = os.environ.get("WTARG_ITF_MATCH_HISTORY_START")
+    window_start, window_end = itf_match_window(
+        madrid_today(), date.fromisoformat(required_start) if required_start else None,
+    )
 
     # Most runs are fully served by disk caches and direct HTTP. Keep Chrome
     # dormant unless a future browser fallback actually accesses it.
@@ -1231,8 +1212,8 @@ if __name__ == "__main__":
         # authoritative here. Read it first and only fall back to a live
         # GetCalendar fetch when the persistent cache is missing (e.g. very
         # first run on a fresh checkout).
-        logger.info(f"  ITF calendar window ({window_label}): {window_start} -> {window_end}")
-        cached_items = _load_cached_calendar_tournaments(window_start, window_end)
+        logger.info(f"  ITF calendar window: {window_start} -> {window_end}")
+        cached_items = _load_cached_calendar_tournaments(window_start, window_end, required=bool(required_start))
         if not cached_items and os.getenv("WTARG_ITF_CALENDAR_MODE") != "saved":
             logger.warning("[!] No cached calendar available; falling back to live GetCalendar fetch.")
             live_items = get_itf_calendar_for_range(

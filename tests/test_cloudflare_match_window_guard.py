@@ -1,9 +1,11 @@
 """A stale saved checkpoint cannot silently skip the native loaders' lookback windows."""
 
 from datetime import datetime
+from pathlib import Path
 
 import pytest
 
+import main
 from cloudflare import collector_runner as runner
 from cloudflare import wtn_recovery as wtn
 from cloudflare.collector_client import CollectorError
@@ -13,25 +15,40 @@ def clock(monkeypatch, value):
     monkeypatch.setattr(runner, "utc_now", lambda: datetime.fromisoformat(value))
 
 
-@pytest.mark.parametrize("now,since,wta_start,itf_start", [
-    ("2026-11-18T11:00:00+00:00", "2026-11-18T09:00:00Z", "2026-11-09", "2026-11-16"),
-    ("2026-11-16T01:00:00+00:00", "2026-11-15T23:00:00+01:00", "2026-11-09", "2026-11-09"),
-    ("2026-11-17T11:00:00+00:00", "2026-11-15T11:00:00Z", "2026-11-09", "2026-11-09"),
-    ("2027-01-01T11:00:00+00:00", "2026-12-31T22:00:00Z", "2026-12-21", "2026-12-28"),
+@pytest.mark.parametrize("now,since,wta_start,itf_start,catchup", [
+    ("2026-11-18T11:00:00+00:00", "2026-11-18T09:00:00Z", "2026-11-09", "2026-11-16", False),
+    ("2026-12-09T06:44:15+00:00", "2026-12-03T07:37:29Z", "2026-11-30", "2026-11-30", True),
+    ("2026-11-16T01:00:00+00:00", "2026-11-15T23:00:00+01:00", "2026-11-09", "2026-11-09", False),
+    ("2026-11-17T11:00:00+00:00", "2026-11-15T11:00:00Z", "2026-11-09", "2026-11-09", False),
+    ("2027-01-01T11:00:00+00:00", "2026-12-31T22:00:00Z", "2026-12-21", "2026-12-28", False),
     # UTC Sunday is already Madrid Monday; preserve the existing Monday rollover.
-    ("2026-11-15T23:15:00+00:00", "2026-11-15T21:15:00Z", "2026-11-09", "2026-11-09"),
+    ("2026-11-15T23:15:00+00:00", "2026-11-15T21:15:00Z", "2026-11-09", "2026-11-09", False),
 ])
-def test_guard_preserves_normal_windows_and_madrid_year_rollovers(monkeypatch, now, since, wta_start, itf_start):
+def test_guard_keeps_the_required_week_in_scope(monkeypatch, now, since, wta_start, itf_start, catchup):
     clock(monkeypatch, now)
     result = runner.match_history_window({"matchHistorySince": since})
     assert result["since"] == since
     assert result["wtaWindowStart"] == wta_start and result["itfWindowStart"] == itf_start
+    assert result["itfCatchup"] == catchup
+
+
+def test_catchup_runs_both_match_loaders_without_full_collection(monkeypatch):
+    monkeypatch.setenv("WTARG_WTA_HISTORY_MANAGED", "1")
+    monkeypatch.setenv("WTARG_ITF_MATCH_HISTORY_START", "2026-11-30")
+    calls = []
+
+    def run(command, *, env, **kwargs):
+        calls.append((Path(command[1]).name, env["WTARG_ITF_MATCH_HISTORY_START"]))
+
+    monkeypatch.setattr(main.subprocess, "run", run)
+    main._run_scheduled_itf_job("history")
+    assert calls == [("itf_load_new.py", "2026-11-30"), ("wta_load_new.py", "2026-11-30")]
 
 
 @pytest.mark.parametrize("now,since", [
-    ("2026-11-18T11:00:00+00:00", "2026-11-15T11:00:00Z"),
+    ("2026-11-18T11:00:00+00:00", "2026-11-08T11:00:00Z"),
     ("2026-11-16T01:00:00+00:00", "2026-11-08T11:00:00Z"),
-    ("2027-01-01T11:00:00+00:00", "2026-12-27T11:00:00Z"),
+    ("2027-01-01T11:00:00+00:00", "2026-12-20T11:00:00Z"),
 ])
 def test_guard_refuses_gaps_outside_either_native_window(monkeypatch, now, since):
     clock(monkeypatch, now)
@@ -110,7 +127,7 @@ def test_stale_runner_stops_before_provider_work_and_retains_pending_singles_wtn
                    "retrieved_at": "2026-11-17"}
     wtn.save_pending(runner.PENDING, {"800123": observation})
     expected_pending = wtn.merge_observations({"800123": observation})
-    source = {"sourceVersion": "b" * 64, "matchHistorySince": "2026-11-15T11:00:00Z"}
+    source = {"sourceVersion": "b" * 64, "matchHistorySince": "2026-11-08T11:00:00Z"}
 
     class Client:
         origin = "http://127.0.0.1:8766"
@@ -143,6 +160,6 @@ def test_stale_runner_stops_before_provider_work_and_retains_pending_singles_wtn
     result = runner.collect(client=client, pipeline=forbidden)
     assert not result["published"] and result["status"] == "failed"
     assert "historical recovery" in result["error"]
-    assert source["matchHistorySince"] == "2026-11-15T11:00:00Z"
+    assert source["matchHistorySince"] == "2026-11-08T11:00:00Z"
     assert result["pending_wtn_observations"] == wtn.load_pending(runner.PENDING) == expected_pending
     assert all(path not in {"/delta", "/preflight", "/stage", "/part", "/commit"} for _, path in client.calls)

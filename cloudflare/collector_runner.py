@@ -35,7 +35,7 @@ from cloudflare.source_checkpoint import (
 from cloudflare.tournament_history import reconcile_tournament_history
 from cloudflare.wtn_recovery import load_pending, merge_observations, observation_date, save_pending, upload_pending
 from run_state import _atomic_json, run_madrid_date
-from time_utils import MADRID, parse_utc_timestamp, utc_now
+from time_utils import MADRID, itf_match_window, parse_utc_timestamp, utc_now
 
 SUMMARY = ROOT / ".run_state/cloudflare-latest.json"
 PENDING = ROOT / ".run_state/cloudflare-wtn-pending.json"
@@ -74,14 +74,15 @@ def match_history_window(source: dict) -> dict:
     since_day = since.astimezone(MADRID).date()
     since_monday = since_day - timedelta(days=since_day.weekday())
     wta_start = monday - timedelta(days=7)
-    itf_start = wta_start if today.weekday() <= 1 else monday
-    if since_monday < max(wta_start, itf_start):
+    if since_monday < wta_start:
         raise CollectorError(
             "The saved checkpoint has a match-history gap outside the native WTA/ITF windows; "
             "reviewed historical recovery is required before collection."
         )
-    return {"since": since_text, "sinceMonday": since_monday.isoformat(),
-            "wtaWindowStart": wta_start.isoformat(), "itfWindowStart": itf_start.isoformat()}
+    normal_itf_start, _ = itf_match_window(today)
+    itf_start, _ = itf_match_window(today, since_monday)
+    return {"since": since_text, "sinceMonday": since_monday.isoformat(), "wtaWindowStart": wta_start.isoformat(),
+            "itfWindowStart": itf_start.isoformat(), "itfCatchup": itf_start < normal_itf_start}
 
 
 def next_match_history_since(source: dict, state: dict) -> str:
@@ -175,12 +176,13 @@ def stop_owned_process(process: subprocess.Popen) -> None:
 
 def run_pipeline(
     work: Path, client: CollectorClient, heartbeat: Heartbeat, *, repair_keys: list[str] | None = None,
-    scheduled_itf_job: str | None = None,
+    scheduled_itf_job: str | None = None, itf_history_start: str | None = None,
 ) -> dict:
     environment = dict(os.environ)
     environment.pop("WTARG_TRANSACTION_ACTIVE", None)
     environment.pop("CLOUDFLARE_API_TOKEN", None)
     environment.pop("WTARG_RANKING_PUBLISH_ENABLED", None)
+    environment.pop("WTARG_ITF_MATCH_HISTORY_START", None)
     environment.update({
         "WTARG_DATA_DIR": str(work / "data"), "WTARG_SITE_ROOT": str(work / "generated"),
         "WTARG_LIVE_SITE_ROOT": str(work / "generated"), "WTARG_DEPLOY_ROOT": str(work / "site"),
@@ -200,6 +202,8 @@ def run_pipeline(
     })
     if client.bjkc_source_enabled:
         environment["WTARG_BJKC_SOURCE_ENABLED"] = "true"
+    if itf_history_start is not None:
+        environment["WTARG_ITF_MATCH_HISTORY_START"] = itf_history_start
     command = [sys.executable, "-B"]
     if repair_keys is None:
         command.append(str(ROOT / "main.py"))
@@ -446,7 +450,13 @@ def collect(*, client: CollectorClient | None = None, pipeline=run_pipeline, ass
         validate_manifest(source)
         if source["sourceVersion"] != claim.get("baseSourceVersion"):
             raise CollectorError("The claimed source version differs from its accepted checkpoint.")
-        summary["match_history_window"] = match_history_window(source)
+        history_window = match_history_window(source)
+        summary["match_history_window"] = history_window
+        recover_history = repair_keys is None and (
+            (not scoped_itf_job and history_window["itfCatchup"])
+            or (scheduled_itf_job == "draws" and history_window["sinceMonday"] == history_window["wtaWindowStart"])
+        )
+        full_collection = repair_keys is None and not scoped_itf_job and not recover_history
         unpack_sources(source, work / "before", lambda checksum: client.call("GET", "/source/blobs/" + checksum))
         heartbeat.check()
         shutil.copytree(work / "before", work / "data")
@@ -455,7 +465,7 @@ def collect(*, client: CollectorClient | None = None, pipeline=run_pipeline, ass
             shutil.copytree(ROOT / "data/flags", work / "data/flags")
         checkout_authored(work / "authored", revision)
         summary["authored_overlays"] = overlay_authored(work / "authored", work / "data")
-        if not scoped_itf_job and repair_keys is None:
+        if full_collection:
             from cloudflare.tournament_strength_backfill import apply_reviewed_metrics
 
             summary["reviewed_tournament_metrics"] = apply_reviewed_metrics(work / "authored", work / "data")
@@ -472,7 +482,7 @@ def collect(*, client: CollectorClient | None = None, pipeline=run_pipeline, ass
                 work / "data", read_json(identity_patch), accepted_source_version=source["sourceVersion"],
                 registry_sha256=identity_source["rawSha256"], source_revision=revision,
             )
-        if repair_keys is None and not scoped_itf_job:
+        if full_collection:
             observations = independent_profiles(client, saved)
             restore_verified_profiles(work / "data", merge_observations(observations, pending), work)
         if pending:
@@ -481,6 +491,11 @@ def collect(*, client: CollectorClient | None = None, pipeline=run_pipeline, ass
         pipeline_options = {} if repair_keys is None else {"repair_keys": repair_keys}
         if scheduled_itf_job:
             pipeline_options["scheduled_itf_job"] = scheduled_itf_job
+        if recover_history:
+            pipeline_options["scheduled_itf_job"] = "history"
+            summary["match_history_recovery"] = True
+        if full_collection or recover_history:
+            pipeline_options["itf_history_start"] = history_window["sinceMonday"]
         phase = "collect and validate provider data"
         summary["run_status"] = pipeline(work, client, heartbeat, **pipeline_options)
         state = summary["run_status"]
@@ -492,10 +507,8 @@ def collect(*, client: CollectorClient | None = None, pipeline=run_pipeline, ass
         phase = "prepare the publication plan"
         # Native loaders read today's date independently; a run can cross a narrowing weekday boundary.
         match_history_window(source)
-        history_since = (
-            source["matchHistorySince"] if repair_keys is not None or scoped_itf_job
-            else next_match_history_since(source, state)
-        )
+        history_since = (next_match_history_since(source, state) if full_collection or recover_history
+                         else source["matchHistorySince"])
         heartbeat.update("Preparing validated source and normalized changes", state="publishing")
         normalized_at = source.get("normalizedAt")
         if not normalized_at:
@@ -512,6 +525,7 @@ def collect(*, client: CollectorClient | None = None, pipeline=run_pipeline, ass
         if current["releaseId"] != claim.get("baseReleaseId"):
             raise CollectorError("The public release changed while this collector was running.")
         if (scoped_itf_job and state["status"] == "success"
+                and history_since == source["matchHistorySince"]
                 and updated_source["sourceVersion"] == source["sourceVersion"]):
             from html_generator import frontend_application_version
 
@@ -591,6 +605,7 @@ def collect(*, client: CollectorClient | None = None, pipeline=run_pipeline, ass
                 raise
         summary.update(status=state["status"], published=True, release_id=manifest["releaseId"],
                        source_version=updated_source["sourceVersion"],
+                       match_history_since=history_since,
                        notification_needed=state["status"] == "degraded")
         needs_finish = False
         heartbeat.close()

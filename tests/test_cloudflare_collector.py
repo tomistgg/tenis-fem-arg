@@ -328,17 +328,19 @@ def test_provider_pacing_is_opt_in_and_covers_actual_sends_and_backoff(monkeypat
     assert feedback == ["wta"]
 
 
-@pytest.mark.parametrize("repair_keys,capacity_rejected,cleanup_fails,publishing_fails", [
-    (None, False, False, False), (None, True, False, False), (None, False, True, False),
-    (None, False, False, True), ([], False, False, False),
+@pytest.mark.parametrize("repair_keys,capacity_rejected,cleanup_fails,publishing_fails,scheduled_job", [
+    (None, False, False, False, None), (None, True, False, False, None), (None, False, True, False, None),
+    (None, False, False, True, None), ([], False, False, False, None), (None, False, False, False, "draws"),
 ])
 @pytest.mark.parametrize("outcome", ["success", "degraded"])
 def test_runner_publishes_only_after_bounded_deltas_checkpoint_and_parts(
-    small_sources, tmp_path, monkeypatch, repair_keys, capacity_rejected, cleanup_fails, publishing_fails, outcome,
+    small_sources, tmp_path, monkeypatch, repair_keys, capacity_rejected, cleanup_fails, publishing_fails,
+    scheduled_job, outcome,
 ):
     _, source, blobs = small_sources
     source["gitIdentityHash"] = "f" * 64
-    source["matchHistorySince"] = "2026-11-14T01:22:42+00:00"
+    catching_up = scheduled_job == "draws"
+    source["matchHistorySince"] = "2026-11-07T01:22:42+00:00" if catching_up else "2026-11-14T01:22:42+00:00"
     monkeypatch.setattr(runner, "utc_now", lambda: datetime.fromisoformat("2026-11-14T03:22:42+00:00"))
     monkeypatch.setenv("WTARG_COLLECTOR_ENABLED", "1")
     monkeypatch.setattr(runner, "WORK_ROOT", tmp_path / "runs")
@@ -370,6 +372,7 @@ def test_runner_publishes_only_after_bounded_deltas_checkpoint_and_parts(
         return path
 
     monkeypatch.setattr(runner, "normalized_model", normalized)
+    monkeypatch.setattr("html_generator.frontend_application_version", lambda: "b" * 64)
     resources = {"bootstrap": {"schemaVersion": 1, "applicationVersion": "b" * 64, "data": {}, "fragments": {}},
                  "identities": [], "history": [{"new": True}], "rankings-latest": {"p": [], "d": {}}}
     monkeypatch.setattr(runner, "resources_from_site", lambda *args: resources)
@@ -388,11 +391,12 @@ def test_runner_publishes_only_after_bounded_deltas_checkpoint_and_parts(
 
         def __init__(self):
             self.calls = []
-            self.current = {"releaseId": "c" * 64, "resources": {}}
+            self.current = {"releaseId": "c" * 64, "applicationVersion": "b" * 64, "resources": {}}
             self.committed = False
 
         def claim(self, **options):
-            assert options == ({"website_only": True} if repair_keys == [] else {})
+            assert options == ({"itf_only": True} if catching_up else {"website_only": True} if repair_keys == []
+                               else {})
             return {"jobId": self.job_id, "leaseToken": self.lease_token, "baseSourceVersion": source["sourceVersion"],
                     "baseReleaseId": self.current["releaseId"], "repairing": False}
 
@@ -408,8 +412,8 @@ def test_runner_publishes_only_after_bounded_deltas_checkpoint_and_parts(
             if path == "/storage":
                 return STORAGE
             if path == "/preflight":
-                assert body["deltaBudget"]["operations"] == 1 and body["deltaBudget"]["batches"] == 1
-                assert body["deltaBudget"]["bytes"] > 1024
+                expected_batches = 0 if catching_up else 1
+                assert body["deltaBudget"]["operations"] == body["deltaBudget"]["batches"] == expected_batches
                 if capacity_rejected:
                     raise CollectorError("Saved data kept; storage capacity exceeded.", status=507)
                 return {"approved": True}
@@ -426,7 +430,8 @@ def test_runner_publishes_only_after_bounded_deltas_checkpoint_and_parts(
                 assert body["operations"][0]["after"]["display_name"] == "Updated"
                 return {"operationsHash": "d" * 64}
             if path == "/stage":
-                assert body["expectedBatches"] == 1 and body["deltaHashes"] == ["d" * 64]
+                assert body["expectedBatches"] == (0 if catching_up else 1)
+                assert body["deltaHashes"] == ([] if catching_up else ["d" * 64])
                 self.staged = body
             if path == "/commit":
                 assert body == {"outcome": outcome}
@@ -435,18 +440,23 @@ def test_runner_publishes_only_after_bounded_deltas_checkpoint_and_parts(
             return {}
 
     def collect_fixture(work, client, heartbeat, **options):
-        assert options == ({"repair_keys": repair_keys} if repair_keys is not None else {})
-        (work / "data/settings.json").write_text('{"updated":true}', encoding="utf-8")
+        if catching_up:
+            assert options == {"scheduled_itf_job": "history", "itf_history_start": "2026-11-02"}
+        else:
+            assert options == ({"repair_keys": repair_keys} if repair_keys is not None
+                               else {"itf_history_start": "2026-11-09"})
+            (work / "data/settings.json").write_text('{"updated":true}', encoding="utf-8")
         return {"status": outcome, "started_at": STAMP, "finished_at": "2026-11-14T03:00:00+00:00", "issues": [],
                 "promotion": {"deploy_site_promoted": True}}
 
     client = Client()
     result = runner.collect(
         client=client, pipeline=collect_fixture, asset_publisher=publish_fixture, repair_keys=repair_keys,
+        scheduled_itf_job=scheduled_job,
     )
     paths = [path for method, path, body in client.calls]
     assert paths[:3] == ["/gc", "/gc", "/storage"]
-    assert len(metric_calls) == (1 if repair_keys is None else 0)
+    assert len(metric_calls) == (1 if repair_keys is None and not catching_up else 0)
     if capacity_rejected or publishing_fails:
         assert result["published"] is False and result["status"] == "failed"
         assert all(path not in paths for path in ("/delta", "/stage", "/part", "/commit", "/rollback"))
@@ -456,13 +466,18 @@ def test_runner_publishes_only_after_bounded_deltas_checkpoint_and_parts(
             assert "/preflight" not in paths
         return
     assert result["published"] is True and result["status"] == ("degraded" if cleanup_fails else outcome)
-    assert paths.index("/preflight") < paths.index("/delta") < paths.index("/stage") < paths.index("/part")
+    assert paths.index("/preflight") < paths.index("/stage") < paths.index("/part")
+    if catching_up:
+        assert "/delta" not in paths
+        assert result["match_history_recovery"] is True
+    else:
+        assert paths.index("/preflight") < paths.index("/delta") < paths.index("/stage")
     assert paths.index("/part") < paths.index("/commit") < len(paths) - 1 and paths[-1] == "/gc"
     assert "/finish" not in paths
     assert "/rollback" not in paths
     assert bool(result.get("cleanup_warning")) == cleanup_fails
     accepted = client.staged["sourceManifest"]
-    assert accepted["sourceVersion"] != source["sourceVersion"]
+    assert (accepted["sourceVersion"] == source["sourceVersion"]) == catching_up
     expected_history_start = STAMP if outcome == "success" and repair_keys is None else source["matchHistorySince"]
     assert accepted["matchHistorySince"] == expected_history_start
 
@@ -513,7 +528,7 @@ def test_nonpromotable_run_keeps_saved_release_and_does_not_invent_pending_rollb
             raise AssertionError(f"Unexpected API call: {path}")
 
     client = Client()
-    result = runner.collect(client=client, pipeline=lambda *args: {
+    result = runner.collect(client=client, pipeline=lambda *args, **kwargs: {
         "status": "partial", "finished_at": STAMP, "issues": [], "promotion": {"deploy_site_promoted": False},
     })
     assert result["status"] == ("partial" if capacity_ready else "failed") and result["published"] is False

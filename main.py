@@ -255,14 +255,16 @@ def _get_chrome_major_version():
     return None
 
 
-def _run_hourly_preflight(*, scheduled_itf=False):
+def _run_hourly_preflight(*, scheduled_itf=False, match_history_only=False):
     """Run the same data-refresh scripts the hourly workflow used to call separately."""
     timeout_seconds = int(os.getenv("WTARG_PREFLIGHT_TIMEOUT_SECONDS", "1500"))
     cloudflare_profiles = os.getenv("WTARG_ITF_PROFILES_ENABLED") == "true"
     for label, script_path in HOURLY_PREFLIGHT_SCRIPTS:
+        if match_history_only and label not in {"ITF loader", "WTA loader"}:
+            continue
         if label == "ITF player details updater" and (scheduled_itf or cloudflare_profiles):
             continue
-        if label == "WTA loader" and os.getenv("WTARG_WTA_HISTORY_MANAGED") == "1":
+        if label == "WTA loader" and not match_history_only and os.getenv("WTARG_WTA_HISTORY_MANAGED") == "1":
             continue
         if label == "draw sizes updater" and os.getenv("WTARG_DRAW_SIZES_FROM_CLOUDFLARE") == "true":
             continue
@@ -273,7 +275,8 @@ def _run_hourly_preflight(*, scheduled_itf=False):
             env=_subprocess_env(),
             timeout=timeout_seconds,
         )
-    if run_madrid_date().month in {4, 11} and os.getenv("WTARG_BJKC_SOURCE_ENABLED") != "true":
+    if (not match_history_only and run_madrid_date().month in {4, 11}
+            and os.getenv("WTARG_BJKC_SOURCE_ENABLED") != "true"):
         subprocess.run(
             [sys.executable, os.path.join(BASE_DIR, "populate_data", "bjkc_load_new.py"), "--seasonal"],
             check=True,
@@ -2344,6 +2347,9 @@ def _collect_scheduled_itf_draws(driver):
 
 
 def _run_scheduled_itf_job(job):
+    if job == "history":
+        _run_hourly_preflight(match_history_only=True)
+        return
     if job == "details":
         script = os.path.join(BASE_DIR, "populate_data", "update_itf_player_details.py")
         subprocess.run([sys.executable, script], check=True, env=_subprocess_env(), timeout=1500)
@@ -2383,7 +2389,7 @@ def main():
         help="Skip WTN observations, profile requests, and main-draw WTN archiving for this run.",
     )
     parser.add_argument("--scheduled-itf-job", choices=("full", "draws", "entries06", "entries08", "entries10",
-                                                       "calendar", "details"))
+                                                       "calendar", "details", "history"))
     args = parser.parse_args()
     wtn_today = run_madrid_date()
 
