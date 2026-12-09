@@ -259,6 +259,7 @@ if __name__ == "__main__":
         to_date_str,
         exclude_levels={"Grand Slam"},
         component="wta-loader",
+        cached_only=os.getenv("WTARG_WTA_MATCH_CALENDAR_SAVED") == "1",
     )
     logger.debug(f"  Using shared WTA calendar ({len(tournaments)} tournaments in window).")
 

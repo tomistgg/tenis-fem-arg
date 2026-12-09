@@ -331,6 +331,7 @@ def test_provider_pacing_is_opt_in_and_covers_actual_sends_and_backoff(monkeypat
 @pytest.mark.parametrize("repair_keys,capacity_rejected,cleanup_fails,publishing_fails,scheduled_job", [
     (None, False, False, False, None), (None, True, False, False, None), (None, False, True, False, None),
     (None, False, False, True, None), ([], False, False, False, None), (None, False, False, False, "draws"),
+    (None, False, False, False, "history"),
 ])
 @pytest.mark.parametrize("outcome", ["success", "degraded"])
 def test_runner_publishes_only_after_bounded_deltas_checkpoint_and_parts(
@@ -339,7 +340,7 @@ def test_runner_publishes_only_after_bounded_deltas_checkpoint_and_parts(
 ):
     _, source, blobs = small_sources
     source["gitIdentityHash"] = "f" * 64
-    catching_up = scheduled_job == "draws"
+    catching_up = scheduled_job in {"draws", "history"}
     source["matchHistorySince"] = "2026-11-07T01:22:42+00:00" if catching_up else "2026-11-14T01:22:42+00:00"
     monkeypatch.setattr(runner, "utc_now", lambda: datetime.fromisoformat("2026-11-14T03:22:42+00:00"))
     monkeypatch.setenv("WTARG_COLLECTOR_ENABLED", "1")

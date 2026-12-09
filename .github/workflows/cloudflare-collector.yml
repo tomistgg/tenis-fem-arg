@@ -20,6 +20,10 @@ on:
       timezone: "Europe/Madrid"
   workflow_dispatch:
     inputs:
+      catch_up_match_history:
+        description: "Run only match-history recovery using the accepted calendar."
+        type: boolean
+        required: false
       repair_itf_entries:
         description: "Space-separated ITF keys for a limited publication. Use website for code and date fixes only."
         type: string
@@ -102,6 +106,7 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_PAGES_API_TOKEN }}
           CHROME_BINARY: ${{ steps.chrome.outputs.chrome-path }}
           CHROMEDRIVER: ${{ steps.chrome.outputs.chromedriver-path }}
+          CATCH_UP_MATCH_HISTORY: ${{ inputs.catch_up_match_history }}
           REPAIR_ITF_ENTRIES: ${{ inputs.repair_itf_entries }}
           TRIGGER_SCHEDULE: ${{ github.event.schedule }}
         run: |
@@ -123,7 +128,11 @@ jobs:
             '0 10 * * *') args+=(--scheduled-itf-job=entries10) ;;
             '0 7,19 * * *') args+=(--scheduled-itf-job=calendar) ;;
             '0 2 * * *') args+=(--scheduled-itf-job=details) ;;
-            '') ;;
+            '')
+              if [[ "$CATCH_UP_MATCH_HISTORY" == "true" ]]; then
+                args+=(--scheduled-itf-job=history)
+              fi
+              ;;
             *) echo "::error::No collector job is configured for this schedule."; exit 2 ;;
           esac
           python -B -m cloudflare.collector_runner "${args[@]}"

@@ -9,7 +9,7 @@ from datetime import date, timedelta
 
 from cloudflare.shared_wta import shared_wta_snapshot
 from http_client import get_with_retry
-from pipeline_errors import PipelineError
+from pipeline_errors import DataValidationError, PipelineError
 from run_state import report_run_issue
 from runtime_logging import get_logger
 from runtime_paths import DATA_DIR
@@ -218,6 +218,7 @@ def get_shared_wta_calendar(
     exclude_levels=(),
     component="wta-calendar",
     force_refresh=False,
+    cached_only=False,
 ):
     """Return one cached calendar, filtered locally for a consumer's window.
 
@@ -234,6 +235,12 @@ def get_shared_wta_calendar(
 
     payload = _load_calendar_payload()
     cached_items = payload.get("items") if isinstance(payload.get("items"), list) else []
+    if cached_only:
+        if not cached_items or not _payload_covers(payload, requested_from, requested_to):
+            raise DataValidationError(
+                component, "reuse WTA calendar", "The accepted calendar does not cover the window.",
+            )
+        return filter_wta_calendar(cached_items, requested_from, requested_to, exclude_levels=exclude_levels)
     if (
         not force_refresh
         and cached_items
@@ -260,12 +267,13 @@ def get_shared_wta_calendar(
 
     logger.info(f"Refreshing shared WTA calendar ({fetch_from} to {fetch_to})...")
     shared = shared_wta_snapshot("calendar")
-    shared_items = shared.get("items")
-    if (shared.get("schema_version") != 2 or not isinstance(shared_items, list) or not shared_items
-            or not _payload_covers(shared, fetch_from, fetch_to)):
-        shared_items = None
+    shared_items = None
+    if (shared.get("schema_version") == 2 and isinstance(shared.get("items"), list) and shared["items"]
+            and _payload_covers(shared, fetch_from, fetch_to)):
+        shared_items = [item for item in shared["items"] if isinstance(item, dict)
+                        and fetch_from <= str(item.get("startDate") or "")[:10] <= fetch_to]
     try:
-        items = shared_items or _fetch_calendar_once(fetch_from, fetch_to, component)
+        items = shared_items if shared_items is not None else _fetch_calendar_once(fetch_from, fetch_to, component)
     except Exception as exc:
         payload = _record_failed_attempt(payload, fetch_from, fetch_to)
         cached_items = payload.get("items") if isinstance(payload.get("items"), list) else []
@@ -295,7 +303,7 @@ def get_shared_wta_calendar(
         )
 
     attempted_at = utc_timestamp()
-    fetched_at = shared.get("fetched_at", attempted_at) if shared_items else attempted_at
+    fetched_at = shared.get("fetched_at", attempted_at) if shared_items is not None else attempted_at
     run_id = os.environ.get("WTARG_RUN_ID", "").strip()
     payload = {
         "from": fetch_from,

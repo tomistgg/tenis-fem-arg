@@ -6,6 +6,7 @@ import pytest
 
 import wta
 import wta_calendar_cache
+from pipeline_errors import DataValidationError
 from utils import compress_wta_calendar_cache, expand_wta_calendar_cache
 
 
@@ -139,15 +140,30 @@ def test_fresh_disk_calendar_is_used_before_any_live_request(monkeypatch, tmp_pa
 
 def test_native_collector_reuses_covered_cloudflare_calendar_with_original_timestamp(monkeypatch, tmp_path):
     cache_file = _isolate_cache(monkeypatch, tmp_path)
+    expected = [_tournament(10, "2026-09-07")]
     cloudflare = {"schema_version": 2, "from": "2026-01-01", "to": "2027-12-31",
-                  "fetched_at": "2026-08-19T13:00:00Z", "items": [_tournament(10, "2026-09-07")]}
+                  "fetched_at": "2026-08-19T13:00:00Z", "items": [_tournament(9, "2026-06-07"), *expected]}
     monkeypatch.setattr(wta_calendar_cache, "shared_wta_snapshot", lambda _resource: cloudflare)
     monkeypatch.setattr(wta_calendar_cache, "_fetch_calendar_once", lambda *_args: pytest.fail("WTA was fetched again"))
 
-    assert wta_calendar_cache.get_shared_wta_calendar() == cloudflare["items"]
+    assert wta_calendar_cache.get_shared_wta_calendar() == expected
     saved = json.loads(cache_file.read_text(encoding="utf-8"))
+    assert expand_wta_calendar_cache(saved)["items"] == expected
     assert saved["fetchedAt"] == cloudflare["fetched_at"]
     assert saved["lastAttemptAt"] == "2026-08-19T16:00:00Z"
+
+
+def test_match_recovery_uses_the_accepted_calendar_without_refreshing_it(monkeypatch, tmp_path):
+    cache_file = _isolate_cache(monkeypatch, tmp_path)
+    event = _tournament(10, "2026-09-07")
+    content = json.dumps({"from": "2026-09-01", "to": "2027-12-31", "items": [event]})
+    cache_file.write_text(content, encoding="utf-8")
+    monkeypatch.setattr(wta_calendar_cache, "shared_wta_snapshot", lambda *_args: pytest.fail("calendar was fetched"))
+
+    assert wta_calendar_cache.get_shared_wta_calendar("2026-09-07", "2026-09-13", cached_only=True) == [event]
+    with pytest.raises(DataValidationError, match="does not cover"):
+        wta_calendar_cache.get_shared_wta_calendar("2026-08-31", "2026-09-13", cached_only=True)
+    assert cache_file.read_text(encoding="utf-8") == content
 
 
 def test_force_refresh_ignores_fresh_disk_calendar(monkeypatch, tmp_path):

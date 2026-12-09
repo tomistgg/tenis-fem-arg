@@ -38,11 +38,12 @@ def test_catchup_runs_both_match_loaders_without_full_collection(monkeypatch):
     calls = []
 
     def run(command, *, env, **kwargs):
-        calls.append((Path(command[1]).name, env["WTARG_ITF_MATCH_HISTORY_START"]))
+        calls.append((Path(command[1]).name, env["WTARG_ITF_MATCH_HISTORY_START"],
+                      env.get("WTARG_WTA_MATCH_CALENDAR_SAVED")))
 
     monkeypatch.setattr(main.subprocess, "run", run)
     main._run_scheduled_itf_job("history")
-    assert calls == [("itf_load_new.py", "2026-11-30"), ("wta_load_new.py", "2026-11-30")]
+    assert calls == [("itf_load_new.py", "2026-11-30", None), ("wta_load_new.py", "2026-11-30", "1")]
 
 
 @pytest.mark.parametrize("now,since", [

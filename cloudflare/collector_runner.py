@@ -453,7 +453,8 @@ def collect(*, client: CollectorClient | None = None, pipeline=run_pipeline, ass
         history_window = match_history_window(source)
         summary["match_history_window"] = history_window
         recover_history = repair_keys is None and (
-            (not scoped_itf_job and history_window["itfCatchup"])
+            scheduled_itf_job == "history"
+            or (not scoped_itf_job and history_window["itfCatchup"])
             or (scheduled_itf_job == "draws" and history_window["sinceMonday"] == history_window["wtaWindowStart"])
         )
         full_collection = repair_keys is None and not scoped_itf_job and not recover_history
@@ -673,7 +674,7 @@ def main() -> None:
     parser.add_argument("--identity-patch", type=Path, help="An explicit reviewed per-record identity correction plan.")
     parser.add_argument("--repair-itf-entries", help="Space-separated active ITF keys, or website for site fixes only.")
     parser.add_argument("--scheduled-itf-job", choices=("full", "draws", "entries06", "entries08", "entries10",
-                                                       "calendar", "details"))
+                                                       "calendar", "details", "history"))
     args = parser.parse_args()
     if args.repair_itf_entries is not None and (args.seed_data or args.identity_patch):
         parser.error("A limited repair cannot be combined with a source seed or identity patch.")

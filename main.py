@@ -269,10 +269,13 @@ def _run_hourly_preflight(*, scheduled_itf=False, match_history_only=False):
         if label == "draw sizes updater" and os.getenv("WTARG_DRAW_SIZES_FROM_CLOUDFLARE") == "true":
             continue
         logger.info(f"Running {label} preflight...")
+        environment = _subprocess_env()
+        if match_history_only and label == "WTA loader":
+            environment["WTARG_WTA_MATCH_CALENDAR_SAVED"] = "1"
         subprocess.run(
             [sys.executable, script_path],
             check=True,
-            env=_subprocess_env(),
+            env=environment,
             timeout=timeout_seconds,
         )
     if (not match_history_only and run_madrid_date().month in {4, 11}
