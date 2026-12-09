@@ -24,6 +24,10 @@ on:
         description: "Run only match-history recovery using the accepted calendar."
         type: boolean
         required: false
+      refresh_itf_calendar:
+        description: "Retry the scheduled ITF calendar refresh."
+        type: boolean
+        required: false
       repair_itf_entries:
         description: "Space-separated ITF keys for a limited publication. Use website for code and date fixes only."
         type: string
@@ -107,6 +111,7 @@ jobs:
           CHROME_BINARY: ${{ steps.chrome.outputs.chrome-path }}
           CHROMEDRIVER: ${{ steps.chrome.outputs.chromedriver-path }}
           CATCH_UP_MATCH_HISTORY: ${{ inputs.catch_up_match_history }}
+          REFRESH_ITF_CALENDAR: ${{ inputs.refresh_itf_calendar }}
           REPAIR_ITF_ENTRIES: ${{ inputs.repair_itf_entries }}
           TRIGGER_SCHEDULE: ${{ github.event.schedule }}
         run: |
@@ -129,7 +134,12 @@ jobs:
             '0 7,19 * * *') args+=(--scheduled-itf-job=calendar) ;;
             '0 2 * * *') args+=(--scheduled-itf-job=details) ;;
             '')
-              if [[ "$CATCH_UP_MATCH_HISTORY" == "true" ]]; then
+              if [[ "$REFRESH_ITF_CALENDAR" == "true" && "$CATCH_UP_MATCH_HISTORY" == "true" ]]; then
+                echo "::error::Select one collector job for a manual retry."
+                exit 2
+              elif [[ "$REFRESH_ITF_CALENDAR" == "true" ]]; then
+                args+=(--scheduled-itf-job=calendar)
+              elif [[ "$CATCH_UP_MATCH_HISTORY" == "true" ]]; then
                 args+=(--scheduled-itf-job=history)
               fi
               ;;
