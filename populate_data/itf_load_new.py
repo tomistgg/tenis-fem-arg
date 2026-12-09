@@ -21,7 +21,7 @@ from canonical_data import normalized_identifier, source_match_key, sync_itf_pla
 from config import ITF_CALENDAR_CACHE_FILE
 from draws import _draw_is_complete, _drawsheet_has_arg_in_round1
 from http_client import get_with_retry
-from itf import ITF_BASE_URL, ITF_CALENDAR_PAGE_URL
+from itf import ITF_BASE_URL, ITF_CALENDAR_API_URL, ITF_CALENDAR_PAGE_URL
 from itf import _is_cancelled_itf_calendar_item as _is_cancelled_tournament
 from itf_drawsheet_cache import (
     cloudflare_drawsheet,
@@ -384,7 +384,7 @@ def create_driver():
 
 def get_itf_calendar_for_range(start_date, end_date, driver=None):
     api_url = (
-        f"{ITF_BASE_URL}/tennis/api/TournamentApi/GetCalendar?"
+        f"{ITF_CALENDAR_API_URL}?"
         f"circuitCode=WT&searchString=&skip=0&take=1000&dateFrom={start_date}&dateTo={end_date}"
         f"&isOrderAscending=true&orderField=startDate"
     )

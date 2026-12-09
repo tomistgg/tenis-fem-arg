@@ -273,6 +273,7 @@ class ImportCatalog:
                 "source": "itf_player_details", "scope": identifier or f"row:{index}",
                 "payload_json": packed({"profile": profile, "player_key": player.player_key if player else None}),
             })
+        seen_changes = set()
         for group_index, group in enumerate(read("calendar_change_history.json")):
             detected = date_only(group.get("date"))
             if not detected:
@@ -280,9 +281,16 @@ class ImportCatalog:
             expiry_date = date.fromisoformat(detected) + timedelta(days=3)
             expires = datetime.combine(expiry_date, datetime.min.time(), ZoneInfo("Europe/Madrid")).astimezone(UTC)
             for index, change in enumerate(group.get("changes", [])):
-                raw_key = f"calendar_change_history.json:{group_index}:{index}"
-                key = self._record("calendar_change_history.json", f"{group_index}:{index}", change, raw_key)
                 payload = {"date": group["date"], "change": change}
+                # Legacy checkpoints need their original positional keys for exact before-images.
+                row_key = f"{group_index}:{index}"
+                if group.get("keyVersion") == 2:
+                    row_key = hashlib.sha256(packed(payload).encode("utf-8")).hexdigest()
+                    if row_key in seen_changes:
+                        continue
+                    seen_changes.add(row_key)
+                raw_key = f"calendar_change_history.json:{row_key}"
+                key = self._record("calendar_change_history.json", row_key, change, raw_key)
                 self._changes.append({
                     "change_key": hashlib.sha256(packed([raw_key, payload]).encode("utf-8")).hexdigest(),
                     "tournament_key": key, "detected_at": detected, "expires_at": int(expires.timestamp()),

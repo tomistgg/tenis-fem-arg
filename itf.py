@@ -39,7 +39,9 @@ logger = get_logger("itf")
 install_request_pacing()
 
 ITF_BASE_URL = "https://www.itftennis.com"
-ITF_CALENDAR_PAGE_URL = f"{ITF_BASE_URL}/en/tournament-calendar/womens-world-tennis-tour-calendar/"
+ITF_CALENDAR_ORIGIN = "https://www.world.tennis"
+ITF_CALENDAR_PAGE_URL = f"{ITF_CALENDAR_ORIGIN}/en/tournament-calendar/womens-world-tennis-tour-calendar/"
+ITF_CALENDAR_API_URL = f"{ITF_CALENDAR_ORIGIN}/tennis/api/TournamentApi/GetCalendar"
 
 # ITF rate limiting / anti-block pacing.
 # Defaults are deliberately slow — Incapsula rate-limits aggressively on
@@ -116,7 +118,7 @@ def _is_cancelled_itf_calendar_item(item):
     text = " ".join(
         str(item.get(field) or "") for field in ("tournamentName", "name", "location", "tournamentLink")
     ).lower()
-    return "cancel" in text
+    return "cancel" in text or "postponed" in text
 
 
 def _number_duplicate_itf_names(items, *, source_field, target_field, sort_key=None):
@@ -888,7 +890,7 @@ def _fetch_itf_calendar_range(
             break
 
         url = (
-            f"{ITF_BASE_URL}/tennis/api/TournamentApi/GetCalendar?"
+            f"{ITF_CALENDAR_API_URL}?"
             f"circuitCode=WT&searchString=&skip={skip}&take={take}"
             f"&dateFrom={date_from}&dateTo={date_to}"
             f"&isOrderAscending={order_ascending}&orderField=startDate"

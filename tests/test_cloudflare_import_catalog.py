@@ -33,6 +33,23 @@ class ImportCatalogTests(unittest.TestCase):
     def save(self, filename, value):
         (self.data / filename).write_text(json.dumps(value), encoding="utf-8")
 
+    def test_calendar_changes_keep_their_keys_when_older_groups_expire(self):
+        older = {"date": "2026-11-12", "changes": [{"name": "Earlier event", "actions": ["Added"]}]}
+        change = {"name": "Upcoming event", "startDate": "2027-02-22", "actions": ["Added"]}
+        legacy = {"date": "2026-11-13", "changes": [change]}
+
+        def keys(history):
+            self.save("calendar_change_history.json", history)
+            rows = ImportCatalog(self.identities, STAMP).load(self.data).tables["wtarg_calendar_changes"]
+            return [(row["change_key"], row["tournament_key"]) for row in rows]
+
+        legacy_key = keys([legacy])[0]
+        stable = {**legacy, "keyVersion": 2, "changes": [change, change]}
+        stable_key = keys([older, stable])[1]
+        self.assertNotEqual(stable_key, legacy_key)
+        self.assertEqual(keys([stable]), [stable_key])
+        self.assertNotEqual(keys([{**stable, "date": "2026-11-14"}]), [stable_key])
+
     @staticmethod
     def event(source, identifier, year, name):
         key = canonical_tournament({"tournamentId": identifier, "date": f"{year}-01-01",

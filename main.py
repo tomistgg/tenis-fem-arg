@@ -2289,6 +2289,8 @@ def _publish_calendar(full_wta, full_itf):
         current_calendar_snapshot,
         detected_on=madrid_today(),
     )
+    for group in calendar_change_history:
+        group["keyVersion"] = 2
     save_json_file(CALENDAR_CHANGE_HISTORY_FILE, calendar_change_history)
 
 

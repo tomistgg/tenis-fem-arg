@@ -1588,11 +1588,23 @@ def test_itf_calendar_fallback_does_not_renew_release_freshness(monkeypatch, tmp
 def test_itf_calendar_missing_total_requires_a_finished_page(monkeypatch):
     item = {"tournamentKey": "one"}
     responses = iter(({"items": [item]}, None))
-    monkeypatch.setattr(itf, "_fetch_itf_json", lambda *args, **kwargs: next(responses))
+
+    def fetch(_driver, url, **kwargs):
+        assert url.startswith("https://www.world.tennis/tennis/api/TournamentApi/GetCalendar?")
+        assert itf.ITF_CALENDAR_PAGE_URL.startswith("https://www.world.tennis/")
+        return next(responses)
+
+    monkeypatch.setattr(itf, "_fetch_itf_json", fetch)
     assert itf._fetch_itf_calendar_range(None, "2026-01-01", "2026-12-31", take=1) == ([item], 0, False)
 
     monkeypatch.setattr(itf, "_fetch_itf_json", lambda *args, **kwargs: {"items": [item]})
     assert itf._fetch_itf_calendar_range(None, "2026-01-01", "2026-12-31", take=2) == ([item], 0, True)
+
+
+def test_postponed_calendar_event_stays_hidden_after_compaction():
+    event = {"tournamentName": "W15 Oslo (Postponed)", "tourStatusCode": "CN", "tourStatusDesc": "CANCELLED"}
+    cached = utils.compress_itf_calendar_cache({"items": [event]})["items"][0]
+    assert itf._is_cancelled_itf_calendar_item(cached)
 
 
 def test_itf_calendar_new_year_requires_complete_fetch(monkeypatch, tmp_path):
