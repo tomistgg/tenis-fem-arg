@@ -444,6 +444,10 @@ def test_generated_site_loads_rankings_bundle_offline(offline_generated_site):
                     _winnerId: '900', _winnerName: 'Points Fixture', _winnerCountry: 'ARG',
                     _loserId: '901', _loserName: 'Fixture Opponent', _loserCountry: 'PER', SCORE: '6-4 6-4'};
                 const select = document.getElementById('roadtogsPlayerSelect');
+                const cutoffSelect = document.getElementById('roadtogs-cutoff-select');
+                const cutoffOption = new Option('Australian Open MD', 'ao-md');
+                const australianOpen = gsCutoffs.find(slam => slam.id.toLowerCase() === 'ao');
+                const originalCutoff = australianOpen.mdCutoff;
                 try {
                     pointsDistribution.push(
                         {Description: 'W50 (32M, 32Q)', R16: 6, QR2: 1, QLFR: 2},
@@ -466,14 +470,22 @@ def test_generated_site_loads_rankings_bundle_offline(offline_generated_site):
                     const player = Array.from(select.options)
                         .find(option => option.value.toUpperCase() === 'POINTS FIXTURE');
                     select.value = player?.value || '';
-                    document.getElementById('roadtogs-cutoff-select').value = 'live';
+                    cutoffSelect.value = 'live';
                     await renderRoadToGS();
-                    const before = _rtgsComputeBreakdown('POINTS FIXTURE', day(-1));
+                    const total = document.getElementById('roadtogs-points-total');
+                    const live = total.textContent;
                     const after = _rtgsComputeBreakdown('POINTS FIXTURE', day(0));
-                    return {visible: document.getElementById('roadtogs-points-total').textContent,
-                        earlier: before.totalPoints, current: after.totalPoints, tournaments: after.countable.length,
+                    australianOpen.mdCutoff = day(-1);
+                    cutoffSelect.add(cutoffOption);
+                    cutoffOption.selected = true;
+                    await renderRoadToGS();
+                    return {live, earlier: total.textContent, current: after.totalPoints,
+                        tournaments: after.countable.length,
                         savedName: after.countable.some(t => t.tournament === 'W50 Saved Name')};
                 } finally {
+                    australianOpen.mdCutoff = originalCutoff;
+                    cutoffOption.remove();
+                    cutoffSelect.value = 'live';
                     select.value = '';
                     await renderRoadToGS();
                     pointsDistribution.splice(tableCount);
@@ -487,7 +499,7 @@ def test_generated_site_loads_rankings_bundle_offline(offline_generated_site):
             })().then(done).catch(error => done({error: String(error)}));
         ''')
         assert live_points == {
-            "visible": "Points: 20", "earlier": 5, "current": 20, "tournaments": 2, "savedName": True,
+            "live": "Points: 17", "earlier": "Points: 2", "current": 17, "tournaments": 2, "savedName": True,
         }
 
         calendar_ranking = driver.execute_async_script(r'''

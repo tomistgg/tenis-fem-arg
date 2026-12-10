@@ -172,10 +172,6 @@ class GeneratedSiteTests(unittest.TestCase):
 
     def test_points_breakdown_has_live_and_grand_slam_cutoff_views(self):
         app = (GENERATED_SITE_DIR / "app.html").read_text(encoding="utf-8-sig")
-        roadtogs_js = (GENERATED_SITE_DIR / "assets/js/tabs/roadtogs.js").read_text(
-            encoding="utf-8-sig"
-        )
-        app_js = (GENERATED_SITE_DIR / "assets/js/app.js").read_text(encoding="utf-8-sig")
 
         selector = re.search(
             r'<select id="roadtogs-cutoff-select"[^>]*>(.*?)</select>',
@@ -198,10 +194,6 @@ class GeneratedSiteTests(unittest.TestCase):
                 ("uso-q", "US Open Q"),
             },
         )
-        self.assertIn("_rtgsComputeBreakdown(selectedPlayer, selectedCutoff.cutoff)", roadtogs_js)
-        self.assertIn("_rtgsRenderBreakdown(tbody, breakdown, true)", roadtogs_js)
-        self.assertIn("minimumResultsForSearch: Infinity", roadtogs_js)
-        self.assertIn("state.cutoff = cutoffSelect.value", app_js)
 
     def test_information_page_is_reworked_as_milestones(self):
         app = (GENERATED_SITE_DIR / "app.html").read_text(encoding="utf-8-sig")
