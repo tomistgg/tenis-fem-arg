@@ -11,6 +11,7 @@ from urllib.parse import urlsplit
 import requests
 
 PRIVATE = "/wtarg/internal/v1"
+PUBLIC_READS = {"/wtarg/v1/manifest", "/data/rankings", "/data/wta-calendar", "/entry-lists"}
 MAX_RESPONSE = 1_900_000
 LEASE_ERRORS = (
     "Collector lease expired or changed.",
@@ -83,8 +84,8 @@ class CollectorClient:
              public: bool = False):
         if not path.startswith("/") or "?" in path or "#" in path or ".." in path:
             raise ValueError("Invalid private collector route.")
-        if public and (method != "GET" or path != "/wtarg/v1/manifest"):
-            raise ValueError("Only the public read manifest can be inspected by the collector.")
+        if public and (method != "GET" or path not in PUBLIC_READS):
+            raise ValueError("The collector may only use its approved public read routes.")
         route = "/source/blobs/{checksum}" if path.startswith("/source/blobs/") else path
         operation = f"{method} {route}"
         body = dict(payload or {})

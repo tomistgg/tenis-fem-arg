@@ -5,6 +5,7 @@ from datetime import date
 
 import pytest
 
+from cloudflare.collector_client import CollectorClient
 from cloudflare.points_alert import accepted_points_alert, compare_points
 from cloudflare.points_publication import prepare_points
 from generate_run_report import render_email_markdown
@@ -129,11 +130,29 @@ def test_current_published_ranking_is_audited_when_website_checkpoint_is_older(t
     rows = [{"id": str(rank), "name": f"Player {rank}", "rank": rank, "points": 30, "dob": "2000-01-01"}
             for rank in range(1, 1001)]
 
-    class Client:
-        def call(self, method, path, *, public):
-            snapshots = {"/data/rankings": {"date": "2026-12-07", "rows": rows},
-                         "/data/wta-calendar": {"items": []}, "/entry-lists": {"models": []}}
-            return {"snapshot": snapshots[path]}
+    class Response:
+        status_code = 200
+
+        def __init__(self, value):
+            self.value = value
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            pass
+
+        def iter_content(self, size):
+            yield json.dumps({"snapshot": self.value}).encode()
+
+    def request(method, url, *, headers, **kwargs):
+        assert method == "GET"
+        assert "Authorization" not in headers
+        snapshots = {"/data/rankings": {"date": "2026-12-07", "rows": rows},
+                     "/data/wta-calendar": {"items": []}, "/entry-lists": {"models": []}}
+        return Response(snapshots[url.removeprefix("https://example.com")])
+
+    client = CollectorClient("https://example.com", "x" * 32, requester=request)
 
     monkeypatch.setattr(points_publication, "build_points_payload", lambda *args, **kwargs: {
         "players": [], "events": [], "matches": [], "coverage": {},
@@ -145,9 +164,11 @@ def test_current_published_ranking_is_audited_when_website_checkpoint_is_older(t
         return {"cutoff": cutoff.isoformat(), "confirmed": []}
 
     monkeypatch.setattr(points_publication, "compare_points", audit)
-    files, reports = prepare_points(tmp_path, Client(), None, date(2026, 12, 10))
+    files, reports = prepare_points(tmp_path, client, None, date(2026, 12, 10))
     assert seen == [(date(2026, 12, 7), date(2026, 11, 30), 1000)]
     assert reports["points_audits"] == [{"cutoff": "2026-12-07"}]
     monkeypatch.setattr(points_publication, "read_points_assets", lambda *args: files)
-    _, duplicate = prepare_points(tmp_path, Client(), {"accepted": True}, date(2026, 12, 10))
+    _, duplicate = prepare_points(tmp_path, client, {"accepted": True}, date(2026, 12, 10))
     assert "points_audits" not in duplicate
+    with pytest.raises(ValueError, match="approved public read routes"):
+        client.call("POST", "/entry-lists", public=True)
