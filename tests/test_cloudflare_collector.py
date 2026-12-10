@@ -152,6 +152,16 @@ def test_worker_failures_report_the_operation_and_only_known_safe_details(http_s
     assert "private-lease" not in str(failure.value) and "do-not-log" not in str(failure.value)
 
 
+def test_refused_preflight_retains_only_the_write_reservation():
+    reservation = {"normalizedBatches": 18, "sourceUploads": 2, "publicUploads": 4, "releaseMetadata": 20}
+    response = Response({"writeReservation": {**reservation, "unexpected": "private"}}, 429)
+    client = CollectorClient("https://example.workers.dev", "s" * 40, requester=lambda *args, **kwargs: response)
+    client.job_id, client.lease_token = "job", "private-lease"
+    with pytest.raises(CollectorError, match="HTTP 429") as failure:
+        client.call("POST", "/preflight")
+    assert failure.value.write_reservation == reservation
+
+
 def test_failed_workflow_logs_safe_phase_and_error_without_printing_private_report(monkeypatch, capsys):
     monkeypatch.setattr("sys.argv", ["collector_runner"])
     monkeypatch.setenv("GITHUB_ACTIONS", "true")
@@ -238,6 +248,25 @@ def test_normalized_delta_sends_full_default_rows_and_retains_permanent_deletion
         db.execute("DELETE FROM wtarg_players")
         db.commit()
     assert list(delta.delta_operations(before, after)) == []
+
+
+def test_rejected_plan_counts_changes_across_tables_after_crossing_the_limit(tmp_path):
+    before, after = tmp_path / "before.sqlite", tmp_path / "after.sqlite"
+    model(before)
+    shutil.copy2(before, after)
+    with closing(sqlite3.connect(after)) as db, db:
+        db.execute("UPDATE wtarg_players SET display_name='Updated'")
+        db.execute("INSERT INTO wtarg_entry_changes(change_key,tournament_key,list_key,source,action,list_type,name) "
+                   "VALUES ('change','event','list','itf','withdrawn','ALT','Player')")
+    allowed = delta.write_delta_plan(before, after, tmp_path / "allowed.json")
+    rejected = tmp_path / "rejected.json"
+    with pytest.raises(delta.DeltaBudgetExceeded) as failure:
+        delta.write_delta_plan(before, after, rejected, max_writes=1)
+    plan = failure.value.plan
+    assert plan["operationsByTable"] == {"wtarg_players": 1, "wtarg_entry_changes": 1}
+    assert plan["estimatedWritesByTable"] == allowed["estimatedWritesByTable"]
+    assert plan["estimatedWrites"] == allowed["estimatedWrites"] == sum(plan["estimatedWritesByTable"].values())
+    assert not rejected.exists()
 
 
 def test_normalized_metadata_only_change_does_not_mass_rewrite_rows(tmp_path):
@@ -382,15 +411,14 @@ def test_provider_pacing_is_opt_in_and_covers_actual_sends_and_backoff(monkeypat
     assert feedback == ["wta"]
 
 
-@pytest.mark.parametrize("repair_keys,capacity_rejected,cleanup_fails,publishing_fails,scheduled_job", [
-    (None, False, False, False, None), (None, True, False, False, None), (None, False, True, False, None),
-    (None, False, False, True, None), ([], False, False, False, None), (None, False, False, False, "draws"),
-    (None, False, False, False, "history"),
+@pytest.mark.parametrize("repair_keys,publication_failure,cleanup_fails,scheduled_job", [
+    (None, None, False, None), (None, "preflight", False, None), (None, None, True, None),
+    (None, "ranking", False, None), (None, "planning", False, None), ([], None, False, None),
+    (None, None, False, "draws"), (None, None, False, "history"),
 ])
 @pytest.mark.parametrize("outcome", ["success", "degraded"])
 def test_runner_publishes_only_after_bounded_deltas_checkpoint_and_parts(
-    small_sources, tmp_path, monkeypatch, repair_keys, capacity_rejected, cleanup_fails, publishing_fails,
-    scheduled_job, outcome,
+    small_sources, tmp_path, monkeypatch, repair_keys, publication_failure, cleanup_fails, scheduled_job, outcome,
 ):
     _, source, blobs = small_sources
     source["gitIdentityHash"] = "f" * 64
@@ -427,6 +455,11 @@ def test_runner_publishes_only_after_bounded_deltas_checkpoint_and_parts(
         return path
 
     monkeypatch.setattr(runner, "normalized_model", normalized)
+    if publication_failure == "planning":
+        def limited_plan(*args, **kwargs):
+            return delta.write_delta_plan(*args, max_writes=1, **kwargs)
+
+        monkeypatch.setattr(runner, "write_delta_plan", limited_plan)
     monkeypatch.setattr("html_generator.frontend_application_version", lambda: "b" * 64)
     resources = {"bootstrap": {"schemaVersion": 1, "applicationVersion": "b" * 64, "data": {}, "fragments": {}},
                  "identities": [], "history": [{"new": True}], "rankings-latest": {"p": [], "d": {}}}
@@ -436,7 +469,7 @@ def test_runner_publishes_only_after_bounded_deltas_checkpoint_and_parts(
     monkeypatch.setattr(runner, "build_ranking_assets", lambda *args: {"bundle_id": ranking_ref["bundleId"]})
 
     def publish_fixture(*args, **kwargs):
-        if publishing_fails:
+        if publication_failure == "ranking":
             raise ValueError("The immutable ranking deployment could not be verified")
         return ranking_ref
 
@@ -466,11 +499,16 @@ def test_runner_publishes_only_after_bounded_deltas_checkpoint_and_parts(
                 return {"continuation": False, "complete": True, "deleted": 0}
             if path == "/storage":
                 return STORAGE
+            if path == "/write-budget":
+                assert method == "GET"
+                return {"utcDate": "2026-11-14", "limit": 80000, "reserved": 1234, "remaining": 78766}
             if path == "/preflight":
                 expected_batches = 0 if catching_up else 1
                 assert body["deltaBudget"]["operations"] == body["deltaBudget"]["batches"] == expected_batches
-                if capacity_rejected:
-                    raise CollectorError("Saved data kept; storage capacity exceeded.", status=507)
+                if publication_failure == "preflight":
+                    raise CollectorError("Saved data kept; storage capacity exceeded.", status=507, write_reservation={
+                        "normalizedBatches": 18, "sourceUploads": 2, "publicUploads": 4, "releaseMetadata": 20,
+                    })
                 return {"approved": True}
             if path == "/finish":
                 return {"needsRollback": False}
@@ -512,13 +550,23 @@ def test_runner_publishes_only_after_bounded_deltas_checkpoint_and_parts(
     paths = [path for method, path, body in client.calls]
     assert paths[:3] == ["/gc", "/gc", "/storage"]
     assert len(metric_calls) == (1 if repair_keys is None and not catching_up else 0)
-    if capacity_rejected or publishing_fails:
+    if publication_failure:
         assert result["published"] is False and result["status"] == "failed"
         assert all(path not in paths for path in ("/delta", "/stage", "/part", "/commit", "/rollback"))
         assert client.current["releaseId"] == "c" * 64
         assert paths[-2:] == ["/finish", "/gc"]
-        if publishing_fails:
+        report = runner.EMAIL.read_text(encoding="utf-8")
+        assert "78,766 of 80,000 writes" in report
+        assert "Players (**" in report
+        if publication_failure != "preflight":
             assert "/preflight" not in paths
+        if publication_failure == "planning":
+            assert "exceeds the **1-write local limit**" in report
+            assert result["normalized_delta"]["estimatedWrites"] > result["normalized_delta"]["planningAllowance"]
+        if publication_failure == "preflight":
+            assert "44-write reservation" in report
+            assert "would leave **78,722 writes**" in report
+            assert "Public data uploads (**4 reserved writes**)" in report
         return
     assert result["published"] is True and result["status"] == ("degraded" if cleanup_fails else outcome)
     assert paths.index("/preflight") < paths.index("/stage") < paths.index("/part")

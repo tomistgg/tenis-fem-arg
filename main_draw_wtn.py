@@ -1,4 +1,4 @@
-"""Archive a singles WTN geometric mean for every main draw."""
+"""Archive singles WTN geometric means for main draws and WTA qualifying."""
 
 import hashlib
 import json
@@ -25,12 +25,31 @@ from utils import normalize_player_name, save_json_file
 
 ARCHIVE_FILENAME = "main_draw_wtn_gm.json"
 ERRORS_FILENAME = "main_draw_wtn_errors.json"
+QUALIFYING_SUFFIX = "#qualifying"
 logger = get_logger("main-draw-wtn")
 
 
 def _key(value):
     text = str(value or "")
     return text.lower() if text.lower().startswith("w-itf-") else text
+
+
+def _archive_key(key, kind):
+    return key + QUALIFYING_SUFFIX if kind == "QS" else key
+
+
+def _score_draw_types(key, source):
+    if source == "WTA" or key.startswith("https://www.wtatennis.com/tournaments/"):
+        return ("MDS", "QS")
+    return ("MDS",)
+
+
+def _score_draws(key, tournament):
+    draws = tournament.get("draws") or {}
+    for kind in _score_draw_types(key, tournament.get("source")):
+        draw = draws.get(kind)
+        if draw and draw.get("players"):
+            yield kind, draw
 
 
 def _player_name(player):
@@ -98,28 +117,32 @@ def collect_main_draws(
     archive_path=None,
     itf_tournament_ids=None,
 ):
-    """Yield all published main draws, independently of website ARG filters."""
+    """Yield published singles scoring rosters independently of website ARG filters."""
     today = today or madrid_today()
     seen = set()
     prefetched = prefetched or {}
     itf_tournament_ids = itf_tournament_ids or {}
     wta_groups = {week: dict(events) for week, events in (wta_groups or {}).items()}
     itf_groups = {week: dict(events) for week, events in (itf_groups or {}).items()}
+    pending_draws = {}
     if archive_path and Path(archive_path).exists():
         archive = json.loads(Path(archive_path).read_text(encoding="utf-8"))
         active = {_key(key) for groups in (wta_groups, itf_groups) for events in groups.values() for key in events}
-        for key, record in archive.items():
+        for archive_key, record in archive.items():
+            key = archive_key.removesuffix(QUALIFYING_SUFFIX)
             if record.get("status") == "pending" and key not in active:
                 groups = itf_groups if key.startswith("w-itf-") else wta_groups
                 groups.setdefault("Pending WTN", {})[key] = record
+                pending_draws.setdefault(key, set()).add(record.get("draw") or "MDS")
     for source, groups in (("WTA", wta_groups), ("ITF", itf_groups)):
         for week, tournaments in (groups or {}).items():
             for raw_key, info in tournaments.items():
                 key = _key(raw_key)
                 seen.add(key)
                 cached = draws_store.get(key) or {}
-                draw = (cached.get("draws") or {}).get("MDS")
+                cached_draws = cached.get("draws") or {}
                 if source == "ITF":
+                    draw = cached_draws.get("MDS")
                     # The website parser can discard a main draw without ARG
                     # players. Parse the raw ITF cache with that filter disabled.
                     tid = info.get("tournamentId") or itf_tournament_ids.get(key)
@@ -138,28 +161,39 @@ def collect_main_draws(
                         except Exception as exc:
                             report_run_issue("main-draw-wtn", "fetch main draw", exc, context={"key": key})
                     draw = draw or (prefetched.get(key) or {}).get("MDS")
-                elif not draw:
-                    try:
-                        year = re.search(r"/tournaments/\d+/[^/]+/(\d{4})/", key)
-                        fetched = fetch_tournament_draws(
-                            key,
-                            year.group(1) if year else str(today.year),
-                            start_date=info.get("startDate"),
-                            draw_types=["MDS"],
-                            poll_early=True,
-                        )
-                        draw = (fetched or {}).get("MDS")
-                    except Exception as exc:
-                        report_run_issue("main-draw-wtn", "fetch main draw", exc, context={"key": key})
-                if draw and draw.get("players"):
-                    if (cached.get("draws") or {}).get("MDS"):
-                        cached["draws"]["MDS"] = draw
-                    yield key, {**info, "week": week, "source": source, "draws": {"MDS": draw}}
+                    if draw and draw.get("players") and cached_draws.get("MDS"):
+                        cached_draws["MDS"] = draw
+                    singles = {"MDS": draw} if draw and draw.get("players") else {}
+                else:
+                    codes = _score_draw_types(key, source)
+                    if key in pending_draws:
+                        codes = tuple(kind for kind in codes if kind in pending_draws[key])
+                    singles = {
+                        kind: cached_draws[kind] for kind in codes if (cached_draws.get(kind) or {}).get("players")
+                    }
+                    missing = [kind for kind in codes if kind not in singles]
+                    if missing:
+                        try:
+                            year = re.search(r"/tournaments/\d+/[^/]+/(\d{4})/", key)
+                            fetched = fetch_tournament_draws(
+                                key,
+                                year.group(1) if year else str(today.year),
+                                start_date=info.get("startDate"),
+                                draw_types=missing,
+                                poll_early=True,
+                            ) or {}
+                            singles.update({kind: fetched[kind] for kind in missing
+                                            if (fetched.get(kind) or {}).get("players")})
+                        except Exception as exc:
+                            report_run_issue("main-draw-wtn", "fetch WTA singles draws", exc, context={"key": key})
+                if singles:
+                    yield key, {**info, "week": week, "source": source, "draws": singles}
     # Capture existing draws before the website prunes finished events.
     for raw_key, tournament in (draws_store or {}).items():
         key = _key(raw_key)
-        if key not in seen and (tournament.get("draws") or {}).get("MDS", {}).get("players"):
-            yield key, {**tournament, "tournamentId": tournament.get("tournamentId") or itf_tournament_ids.get(key)}
+        if key not in seen and (singles := dict(_score_draws(key, tournament))):
+            yield key, {**tournament, "draws": singles,
+                        "tournamentId": tournament.get("tournamentId") or itf_tournament_ids.get(key)}
 
 
 def _resolve_player(player, tournament_key, resolver):
@@ -228,7 +262,9 @@ def refresh_main_draw_wtn(
     Fresh profile and entry-list observations are shared across tournaments.
     """
     today = today or madrid_today()
-    tournaments = list(tournaments)
+    tournaments = [(_key(key), tournament) for key, tournament in tournaments]
+    score_draws = [(key, tournament, kind, draw) for key, tournament in tournaments
+                   for kind, draw in _score_draws(key, tournament)]
     archive_file = Path(archive_path)
     # A damaged archive must fail visibly instead of discarding historical GMs.
     archive = json.loads(archive_file.read_text(encoding="utf-8")) if archive_file.exists() else {}
@@ -243,13 +279,12 @@ def refresh_main_draw_wtn(
     eligibility = SinglesRefreshEligibility(recent_draws, today, resolver) if recent_draws is not None else None
     errors = []
 
-    for raw_key, tournament in tournaments:
-        key = _key(raw_key)
-        draw = (tournament.get("draws") or {}).get("MDS") or {}
+    for key, tournament, kind, draw in score_draws:
+        archive_key = _archive_key(key, kind)
         players, unfilled, fingerprint = _roster(draw)
         if not players:
             continue
-        previous = archive.get(key) or {}
+        previous = archive.get(archive_key) or {}
         if previous.get("status") == "complete" and previous.get("rosterHash") == fingerprint:
             _restore_profile_wtn(players, key, profiles, resolver)
             draw["wtn_gm"] = previous["wtn_gm"]
@@ -297,14 +332,14 @@ def refresh_main_draw_wtn(
         # Keep missing profiles pending for retry; 30 is only a GM fallback.
         gm_values = values + [30.0] * len(missing)
         wtn_gm = round(math.exp(sum(math.log(v) for v in gm_values) / len(gm_values)), 4) if not unfilled else None
-        archive[key] = {
+        archive[archive_key] = {
             "name": tournament.get("name", key),
             "level": tournament.get("level", ""),
             "startDate": tournament.get("startDate", ""),
             "endDate": tournament.get("endDate", ""),
             "tournamentId": tournament.get("tournamentId"),
             "is_multiweek": tournament.get("is_multiweek", False),
-            "draw": "MDS",
+            "draw": kind,
             "wtn_gm": wtn_gm,
             "playerCount": len(players),
             "wtnPlayerCount": len(values),
@@ -314,13 +349,13 @@ def refresh_main_draw_wtn(
             "source": "ITF singles WTNs",
             "rosterHash": fingerprint,
         }
-        draw["wtn_gm"] = archive[key]["wtn_gm"]
-        reportable = [player for player in missing if not player.get("refresh_skipped")]
+        draw["wtn_gm"] = archive[archive_key]["wtn_gm"]
+        reportable = [{**player, "draw": kind} for player in missing if not player.get("refresh_skipped")]
         if reportable and _tournament_is_current(tournament, today):
             errors.append({"tournament_key": key, "tournament_name": tournament.get("name", key),
-                           "players": reportable})
+                           "draw": kind, "players": reportable})
             logger.warning(
-                "Main-draw WTN missing for %s: %s", tournament.get("name", key),
+                "Singles WTN missing for %s (%s): %s", tournament.get("name", key), kind,
                 ", ".join(p["name"] for p in reportable),
             )
         save_json_file(profile_cache_path, profiles)
@@ -331,15 +366,15 @@ def refresh_main_draw_wtn(
     if errors:
         report_run_issue(
             "main-draw-wtn", "calculate main-draw GMs",
-            ValueError(f"WTN unavailable for {sum(len(item['players']) for item in errors)} main-draw players"),
+            ValueError(f"WTN unavailable for {sum(len(item['players']) for item in errors)} singles draw players"),
             severity="degraded", context={"players": [
                 {**player, "tournament": item["tournament_key"],
-                 "tournament_name": item["tournament_name"], "draw": "MDS"}
+                 "tournament_name": item["tournament_name"]}
                 for item in errors for player in item["players"]
             ]},
         )
-    current = [archive[_key(key)] for key, _ in tournaments if _key(key) in archive]
-    logger.info("Main-draw GMs: %s complete, %s pending.",
+    current = [archive[key] for event, _, kind, _ in score_draws if (key := _archive_key(event, kind)) in archive]
+    logger.info("Singles draw GMs: %s complete, %s pending.",
                 sum(item.get("status") == "complete" for item in current),
                 sum(item.get("status") == "pending" for item in current))
     return archive

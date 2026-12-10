@@ -10,6 +10,7 @@ import itf
 import main_draw_wtn
 from draws import _parse_itf_draw
 from generate_run_report import compute_report, render_email_markdown
+from html_generator import _wtn_tstrength_rows
 from itf_wtn import ITFProfileBlocked, refresh_draw_wtn
 from utils import dumps_draws_store_cache, expand_draws_store_cache
 
@@ -552,6 +553,44 @@ def test_pending_itf_tournament_is_retried_after_leaving_calendar(monkeypatch, t
     assert record["status"] == "complete" and record["wtn_gm"] == 9
 
 
+def test_wta_qualifying_is_archived_and_retried_independently(tmp_path, monkeypatch):
+    key = "https://www.wtatennis.com/tournaments/123/test/2026/player-list"
+    main = tournament(("A, Alice", "800000001"))
+    qualifying = tournament(("B, Beatrice", "800000002"))["draws"]["MDS"]
+    doubles = tournament(("C, Carolina", "800000003"))["draws"]["MDS"]
+    published = {"MDS": main["draws"]["MDS"], "QS": qualifying, "MDD": doubles}
+    draw_requests = []
+
+    def fetch_draws(event_key, year, *, draw_types, **options):
+        draw_requests.append((event_key, draw_types))
+        return published
+
+    monkeypatch.setattr(main_draw_wtn, "fetch_tournament_draws", fetch_draws)
+    collected = list(main_draw_wtn.collect_main_draws(
+        None, {"week": {key: {"name": "WTA Example", "level": "WTA 125", "startDate": "2026-10-05"}}}, {}, {},
+    ))
+    assert draw_requests == [(key, ["MDS", "QS"])]
+    profile_requests = []
+
+    def fetch_profile(url):
+        profile_requests.append(url)
+        return 'var props = {"wtnSingles":%s};' % ("9" if "800000001" in url else "null")
+
+    qual_key = key + "#qualifying"
+    archive = refresh(tmp_path, collected, fetch_profile)
+    assert len(profile_requests) == 2 and all("800000003" not in url for url in profile_requests)
+    assert archive[key]["status"] == "complete" and archive[qual_key]["status"] == "pending"
+
+    retried = list(main_draw_wtn.collect_main_draws(
+        None, {}, {}, {}, archive_path=tmp_path / "archive.json",
+    ))
+    assert draw_requests[-1] == (key, ["QS"])
+    updated = refresh(tmp_path, retried, lambda _: 'var props = {"wtnSingles":16};', today=date(2026, 10, 10))
+    assert updated[key] == archive[key]
+    assert updated[qual_key]["status"] == "complete"
+    assert [(row["draw"], row["gm"]) for row in _wtn_tstrength_rows(updated)] == [("MD", 9), ("Q", 16)]
+
+
 def test_wtn_collection_can_poll_early_wta_main_draws(monkeypatch):
     monkeypatch.setattr(draws, "madrid_today", lambda: date(2026, 10, 5))
     calls = []
@@ -573,7 +612,7 @@ def test_wtn_collection_can_poll_early_wta_main_draws(monkeypatch):
         )
     )
     assert collected[0][0] == key
-    assert calls == [("123", "2026", "MDS")]
+    assert calls == [("123", "2026", "MDS"), ("123", "2026", "QS")]
 
 
 def test_wtn_calendar_includes_next_week_itf_events_on_weekdays(monkeypatch):

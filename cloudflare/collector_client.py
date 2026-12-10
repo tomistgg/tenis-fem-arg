@@ -18,6 +18,7 @@ LEASE_ERRORS = (
     "The collector lease is no longer active.",
     "The collector lease changed while saving content.",
 )
+WRITE_RESERVATION_FIELDS = ("normalizedBatches", "sourceUploads", "publicUploads", "releaseMetadata")
 # Actions logs can be public. Never echo an arbitrary response body.
 WORKER_ERRORS = (
     *LEASE_ERRORS,
@@ -47,9 +48,10 @@ def log_workflow_error(message: str) -> None:
 
 
 class CollectorError(RuntimeError):
-    def __init__(self, message: str, status: int | None = None):
+    def __init__(self, message: str, status: int | None = None, *, write_reservation: dict | None = None):
         super().__init__(message)
         self.status = status
+        self.write_reservation = write_reservation
 
 
 class LeaseLost(CollectorError):
@@ -127,6 +129,12 @@ class CollectorClient:
                         message += f" {detail}"
                     if status == 409 and fenced and detail in LEASE_ERRORS:
                         raise LeaseLost(message, status)
+                    reservation = result.get("writeReservation")
+                    if path == "/preflight" and status in {429, 507} and isinstance(reservation, dict) and all(
+                        type(reservation.get(key)) is int and reservation[key] >= 0 for key in WRITE_RESERVATION_FIELDS
+                    ):
+                        known_costs = {key: reservation[key] for key in WRITE_RESERVATION_FIELDS}
+                        raise CollectorError(message, status, write_reservation=known_costs)
                     raise CollectorError(message, status)
                 return result
         except requests.Timeout:

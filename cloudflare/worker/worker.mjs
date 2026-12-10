@@ -4787,27 +4787,32 @@ var DATE = new Intl.DateTimeFormat("en-CA", {
   day: "2-digit"
 });
 async function dueRoster(db, today2, now) {
-  return db.prepare(`SELECT t.tournament_key,t.source,t.name,t.start_date,t.category,t.surface,
-        d.roster_hash,d.payload_json,d.week_number,
-        (SELECT s.source_event_key FROM wtarg_tournament_sources s WHERE s.tournament_key=t.tournament_key
+  return db.prepare(`WITH rosters AS (
+        SELECT t.tournament_key,t.source,t.name,t.start_date,t.category,t.surface,
+            d.draw_code,d.roster_hash,d.payload_json,d.week_number,
+            t.tournament_key || CASE WHEN d.draw_code='QS' THEN ':QS' ELSE '' END AS score_scope
+        FROM wtarg_tournaments t JOIN wtarg_draws d ON d.tournament_key=t.tournament_key
+        WHERE t.start_date BETWEEN ? AND ? AND t.source IN ('itf','wta')
+        AND (d.draw_code='MDS' OR (d.draw_code='QS' AND t.source='wta'))
+        AND d.week_number=0 AND d.roster_hash IS NOT NULL
+        AND d.version=(SELECT max(v.version) FROM wtarg_draws v WHERE v.tournament_key=t.tournament_key
+            AND v.draw_code=d.draw_code AND v.week_number=d.week_number)
+    ) SELECT r.*,
+        (SELECT s.source_event_key FROM wtarg_tournament_sources s WHERE s.tournament_key=r.tournament_key
          AND (instr(s.source_event_key,'https://www.wtatennis.com/tournaments/')=1
          AND substr(s.source_event_key,-12)='/player-list' OR substr(s.source_event_key,1,6)='w-itf-')
          ORDER BY s.source_event_key LIMIT 1) AS source_key,
         score.payload_json AS previous
-        FROM wtarg_tournaments t JOIN wtarg_draws d ON d.tournament_key=t.tournament_key
-        LEFT JOIN wta_refresh_state lease ON lease.kind=? AND lease.scope=t.tournament_key
-        LEFT JOIN wta_snapshots score ON score.kind=? AND score.scope=t.tournament_key
-        WHERE t.start_date BETWEEN ? AND ? AND t.source IN ('itf','wta')
-        AND d.draw_code='MDS' AND d.week_number=0 AND d.roster_hash IS NOT NULL
-        AND d.version=(SELECT max(v.version) FROM wtarg_draws v WHERE v.tournament_key=t.tournament_key
-            AND v.draw_code=d.draw_code AND v.week_number=d.week_number)
-        AND coalesce(lease.next_refresh_at,0)<=?
-        AND NOT EXISTS(SELECT 1 FROM wtarg_tournament_metrics m WHERE m.tournament_key=t.tournament_key
-            AND m.draw_code=d.draw_code AND m.week_number=d.week_number AND m.metric='wtn_gm'
-            AND m.frozen=1 AND m.roster_hash=d.roster_hash)
+        FROM rosters r
+        LEFT JOIN wta_refresh_state lease ON lease.kind=? AND lease.scope=r.score_scope
+        LEFT JOIN wta_snapshots score ON score.kind=? AND score.scope=r.score_scope
+        WHERE coalesce(lease.next_refresh_at,0)<=?
+        AND NOT EXISTS(SELECT 1 FROM wtarg_tournament_metrics m WHERE m.tournament_key=r.tournament_key
+            AND m.draw_code=r.draw_code AND m.week_number=r.week_number AND m.metric='wtn_gm'
+            AND m.frozen=1 AND m.roster_hash=r.roster_hash)
         AND NOT (coalesce(json_extract(score.payload_json,'$.status'),'')='complete'
-            AND json_extract(score.payload_json,'$.rosterHash')=d.roster_hash)
-        ORDER BY lease.next_refresh_at,t.start_date,t.tournament_key LIMIT 1`).bind(KIND6, KIND6, addDays(today2, -21), today2, now).first();
+            AND json_extract(score.payload_json,'$.rosterHash')=r.roster_hash)
+        ORDER BY lease.next_refresh_at,r.start_date,r.score_scope LIMIT 1`).bind(addDays(today2, -21), today2, KIND6, KIND6, now).first();
 }
 async function scheduledWtnScores(env, { now = Date.now() } = {}) {
   const db = env.ENTRY_LISTS_DB;
@@ -4818,12 +4823,13 @@ async function scheduledWtnScores(env, { now = Date.now() } = {}) {
   const accepted = await db.prepare(`INSERT INTO wta_refresh_state(kind,scope,next_refresh_at)
         SELECT ?,?,? WHERE NOT EXISTS(SELECT 1 FROM wta_snapshots WHERE kind='wtarg:admin_lock' AND scope='global')
         ON CONFLICT(kind,scope) DO UPDATE SET next_refresh_at=excluded.next_refresh_at
-        WHERE wta_refresh_state.next_refresh_at<=? RETURNING scope`).bind(KIND6, job.tournament_key, now + RETRY2, now).first();
+        WHERE wta_refresh_state.next_refresh_at<=? RETURNING scope`).bind(KIND6, job.score_scope, now + RETRY2, now).first();
   if (!accepted || !job.source_key) return false;
   const draw = JSON.parse(job.payload_json).draw;
   const players = draw?.players;
   const size = Number(draw?.draw_size);
-  if (!Array.isArray(players) || !players.length || !Array.isArray(draw.byes || []) || !Number.isSafeInteger(size) || size < 8 || size > 128) return false;
+  const qualifying = job.draw_code === "QS";
+  if (!Array.isArray(players) || !players.length || !Array.isArray(draw.byes || []) || !Number.isSafeInteger(size) || size < (qualifying ? 2 : 8) || size > 128) return false;
   const slots = [...players.map((player) => Number(player.pos)), ...(draw.byes || []).map(Number)];
   if (new Set(slots).size !== size || slots.length !== size || slots.some((pos) => !Number.isInteger(pos) || pos < 1 || pos > size)) return false;
   const { results } = await db.prepare(`SELECT e.row_key,e.status,coalesce(
@@ -4833,7 +4839,7 @@ async function scheduledWtnScores(env, { now = Date.now() } = {}) {
             ORDER BY p.observed_on DESC,p.source_player_id LIMIT 1),
         (SELECT p.value FROM wtarg_player_wtn p WHERE ?='itf' AND p.source='itf'
             AND p.source_player_id=e.source_player_id AND p.observed_on BETWEEN ? AND ?)) AS value
-        FROM wtarg_draw_wtn e WHERE e.tournament_key=? AND e.draw_code='MDS' AND e.week_number=? AND e.roster_hash=?
+        FROM wtarg_draw_wtn e WHERE e.tournament_key=? AND e.draw_code=? AND e.week_number=? AND e.roster_hash=?
         LIMIT 129`).bind(
     today2,
     addDays(today2, -5),
@@ -4842,6 +4848,7 @@ async function scheduledWtnScores(env, { now = Date.now() } = {}) {
     addDays(today2, -5),
     today2,
     job.tournament_key,
+    job.draw_code,
     job.week_number,
     job.roster_hash
   ).all();
@@ -4850,14 +4857,15 @@ async function scheduledWtnScores(env, { now = Date.now() } = {}) {
   if (players.some((player) => !bySlot.has(`slot:${player.pos}`))) return false;
   const score = calculateWtnTournamentScore(players.map((player) => bySlot.get(`slot:${player.pos}`)), 0);
   if (!score?.wtn_gm) return false;
+  const key = qualifying ? job.source_key + "#qualifying" : job.source_key;
   const payload = JSON.stringify({
-    key: job.source_key,
+    key,
     name: job.name,
     level: job.category,
     surface: job.surface,
     startDate: job.start_date,
     year: job.start_date.slice(0, 4),
-    draw: "MD",
+    draw: qualifying ? "Q" : "MD",
     gm: score.wtn_gm,
     playerCount: score.playerCount,
     wtnPlayerCount: score.wtnPlayerCount,
@@ -4870,14 +4878,14 @@ async function scheduledWtnScores(env, { now = Date.now() } = {}) {
   const result = await db.prepare(`INSERT INTO wta_snapshots(kind,scope,payload_json,fetched_at)
         SELECT ?,?,?,? WHERE NOT EXISTS(SELECT 1 FROM wta_snapshots WHERE kind='wtarg:admin_lock' AND scope='global')
         ON CONFLICT(kind,scope) DO UPDATE SET payload_json=excluded.payload_json,fetched_at=excluded.fetched_at
-        WHERE wta_snapshots.payload_json IS NOT excluded.payload_json`).bind(KIND6, job.tournament_key, payload, new Date(now).toISOString()).run();
+        WHERE wta_snapshots.payload_json IS NOT excluded.payload_json`).bind(KIND6, job.score_scope, payload, new Date(now).toISOString()).run();
   return result.meta.changes === 1;
 }
 async function wtnScoreResponse(env, year, headers) {
   if (env.WTARG_WTN_SCORES_ENABLED !== "true") return Response.json({ snapshot: null }, { headers });
   const { results } = await env.ENTRY_LISTS_DB.prepare(`SELECT s.payload_json FROM wtarg_tournaments t
-        JOIN wta_snapshots s ON s.kind=? AND s.scope=t.tournament_key
-        WHERE t.start_date>=? AND t.start_date<? ORDER BY t.start_date,t.tournament_key LIMIT 1000`).bind(KIND6, `${year}-01-01`, `${Number(year) + 1}-01-01`).all();
+        JOIN wta_snapshots s ON s.kind=? AND s.scope IN (t.tournament_key, t.tournament_key || ':QS')
+        WHERE t.start_date>=? AND t.start_date<? ORDER BY t.start_date,s.scope LIMIT 1000`).bind(KIND6, `${year}-01-01`, `${Number(year) + 1}-01-01`).all();
   return Response.json({ snapshot: { rows: results.map((row) => JSON.parse(row.payload_json)) } }, { headers });
 }
 
@@ -5388,6 +5396,7 @@ async function immutablePut(db, kind, scope, value, body, now) {
 }
 function getWtargCollectorRoute(pathname) {
   if (pathname === "/wtarg/v1/status") return { operation: "status", method: "GET", public: true };
+  if (pathname === "/wtarg/internal/v1/write-budget") return { operation: "write-budget", method: "GET", public: false };
   const draw = /^\/wtarg\/internal\/v1\/itf-drawsheet\/(\d{1,15}_[MQ]_[012])$/.exec(pathname);
   if (draw) return { operation: "itf-drawsheet", key: draw[1], method: "GET", public: false };
   const match = /^\/wtarg\/internal\/v1\/(claim|heartbeat|preflight|storage|stage|part|delta|rollback|commit|finish|pace|wtn|wtn-page|gc|source(?:\/blobs\/([a-f0-9]{64}))?)$/.exec(pathname);
@@ -5498,12 +5507,21 @@ function collectorWriteBudget(env) {
   }
   return limit;
 }
+var writeBudgetScope = (now) => "write-budget:" + iso6(now).slice(0, 10);
+async function writeBudgetStatus(db, env, now) {
+  const limit = collectorWriteBudget(env);
+  const scope = writeBudgetScope(now);
+  const row = await db.prepare("SELECT payload_json FROM wtarg_source_state WHERE source=? AND scope=?").bind(CONTROL, scope).first();
+  const reserved = row ? parsed(row)?.reserved : 0;
+  if (!Number.isSafeInteger(reserved) || reserved < 0) fail2("Collector write reserve could not be verified.", 503);
+  return { utcDate: iso6(now).slice(0, 10), limit, reserved, remaining: Math.max(0, limit - reserved) };
+}
 function deltaWriteReservation(operations, batches) {
   return operations * 10 + batches * 8;
 }
 async function reserveWrites(db, body, count, env, now, required = count) {
   const limit = collectorWriteBudget(env);
-  const scope = "write-budget:" + iso6(now).slice(0, 10);
+  const scope = writeBudgetScope(now);
   await db.prepare("INSERT OR IGNORE INTO wtarg_source_state(source,scope,payload_json) SELECT ?,?,? WHERE " + fence2).bind(CONTROL, scope, '{"reserved":0}', ...fenceValues2(body, now)).run();
   const reserved = await db.prepare("UPDATE wtarg_source_state SET payload_json=json_set(payload_json,'$.reserved',COALESCE(json_extract(payload_json,'$.reserved'),0)+?) WHERE source=? AND scope=? AND COALESCE(json_extract(payload_json,'$.reserved'),0)+?<=? AND " + fence2 + " RETURNING payload_json").bind(count, CONTROL, scope, required, limit, ...fenceValues2(body, now)).first();
   if (!reserved) fail2("The collector's daily write reserve is exhausted; saved data was kept.", 429);
@@ -5686,13 +5704,20 @@ async function storageProjection(db, manifest, sourceManifest, budget) {
   const metadataGrowthBytes = storageCharge((payloadBytes(manifest) + payloadBytes(sourceManifest) + payloadBytes(budget)) * 3, 12);
   const sourceGrowthBytes = storageCharge(sourceBytes, sourceRows);
   const publicGrowthBytes = storageCharge(publicBytes, publicRows);
-  const reservedWrites = 20 + deltaWriteReservation(budget.operations, budget.batches) + sourceRows * 2 + publicUploads * 4;
+  const writeReservation = {
+    normalizedBatches: deltaWriteReservation(budget.operations, budget.batches),
+    sourceUploads: sourceRows * 2,
+    publicUploads: publicUploads * 4,
+    releaseMetadata: 20
+  };
+  const reservedWrites = Object.values(writeReservation).reduce((total, cost) => total + cost, 0);
   return {
     sourceGrowthBytes,
     publicGrowthBytes,
     normalizedGrowthBytes,
     metadataGrowthBytes,
     reservedWrites,
+    writeReservation,
     projectedGrowthBytes: sourceGrowthBytes + publicGrowthBytes + normalizedGrowthBytes + metadataGrowthBytes
   };
 }
@@ -5714,8 +5739,14 @@ async function preflight(db, env, body, now) {
   }
   if ((await deltaSummary(db, body.jobId)).batches) fail2("Recover pending normalized changes before preparing another plan.", 409);
   const projection = await storageProjection(db, body.manifest, sourceManifest, budget);
-  const capacity = await requireWtargStorage(db, env, projection.projectedGrowthBytes);
-  await reserveWrites(db, body, 4, env, now, projection.reservedWrites);
+  let capacity;
+  try {
+    capacity = await requireWtargStorage(db, env, projection.projectedGrowthBytes);
+    await reserveWrites(db, body, 4, env, now, projection.reservedWrites);
+  } catch (error) {
+    if (error.status === 429 || error.status === 507) error.writeReservation = projection.writeReservation;
+    throw error;
+  }
   await immutablePut(db, "wtarg:collector_preflight", body.jobId, { ...core, projection: { ...projection, ...capacity } }, body, now);
   return { approved: true, ...projection, ...capacity };
 }
@@ -6177,7 +6208,7 @@ async function garbageCollect(db, env, body, now) {
     ...pointerGuards.flatMap(([kind, scope, saved]) => [kind, scope, saved?.payload_json || null])
   ];
   const budgetLimit = collectorWriteBudget(env);
-  const budgetScope = "write-budget:" + iso6(now).slice(0, 10);
+  const budgetScope = writeBudgetScope(now);
   const oldBudget = await db.prepare("SELECT payload_json FROM wtarg_source_state WHERE source=? AND scope=?").bind(CONTROL, budgetScope).first();
   const reserved = parsed(oldBudget)?.reserved || 0;
   const charge = deletions.length * 2 + 12;
@@ -6216,6 +6247,7 @@ async function wtargCollectorResponse(request, env, headers = {}, now = Date.now
       fail2("WTARG migration maintenance is active. Saved data remains available.", 409);
     }
     if (route.operation === "storage") return reply(await wtargStorage(db, env));
+    if (route.operation === "write-budget") return reply(await writeBudgetStatus(db, env, now));
     if (route.operation === "itf-drawsheet") return reply(await readItfDrawSource(db, env, route.key, now));
     if (route.operation === "source" && request.method === "GET") return reply(await privateSource(db, env, route, request));
     const body = await readBody(request);
@@ -6264,7 +6296,10 @@ async function wtargCollectorResponse(request, env, headers = {}, now = Date.now
       }
       return reply({ ...state, error: message }, error.status || 503);
     }
-    return reply({ error: message }, error.status || 503);
+    return reply(
+      { error: message, ...error.writeReservation && { writeReservation: error.writeReservation } },
+      error.status || 503
+    );
   }
 }
 

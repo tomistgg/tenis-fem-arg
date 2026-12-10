@@ -149,7 +149,8 @@
                             for (var row of snapshot.rows) {
                                 if (row.year !== selectedYear || typeof row.key !== 'string' || typeof row.name !== 'string' ||
                                     typeof row.level !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(row.startDate) ||
-                                    !Number.isFinite(row.gm) || row.gm <= 0 || row.gm > 40 || row.draw !== 'MD') continue;
+                                    !Number.isFinite(row.gm) || row.gm <= 0 || row.gm > 40 ||
+                                    (row.draw !== 'MD' && row.draw !== 'Q')) continue;
                                 var key = keyFor(row);
                                 var saved = archived.get(key);
                                 if (saved?.status === 'complete') continue;

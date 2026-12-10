@@ -9,28 +9,33 @@ const DATE = new Intl.DateTimeFormat("en-CA", {
 });
 
 async function dueRoster(db, today, now) {
-    return db.prepare(`SELECT t.tournament_key,t.source,t.name,t.start_date,t.category,t.surface,
-        d.roster_hash,d.payload_json,d.week_number,
-        (SELECT s.source_event_key FROM wtarg_tournament_sources s WHERE s.tournament_key=t.tournament_key
+    return db.prepare(`WITH rosters AS (
+        SELECT t.tournament_key,t.source,t.name,t.start_date,t.category,t.surface,
+            d.draw_code,d.roster_hash,d.payload_json,d.week_number,
+            t.tournament_key || CASE WHEN d.draw_code='QS' THEN ':QS' ELSE '' END AS score_scope
+        FROM wtarg_tournaments t JOIN wtarg_draws d ON d.tournament_key=t.tournament_key
+        WHERE t.start_date BETWEEN ? AND ? AND t.source IN ('itf','wta')
+        AND (d.draw_code='MDS' OR (d.draw_code='QS' AND t.source='wta'))
+        AND d.week_number=0 AND d.roster_hash IS NOT NULL
+        AND d.version=(SELECT max(v.version) FROM wtarg_draws v WHERE v.tournament_key=t.tournament_key
+            AND v.draw_code=d.draw_code AND v.week_number=d.week_number)
+    ) SELECT r.*,
+        (SELECT s.source_event_key FROM wtarg_tournament_sources s WHERE s.tournament_key=r.tournament_key
          AND (instr(s.source_event_key,'https://www.wtatennis.com/tournaments/')=1
          AND substr(s.source_event_key,-12)='/player-list' OR substr(s.source_event_key,1,6)='w-itf-')
          ORDER BY s.source_event_key LIMIT 1) AS source_key,
         score.payload_json AS previous
-        FROM wtarg_tournaments t JOIN wtarg_draws d ON d.tournament_key=t.tournament_key
-        LEFT JOIN wta_refresh_state lease ON lease.kind=? AND lease.scope=t.tournament_key
-        LEFT JOIN wta_snapshots score ON score.kind=? AND score.scope=t.tournament_key
-        WHERE t.start_date BETWEEN ? AND ? AND t.source IN ('itf','wta')
-        AND d.draw_code='MDS' AND d.week_number=0 AND d.roster_hash IS NOT NULL
-        AND d.version=(SELECT max(v.version) FROM wtarg_draws v WHERE v.tournament_key=t.tournament_key
-            AND v.draw_code=d.draw_code AND v.week_number=d.week_number)
-        AND coalesce(lease.next_refresh_at,0)<=?
-        AND NOT EXISTS(SELECT 1 FROM wtarg_tournament_metrics m WHERE m.tournament_key=t.tournament_key
-            AND m.draw_code=d.draw_code AND m.week_number=d.week_number AND m.metric='wtn_gm'
-            AND m.frozen=1 AND m.roster_hash=d.roster_hash)
+        FROM rosters r
+        LEFT JOIN wta_refresh_state lease ON lease.kind=? AND lease.scope=r.score_scope
+        LEFT JOIN wta_snapshots score ON score.kind=? AND score.scope=r.score_scope
+        WHERE coalesce(lease.next_refresh_at,0)<=?
+        AND NOT EXISTS(SELECT 1 FROM wtarg_tournament_metrics m WHERE m.tournament_key=r.tournament_key
+            AND m.draw_code=r.draw_code AND m.week_number=r.week_number AND m.metric='wtn_gm'
+            AND m.frozen=1 AND m.roster_hash=r.roster_hash)
         AND NOT (coalesce(json_extract(score.payload_json,'$.status'),'')='complete'
-            AND json_extract(score.payload_json,'$.rosterHash')=d.roster_hash)
-        ORDER BY lease.next_refresh_at,t.start_date,t.tournament_key LIMIT 1`)
-        .bind(KIND, KIND, addDays(today, -21), today, now).first();
+            AND json_extract(score.payload_json,'$.rosterHash')=r.roster_hash)
+        ORDER BY lease.next_refresh_at,r.start_date,r.score_scope LIMIT 1`)
+        .bind(addDays(today, -21), today, KIND, KIND, now).first();
 }
 
 export async function scheduledWtnScores(env, { now = Date.now() } = {}) {
@@ -43,14 +48,15 @@ export async function scheduledWtnScores(env, { now = Date.now() } = {}) {
         SELECT ?,?,? WHERE NOT EXISTS(SELECT 1 FROM wta_snapshots WHERE kind='wtarg:admin_lock' AND scope='global')
         ON CONFLICT(kind,scope) DO UPDATE SET next_refresh_at=excluded.next_refresh_at
         WHERE wta_refresh_state.next_refresh_at<=? RETURNING scope`)
-        .bind(KIND, job.tournament_key, now + RETRY, now).first();
+        .bind(KIND, job.score_scope, now + RETRY, now).first();
     if (!accepted || !job.source_key) return false;
 
     const draw = JSON.parse(job.payload_json).draw;
     const players = draw?.players;
     const size = Number(draw?.draw_size);
+    const qualifying = job.draw_code === "QS";
     if (!Array.isArray(players) || !players.length || !Array.isArray(draw.byes || []) ||
-        !Number.isSafeInteger(size) || size < 8 || size > 128) return false;
+        !Number.isSafeInteger(size) || size < (qualifying ? 2 : 8) || size > 128) return false;
     const slots = [...players.map(player => Number(player.pos)), ...(draw.byes || []).map(Number)];
     if (new Set(slots).size !== size || slots.length !== size ||
         slots.some(pos => !Number.isInteger(pos) || pos < 1 || pos > size)) return false;
@@ -62,16 +68,17 @@ export async function scheduledWtnScores(env, { now = Date.now() } = {}) {
             ORDER BY p.observed_on DESC,p.source_player_id LIMIT 1),
         (SELECT p.value FROM wtarg_player_wtn p WHERE ?='itf' AND p.source='itf'
             AND p.source_player_id=e.source_player_id AND p.observed_on BETWEEN ? AND ?)) AS value
-        FROM wtarg_draw_wtn e WHERE e.tournament_key=? AND e.draw_code='MDS' AND e.week_number=? AND e.roster_hash=?
+        FROM wtarg_draw_wtn e WHERE e.tournament_key=? AND e.draw_code=? AND e.week_number=? AND e.roster_hash=?
         LIMIT 129`).bind(today, addDays(today, -5), today, job.source, addDays(today, -5), today,
-        job.tournament_key, job.week_number, job.roster_hash).all();
+        job.tournament_key, job.draw_code, job.week_number, job.roster_hash).all();
     if (results.length !== players.length || results.some(row => row.status === "qualifier")) return false;
     const bySlot = new Map(results.map(row => [row.row_key, row.value]));
     if (players.some(player => !bySlot.has(`slot:${player.pos}`))) return false;
     const score = calculateWtnTournamentScore(players.map(player => bySlot.get(`slot:${player.pos}`)), 0);
     if (!score?.wtn_gm) return false;
-    const payload = JSON.stringify({ key: job.source_key, name: job.name, level: job.category, surface: job.surface,
-        startDate: job.start_date, year: job.start_date.slice(0, 4), draw: "MD", gm: score.wtn_gm,
+    const key = qualifying ? job.source_key + "#qualifying" : job.source_key;
+    const payload = JSON.stringify({ key, name: job.name, level: job.category, surface: job.surface,
+        startDate: job.start_date, year: job.start_date.slice(0, 4), draw: qualifying ? "Q" : "MD", gm: score.wtn_gm,
         playerCount: score.playerCount, wtnPlayerCount: score.wtnPlayerCount, status: score.status,
         drawSize: size, rosterHash: job.roster_hash });
     if (payload === job.previous) return false;
@@ -80,15 +87,15 @@ export async function scheduledWtnScores(env, { now = Date.now() } = {}) {
         SELECT ?,?,?,? WHERE NOT EXISTS(SELECT 1 FROM wta_snapshots WHERE kind='wtarg:admin_lock' AND scope='global')
         ON CONFLICT(kind,scope) DO UPDATE SET payload_json=excluded.payload_json,fetched_at=excluded.fetched_at
         WHERE wta_snapshots.payload_json IS NOT excluded.payload_json`)
-        .bind(KIND, job.tournament_key, payload, new Date(now).toISOString()).run();
+        .bind(KIND, job.score_scope, payload, new Date(now).toISOString()).run();
     return result.meta.changes === 1;
 }
 
 export async function wtnScoreResponse(env, year, headers) {
     if (env.WTARG_WTN_SCORES_ENABLED !== "true") return Response.json({ snapshot: null }, { headers });
     const { results } = await env.ENTRY_LISTS_DB.prepare(`SELECT s.payload_json FROM wtarg_tournaments t
-        JOIN wta_snapshots s ON s.kind=? AND s.scope=t.tournament_key
-        WHERE t.start_date>=? AND t.start_date<? ORDER BY t.start_date,t.tournament_key LIMIT 1000`)
+        JOIN wta_snapshots s ON s.kind=? AND s.scope IN (t.tournament_key, t.tournament_key || ':QS')
+        WHERE t.start_date>=? AND t.start_date<? ORDER BY t.start_date,s.scope LIMIT 1000`)
         .bind(KIND, `${year}-01-01`, `${Number(year) + 1}-01-01`).all();
     return Response.json({ snapshot: { rows: results.map(row => JSON.parse(row.payload_json)) } }, { headers });
 }

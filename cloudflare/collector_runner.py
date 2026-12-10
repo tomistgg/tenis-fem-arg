@@ -349,6 +349,64 @@ def normalization_budget(batches: list[list[dict]]) -> dict:
             "bytes": sum((len(encoded(batch)) * 101 + 99) // 100 + 1024 for batch in batches)}
 
 
+def read_write_budget(client: CollectorClient) -> dict | None:
+    try:
+        budget = client.call("GET", "/write-budget")
+        utc_date = date.fromisoformat(budget["utcDate"])
+    except (CollectorError, KeyError, TypeError, ValueError):
+        return None
+    limit, reserved, remaining = (budget.get(key) for key in ("limit", "reserved", "remaining"))
+    if (all(type(value) is int and value >= 0 for value in (limit, reserved, remaining))
+            and remaining == max(0, limit - reserved)):
+        return {"utcDate": utc_date.isoformat(), "limit": limit, "reserved": reserved, "remaining": remaining}
+    return None
+
+
+def write_budget_lines(summary: dict) -> list[str]:
+    plan = summary.get("normalized_delta")
+    if not plan:
+        return []
+    estimated, limit = plan["estimatedWrites"], plan["planningAllowance"]
+    headroom = limit - estimated
+    lines = ["", "### Write budget",
+             f"- The normalized plan calls for **{estimated:,} estimated writes** "
+             f"across {plan['operations']:,} row changes."]
+    if headroom < 0:
+        lines.append(f"- The plan exceeds the **{limit:,}-write local limit** by **{-headroom:,} writes**.")
+    else:
+        lines.append(f"- The plan leaves **{headroom:,} writes** under the **{limit:,}-write local limit**.")
+    budget = summary.get("daily_write_budget")
+    if budget:
+        lines.append(f"- At planning time, **{budget['remaining']:,} of {budget['limit']:,} writes** remained "
+                     f"in the collector's daily reserve ({budget['utcDate']} UTC).")
+    else:
+        lines.append("- The collector's remaining daily write reserve was unavailable.")
+    table_writes = plan["estimatedWritesByTable"]
+    if table_writes:
+        lines.append("- Estimated writes by table")
+    for table, cost in sorted(table_writes.items(), key=lambda item: (-item[1], item[0])):
+        name = table.removeprefix("wtarg_").replace("_", " ").capitalize()
+        rows = plan["operationsByTable"][table]
+        lines.append(f"  - {name} (**{cost:,} estimated writes** across {rows:,} row changes)")
+
+    storage_plan = summary.get("storage_plan", {})
+    reservation = storage_plan.get("writeReservation") or summary.get("refused_write_reservation")
+    total = sum(reservation.values()) if reservation else storage_plan.get("reservedWrites")
+    if total is not None:
+        lines.append(f"- The Worker projected a **{total:,}-write reservation** for the full release.")
+        if budget:
+            remaining = budget["remaining"] - total
+            if remaining < 0:
+                lines.append(f"- The full release is **{-remaining:,} writes** over the available daily reserve.")
+            else:
+                lines.append(f"- The full release would leave **{remaining:,} writes** in the daily reserve.")
+    if reservation:
+        for key, label in (("normalizedBatches", "Normalized batches"), ("sourceUploads", "Source uploads"),
+                           ("publicUploads", "Public data uploads"), ("releaseMetadata", "Release metadata")):
+            lines.append(f"  - {label} (**{reservation[key]:,} reserved writes**)")
+    return lines
+
+
 def write_private_report(summary: dict) -> None:
     from execution_analysis import render_status_markdown, wtn_alert_lines
 
@@ -394,6 +452,7 @@ def write_private_report(summary: dict) -> None:
     if summary.get("pending_wtn_observations"):
         lines.append(f"- {len(summary['pending_wtn_observations'])} verified singles WTN observations "
                      "remain in private recovery.")
+    lines.extend(write_budget_lines(summary))
     EMAIL.parent.mkdir(parents=True, exist_ok=True)
     EMAIL.write_text("\n".join(lines) + "\n", encoding="utf-8")
     _atomic_json(SUMMARY, summary)
@@ -575,6 +634,7 @@ def collect(*, client: CollectorClient | None = None, pipeline=run_pipeline, ass
         updated_source["rankingCheckpointWeeks"] = runtime_ranking_archives(
             before_model, after_model, source.get("rankingCheckpointWeeks", {}),
         )
+        summary["daily_write_budget"] = read_write_budget(client)
         plan = write_delta_plan(before_model, after_model, work / "normalized-deltas.json",
                                 checkpoint_entry_baselines=True)
         summary["normalized_delta"] = plan
@@ -655,6 +715,10 @@ def collect(*, client: CollectorClient | None = None, pipeline=run_pipeline, ass
         else:
             summary["error"] = str(error)[:500]
         summary["failure_phase"] = phase
+        if isinstance(error, DeltaBudgetExceeded):
+            summary["normalized_delta"] = error.plan
+        if isinstance(error, CollectorError) and error.write_reservation:
+            summary["refused_write_reservation"] = error.write_reservation
         if isinstance(error, (CollectorError, DeltaBudgetExceeded, KeyboardInterrupt, SystemExit)):
             summary["failure_reason"] = summary["error"]
         else:

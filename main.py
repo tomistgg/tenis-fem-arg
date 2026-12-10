@@ -2568,7 +2568,7 @@ def main():
                        prefetched_itf_draws, active_draw_keys)
 
     # WTN history covers all tournaments before website visibility/pruning.
-    # Main draws without ARG players are fetched separately from the site's
+    # Scoring rosters without ARG players are fetched separately from the site's
     # nationality-filtered draw pipeline, including hidden WTA tournaments.
     if not skip_draws_fetch and not args.skip_wtn:
         from main_draw_wtn import (
@@ -2601,7 +2601,7 @@ def main():
         )
 
     if not skip_draws_fetch and not args.skip_wtn and os.getenv("WTARG_WTN_SCORES_MANAGED") != "1":
-        logger.info("Archiving main-draw WTN geometric means for all tournaments...")
+        logger.info("Archiving singles WTN geometric means for main draws and WTA qualifying...")
         refresh_main_draw_wtn(
             main_draws,
             os.path.join(DATA_DIR, ARCHIVE_FILENAME),
@@ -2620,10 +2620,11 @@ def main():
         meta = tournament.get("meta") or tournament
         last_tournament_date = max(str(meta.get("startDate") or "")[:10], str(meta.get("endDate") or "")[:10])
         if last_tournament_date >= previous_monday_text:
+            singles = {**((draws_store.get(key) or {}).get("draws") or {}), **(tournament.get("draws") or {})}
             wtn_draw_history[key] = {
                 "meta": {"startDate": meta.get("startDate"), "endDate": meta.get("endDate")},
                 "draws": {kind: {field: draw[field] for field in ("players", "byes", "draw_size") if field in draw}
-                          for kind, draw in (tournament.get("draws") or {}).items() if kind in {"MDS", "QS"}},
+                          for kind, draw in singles.items() if draw and kind in {"MDS", "QS"}},
             }
     wtn_draw_history = {
         key: tournament for key, tournament in wtn_draw_history.items()

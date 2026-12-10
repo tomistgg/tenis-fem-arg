@@ -616,6 +616,11 @@ test("preflight leaves the saved release intact when the full update exceeds tod
     await f.db.prepare("INSERT INTO wtarg_source_state(source,scope,payload_json) VALUES('wtarg:collector',?,?) " +
         "ON CONFLICT(source,scope) DO UPDATE SET payload_json=excluded.payload_json")
         .bind("write-budget:2026-11-14", json({ reserved })).run();
+    const budget = await f.call("write-budget", undefined, nearMidnight);
+    assert.equal(budget.status, 200);
+    assert.deepEqual(budget.data, { utcDate: "2026-11-14", limit: DEFAULT_COLLECTOR_WRITE_BUDGET,
+        reserved, remaining: DEFAULT_COLLECTOR_WRITE_BUDGET - reserved });
+    assert.equal((await f.call("write-budget", undefined, nearMidnight, { headers: { Authorization: "" } })).status, 401);
     const body = { ...lease, manifest: f.manifest(), sourceManifest: f.source,
         deltaBudget: { operations: 5687, batches: 711, bytes: 1000000 } };
     const refused = await f.call("preflight", body, nearMidnight);
@@ -624,9 +629,16 @@ test("preflight leaves the saved release intact when the full update exceeds tod
     assert.equal(await f.db.prepare("SELECT 1 FROM wta_snapshots WHERE kind='wtarg:collector_preflight' AND scope=?")
         .bind(lease.jobId).first(), null);
     assert.equal((await f.call("/wtarg/v1/status", undefined, nearMidnight)).data.currentReleaseId, oldId);
+    assert.deepEqual((await f.call("write-budget", undefined, nearMidnight + 1000)).data,
+        { utcDate: "2026-11-15", limit: DEFAULT_COLLECTOR_WRITE_BUDGET, reserved: 0, remaining: DEFAULT_COLLECTOR_WRITE_BUDGET });
+    assert.equal(await f.db.prepare("SELECT 1 FROM wtarg_source_state WHERE source='wtarg:collector' AND scope=?")
+        .bind("write-budget:2026-11-15").first(), null);
     const accepted = await f.call("preflight", body, nearMidnight + 1000);
     assert.equal(accepted.status, 200, json(accepted.data));
     assert.equal(accepted.data.reservedWrites, 62558 + 20 + 4 * Object.keys(f.texts).length);
+    assert.deepEqual(refused.data.writeReservation, { normalizedBatches: 62558, sourceUploads: 0,
+        publicUploads: 4 * Object.keys(f.texts).length, releaseMetadata: 20 });
+    assert.deepEqual(accepted.data.writeReservation, refused.data.writeReservation);
 });
 
 test("write budget exhaustion keeps the old accepted version and does not prevent prepaid rollback", async t => {

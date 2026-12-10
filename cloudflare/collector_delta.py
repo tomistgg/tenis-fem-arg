@@ -24,6 +24,10 @@ MAX_BATCH_BYTES = 850000
 class DeltaBudgetExceeded(ValueError):
     """The local normalized plan exceeded the write allowance."""
 
+    def __init__(self, plan: dict):
+        super().__init__(f"Normalized changes exceed the local {plan['planningAllowance']:,}-write planning limit.")
+        self.plan = plan
+
 
 def _readonly(path: Path) -> sqlite3.Connection:
     return sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)
@@ -248,11 +252,17 @@ def write_delta_plan(before_path: Path, after_path: Path, target: Path, *, max_w
     batches, batch, size, estimated = [], [], 0, 0
     changes = Counter()
     with closing(_readonly(before_path)) as db:
-        index_cost = {table: 1 + len(db.execute(f'PRAGMA index_list("{table}")').fetchall()) for table in TABLES}
+        write_cost = {table: 5 + len(db.execute(f'PRAGMA index_list("{table}")').fetchall()) for table in TABLES}
     for operation in delta_operations(before_path, after_path):
         if (checkpoint_entry_baselines and operation["table"] == "wtarg_entry_changes"
                 and operation["after"] is not None and operation["after"]["action"] == "baseline"):
             # The lossless source checkpoint already keeps every last-seen entry.
+            continue
+        table = operation["table"]
+        changes[table] += 1
+        estimated += write_cost[table]
+        if estimated > max_writes:
+            # Finish counting the proposal without holding an oversized batch plan in memory.
             continue
         body = json_text(operation)
         encoded_size = len(body.encode("utf-8"))
@@ -263,14 +273,13 @@ def write_delta_plan(before_path: Path, after_path: Path, target: Path, *, max_w
             batch, size = [], 0
         batch.append(operation)
         size += encoded_size
-        table = operation["table"]
-        changes[table] += 1
-        estimated += index_cost[table] + 4
-        if estimated > max_writes:
-            raise DeltaBudgetExceeded(f"Normalized changes exceed the local {max_writes:,}-write planning limit.")
+    plan = {"operations": changes.total(), "operationsByTable": dict(changes),
+            "estimatedWrites": estimated, "planningAllowance": max_writes,
+            "estimatedWritesByTable": {table: count * write_cost[table] for table, count in changes.items()}}
+    if estimated > max_writes:
+        raise DeltaBudgetExceeded(plan)
     if batch:
         batches.append(batch)
     with target.open("x", encoding="utf-8") as handle:
         json.dump(batches, handle, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
-    return {"operations": changes.total(), "operationsByTable": dict(changes), "batches": len(batches),
-            "estimatedWrites": estimated, "planningAllowance": max_writes, "path": str(target)}
+    return {**plan, "batches": len(batches), "path": str(target)}

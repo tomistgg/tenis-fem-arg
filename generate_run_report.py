@@ -463,6 +463,8 @@ def build_row_key(row, headers, source=None):
 
 
 def compute_report(before_dir, after_dir, *, sync_identities=True, today=None):
+    from main_draw_wtn import _archive_key
+
     report = {
         "withdrawals": [],
         "new_entry_lists": [],
@@ -492,7 +494,7 @@ def compute_report(before_dir, after_dir, *, sync_identities=True, today=None):
 
     def tournament_is_current(group):
         key = str(group.get("tournament_key") or "")
-        archived = main_draw_archive.get(key, {})
+        archived = main_draw_archive.get(_archive_key(key, group.get("draw")), {})
         end_date = str(archived.get("endDate") or "")[:10]
         try:
             return not end_date or datetime.fromisoformat(end_date).date() >= today

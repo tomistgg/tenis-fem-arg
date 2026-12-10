@@ -128,4 +128,31 @@ test("the Worker scores saved singles rosters without requesting profiles or ove
         expected_count,covered_count,frozen,roster_hash,formula_version)
         VALUES (?,'MDS','wtn_gm',1,'complete',20,7,7,1,'roster','reviewed')`).bind(key).run();
     assert.equal(await scheduledWtnScores(env, { now: times.now + 24 * 3600000 }), false);
+
+    const wtaKey = "wta:123:2026";
+    const wtaSource = "https://www.wtatennis.com/tournaments/123/test/2026/player-list";
+    await db.prepare(`INSERT INTO wtarg_tournaments(tournament_key,source,name,start_date,category,updated_at)
+        VALUES (?,'wta','WTA Event',?,'WTA 125',?)`).bind(wtaKey, week, week).run();
+    await db.prepare("INSERT INTO wtarg_tournament_sources(source,source_event_key,tournament_key) VALUES('wta',?,?)")
+        .bind(wtaSource, wtaKey).run();
+    for (const [tournament, code, size, wtn] of [[key, "QS", 8, 24], [wtaKey, "MDS", 8, 20], [wtaKey, "QS", 4, 12]]) {
+        const roster = { draw_size: size, players: draw.players.slice(0, size - 1), byes: [size] };
+        await db.prepare(`INSERT INTO wtarg_draws(tournament_key,draw_code,version,status,roster_hash,payload_json)
+            VALUES (?,?,1,'active','roster',?)`).bind(tournament, code, JSON.stringify({ draw: roster })).run();
+        for (const { pos } of roster.players) {
+            await db.prepare(`INSERT INTO wtarg_draw_wtn(tournament_key,draw_code,roster_hash,row_key,
+                name,value,observed_on,status) VALUES (?,?,'roster',?,?,?,?,'observed')`)
+                .bind(tournament, code, `slot:${pos}`, `Player ${pos}`, wtn, week).run();
+        }
+    }
+    assert.equal(await scheduledWtnScores(env, times), true);
+    assert.equal(await scheduledWtnScores(env, times), true);
+    assert.equal(await scheduledWtnScores(env, times), false);
+    const response = await wtargDataResponse(new Request("https://local.test/wtarg/v1/wtn-scores/2026"), env);
+    const { rows } = (await response.json()).snapshot;
+    assert.deepEqual(rows.map(({ key, draw, gm }) => [key, draw, gm]), [
+        [eventKey, "MD", gm],
+        [wtaSource, "MD", 20],
+        [wtaSource + "#qualifying", "Q", 12],
+    ]);
 });

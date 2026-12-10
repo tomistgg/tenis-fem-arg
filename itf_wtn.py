@@ -777,7 +777,7 @@ def refresh_draw_wtn(
     require_previous_week_draw=False, recent_draws=None, **profile_options
 ):
     """Refresh stale or missing WTNs for active singles draws, never doubles."""
-    from main_draw_wtn import _draw_observation, _player_name, _resolve_player, _roster
+    from main_draw_wtn import _archive_key, _draw_observation, _player_name, _resolve_player, _roster, _score_draws
     from run_state import report_run_issue
 
     today = today or madrid_today()
@@ -794,27 +794,27 @@ def refresh_draw_wtn(
         if archive_path and Path(archive_path).exists() else {}
     )
     # Pending GM draws can be hidden on the website or outside the active week.
+    main_draws = list(main_draws or ())
     pending = []
-    for key, tournament in main_draws or []:
-        _, _, fingerprint = _roster((tournament.get("draws") or {}).get("MDS") or {})
-        previous = archive.get(key, {})
-        if previous.get("status") != "complete" or previous.get("rosterHash") != fingerprint:
-            pending.append((key, tournament))
+    for key, tournament in main_draws:
+        pending_draws = {}
+        for kind, draw in _score_draws(key, tournament):
+            previous = archive.get(_archive_key(key, kind), {})
+            if previous.get("status") != "complete" or previous.get("rosterHash") != _roster(draw)[2]:
+                pending_draws[kind] = draw
+        if pending_draws:
+            pending.append((key, {**tournament, "draws": pending_draws}))
     all_draws = [
         *((key, tournament, False) for key, tournament in (draws_store or {}).items()),
         *((key, tournament, True) for key, tournament in pending),
     ]
-    eligibility = (
-        SinglesRefreshEligibility(
-            [*((key, tournament) for key, tournament, _ in all_draws), *(recent_draws or [])], today, resolver
-        )
-        if require_previous_week_draw else None
-    )
+    eligibility_draws = [*(draws_store or {}).items(), *main_draws, *(recent_draws or [])]
+    eligibility = SinglesRefreshEligibility(eligibility_draws, today, resolver) if require_previous_week_draw else None
     eligible_ids = set(eligibility.players) if eligibility is not None else None
     for key, tournament, for_gm in all_draws:
         meta = tournament.get("meta") or tournament
         for kind, draw in (tournament.get("draws") or {}).items():
-            if kind not in {"MDS", "QS"} or (for_gm and kind != "MDS"):
+            if kind not in {"MDS", "QS"}:
                 continue
             if singles_draw_finished(tournament, kind, today=today):
                 continue
@@ -850,8 +850,7 @@ def refresh_draw_wtn(
         include_entry_players=include_entry_players, draw_players=list(targets.values()), check_new_entry_lists=False,
         profile_failures=failures,
         include_itf_entry_players=include_entry_players,
-        recent_draws=[*((key, tournament) for key, tournament, _ in all_draws), *(recent_draws or [])]
-        if require_previous_week_draw else None,
+        recent_draws=eligibility_draws if require_previous_week_draw else None,
         **profile_options,
     )
     if include_entry_players:

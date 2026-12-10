@@ -97,6 +97,7 @@ async function immutablePut(db, kind, scope, value, body, now) {
 
 export function getWtargCollectorRoute(pathname) {
     if (pathname === "/wtarg/v1/status") return { operation: "status", method: "GET", public: true };
+    if (pathname === "/wtarg/internal/v1/write-budget") return { operation: "write-budget", method: "GET", public: false };
     const draw = /^\/wtarg\/internal\/v1\/itf-drawsheet\/(\d{1,15}_[MQ]_[012])$/.exec(pathname);
     if (draw) return { operation: "itf-drawsheet", key: draw[1], method: "GET", public: false };
     const match = /^\/wtarg\/internal\/v1\/(claim|heartbeat|preflight|storage|stage|part|delta|rollback|commit|finish|pace|wtn|wtn-page|gc|source(?:\/blobs\/([a-f0-9]{64}))?)$/.exec(pathname);
@@ -186,13 +187,25 @@ function collectorWriteBudget(env) {
     return limit;
 }
 
+const writeBudgetScope = now => "write-budget:" + iso(now).slice(0, 10);
+
+async function writeBudgetStatus(db, env, now) {
+    const limit = collectorWriteBudget(env);
+    const scope = writeBudgetScope(now);
+    const row = await db.prepare("SELECT payload_json FROM wtarg_source_state WHERE source=? AND scope=?")
+        .bind(CONTROL, scope).first();
+    const reserved = row ? parsed(row)?.reserved : 0;
+    if (!Number.isSafeInteger(reserved) || reserved < 0) fail("Collector write reserve could not be verified.", 503);
+    return { utcDate: iso(now).slice(0, 10), limit, reserved, remaining: Math.max(0, limit - reserved) };
+}
+
 function deltaWriteReservation(operations, batches) {
     return operations * 10 + batches * 8;
 }
 
 async function reserveWrites(db, body, count, env, now, required = count) {
     const limit = collectorWriteBudget(env);
-    const scope = "write-budget:" + iso(now).slice(0, 10);
+    const scope = writeBudgetScope(now);
     await db.prepare("INSERT OR IGNORE INTO wtarg_source_state(source,scope,payload_json) SELECT ?,?,? WHERE " + fence)
         .bind(CONTROL, scope, '{"reserved":0}', ...fenceValues(body, now)).run();
     const reserved = await db.prepare("UPDATE wtarg_source_state SET payload_json=json_set(payload_json,'$.reserved'," +
@@ -412,9 +425,10 @@ async function storageProjection(db, manifest, sourceManifest, budget) {
     const metadataGrowthBytes = storageCharge((payloadBytes(manifest) + payloadBytes(sourceManifest) + payloadBytes(budget)) * 3, 12);
     const sourceGrowthBytes = storageCharge(sourceBytes, sourceRows);
     const publicGrowthBytes = storageCharge(publicBytes, publicRows);
-    // Include preflight, stage and commit alongside the batches and any missing uploads.
-    const reservedWrites = 20 + deltaWriteReservation(budget.operations, budget.batches) + sourceRows * 2 + publicUploads * 4;
-    return { sourceGrowthBytes, publicGrowthBytes, normalizedGrowthBytes, metadataGrowthBytes, reservedWrites,
+    const writeReservation = { normalizedBatches: deltaWriteReservation(budget.operations, budget.batches),
+        sourceUploads: sourceRows * 2, publicUploads: publicUploads * 4, releaseMetadata: 20 };
+    const reservedWrites = Object.values(writeReservation).reduce((total, cost) => total + cost, 0);
+    return { sourceGrowthBytes, publicGrowthBytes, normalizedGrowthBytes, metadataGrowthBytes, reservedWrites, writeReservation,
         projectedGrowthBytes: sourceGrowthBytes + publicGrowthBytes + normalizedGrowthBytes + metadataGrowthBytes };
 }
 
@@ -437,8 +451,14 @@ async function preflight(db, env, body, now) {
     }
     if ((await deltaSummary(db, body.jobId)).batches) fail("Recover pending normalized changes before preparing another plan.", 409);
     const projection = await storageProjection(db, body.manifest, sourceManifest, budget);
-    const capacity = await requireWtargStorage(db, env, projection.projectedGrowthBytes);
-    await reserveWrites(db, body, 4, env, now, projection.reservedWrites);
+    let capacity;
+    try {
+        capacity = await requireWtargStorage(db, env, projection.projectedGrowthBytes);
+        await reserveWrites(db, body, 4, env, now, projection.reservedWrites);
+    } catch (error) {
+        if (error.status === 429 || error.status === 507) error.writeReservation = projection.writeReservation;
+        throw error;
+    }
     await immutablePut(db, "wtarg:collector_preflight", body.jobId, { ...core, projection: { ...projection, ...capacity } }, body, now);
     return { approved: true, ...projection, ...capacity };
 }
@@ -859,7 +879,7 @@ async function garbageCollect(db, env, body, now) {
     const values = [row?.payload_json || null, row?.lease_token || null, row?.lease_until ?? null,
         ...pointerGuards.flatMap(([kind, scope, saved]) => [kind, scope, saved?.payload_json || null])];
     const budgetLimit = collectorWriteBudget(env);
-    const budgetScope = "write-budget:" + iso(now).slice(0, 10);
+    const budgetScope = writeBudgetScope(now);
     const oldBudget = await db.prepare("SELECT payload_json FROM wtarg_source_state WHERE source=? AND scope=?")
         .bind(CONTROL, budgetScope).first();
     const reserved = parsed(oldBudget)?.reserved || 0;
@@ -908,6 +928,7 @@ export async function wtargCollectorResponse(request, env, headers = {}, now = D
             fail("WTARG migration maintenance is active. Saved data remains available.", 409);
         }
         if (route.operation === "storage") return reply(await wtargStorage(db, env));
+        if (route.operation === "write-budget") return reply(await writeBudgetStatus(db, env, now));
         if (route.operation === "itf-drawsheet") return reply(await readItfDrawSource(db, env, route.key, now));
         if (route.operation === "source" && request.method === "GET") return reply(await privateSource(db, env, route, request));
         const body = await readBody(request);
@@ -951,6 +972,7 @@ export async function wtargCollectorResponse(request, env, headers = {}, now = D
             let state = {}; try { state = await statusState(env.ENTRY_LISTS_DB, env, now); } catch {}
             return reply({ ...state, error: message }, error.status || 503);
         }
-        return reply({ error: message }, error.status || 503);
+        return reply({ error: message, ...(error.writeReservation && { writeReservation: error.writeReservation }) },
+            error.status || 503);
     }
 }
