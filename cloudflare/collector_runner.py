@@ -610,8 +610,14 @@ def collect(*, client: CollectorClient | None = None, pipeline=run_pipeline, ass
                 needs_finish = False
                 summary.update(status="success", notification_needed=False, unchanged=True)
                 return summary
+        from cloudflare.import_catalog import legacy_calendar_positions
+
+        calendar_positions = source.get("calendarPositions")
         before_model = normalized_model(work / "before", work / "models/before", normalized_at,
-                                        source.get("rankingCheckpointWeeks", {}))
+                                        source.get("rankingCheckpointWeeks", {}), calendar_positions=calendar_positions)
+        if calendar_positions is None:
+            calendar_positions = legacy_calendar_positions(work / "before")
+        updated_source["calendarPositions"] = calendar_positions
         from cloudflare.canonical_keys import apply_key_overrides, reconcile_canonical_keys
 
         prior_keys = source.get("canonicalKeyOverrides", {})
@@ -619,7 +625,8 @@ def collect(*, client: CollectorClient | None = None, pipeline=run_pipeline, ass
         prior_history = source.get("tournamentHistory")
         reconcile_tournament_history(before_model, prior_history)
         heartbeat.check()
-        after_model = normalized_model(work / "data", work / "models/after", normalized_at)
+        after_model = normalized_model(work / "data", work / "models/after", normalized_at,
+                                       calendar_positions=calendar_positions)
         updated_source["canonicalKeyOverrides"] = reconcile_canonical_keys(before_model, after_model, prior_keys)
         history = reconcile_tournament_history(after_model, prior_history, before_model=before_model)
         if any(history.values()):

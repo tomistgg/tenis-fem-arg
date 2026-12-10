@@ -1208,7 +1208,7 @@ function createSharedIO(db, { now = Date.now, fetch: upstream = globalThis.fetch
     }
   }
   return {
-    async fetchJSON(path, params = {}) {
+    async fetchJSON(path, params = {}, { saveSource = true } = {}) {
       const details = requestDetails(path, params, now());
       const saved = await cached("source", details.scope, details.ttl);
       if (saved !== null) {
@@ -1230,7 +1230,7 @@ function createSharedIO(db, { now = Date.now, fetch: upstream = globalThis.fetch
       });
       if (!response.ok) throw new Error("WTA returned an unsuccessful collection response.");
       const data = validateResponse(await responseJSON(response), details);
-      await cache("source", details.scope, data, details.ttl);
+      if (saveSource) await cache("source", details.scope, data, details.ttl);
       return data;
     },
     async cachedCalendar(from, to) {
@@ -2291,7 +2291,7 @@ async function advanceSharedJob(job, io) {
         excludeLevels: "ITF",
         page: job.page,
         pageSize: 100
-      });
+      }, { saveSource: job.kind !== "calendar" });
       requests++;
       const total = data?.pageInfo?.numEntries;
       if (!Array.isArray(data?.content) || !Number.isInteger(total) || total < 0 || total > 1e4 || Number(data.pageInfo.page) !== job.page || job.total !== null && total !== job.total || data.content.length > 100 || !data.content.length && job.calendar_items.length !== total) {
@@ -2369,7 +2369,7 @@ async function advanceSharedJob(job, io) {
         type: "S",
         page: job.history_page,
         pageSize: 1e3
-      });
+      }, { saveSource: false });
       requests++;
       const rows = compactHistory(data?.matches);
       if (rows.length > 1e3) throw new Error("The WTA player history response is incomplete.");
@@ -2428,7 +2428,11 @@ async function advanceSharedJob(job, io) {
       scan.attempted.push(edition(item));
       requests++;
       try {
-        const data = await io.fetchJSON(`/api/tennis/tournaments/${item.tournamentGroup.id}/${item.year}/matches`);
+        const data = await io.fetchJSON(
+          `/api/tennis/tournaments/${item.tournamentGroup.id}/${item.year}/matches`,
+          {},
+          { saveSource: false }
+        );
         const matches = compactMatches(data?.matches);
         const title = drawChampion(item, matches, job.now_ms);
         if (title) scan.champions.push(title);
@@ -2591,14 +2595,17 @@ var readState2 = (db, route) => db.prepare(
   "SELECT * FROM wta_refresh_state WHERE kind = ? AND scope = ?"
 ).bind(...stateKey(route)).first();
 async function readPlayers(db) {
-  const [metadata, names, rows, titles] = await Promise.all([
+  const [metadata, ranking, names, rows, titles] = await Promise.all([
     snapshotRow(db, "players", "metadata"),
+    snapshotRow(db, "rankings_public"),
     snapshotRow(db, "player_names"),
     db.prepare("SELECT profile_json FROM wta_players").all(),
     db.prepare("SELECT champion_id, title_json FROM wta_titles ORDER BY end_date, json_extract(title_json, '$.start_date'), tournament_id").all()
   ]);
   if (!metadata) return null;
-  const date4 = JSON.parse(metadata.payload_json).snapshot_date;
+  const { snapshot_date: date4, previous_ranks: previousRanks } = JSON.parse(metadata.payload_json);
+  const current = previousRanks && ranking ? JSON.parse(ranking.payload_json) : null;
+  const ranked = new Map(current?.date === date4 ? current.rows.map((row) => [String(row.id), row]) : []);
   const cutoff = /* @__PURE__ */ new Date(date4 + "T00:00:00Z");
   const cutoffMonth = cutoff.getUTCMonth();
   cutoff.setUTCFullYear(cutoff.getUTCFullYear() - 2);
@@ -2615,7 +2622,18 @@ async function readPlayers(db) {
     }
     summaries.set(row.champion_id, summary);
   }
-  const players = rows.results.map((row) => JSON.parse(row.profile_json)).filter((player) => player.last_rank_date >= today(cutoff.getTime())).map((player) => {
+  const players = rows.results.map((row) => {
+    const player = JSON.parse(row.profile_json);
+    const rank = ranked.get(String(player.id));
+    return rank ? {
+      ...player,
+      rank: rank.rank,
+      points: rank.points,
+      previous_rank: previousRanks[player.id] ?? null,
+      last_rank: rank.rank,
+      last_rank_date: date4
+    } : player;
+  }).filter((player) => player.last_rank_date >= today(cutoff.getTime())).map((player) => {
     const title = summaries.get(String(player.id));
     return {
       ...player,
@@ -2735,7 +2753,7 @@ async function singlesArchiveUpdates(db, route, token, events2, recoveredHistory
     kind === LIVE_HISTORY ? iso(now) : fetchedAt
   ));
 }
-function playerUpdates(previous, rankings, rankingDate, previousDate, nameIndex) {
+function playerUpdates(previous, rankings, rankingDate, previousDate, nameIndex, previousPublicRanks) {
   const ranked = new Map(rankings.map((row) => [String(row.id), row]));
   const profiles = new Map(previous.map((profile) => [String(profile.id), profile]));
   for (const row of rankings) if (!profiles.has(String(row.id))) profiles.set(String(row.id), {
@@ -2758,20 +2776,25 @@ function playerUpdates(previous, rankings, rankingDate, previousDate, nameIndex)
     const name = row?.name || old.name;
     const advanced = previousDate < rankingDate;
     const best = row && old.best_rank && row.rank <= old.best_rank ? row.rank : old.best_rank;
-    return {
+    const profile = {
       ...old,
       name,
       display_name: nameIndex.by_wta_id?.[old.id] || (old.display_name && old.display_name !== old.name ? old.display_name : name),
       aliases: [...new Set([...old.aliases || [], old.name, name].filter(Boolean))],
       country: row?.country || old.country || "",
       dob: row?.dob || old.dob || "",
-      rank: row?.rank ?? null,
-      points: row?.points ?? 0,
-      previous_rank: advanced ? old.rank ?? null : old.previous_rank ?? null,
-      last_rank: row?.rank ?? old.last_rank,
-      last_rank_date: row ? rankingDate : old.last_rank_date,
       best_rank: best ?? null,
       best_rank_year: row && old.best_rank && row.rank <= old.best_rank ? Number(rankingDate.slice(0, 4)) : old.best_rank_year ?? null
+    };
+    if (previousPublicRanks && row) return profile;
+    const priorRank = previousPublicRanks?.get(String(old.id));
+    return {
+      ...profile,
+      rank: row?.rank ?? null,
+      points: row?.points ?? 0,
+      previous_rank: previousPublicRanks ? null : advanced ? old.rank ?? null : old.previous_rank ?? null,
+      last_rank: row?.rank ?? priorRank ?? old.last_rank,
+      last_rank_date: row ? rankingDate : priorRank == null ? old.last_rank_date : previousDate
     };
   });
 }
@@ -2806,22 +2829,32 @@ async function publishResult(db, route, token, result, job, now) {
       snapshotRow(db, "player_names"),
       snapshotRow(db, "rankings_public")
     ]);
-    const previousDate = metadata ? JSON.parse(metadata.payload_json).snapshot_date : "";
+    const previous = metadata ? JSON.parse(metadata.payload_json) : {};
+    const previousDate = previous.snapshot_date || "";
     if (previousDate > result.ranking_date) throw new Error("Refusing an older WTA ranking week.");
     const savedRanks = previousRanking ? JSON.parse(previousRanking.payload_json) : null;
     const complete = result.rankings.length >= 1e3 && result.rankings.some((row) => row.rank === 1) && result.rankings.every((row) => row.dob) && (savedRanks?.date !== result.ranking_date || result.rankings.length >= savedRanks.rows.length * 0.95);
     if (!complete && savedRanks) throw new Error("Refusing to replace a complete WTA ranking with a partial response.");
+    const oldProfiles = old.results.map((row) => JSON.parse(row.profile_json));
+    const previousPublicRanks = complete ? new Map(previous.previous_ranks && savedRanks?.date === previousDate ? savedRanks.rows.map((row) => [String(row.id), row.rank]) : []) : null;
+    const nextMetadata = { snapshot_date: result.ranking_date, complete };
+    if (complete) {
+      const sameWeek = previousDate === result.ranking_date;
+      const rankPairs = oldProfiles.map((player) => [String(player.id), sameWeek ? player.previous_rank : previous.previous_ranks ? previousPublicRanks.get(String(player.id)) : player.rank]);
+      nextMetadata.previous_ranks = sameWeek && previous.previous_ranks ? previous.previous_ranks : Object.fromEntries(rankPairs.filter(([, rank]) => Number.isInteger(rank)));
+    }
     const profiles = playerUpdates(
-      old.results.map((row) => JSON.parse(row.profile_json)),
+      oldProfiles,
       result.rankings,
       result.ranking_date,
       previousDate,
-      names ? JSON.parse(names.payload_json) : {}
+      names ? JSON.parse(names.payload_json) : {},
+      previousPublicRanks
     );
     statements.push(db.prepare(
       "INSERT INTO wta_players (player_id, profile_json, updated_at) SELECT json_extract(value, '$.id'), value, ? FROM json_each(?) WHERE EXISTS (SELECT 1 FROM wta_refresh_state WHERE kind = ? AND scope = ? AND lease_token = ?) ON CONFLICT(player_id) DO UPDATE SET profile_json = excluded.profile_json, updated_at = excluded.updated_at WHERE wta_players.profile_json IS NOT excluded.profile_json"
     ).bind(fetchedAt, jsonText(profiles), ...stateKey(route), token));
-    add("players", "metadata", { snapshot_date: result.ranking_date, complete }, null, true);
+    add("players", "metadata", nextMetadata, null, true);
     if (complete) {
       const current = { date: result.ranking_date, rows: result.rankings };
       const weeks = savedRanks && savedRanks.date < current.date ? [savedRanks, current] : [current];
@@ -2978,7 +3011,7 @@ async function pruneSharedData(db, now = Date.now()) {
   }
   await db.batch([
     db.prepare("DELETE FROM wta_snapshots WHERE expires_at IS NOT NULL AND expires_at <= ?").bind(now),
-    db.prepare("UPDATE wta_refresh_state SET job_json = NULL, job_expires_at = 0, lease_token = NULL, lease_until = 0 WHERE job_expires_at <= ? AND lease_until <= ? AND job_json IS NOT NULL").bind(now, now),
+    db.prepare("UPDATE wta_refresh_state SET job_json = NULL, job_expires_at = 0, lease_token = NULL, lease_until = 0 WHERE job_expires_at <= ? AND lease_until <= ? AND job_json IS NOT NULL AND (kind <> 'itf_drawsheet_source' OR COALESCE(json_array_length(job_json,'$.attempts'),0)=0)").bind(now, now),
     db.prepare("DELETE FROM wta_refresh_state WHERE kind = 'player_form' AND job_json IS NULL AND lease_until <= ? AND next_refresh_at <= ? AND NOT EXISTS (SELECT 1 FROM wta_snapshots WHERE kind = 'player_form' AND wta_snapshots.scope = wta_refresh_state.scope)").bind(now, now),
     db.prepare("DELETE FROM wta_refresh_state WHERE kind = 'player_form' AND lease_until <= ? AND NOT EXISTS (SELECT 1 FROM wta_players WHERE player_id = wta_refresh_state.scope)").bind(now)
   ]);
@@ -3060,27 +3093,26 @@ async function recordDay(db, now, counts) {
     console.warn("ITF drawsheet daily counters could not be saved.");
   }
 }
-async function recordAttempt(db, now, job, result, counts) {
-  const timestamp2 = iso2(now);
-  const hour = `${dateInMadrid.format(new Date(now))}:${timestamp2.slice(0, 13)}`;
-  const expires = (Math.floor(now / HOUR2) + 1) * HOUR2 + LOG_RETENTION;
-  const attempt = {
-    timestamp: timestamp2,
-    event_id: job.id,
-    draw: job.code,
-    week: job.week,
-    outcome: result.outcome,
-    http_status: result.httpStatus ?? null,
-    counts
-  };
-  const payload = JSON.stringify(attempt);
-  try {
-    await db.prepare(`INSERT INTO wta_snapshots(kind,scope,payload_json,fetched_at,expires_at)
-            VALUES(?,?,json_array(json(?)),?,?) ON CONFLICT(kind,scope) DO UPDATE SET
-            fetched_at=max(fetched_at,excluded.fetched_at),payload_json=json_insert(wta_snapshots.payload_json,'$[#]',json(?))`).bind(ATTEMPTS, hour, payload, timestamp2, expires, payload).run();
-  } catch {
-    console.warn("ITF drawsheet request could not be saved to D1.", attempt);
+function attemptStatements(db, attempts, token) {
+  const hours = /* @__PURE__ */ new Map();
+  for (const attempt of attempts) {
+    const hour = `${dateInMadrid.format(new Date(attempt.timestamp))}:${attempt.timestamp.slice(0, 13)}`;
+    if (!hours.has(hour)) hours.set(hour, []);
+    hours.get(hour).push(attempt);
   }
+  return [...hours].map(([hour, entries2]) => {
+    const timestamp2 = entries2.at(-1).timestamp;
+    const expires = (Math.floor(Date.parse(timestamp2) / HOUR2) + 1) * HOUR2 + LOG_RETENTION;
+    return db.prepare(`INSERT INTO wta_snapshots(kind,scope,payload_json,fetched_at,expires_at)
+            SELECT ?,?,?,?,? WHERE EXISTS(SELECT 1 FROM wta_refresh_state
+                WHERE kind=? AND scope='global' AND lease_token=?)
+            ON CONFLICT(kind,scope) DO UPDATE SET fetched_at=max(fetched_at,excluded.fetched_at),payload_json=(
+                SELECT json_group_array(json(value)) FROM (
+                    SELECT value FROM json_each(wta_snapshots.payload_json)
+                    UNION ALL SELECT value FROM json_each(excluded.payload_json)
+                )
+            )`).bind(ATTEMPTS, hour, JSON.stringify(entries2), timestamp2, expires, JOB, token);
+  });
 }
 function parseDrawsheet(body) {
   const data = JSON.parse(body);
@@ -3271,10 +3303,12 @@ async function scheduledItfDrawSource(env, {
   const db = env.ENTRY_LISTS_DB;
   if (!db || !itfDrawSourceEnabled(env)) return;
   const slot = Math.floor((now - SLOT / 2) / SLOT) * SLOT + SLOT / 2;
-  const state = await db.prepare("SELECT job_json,next_refresh_at,lease_until FROM wta_refresh_state WHERE kind=? AND scope='global'").bind(JOB).first();
+  const state = await db.prepare("SELECT job_json IS NOT NULL AS queued,json_extract(job_json,'$.resumeAt') AS resume_at,next_refresh_at,lease_until FROM wta_refresh_state WHERE kind=? AND scope='global'").bind(JOB).first();
   if (!state && now - slot >= 6e4) return;
-  if (state?.lease_until > now || !state?.job_json && state?.next_refresh_at > now) return;
+  if (state?.lease_until > now || !state?.queued && state?.next_refresh_at > now) return;
+  if (state?.resume_at > now && state.next_refresh_at === slot + SLOT && now < slot + SLOT - 12e4) return;
   if (await db.prepare("SELECT 1 FROM wta_snapshots WHERE kind='wtarg:admin_lock' AND scope='global'").first()) return;
+  if (state && await db.prepare("SELECT 1 FROM wtarg_source_state WHERE source='wtarg:pace' AND scope='itf' AND (not_before>? OR backoff_until>? OR last_checked_at>?)").bind(now, now, iso2(now - ITF_REQUEST_GAP)).first()) return;
   const token = crypto.randomUUID();
   const lease = await db.prepare(`INSERT INTO wta_refresh_state(kind,scope,lease_token,lease_until,job_expires_at)
         VALUES(?,'global',?,?,?) ON CONFLICT(kind,scope) DO UPDATE SET lease_token=excluded.lease_token,
@@ -3282,33 +3316,45 @@ async function scheduledItfDrawSource(env, {
         WHERE lease_until<=? AND (job_json IS NOT NULL OR next_refresh_at<=?)
         RETURNING job_json,next_refresh_at`).bind(JOB, token, now + 9e4, now + 2 * SLOT, now, now).first();
   if (!lease) return;
-  let queue;
+  let queue, attempts = [], completedAttempts = [], startedRequests = 0;
+  const remainingTicks = Math.ceil((slot + SLOT - now) / 6e4);
   try {
-    if (lease.job_json && lease.next_refresh_at >= slot - SLOT) {
-      queue = JSON.parse(lease.job_json);
-    } else {
+    const saved = lease.job_json && JSON.parse(lease.job_json);
+    const priorQueue = Array.isArray(saved) ? saved : saved?.queue;
+    if (lease.next_refresh_at === slot + SLOT) attempts = saved?.attempts || [];
+    else completedAttempts = saved?.attempts || [];
+    if (priorQueue && lease.next_refresh_at >= slot - SLOT) queue = priorQueue;
+    else {
       queue = await buildQueue(db, now, env.WTARG_ITF_CALENDAR_ENABLED === "true");
       await recordDay(db, now, { slots_started: 1, draws_queued: queue.length });
     }
-    const remainingTicks = Math.ceil((slot + SLOT - now) / 6e4);
-    const steps = queue.length > remainingTicks ? 2 : 1;
-    let started = now;
+    const steps = queue.length > remainingTicks ? 3 : 2;
+    let lastRequestAt = now;
     for (let step = 0; step < steps && queue.length; step++) {
-      if (step) {
-        await wait(Math.max(0, started + ITF_REQUEST_GAP - clock()));
-        started = clock();
-        if (started >= slot + SLOT) return;
-      }
+      if (step) await wait(Math.max(0, lastRequestAt + ITF_REQUEST_GAP - clock()));
+      const started = Math.max(now, clock());
+      if (started >= slot + SLOT) return;
       if (!await reserveItf(db, started)) return;
-      if (queue[0].resolve) await resolveDrawEvent(db, queue, fetcher, started);
-      else if (await collectDrawsheet(db, env, queue, fetcher, started, clock())) return;
+      startedRequests++;
+      lastRequestAt = Math.max(started, clock());
+      if (queue[0].resolve) await resolveDrawEvent(db, queue, fetcher, lastRequestAt);
+      else if (await collectDrawsheet(db, env, queue, fetcher, lastRequestAt, attempts)) return;
     }
   } finally {
-    if (queue) await db.prepare("UPDATE wta_refresh_state SET job_json=?,next_refresh_at=?,lease_token=NULL,lease_until=0,error=NULL WHERE kind=? AND scope='global' AND lease_token=?").bind(queue.length ? JSON.stringify(queue) : null, slot + SLOT, JOB, token).run();
-    else await db.prepare("UPDATE wta_refresh_state SET lease_token=NULL,lease_until=0 WHERE kind=? AND scope='global' AND lease_token=?").bind(JOB, token).run();
+    if (queue) {
+      if (!queue.length) {
+        completedAttempts.push(...attempts);
+        attempts = [];
+      }
+      const canSkipTick = startedRequests >= 2 && queue.length <= 2 * (remainingTicks - 2);
+      const checkpoint = queue.length ? JSON.stringify({ queue, attempts, resumeAt: canSkipTick ? now + 9e4 : 0 }) : null;
+      const save = db.prepare("UPDATE wta_refresh_state SET job_json=?,next_refresh_at=?,lease_token=NULL,lease_until=0,error=NULL WHERE kind=? AND scope='global' AND lease_token=?").bind(checkpoint, slot + SLOT, JOB, token);
+      if (completedAttempts.length) await db.batch([...attemptStatements(db, completedAttempts, token), save]);
+      else await save.run();
+    } else await db.prepare("UPDATE wta_refresh_state SET lease_token=NULL,lease_until=0 WHERE kind=? AND scope='global' AND lease_token=?").bind(JOB, token).run();
   }
 }
-function drawIndexStatement(db, job, key, data, now) {
+function drawIndexStatement(db, job, key, data, now, confirmedAt) {
   const event = job.event;
   const match = /^w-itf-([a-z]{3})-\d{4}-\d{1,6}$/.exec(event?.key || "");
   const rosters = data.koGroups.map((group) => itfDrawRoster(group.rounds));
@@ -3321,7 +3367,7 @@ function drawIndexStatement(db, job, key, data, now) {
   });
   const players = [...new Map(rosters.flatMap((roster2) => roster2?.players || []).filter((player) => player.country === "ARG").map(({ itf_id, name }) => [itf_id, { id: itf_id, name }])).values()];
   if (!players.length && !complete) return null;
-  const saved = [KIND, key, iso2(now)];
+  const saved = [KIND, key, confirmedAt];
   const fresh = "EXISTS (SELECT 1 FROM wta_snapshots WHERE kind = ? AND scope = ? AND fetched_at = ?)";
   const index = JSON.stringify({
     key: event.key,
@@ -3338,13 +3384,14 @@ function drawIndexStatement(db, job, key, data, now) {
     event_id: job.id,
     draw_size: Math.max(...rosters.map((roster2) => roster2?.draw_size || 0))
   });
-  return db.prepare(`INSERT INTO wta_snapshots(kind,scope,payload_json,fetched_at,expires_at) SELECT ?,?,?,?,? WHERE ${fresh}
+  const statement = db.prepare(`INSERT INTO wta_snapshots(kind,scope,payload_json,fetched_at,expires_at) SELECT ?,?,?,?,? WHERE ${fresh}
         ON CONFLICT(kind,scope) DO UPDATE SET payload_json=excluded.payload_json,
         fetched_at=excluded.fetched_at,expires_at=excluded.expires_at
         WHERE (wta_snapshots.payload_json<>excluded.payload_json OR wta_snapshots.expires_at<>excluded.expires_at)
         AND (? OR coalesce(json_extract(wta_snapshots.payload_json, '$.complete'), 0)=0)`).bind(ITF_DRAW_INDEX, key, index, iso2(now), ends + 2 * DAY6, ...saved, Number(complete));
+  return { statement, charge: storageCharge(payloadBytes(index)) };
 }
-async function collectDrawsheet(db, env, queue, fetcher, now, requestedAt) {
+async function collectDrawsheet(db, env, queue, fetcher, now, attempts) {
   const job = queue[0], key = drawKey(job);
   let result;
   try {
@@ -3364,22 +3411,33 @@ async function collectDrawsheet(db, env, queue, fetcher, now, requestedAt) {
     }
     if (result.data) {
       const payload = JSON.stringify(result.data);
-      const index = drawIndexStatement(db, job, key, result.data, now);
-      const storage = await requireWtargStorage(db, env, storageCharge(payloadBytes(payload), index ? 2 : 1));
-      const raw = db.prepare(`INSERT INTO wta_snapshots(kind,scope,payload_json,fetched_at,expires_at) VALUES(?,?,?,?,?)
+      const stamp = iso2(now);
+      const unchanged = await db.prepare(`SELECT good.fetched_at FROM wta_snapshots good
+                WHERE good.kind=? AND good.scope=? AND good.payload_json=? AND good.expires_at>?
+                AND NOT EXISTS(SELECT 1 FROM wta_snapshots failed WHERE failed.kind=? AND failed.scope=good.scope
+                    AND failed.fetched_at>good.fetched_at AND failed.expires_at>?)`).bind(KIND, key, payload, now + 13 * DAY6, FAILED, now).first("fetched_at");
+      const confirmedAt = unchanged || stamp;
+      const index = drawIndexStatement(db, job, key, result.data, now, confirmedAt);
+      const statements = [];
+      if (!unchanged) statements.push(db.prepare(`INSERT INTO wta_snapshots(kind,scope,payload_json,fetched_at,expires_at) VALUES(?,?,?,?,?)
                 ON CONFLICT(kind,scope) DO UPDATE SET payload_json=excluded.payload_json,
-                fetched_at=excluded.fetched_at,expires_at=excluded.expires_at WHERE fetched_at<=excluded.fetched_at`).bind(KIND, key, payload, iso2(now), now + 14 * DAY6);
+                fetched_at=excluded.fetched_at,expires_at=excluded.expires_at WHERE fetched_at<=excluded.fetched_at`).bind(KIND, key, payload, stamp, now + 14 * DAY6));
+      if (index) statements.push(index.statement);
       const [history] = await changedHistory(db, itfHistoryEvents(job, result.data, now));
-      const statements = index ? [raw, index] : [raw];
+      const growth = (unchanged ? 0 : storageCharge(payloadBytes(payload))) + (index?.charge || 0);
+      const storage = growth || history ? await requireWtargStorage(db, env, growth) : null;
       if (history && storage.projectedBytes + history.charge <= storage.limitBytes) {
         statements.push(db.prepare(`INSERT INTO wta_snapshots(kind,scope,payload_json,fetched_at)
                     SELECT ?,?,?,? WHERE EXISTS (
                         SELECT 1 FROM wta_snapshots WHERE kind=? AND scope=? AND fetched_at=?)
                     ON CONFLICT(kind,scope) DO UPDATE SET payload_json=excluded.payload_json,fetched_at=excluded.fetched_at
-                    WHERE wta_snapshots.fetched_at<=excluded.fetched_at AND wta_snapshots.payload_json<>excluded.payload_json`).bind(history.kind, history.scope, history.serialized, iso2(now), KIND, key, iso2(now)));
+                    WHERE wta_snapshots.fetched_at<=excluded.fetched_at AND wta_snapshots.payload_json<>excluded.payload_json`).bind(history.kind, history.scope, history.serialized, stamp, KIND, key, confirmedAt));
       }
-      const saved = statements.length > 1 ? (await db.batch(statements))[0] : await raw.run();
-      if (saved.meta?.changes) counts.draws_saved = 1;
+      if (statements.length) {
+        const [saved] = statements.length > 1 ? await db.batch(statements) : [await statements[0].run()];
+        if (!unchanged && saved.meta?.changes) counts.draws_saved = 1;
+      }
+      if (unchanged) counts.draws_unchanged = 1;
       if (job.retried) counts.recovered_after_block = 1;
     } else if (result.outcome !== "unpublished_draws") {
       await db.prepare(`INSERT INTO wta_snapshots(kind,scope,payload_json,fetched_at,expires_at) VALUES(?,?,'{}',?,?)
@@ -3394,7 +3452,15 @@ async function collectDrawsheet(db, env, queue, fetcher, now, requestedAt) {
     counts.storage_errors = 1;
     throw error;
   } finally {
-    await recordAttempt(db, requestedAt, job, result, counts);
+    attempts.push({
+      timestamp: iso2(now),
+      event_id: job.id,
+      draw: job.code,
+      week: job.week,
+      outcome: result.outcome,
+      http_status: result.httpStatus ?? null,
+      counts
+    });
   }
 }
 async function readItfDrawSource(db, env, key, now) {
@@ -5593,7 +5659,9 @@ function validTournamentHistory(history) {
 async function validateSource(manifest) {
   const inventoryVersion = manifest?.inventoryVersion === void 0 ? 1 : manifest.inventoryVersion;
   const files = SOURCE_INVENTORIES.get(inventoryVersion);
-  if (!object5(manifest) || manifest.schemaVersion !== 1 || !HASH2.test(manifest.sourceVersion) || !files || !/^[a-f0-9]{40}$/.test(manifest.sourceRevision || "") || !Array.isArray(manifest.files) || manifest.files.length !== files.size || manifest.normalizedAt !== void 0 && !timestamp(manifest.normalizedAt) || manifest.capturedAt !== void 0 && !timestamp(manifest.capturedAt) || manifest.matchHistorySince !== void 0 && (!historyTimestamp(manifest.matchHistorySince) || !historyTimestamp(manifest.capturedAt) || historyInstant(manifest.matchHistorySince) > historyInstant(manifest.capturedAt)) || manifest.gitIdentityHash !== void 0 && !HASH2.test(manifest.gitIdentityHash) || manifest.tournamentHistory !== void 0 && !validTournamentHistory(manifest.tournamentHistory) || manifest.rankingAssets !== void 0 && !validRankingAssetRef(manifest.rankingAssets) || manifest.stableEntryLists !== void 0 && (!Array.isArray(manifest.stableEntryLists) || manifest.stableEntryLists.length > 1e4 || new Set(manifest.stableEntryLists).size !== manifest.stableEntryLists.length || manifest.stableEntryLists.some((key) => typeof key !== "string" || !/^[^\x00-\x1f]{1,300}$/u.test(key))) || manifest.summarizedItfEntryLists !== void 0 && (!Array.isArray(manifest.summarizedItfEntryLists) || manifest.summarizedItfEntryLists.length > 1e4 || new Set(manifest.summarizedItfEntryLists).size !== manifest.summarizedItfEntryLists.length || manifest.summarizedItfEntryLists.some((key) => typeof key !== "string" || !/^w-itf-[a-z]{3}-[0-9]{4}-[0-9]{1,6}$/i.test(key))) || manifest.identityPatchRevision !== void 0 && (!/^[a-f0-9]{40}$/.test(manifest.identityPatchRevision) || manifest.identityPatchRevision !== manifest.sourceRevision) || manifest.canonicalKeyOverrides !== void 0 && (!object5(manifest.canonicalKeyOverrides) || Object.keys(manifest.canonicalKeyOverrides).length > 1e4 || Object.entries(manifest.canonicalKeyOverrides).some(([key, value]) => !key.length || key.length > 200 || /[\x00-\x1f]/.test(key) || typeof value !== "string" || !value.length || value.length > 200 || /[\x00-\x1f]/.test(value))) || manifest.rankingCheckpointWeeks !== void 0 && (!object5(manifest.rankingCheckpointWeeks) || Object.keys(manifest.rankingCheckpointWeeks).length > 1e4 || Object.entries(manifest.rankingCheckpointWeeks).some(([key, value]) => !day5(key) || !HASH2.test(value)))) {
+  if (!object5(manifest) || manifest.schemaVersion !== 1 || !HASH2.test(manifest.sourceVersion) || !files || !/^[a-f0-9]{40}$/.test(manifest.sourceRevision || "") || !Array.isArray(manifest.files) || manifest.files.length !== files.size || manifest.normalizedAt !== void 0 && !timestamp(manifest.normalizedAt) || manifest.capturedAt !== void 0 && !timestamp(manifest.capturedAt) || manifest.matchHistorySince !== void 0 && (!historyTimestamp(manifest.matchHistorySince) || !historyTimestamp(manifest.capturedAt) || historyInstant(manifest.matchHistorySince) > historyInstant(manifest.capturedAt)) || manifest.gitIdentityHash !== void 0 && !HASH2.test(manifest.gitIdentityHash) || manifest.tournamentHistory !== void 0 && !validTournamentHistory(manifest.tournamentHistory) || manifest.rankingAssets !== void 0 && !validRankingAssetRef(manifest.rankingAssets) || manifest.calendarPositions !== void 0 && (!object5(manifest.calendarPositions) || Object.keys(manifest.calendarPositions).length > 1e4 || Object.entries(manifest.calendarPositions).some(
+    ([key, index]) => !/^(?:wta:[0-9]{1,15}:[0-9]{4}|w-itf-[a-z]{3}-[0-9]{4}-[0-9]{3})$/.test(key) || !Number.isSafeInteger(index) || index < 0 || index >= 1e4
+  )) || manifest.stableEntryLists !== void 0 && (!Array.isArray(manifest.stableEntryLists) || manifest.stableEntryLists.length > 1e4 || new Set(manifest.stableEntryLists).size !== manifest.stableEntryLists.length || manifest.stableEntryLists.some((key) => typeof key !== "string" || !/^[^\x00-\x1f]{1,300}$/u.test(key))) || manifest.summarizedItfEntryLists !== void 0 && (!Array.isArray(manifest.summarizedItfEntryLists) || manifest.summarizedItfEntryLists.length > 1e4 || new Set(manifest.summarizedItfEntryLists).size !== manifest.summarizedItfEntryLists.length || manifest.summarizedItfEntryLists.some((key) => typeof key !== "string" || !/^w-itf-[a-z]{3}-[0-9]{4}-[0-9]{1,6}$/i.test(key))) || manifest.identityPatchRevision !== void 0 && (!/^[a-f0-9]{40}$/.test(manifest.identityPatchRevision) || manifest.identityPatchRevision !== manifest.sourceRevision) || manifest.canonicalKeyOverrides !== void 0 && (!object5(manifest.canonicalKeyOverrides) || Object.keys(manifest.canonicalKeyOverrides).length > 1e4 || Object.entries(manifest.canonicalKeyOverrides).some(([key, value]) => !key.length || key.length > 200 || /[\x00-\x1f]/.test(key) || typeof value !== "string" || !value.length || value.length > 200 || /[\x00-\x1f]/.test(value))) || manifest.rankingCheckpointWeeks !== void 0 && (!object5(manifest.rankingCheckpointWeeks) || Object.keys(manifest.rankingCheckpointWeeks).length > 1e4 || Object.entries(manifest.rankingCheckpointWeeks).some(([key, value]) => !day5(key) || !HASH2.test(value)))) {
     fail2("Invalid collector source manifest.");
   }
   const overrides = new Map(Object.entries(manifest.canonicalKeyOverrides || {})), complete = /* @__PURE__ */ new Set();
@@ -5632,6 +5700,9 @@ async function validateReleasePlan(db, env, body, source, state) {
   if (body.manifest.sourceVersion !== sourceManifest.sourceVersion) fail2("Public release and source checkpoint differ.");
   if (source.summarizedItfEntryLists !== void 0 && sourceManifest.summarizedItfEntryLists === void 0) {
     fail2("ITF entry summaries must remain in the accepted checkpoint.", 409);
+  }
+  if (source.calendarPositions !== void 0 && json2(source.calendarPositions) !== json2(sourceManifest.calendarPositions)) {
+    fail2("Calendar positions must remain in the accepted checkpoint.", 409);
   }
   if ((sourceManifest.inventoryVersion ?? 1) < (source.inventoryVersion ?? 1)) {
     fail2("Retired source files cannot be reintroduced by a collector update.", 409);

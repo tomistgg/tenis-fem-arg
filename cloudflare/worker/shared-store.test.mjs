@@ -165,31 +165,41 @@ test("ranking refresh preserves curated details and career bests without shiftin
     assert.equal(player.best_rank_year, 2026);
 });
 
-test("accepted ranking weeks survive rollover and same-week corrections", async t => {
-    let time = Date.parse("2026-11-09T10:00:00Z"), points = 1500;
+test("accepted ranking weeks survive rollover and update the directory without rewriting active profiles", async t => {
+    let time = Date.parse("2026-11-09T10:00:00Z"), points = 1500, lastId = 1000;
     const { db } = await setup(t, () => time);
     const api = service(db, { async fetchJSON(_path, params) {
         const page = Number(params.page);
         const content = Array.from({ length: 100 }, (_, index) => {
-            const id = page * 100 + index + 1;
-            return { ranking: id, points: id === 1 ? points : 1, rankedAt: params.at,
+            const rank = page * 100 + index + 1;
+            const id = rank === 1000 ? lastId : rank;
+            return { ranking: rank, points: id === 1 ? points : 1, rankedAt: params.at,
                 player: { id, fullName: `Test Player ${id}`, countryCode: "ARG", dateOfBirth: "2000-01-01" } };
         });
         return { pageInfo: { page, numEntries: 1000 }, content };
     } });
     const read = async path => (await (await api.call(path)).json()).snapshot;
     assert.equal((await api.finish("/data/players/refresh")).response.status, 200);
+    const profileRow = () => db.prepare("SELECT * FROM wta_players WHERE player_id='1'").first();
+    const savedProfile = await profileRow();
     time = Date.parse("2026-11-12T19:00:00Z");
     points = 1510;
     assert.equal((await api.finish("/data/players/refresh")).response.status, 200);
     time = Date.parse("2026-11-16T09:00:00Z");
     points = 1550;
+    lastId = 1001;
     await pruneSharedData(db, time);
     assert.equal((await api.finish("/data/players/refresh")).response.status, 200);
     assert.deepEqual((await read("/data/rankings/weeks")).dates, ["2026-11-16", "2026-11-09"]);
     assert.equal((await read("/data/rankings/2026-11-09")).rows[0].points, 1510);
     assert.equal((await read("/data/rankings/2026-11-16")).rows[0].points, 1550);
     assert.equal((await read("/data/rankings")).date, "2026-11-16");
+    const { players } = await read("/data/players");
+    const active = players.find(player => player.id === "1");
+    assert.deepEqual([active.last_rank_date, active.points, active.previous_rank], ["2026-11-16", 1550, 1]);
+    assert.deepEqual(await profileRow(), savedProfile);
+    const departed = players.find(player => player.id === "1000");
+    assert.deepEqual([departed.rank, departed.last_rank, departed.last_rank_date], [null, 1000, "2026-11-09"]);
     assert.equal((await api.call("/data/rankings/2026-11-31")).status, 404);
 });
 

@@ -50,14 +50,16 @@ const readState = (db, route) => db.prepare(
     "SELECT * FROM wta_refresh_state WHERE kind = ? AND scope = ?").bind(...stateKey(route)).first();
 
 async function readPlayers(db) {
-    const [metadata, names, rows, titles] = await Promise.all([
-        snapshotRow(db, "players", "metadata"), snapshotRow(db, "player_names"),
+    const [metadata, ranking, names, rows, titles] = await Promise.all([
+        snapshotRow(db, "players", "metadata"), snapshotRow(db, "rankings_public"), snapshotRow(db, "player_names"),
         db.prepare("SELECT profile_json FROM wta_players").all(),
         db.prepare("SELECT champion_id, title_json FROM wta_titles ORDER BY end_date, " +
             "json_extract(title_json, '$.start_date'), tournament_id").all(),
     ]);
     if (!metadata) return null;
-    const date = JSON.parse(metadata.payload_json).snapshot_date;
+    const { snapshot_date: date, previous_ranks: previousRanks } = JSON.parse(metadata.payload_json);
+    const current = previousRanks && ranking ? JSON.parse(ranking.payload_json) : null;
+    const ranked = new Map(current?.date === date ? current.rows.map(row => [String(row.id), row]) : []);
     const cutoff = new Date(date + "T00:00:00Z");
     const cutoffMonth = cutoff.getUTCMonth();
     cutoff.setUTCFullYear(cutoff.getUTCFullYear() - 2);
@@ -70,7 +72,12 @@ async function readPlayers(db) {
         else { summary.count++; summary.ids.push(String(title.tournament_id) + ":" + title.year); summary.tour = title; }
         summaries.set(row.champion_id, summary);
     }
-    const players = rows.results.map(row => JSON.parse(row.profile_json))
+    const players = rows.results.map(row => {
+        const player = JSON.parse(row.profile_json);
+        const rank = ranked.get(String(player.id));
+        return rank ? { ...player, rank: rank.rank, points: rank.points, previous_rank: previousRanks[player.id] ?? null,
+            last_rank: rank.rank, last_rank_date: date } : player;
+    })
         .filter(player => player.last_rank_date >= today(cutoff.getTime())).map(player => {
             const title = summaries.get(String(player.id));
             return { ...player, previous_rank: player.rank === null ? null : player.previous_rank,
@@ -181,7 +188,7 @@ async function singlesArchiveUpdates(db, route, token, events, recoveredHistory,
         kind === LIVE_HISTORY ? iso(now) : fetchedAt));
 }
 
-function playerUpdates(previous, rankings, rankingDate, previousDate, nameIndex) {
+function playerUpdates(previous, rankings, rankingDate, previousDate, nameIndex, previousPublicRanks) {
     const ranked = new Map(rankings.map(row => [String(row.id), row]));
     const profiles = new Map(previous.map(profile => [String(profile.id), profile]));
     for (const row of rankings) if (!profiles.has(String(row.id))) profiles.set(String(row.id), { id: String(row.id),
@@ -193,15 +200,19 @@ function playerUpdates(previous, rankings, rankingDate, previousDate, nameIndex)
         const name = row?.name || old.name;
         const advanced = previousDate < rankingDate;
         const best = row && old.best_rank && row.rank <= old.best_rank ? row.rank : old.best_rank;
-        return { ...old, name, display_name: nameIndex.by_wta_id?.[old.id] ||
+        const profile = { ...old, name, display_name: nameIndex.by_wta_id?.[old.id] ||
             (old.display_name && old.display_name !== old.name ? old.display_name : name),
             aliases: [...new Set([...(old.aliases || []), old.name, name].filter(Boolean))],
             country: row?.country || old.country || "", dob: row?.dob || old.dob || "",
-            rank: row?.rank ?? null, points: row?.points ?? 0,
-            previous_rank: advanced ? old.rank ?? null : old.previous_rank ?? null,
-            last_rank: row?.rank ?? old.last_rank, last_rank_date: row ? rankingDate : old.last_rank_date,
             best_rank: best ?? null, best_rank_year: row && old.best_rank && row.rank <= old.best_rank
                 ? Number(rankingDate.slice(0, 4)) : old.best_rank_year ?? null };
+        // The published week supplies changing rank fields for active players.
+        if (previousPublicRanks && row) return profile;
+        const priorRank = previousPublicRanks?.get(String(old.id));
+        return { ...profile, rank: row?.rank ?? null, points: row?.points ?? 0,
+            previous_rank: previousPublicRanks ? null : advanced ? old.rank ?? null : old.previous_rank ?? null,
+            last_rank: row?.rank ?? priorRank ?? old.last_rank,
+            last_rank_date: row ? rankingDate : priorRank == null ? old.last_rank_date : previousDate };
     });
 }
 
@@ -222,22 +233,34 @@ async function publishResult(db, route, token, result, job, now) {
             db.prepare("SELECT profile_json FROM wta_players").all(), snapshotRow(db, "players", "metadata"), snapshotRow(db, "player_names"),
             snapshotRow(db, "rankings_public"),
         ]);
-        const previousDate = metadata ? JSON.parse(metadata.payload_json).snapshot_date : "";
+        const previous = metadata ? JSON.parse(metadata.payload_json) : {};
+        const previousDate = previous.snapshot_date || "";
         if (previousDate > result.ranking_date) throw new Error("Refusing an older WTA ranking week.");
         const savedRanks = previousRanking ? JSON.parse(previousRanking.payload_json) : null;
         const complete = result.rankings.length >= 1000 && result.rankings.some(row => row.rank === 1) &&
             result.rankings.every(row => row.dob) && (savedRanks?.date !== result.ranking_date ||
                 result.rankings.length >= savedRanks.rows.length * 0.95);
         if (!complete && savedRanks) throw new Error("Refusing to replace a complete WTA ranking with a partial response.");
-        const profiles = playerUpdates(old.results.map(row => JSON.parse(row.profile_json)), result.rankings,
-            result.ranking_date, previousDate, names ? JSON.parse(names.payload_json) : {});
+        const oldProfiles = old.results.map(row => JSON.parse(row.profile_json));
+        const previousPublicRanks = complete ? new Map(previous.previous_ranks && savedRanks?.date === previousDate
+            ? savedRanks.rows.map(row => [String(row.id), row.rank]) : []) : null;
+        const nextMetadata = { snapshot_date: result.ranking_date, complete };
+        if (complete) {
+            const sameWeek = previousDate === result.ranking_date;
+            const rankPairs = oldProfiles.map(player => [String(player.id), sameWeek ? player.previous_rank : previous.previous_ranks
+                ? previousPublicRanks.get(String(player.id)) : player.rank]);
+            nextMetadata.previous_ranks = sameWeek && previous.previous_ranks ? previous.previous_ranks :
+                Object.fromEntries(rankPairs.filter(([, rank]) => Number.isInteger(rank)));
+        }
+        const profiles = playerUpdates(oldProfiles, result.rankings, result.ranking_date, previousDate,
+            names ? JSON.parse(names.payload_json) : {}, previousPublicRanks);
         statements.push(db.prepare(
             "INSERT INTO wta_players (player_id, profile_json, updated_at) SELECT json_extract(value, '$.id'), value, ? FROM json_each(?) " +
             "WHERE EXISTS (SELECT 1 FROM wta_refresh_state WHERE kind = ? AND scope = ? AND lease_token = ?) " +
             "ON CONFLICT(player_id) DO UPDATE SET profile_json = excluded.profile_json, updated_at = excluded.updated_at " +
             "WHERE wta_players.profile_json IS NOT excluded.profile_json")
             .bind(fetchedAt, jsonText(profiles), ...stateKey(route), token));
-        add("players", "metadata", { snapshot_date: result.ranking_date, complete }, null, true);
+        add("players", "metadata", nextMetadata, null, true);
         if (complete) {
             const current = { date: result.ranking_date, rows: result.rankings };
             const weeks = savedRanks && savedRanks.date < current.date ? [savedRanks, current] : [current];
@@ -385,7 +408,8 @@ export async function pruneSharedData(db, now = Date.now()) {
     await db.batch([
         db.prepare("DELETE FROM wta_snapshots WHERE expires_at IS NOT NULL AND expires_at <= ?").bind(now),
         db.prepare("UPDATE wta_refresh_state SET job_json = NULL, job_expires_at = 0, lease_token = NULL, lease_until = 0 " +
-            "WHERE job_expires_at <= ? AND lease_until <= ? AND job_json IS NOT NULL").bind(now, now),
+            "WHERE job_expires_at <= ? AND lease_until <= ? AND job_json IS NOT NULL " +
+            "AND (kind <> 'itf_drawsheet_source' OR COALESCE(json_array_length(job_json,'$.attempts'),0)=0)").bind(now, now),
         db.prepare("DELETE FROM wta_refresh_state WHERE kind = 'player_form' AND job_json IS NULL AND lease_until <= ? " +
             "AND next_refresh_at <= ? AND NOT EXISTS (SELECT 1 FROM wta_snapshots WHERE kind = 'player_form' " +
             "AND wta_snapshots.scope = wta_refresh_state.scope)").bind(now, now),

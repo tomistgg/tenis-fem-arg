@@ -436,6 +436,7 @@ def test_runner_publishes_only_after_bounded_deltas_checkpoint_and_parts(
     monkeypatch.setattr(runner, "overlay_authored", lambda *args: [])
     monkeypatch.setattr(runner, "restore_verified_profiles", lambda *args: None)
     monkeypatch.setattr(runner, "runtime_ranking_archives", lambda *args: {})
+    monkeypatch.setattr("cloudflare.import_catalog.legacy_calendar_positions", lambda *args: {})
     metric_calls = []
 
     def apply_reviewed_metrics(*args):
@@ -444,7 +445,7 @@ def test_runner_publishes_only_after_bounded_deltas_checkpoint_and_parts(
 
     monkeypatch.setattr(tournament_strength_backfill, "apply_reviewed_metrics", apply_reviewed_metrics)
 
-    def normalized(directory, output, *args):
+    def normalized(directory, output, *args, **kwargs):
         output.mkdir(parents=True)
         path = output / "model.sqlite"
         model(path)

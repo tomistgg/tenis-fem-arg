@@ -7,7 +7,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from canonical_data import PlayerIdentityIndex, canonical_tournament
-from cloudflare.import_catalog import ImportCatalog
+from cloudflare.import_catalog import ImportCatalog, legacy_calendar_positions
 
 ROOT = Path(__file__).resolve().parents[1]
 STAMP = "2026-11-13T20:00:00Z"
@@ -98,6 +98,34 @@ class ImportCatalogTests(unittest.TestCase):
         unknown = catalog.event_key("w-itf-arg-2026-999", {"name": "Unknown Numeric ID"})
         row = next(row for row in catalog.tables["wtarg_tournaments"] if row["tournament_key"] == unknown)
         self.assertEqual(row["source_id"], "w-itf-arg-2026-999")
+
+    def test_calendar_reordering_preserves_published_evidence_and_updates_real_changes(self):
+        def edition(number, is_itf):
+            return {"name": f"Event {number}", "category": "W15", "startDate": "2026-11-09",
+                    "tournamentKey": f"w-itf-arg-2026-{number:03d}"} if is_itf else {
+                "year": 2026, "tournamentGroup": {"id": number, "name": f"Event {number}"},
+                "startDate": "2026-11-09", "endDate": "2026-11-15", "level": "WTA 250",
+            }
+
+        names = ("wta_full_calendar_cache.json", "itf_calendar_cache.json")
+        for name in names:
+            is_itf = name.startswith("itf")
+            first, second, new = (edition(number, is_itf) for number in (100, 101, 102))
+            self.save(name, {"items": [first, second]})
+            original = ImportCatalog(self.identities, STAMP).load(self.data).tables
+            positions = legacy_calendar_positions(self.data)
+            self.assertEqual(ImportCatalog(self.identities, STAMP).load(self.data, positions).tables, original)
+            self.save(name, {"items": [new, second, first]})
+            reordered = ImportCatalog(self.identities, STAMP).load(self.data, positions).tables
+            for table in ("wtarg_tournaments", "wtarg_tournament_sources"):
+                self.assertEqual(len(reordered[table]), len(original[table]) + 1)
+                self.assertTrue(all(row in reordered[table] for row in original[table]))
+            self.save(name, {"items": [new, {**second, "surface": "Clay"}, first]})
+            changed = ImportCatalog(self.identities, STAMP).load(self.data, positions).tables
+            for table in ("wtarg_tournaments", "wtarg_tournament_sources"):
+                delta = [row for row in changed[table] if row not in reordered[table]]
+                self.assertEqual(len(delta), 1)
+                self.assertIn("Clay", delta[0]["payload_json"])
 
     def test_compact_catalogs_preserve_mixed_sources_draw_sizes_manual_and_profile_evidence(self):
         self.save("wta_missing_tournaments.json", [

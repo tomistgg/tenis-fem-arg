@@ -287,6 +287,10 @@ async function validateSource(manifest) {
         manifest.gitIdentityHash !== undefined && !HASH.test(manifest.gitIdentityHash) ||
         manifest.tournamentHistory !== undefined && !validTournamentHistory(manifest.tournamentHistory) ||
         manifest.rankingAssets !== undefined && !validRankingAssetRef(manifest.rankingAssets) ||
+        manifest.calendarPositions !== undefined && (!object(manifest.calendarPositions) ||
+            Object.keys(manifest.calendarPositions).length > 10000 || Object.entries(manifest.calendarPositions).some(
+                ([key, index]) => !/^(?:wta:[0-9]{1,15}:[0-9]{4}|w-itf-[a-z]{3}-[0-9]{4}-[0-9]{3})$/.test(key) ||
+                    !Number.isSafeInteger(index) || index < 0 || index >= 10000)) ||
         manifest.stableEntryLists !== undefined && (!Array.isArray(manifest.stableEntryLists) ||
             manifest.stableEntryLists.length > 10000 || new Set(manifest.stableEntryLists).size !== manifest.stableEntryLists.length ||
             manifest.stableEntryLists.some(key => typeof key !== "string" || !/^[^\x00-\x1f]{1,300}$/u.test(key))) ||
@@ -349,6 +353,9 @@ async function validateReleasePlan(db, env, body, source, state) {
     if (body.manifest.sourceVersion !== sourceManifest.sourceVersion) fail("Public release and source checkpoint differ.");
     if (source.summarizedItfEntryLists !== undefined && sourceManifest.summarizedItfEntryLists === undefined) {
         fail("ITF entry summaries must remain in the accepted checkpoint.", 409);
+    }
+    if (source.calendarPositions !== undefined && json(source.calendarPositions) !== json(sourceManifest.calendarPositions)) {
+        fail("Calendar positions must remain in the accepted checkpoint.", 409);
     }
     if ((sourceManifest.inventoryVersion ?? 1) < (source.inventoryVersion ?? 1)) {
         fail("Retired source files cannot be reintroduced by a collector update.", 409);

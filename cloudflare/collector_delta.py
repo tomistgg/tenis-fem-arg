@@ -33,12 +33,13 @@ def _readonly(path: Path) -> sqlite3.Connection:
     return sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)
 
 
-def normalized_model(directory: Path, output: Path, stamp: str, checkpoint_weeks: dict | None = None) -> Path:
+def normalized_model(directory: Path, output: Path, stamp: str, checkpoint_weeks: dict | None = None,
+                     *, calendar_positions: dict[str, int] | None = None) -> Path:
     output.mkdir(parents=True, exist_ok=True)
     path = output / "model.sqlite"
     if path.exists():
         raise ValueError("Normalized collector models require a fresh run directory.")
-    prepared = prepare_records(directory, output, "collector-model", stamp, 8)
+    prepared = prepare_records(directory, output, "collector-model", stamp, 8, calendar_positions=calendar_positions)
     with closing(sqlite3.connect(path)) as db:
         db.execute("PRAGMA foreign_keys=ON")
         db.executescript((ROOT / "cloudflare/schema.sql").read_text(encoding="utf-8"))

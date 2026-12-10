@@ -106,6 +106,22 @@ test("all-state match responses are shared while completed-only and player histo
     assert.equal(requests, 3);
 });
 
+test("single-consumer source requests reuse the shared cache without populating it", async t => {
+    const db = await database(t), path = "/api/tennis/tournaments/100/2026/matches";
+    let requests = 0;
+    const io = createSharedIO(db, { now: () => reference, fetch: async () => {
+        requests++;
+        return Response.json({ matches: [{ MatchID: "LS001" }] });
+    } });
+    const count = () => db.prepare("SELECT count(*) AS total FROM wta_snapshots WHERE kind='source'").first("total");
+    const fresh = await io.fetchJSON(path, {}, { saveSource: false });
+    assert.equal(await count(), 0);
+    await io.fetchJSON(path);
+    assert.deepEqual(await io.fetchJSON(path, {}, { saveSource: false }), fresh);
+    assert.equal(await count(), 1);
+    assert.equal(requests, 2);
+});
+
 test("ranking dates and completed ranking caches have bounded freshness and a legacy-only migration fallback", async t => {
     const db = await database(t);
     let now = reference, requests = 0;

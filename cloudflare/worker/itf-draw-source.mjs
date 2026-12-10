@@ -40,21 +40,26 @@ async function recordDay(db, now, counts) {
     }
 }
 
-async function recordAttempt(db, now, job, result, counts) {
-    const timestamp = iso(now);
-    const hour = `${dateInMadrid.format(new Date(now))}:${timestamp.slice(0, 13)}`;
-    const expires = (Math.floor(now / HOUR) + 1) * HOUR + LOG_RETENTION;
-    const attempt = { timestamp, event_id: job.id, draw: job.code, week: job.week,
-        outcome: result.outcome, http_status: result.httpStatus ?? null, counts };
-    const payload = JSON.stringify(attempt);
-    try {
-        await db.prepare(`INSERT INTO wta_snapshots(kind,scope,payload_json,fetched_at,expires_at)
-            VALUES(?,?,json_array(json(?)),?,?) ON CONFLICT(kind,scope) DO UPDATE SET
-            fetched_at=max(fetched_at,excluded.fetched_at),payload_json=json_insert(wta_snapshots.payload_json,'$[#]',json(?))`)
-            .bind(ATTEMPTS, hour, payload, timestamp, expires, payload).run();
-    } catch {
-        console.warn("ITF drawsheet request could not be saved to D1.", attempt);
+function attemptStatements(db, attempts, token) {
+    const hours = new Map();
+    for (const attempt of attempts) {
+        const hour = `${dateInMadrid.format(new Date(attempt.timestamp))}:${attempt.timestamp.slice(0, 13)}`;
+        if (!hours.has(hour)) hours.set(hour, []);
+        hours.get(hour).push(attempt);
     }
+    return [...hours].map(([hour, entries]) => {
+        const timestamp = entries.at(-1).timestamp;
+        const expires = (Math.floor(Date.parse(timestamp) / HOUR) + 1) * HOUR + LOG_RETENTION;
+        return db.prepare(`INSERT INTO wta_snapshots(kind,scope,payload_json,fetched_at,expires_at)
+            SELECT ?,?,?,?,? WHERE EXISTS(SELECT 1 FROM wta_refresh_state
+                WHERE kind=? AND scope='global' AND lease_token=?)
+            ON CONFLICT(kind,scope) DO UPDATE SET fetched_at=max(fetched_at,excluded.fetched_at),payload_json=(
+                SELECT json_group_array(json(value)) FROM (
+                    SELECT value FROM json_each(wta_snapshots.payload_json)
+                    UNION ALL SELECT value FROM json_each(excluded.payload_json)
+                )
+            )`).bind(ATTEMPTS, hour, JSON.stringify(entries), timestamp, expires, JOB, token);
+    });
 }
 
 function parseDrawsheet(body) {
@@ -225,11 +230,15 @@ export async function scheduledItfDrawSource(env, { now = Date.now(), fetcher = 
     const db = env.ENTRY_LISTS_DB;
     if (!db || !itfDrawSourceEnabled(env)) return;
     const slot = Math.floor((now - SLOT / 2) / SLOT) * SLOT + SLOT / 2;
-    const state = await db.prepare("SELECT job_json,next_refresh_at,lease_until FROM wta_refresh_state " +
+    const state = await db.prepare("SELECT job_json IS NOT NULL AS queued,json_extract(job_json,'$.resumeAt') AS resume_at," +
+        "next_refresh_at,lease_until FROM wta_refresh_state " +
         "WHERE kind=? AND scope='global'").bind(JOB).first();
     if (!state && now - slot >= 60000) return;
-    if (state?.lease_until > now || (!state?.job_json && state?.next_refresh_at > now)) return;
+    if (state?.lease_until > now || (!state?.queued && state?.next_refresh_at > now)) return;
+    if (state?.resume_at > now && state.next_refresh_at === slot + SLOT && now < slot + SLOT - 120000) return;
     if (await db.prepare("SELECT 1 FROM wta_snapshots WHERE kind='wtarg:admin_lock' AND scope='global'").first()) return;
+    if (state && await db.prepare("SELECT 1 FROM wtarg_source_state WHERE source='wtarg:pace' AND scope='itf' " +
+        "AND (not_before>? OR backoff_until>? OR last_checked_at>?)").bind(now, now, iso(now - ITF_REQUEST_GAP)).first()) return;
     const token = crypto.randomUUID();
     const lease = await db.prepare(`INSERT INTO wta_refresh_state(kind,scope,lease_token,lease_until,job_expires_at)
         VALUES(?,'global',?,?,?) ON CONFLICT(kind,scope) DO UPDATE SET lease_token=excluded.lease_token,
@@ -237,37 +246,48 @@ export async function scheduledItfDrawSource(env, { now = Date.now(), fetcher = 
         WHERE lease_until<=? AND (job_json IS NOT NULL OR next_refresh_at<=?)
         RETURNING job_json,next_refresh_at`).bind(JOB, token, now + 90000, now + 2 * SLOT, now, now).first();
     if (!lease) return;
-    let queue;
+    let queue, attempts = [], completedAttempts = [], startedRequests = 0;
+    const remainingTicks = Math.ceil((slot + SLOT - now) / 60000);
     try {
-        if (lease.job_json && lease.next_refresh_at >= slot - SLOT) {
-            queue = JSON.parse(lease.job_json);
-        } else {
+        const saved = lease.job_json && JSON.parse(lease.job_json);
+        const priorQueue = Array.isArray(saved) ? saved : saved?.queue;
+        if (lease.next_refresh_at === slot + SLOT) attempts = saved?.attempts || [];
+        else completedAttempts = saved?.attempts || [];
+        if (priorQueue && lease.next_refresh_at >= slot - SLOT) queue = priorQueue;
+        else {
             queue = await buildQueue(db, now, env.WTARG_ITF_CALENDAR_ENABLED === "true");
             await recordDay(db, now, { slots_started: 1, draws_queued: queue.length });
         }
-        const remainingTicks = Math.ceil((slot + SLOT - now) / 60000);
-        const steps = queue.length > remainingTicks ? 2 : 1;
-        let started = now;
+        const steps = queue.length > remainingTicks ? 3 : 2;
+        let lastRequestAt = now;
         for (let step = 0; step < steps && queue.length; step++) {
-            if (step) {
-                await wait(Math.max(0, started + ITF_REQUEST_GAP - clock()));
-                started = clock();
-                if (started >= slot + SLOT) return;
-            }
+            if (step) await wait(Math.max(0, lastRequestAt + ITF_REQUEST_GAP - clock()));
+            const started = Math.max(now, clock());
+            if (started >= slot + SLOT) return;
             if (!await reserveItf(db, started)) return;
-            if (queue[0].resolve) await resolveDrawEvent(db, queue, fetcher, started);
-            else if (await collectDrawsheet(db, env, queue, fetcher, started, clock())) return;
+            startedRequests++;
+            lastRequestAt = Math.max(started, clock());
+            if (queue[0].resolve) await resolveDrawEvent(db, queue, fetcher, lastRequestAt);
+            else if (await collectDrawsheet(db, env, queue, fetcher, lastRequestAt, attempts)) return;
         }
     } finally {
-        if (queue) await db.prepare("UPDATE wta_refresh_state SET job_json=?,next_refresh_at=?,lease_token=NULL,lease_until=0,error=NULL " +
-            "WHERE kind=? AND scope='global' AND lease_token=?")
-            .bind(queue.length ? JSON.stringify(queue) : null, slot + SLOT, JOB, token).run();
-        else await db.prepare("UPDATE wta_refresh_state SET lease_token=NULL,lease_until=0 " +
+        if (queue) {
+            if (!queue.length) {
+                completedAttempts.push(...attempts);
+                attempts = [];
+            }
+            const canSkipTick = startedRequests >= 2 && queue.length <= 2 * (remainingTicks - 2);
+            const checkpoint = queue.length ? JSON.stringify({ queue, attempts, resumeAt: canSkipTick ? now + 90000 : 0 }) : null;
+            const save = db.prepare("UPDATE wta_refresh_state SET job_json=?,next_refresh_at=?,lease_token=NULL,lease_until=0,error=NULL " +
+                "WHERE kind=? AND scope='global' AND lease_token=?").bind(checkpoint, slot + SLOT, JOB, token);
+            if (completedAttempts.length) await db.batch([...attemptStatements(db, completedAttempts, token), save]);
+            else await save.run();
+        } else await db.prepare("UPDATE wta_refresh_state SET lease_token=NULL,lease_until=0 " +
             "WHERE kind=? AND scope='global' AND lease_token=?").bind(JOB, token).run();
     }
 }
 
-function drawIndexStatement(db, job, key, data, now) {
+function drawIndexStatement(db, job, key, data, now, confirmedAt) {
     const event = job.event;
     const match = /^w-itf-([a-z]{3})-\d{4}-\d{1,6}$/.exec(event?.key || "");
     const rosters = data.koGroups.map(group => itfDrawRoster(group.rounds));
@@ -285,21 +305,22 @@ function drawIndexStatement(db, job, key, data, now) {
     const players = [...new Map(rosters.flatMap(roster => roster?.players || [])
         .filter(player => player.country === "ARG").map(({ itf_id, name }) => [itf_id, { id: itf_id, name }])).values()];
     if (!players.length && !complete) return null;
-    const saved = [KIND, key, iso(now)];
+    const saved = [KIND, key, confirmedAt];
     const fresh = "EXISTS (SELECT 1 FROM wta_snapshots WHERE kind = ? AND scope = ? AND fetched_at = ?)";
     const index = JSON.stringify({ key: event.key, name: event.name, start_date: event.start_date, end_date: event.end_date,
         country: match[1].toUpperCase(), type: job.code === "M" ? "MDS" : "QS", complete, finished, players,
         surface: event.surface || "", level: event.category || "", event_id: job.id,
         draw_size: Math.max(...rosters.map(roster => roster?.draw_size || 0)) });
-    return db.prepare(`INSERT INTO wta_snapshots(kind,scope,payload_json,fetched_at,expires_at) SELECT ?,?,?,?,? WHERE ${fresh}
+    const statement = db.prepare(`INSERT INTO wta_snapshots(kind,scope,payload_json,fetched_at,expires_at) SELECT ?,?,?,?,? WHERE ${fresh}
         ON CONFLICT(kind,scope) DO UPDATE SET payload_json=excluded.payload_json,
         fetched_at=excluded.fetched_at,expires_at=excluded.expires_at
         WHERE (wta_snapshots.payload_json<>excluded.payload_json OR wta_snapshots.expires_at<>excluded.expires_at)
         AND (? OR coalesce(json_extract(wta_snapshots.payload_json, '$.complete'), 0)=0)`)
         .bind(ITF_DRAW_INDEX, key, index, iso(now), ends + 2 * DAY, ...saved, Number(complete));
+    return { statement, charge: storageCharge(payloadBytes(index)) };
 }
 
-async function collectDrawsheet(db, env, queue, fetcher, now, requestedAt) {
+async function collectDrawsheet(db, env, queue, fetcher, now, attempts) {
     const job = queue[0], key = drawKey(job);
     let result;
     try { result = await fetchDrawsheet(job, fetcher); }
@@ -316,24 +337,36 @@ async function collectDrawsheet(db, env, queue, fetcher, now, requestedAt) {
         }
         if (result.data) {
             const payload = JSON.stringify(result.data);
-            const index = drawIndexStatement(db, job, key, result.data, now);
-            const storage = await requireWtargStorage(db, env, storageCharge(payloadBytes(payload), index ? 2 : 1));
-            const raw = db.prepare(`INSERT INTO wta_snapshots(kind,scope,payload_json,fetched_at,expires_at) VALUES(?,?,?,?,?)
+            const stamp = iso(now);
+            const unchanged = await db.prepare(`SELECT good.fetched_at FROM wta_snapshots good
+                WHERE good.kind=? AND good.scope=? AND good.payload_json=? AND good.expires_at>?
+                AND NOT EXISTS(SELECT 1 FROM wta_snapshots failed WHERE failed.kind=? AND failed.scope=good.scope
+                    AND failed.fetched_at>good.fetched_at AND failed.expires_at>?)`)
+                .bind(KIND, key, payload, now + 13 * DAY, FAILED, now).first("fetched_at");
+            const confirmedAt = unchanged || stamp;
+            const index = drawIndexStatement(db, job, key, result.data, now, confirmedAt);
+            const statements = [];
+            if (!unchanged) statements.push(db.prepare(`INSERT INTO wta_snapshots(kind,scope,payload_json,fetched_at,expires_at) VALUES(?,?,?,?,?)
                 ON CONFLICT(kind,scope) DO UPDATE SET payload_json=excluded.payload_json,
                 fetched_at=excluded.fetched_at,expires_at=excluded.expires_at WHERE fetched_at<=excluded.fetched_at`)
-                .bind(KIND, key, payload, iso(now), now + 14 * DAY);
+                .bind(KIND, key, payload, stamp, now + 14 * DAY));
+            if (index) statements.push(index.statement);
             const [history] = await changedHistory(db, itfHistoryEvents(job, result.data, now));
-            const statements = index ? [raw, index] : [raw];
+            const growth = (unchanged ? 0 : storageCharge(payloadBytes(payload))) + (index?.charge || 0);
+            const storage = growth || history ? await requireWtargStorage(db, env, growth) : null;
             if (history && storage.projectedBytes + history.charge <= storage.limitBytes) {
                 statements.push(db.prepare(`INSERT INTO wta_snapshots(kind,scope,payload_json,fetched_at)
                     SELECT ?,?,?,? WHERE EXISTS (
                         SELECT 1 FROM wta_snapshots WHERE kind=? AND scope=? AND fetched_at=?)
                     ON CONFLICT(kind,scope) DO UPDATE SET payload_json=excluded.payload_json,fetched_at=excluded.fetched_at
                     WHERE wta_snapshots.fetched_at<=excluded.fetched_at AND wta_snapshots.payload_json<>excluded.payload_json`)
-                    .bind(history.kind, history.scope, history.serialized, iso(now), KIND, key, iso(now)));
+                    .bind(history.kind, history.scope, history.serialized, stamp, KIND, key, confirmedAt));
             }
-            const saved = statements.length > 1 ? (await db.batch(statements))[0] : await raw.run();
-            if (saved.meta?.changes) counts.draws_saved = 1;
+            if (statements.length) {
+                const [saved] = statements.length > 1 ? await db.batch(statements) : [await statements[0].run()];
+                if (!unchanged && saved.meta?.changes) counts.draws_saved = 1;
+            }
+            if (unchanged) counts.draws_unchanged = 1;
             if (job.retried) counts.recovered_after_block = 1;
         } else if (result.outcome !== "unpublished_draws") {
             await db.prepare(`INSERT INTO wta_snapshots(kind,scope,payload_json,fetched_at,expires_at) VALUES(?,?,'{}',?,?)
@@ -349,7 +382,8 @@ async function collectDrawsheet(db, env, queue, fetcher, now, requestedAt) {
         counts.storage_errors = 1;
         throw error;
     } finally {
-        await recordAttempt(db, requestedAt, job, result, counts);
+        attempts.push({ timestamp: iso(now), event_id: job.id, draw: job.code, week: job.week,
+            outcome: result.outcome, http_status: result.httpStatus ?? null, counts });
     }
 }
 

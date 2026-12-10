@@ -78,6 +78,13 @@ def validate_manifest(manifest: dict) -> dict:
         validate_ranking_reference(manifest["rankingAssets"])
     if "tournamentHistory" in manifest:
         validate_tournament_history(manifest["tournamentHistory"])
+    positions = manifest.get("calendarPositions", {})
+    if not isinstance(positions, dict) or len(positions) > 10000 or any(
+        not isinstance(key, str)
+        or not re.fullmatch(r"(?:wta:[0-9]{1,15}:[0-9]{4}|w-itf-[a-z]{3}-[0-9]{4}-[0-9]{3})", key)
+        or type(index) is not int or not 0 <= index < 10000 for key, index in positions.items()
+    ):
+        raise ValueError("Invalid calendar positions in the source checkpoint.")
     stable_lists = manifest.get("stableEntryLists", [])
     if (not isinstance(stable_lists, list) or len(stable_lists) > MAX_STABLE_ENTRY_LISTS
             or any(not isinstance(key, str) or not re.fullmatch(r"[^\x00-\x1f]{1,300}", key) for key in stable_lists)
