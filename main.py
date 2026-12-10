@@ -1210,8 +1210,10 @@ def _save_acceptance_state(state):
 
 
 def _record_entry_draw_availability(
-    qualifying_draw_keys=None,
-    main_draw_keys=None,
+    itf_draws_tournaments,
+    draws_store,
+    entry_cache,
+    prefetched_itf_draws=None,
     *,
     observed_date=None,
 ):
@@ -1220,13 +1222,12 @@ def _record_entry_draw_availability(
     changed = False
     date_text = str(observed_date or madrid_today().isoformat())
     milestones = (
-        (qualifying_draw_keys or (), "qualifying_draw_available_date"),
-        (main_draw_keys or (), "main_draw_available_date"),
+        (_itf_keys_with_published_qualifying_draw, "qualifying_draw_available_date"),
+        (_itf_keys_with_published_main_draw, "main_draw_available_date"),
     )
-    for keys, field in milestones:
-        for raw_key in keys:
-            key = _canonical_draw_store_key(raw_key)
-            if not key:
+    for published_keys, field in milestones:
+        for key in published_keys(itf_draws_tournaments, draws_store, prefetched_itf_draws):
+            if key.startswith("w-itf-") and _entry_list_proves_no_arg(entry_cache.get(key)):
                 continue
             entry = state.setdefault(key, {})
             if not entry.get(field):
@@ -1303,7 +1304,7 @@ def process_tournaments(
         for field in ("qualifying_draw_available_date", "main_draw_available_date"):
             if state_entry.pop(field, None):
                 acceptance_state_dirty = True
-        if _now.weekday() != 0 or week_monday != current_monday_str:
+        if week_monday > current_monday_str:
             return
         if not state_entry.get("argless_entry_list_removed_date"):
             state_entry["argless_entry_list_removed_date"] = today_str
@@ -1468,6 +1469,7 @@ def process_tournaments(
 
                 store_key = _canonical_draw_store_key(key)
                 cached_list_has_no_arg = _entry_list_proves_no_arg(cached_players)
+                argless_entry_closed = cached_list_has_no_arg and week_monday <= current_monday_str
                 state_entry = acceptance_state.get(store_key, {}) or {}
                 qualifying_draw_available = (
                     bool(state_entry.get("qualifying_draw_available_date")) and not cached_list_has_no_arg
@@ -1519,6 +1521,8 @@ def process_tournaments(
                     # Qualifying publication freezes the acceptance list. Keep
                     # showing the last cached list until the main draw replaces it.
                     logger.debug(f"  ITF qualifying draw published, acceptance list closed: {t_name}")
+                    tourney_players_list = list(cached_players)
+                elif argless_entry_closed:
                     tourney_players_list = list(cached_players)
                 elif not force_itf_acceptance and not poll_due:
                     logger.debug(f"  Using saved ITF acceptance list outside its next polling window: {t_name}")
@@ -2341,6 +2345,7 @@ def _collect_scheduled_itf_draws(driver):
         if key.startswith("https://www.wtatennis.com/tournaments/") and results_start <= end_date <= today.isoformat():
             closing_wta.setdefault(entry.get("week", ""), {})[key] = entry
     _refresh_wta_draws(closing_wta, draws, active, cached_types_only=True)
+    _record_entry_draw_availability(tournaments, draws, entries, observed_date=today.isoformat())
     _prune_expired_draws(draws, active, today)
     for key, entry in list(draws.items()):
         if key.startswith("w-itf-") and not _itf_cached_draw_arg_visibility(entry).get("has_arg_any"):
@@ -2645,39 +2650,11 @@ def main():
 
     # Capture draw publication for every WTA Entry List and ARG-relevant ITF
     # lists. Confirmed no-ARG ITF lists use the Monday-removal rule instead.
-    qualifying_draw_available_keys = _itf_keys_with_published_qualifying_draw(
-        itf_draws_tournaments,
-        draws_store,
-        prefetched_itf_draws,
-    )
-    main_draw_available_keys = _itf_keys_with_published_main_draw(
-        itf_draws_tournaments,
-        draws_store,
-        prefetched_itf_draws,
-    )
-    qualifying_draw_available_keys = {
-        key
-        for key in qualifying_draw_available_keys
-        if not (
-            str(key).lower().startswith("w-itf-")
-            and _entry_list_proves_no_arg(
-                entry_cache.get(key) or tournament_store.get(key) or []
-            )
-        )
-    }
-    main_draw_available_keys = {
-        key
-        for key in main_draw_available_keys
-        if not (
-            str(key).lower().startswith("w-itf-")
-            and _entry_list_proves_no_arg(
-                entry_cache.get(key) or tournament_store.get(key) or []
-            )
-        )
-    }
     draw_acceptance_state = _record_entry_draw_availability(
-        qualifying_draw_available_keys,
-        main_draw_available_keys,
+        itf_draws_tournaments,
+        draws_store,
+        {**tournament_store, **entry_cache},
+        prefetched_itf_draws,
         observed_date=today.isoformat(),
     )
 
