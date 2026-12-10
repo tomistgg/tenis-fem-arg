@@ -425,6 +425,34 @@ def test_archived_itf_qualifier_withdrawals_and_lucky_loser_points():
     """)
 
 
+def test_wta_lucky_loser_keeps_first_round_qualifying_points_after_a_bye():
+    run_points_check("""
+        context.pointsDistribution = [
+            {Description:'WTA 125 (32M, 16Q)', QF:27, R16:15, R32:1, QR1:1, QR2:4, QLFR:6}
+        ];
+        context.itfDrawSizes = [];
+        context.wtaDrawSizes = [];
+        context.abbrevRound = round => round;
+        const events = [{
+            key:'wta:1160:2026:2026-05-04', id:'1160', name:'Istanbul Open', category:'WTA 125', type:'WTA',
+            start:'2026-05-04', end:'2026-05-10', main:32, qual:16
+        }];
+        const players = [{key:'subject'}, {key:'opponent'}];
+        const matches = [
+            [0, 'Q', '2026-05-03', 'QR2', 1, 0, false],
+            [0, 'M', '2026-05-05', '1st Round', 0, 1, false],
+            [0, 'M', '2026-05-06', '2nd Round', 0, 1, false],
+            [0, 'M', '2026-05-08', 'Quarter-finals', 1, 0, false],
+        ];
+        context._rtgsPrepareArchive({events, players, matches});
+        assert.equal(realBreakdown('subject', '2026-05-18').totalPoints, 28);
+
+        matches.unshift([0, 'Q', '2026-05-02', 'QR1', 0, 1, false]);
+        context._rtgsPrepareArchive({events, players, matches});
+        assert.equal(realBreakdown('subject', '2026-05-18').totalPoints, 31);
+    """)
+
+
 def test_current_week_progress_counts_without_selecting_the_event_and_only_adds_improvement():
     run_points_check("""
         context.WTARG_DATA.planner.asOf = '2026-10-21';

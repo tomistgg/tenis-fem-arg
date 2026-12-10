@@ -390,7 +390,6 @@
                 if (t.itfQualifier && t.bestQualResult === 'W' && !t.bestMainRound) return 'QLFR';
                 const luckyLoser = t.bestQualResult === 'L' && t.bestMainRound;
                 if (luckyLoser && t.matchType === 'ITF' && !t.playedQualWins) return null;
-                if (luckyLoser && t.playedMainWins) return t.bestQualRound;
                 if (t.bestQualResult === 'L' && !t.playedQualWins) {
                     if (t.matchType === 'ITF' && t.qualWalkoverWins) return null;
                     const round = Number(t.bestQualRound.slice(2));
@@ -785,8 +784,12 @@
             function _rtgsTournamentLabel(t, flaggedEvents) {
                 const name = t.displayName || _formatTournName(t.tournament, t.category, t.matchType);
                 if (!name) return '';
-                const flag = flaggedEvents?.includes(t.archiveEvent?.key)
-                    ? ' <strong class="rtgs-ranking-flag" title="Result cited in ranking note" aria-label="Result cited in ranking note">!</strong>' : '';
+                let flag = '';
+                if (flaggedEvents?.includes(t.archiveEvent?.key)) {
+                    const cited = 'Result cited in ranking note';
+                    const label = escapeHtml(window.WTARG_I18N?.translate(cited) ?? cited);
+                    flag = ` <strong class="rtgs-ranking-flag" title="${label}" aria-label="${label}">!</strong>`;
+                }
                 const lock = _rtgsIsLocked(t)
                     ? ' <span class="rtgs-lock" title="Locked tournament" aria-label="Locked tournament">&#128274;&#65038;</span>' : '';
                 return `${escapeHtml(name)}${flag}${lock}`;
@@ -836,16 +839,20 @@
                 const difference = player.rankingPoints - comparable.totalPoints;
                 const note = player.rankingNote?.difference === difference ? player.rankingNote : null;
                 const events = note?.events ?? [];
+                const i18n = window.WTARG_I18N;
+                const detail = (i18n?.language === 'es' ? note?.textEs : null) ?? note?.text;
                 if (!difference) {
                     const hasReviewedResult = comparable.nonCountable.some(t => events.includes(t.archiveEvent?.key));
-                    return hasReviewedResult ? { text: note.text, events } : null;
+                    return hasReviewedResult ? { text: detail, events } : null;
                 }
 
                 const points = Math.abs(difference);
                 const comparison = `The WTA ranking gives ${player.name} ${points} ${points === 1 ? 'point' : 'points'} `
                     + `${difference > 0 ? 'more' : 'fewer'} than our breakdown calculates.`;
-                const detail = note?.text ?? 'The reason for the gap is still unconfirmed.';
-                return { text: `${comparison} ${detail}`, events, missingEvent: note?.missingEvent };
+                const unconfirmed = 'The reason for the gap is still unconfirmed.';
+                const summary = i18n?.translate(comparison) ?? comparison;
+                const explanation = detail ?? i18n?.translate(unconfirmed) ?? unconfirmed;
+                return { text: `${summary} ${explanation}`, events, missingEvent: note?.missingEvent };
             }
 
             function initRoadToGS() {
@@ -859,14 +866,18 @@
                 if (localArchive) {
                     search.minimumInputLength = 2;
                     search.matcher = (params, option) => {
-                        const query = slugStateValue(params.term);
                         const player = _rtgsArchivePlayers.get(option.id);
+                        if (_rtgsArchive?.rankingDate && !(player?.rankingPoints > 0)) return null;
+                        const query = slugStateValue(params.term);
                         const terms = [slugStateValue(option.text), ...(player?.search || [])];
                         return terms.some(term => term.includes(query)) ? option : null;
                     };
                 }
                 $(select).select2(search);
                 $(select).on('change', renderRoadToGS);
+                window.addEventListener('wtarg-language-change', () => {
+                    if (!document.getElementById('roadtogs-ranking-note').hidden) renderRoadToGS(true);
+                });
                 const cutoffSelect = document.getElementById('roadtogs-cutoff-select');
                 if (cutoffSelect) {
                     $(cutoffSelect).select2({ minimumResultsForSearch: Infinity, width: '100%' });
