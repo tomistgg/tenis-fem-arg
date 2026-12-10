@@ -110,8 +110,8 @@ test("an ITF tournament can reach the draw picker before the native collector kn
             { valueCode: "S", subFilter: [{ valueCode: "M" }] },
         ] }) : Response.json({ koGroups: [{ rounds: [{ roundDesc: "Final", matches: [match] }] }] });
     };
-    for (const minute of [0, 1]) await scheduledItfDrawSource(env, { now: now + minute * 60000,
-        clock: () => now + minute * 60000, fetcher });
+    let current = now;
+    await scheduledItfDrawSource(env, { now, clock: () => current, fetcher, wait: async delay => { current += delay; } });
     assert.deepEqual(calls, ["GetEventFilters", "GetDrawsheet"]);
     assert.equal((await read("itf-draws", env)).tournaments[0].key, "w-itf-arg-2026-004");
     assert.equal((await read("draw-results/itf/w-itf-arg-2026-004/MDS", env)).draw.players.length, 2);

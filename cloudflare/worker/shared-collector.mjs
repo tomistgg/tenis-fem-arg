@@ -142,7 +142,7 @@ export async function advanceSharedJob(job, io) {
             } else job.stage = "calendar";
         } else if (job.stage === "calendar") {
             const data = await io.fetchJSON("/api/tennis/tournaments/", { from: job.from, to: job.to,
-                excludeLevels: "ITF", page: job.page, pageSize: 100 });
+                excludeLevels: "ITF", page: job.page, pageSize: 100 }, { saveSource: job.kind !== "calendar" });
             requests++;
             const total = data?.pageInfo?.numEntries;
             if (!Array.isArray(data?.content) || !Number.isInteger(total) || total < 0 || total > 10000 ||
@@ -205,7 +205,7 @@ export async function advanceSharedJob(job, io) {
             const year = job.history_years[job.history_index];
             const data = await io.fetchJSON(`/api/tennis/players/${job.scope}/matches`, {
                 year, type: "S", page: job.history_page, pageSize: 1000,
-            });
+            }, { saveSource: false });
             requests++;
             const rows = compactHistory(data?.matches);
             if (rows.length > 1000) throw new Error("The WTA player history response is incomplete.");
@@ -263,7 +263,8 @@ export async function advanceSharedJob(job, io) {
             scan.attempted.push(edition(item));
             requests++;
             try {
-                const data = await io.fetchJSON(`/api/tennis/tournaments/${item.tournamentGroup.id}/${item.year}/matches`);
+                const data = await io.fetchJSON(`/api/tennis/tournaments/${item.tournamentGroup.id}/${item.year}/matches`,
+                    {}, { saveSource: false });
                 const matches = compactMatches(data?.matches);
                 const title = drawChampion(item, matches, job.now_ms);
                 if (title) scan.champions.push(title);

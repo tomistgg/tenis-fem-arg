@@ -31,6 +31,7 @@ WORKER_ERRORS = (
     "The database size could not be verified; collection remains stopped.",
     "The saved collector source changed.",
     "ITF entry summaries must remain in the accepted checkpoint.",
+    "Calendar positions must remain in the accepted checkpoint.",
     "The staged normalized plan differs from its applied journal.",
     "Ranking assets could not be verified against the release plan.",
     "Ranking assets are unavailable; the saved release was retained.",
@@ -174,7 +175,7 @@ class CollectorClient:
 
 
 class Heartbeat:
-    def __init__(self, client: CollectorClient, interval: float = 30):
+    def __init__(self, client: CollectorClient, interval: float = 45):
         self.client, self.interval = client, interval
         self.state, self.progress = "collecting", "Restoring saved collection state"
         self._stop = threading.Event()

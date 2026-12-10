@@ -158,9 +158,10 @@ outcome. Valid responses, HTML blocks, HTTP 403 and 429, and other outcomes rema
 The same record tracks whether the drawsheet was saved or the draw became eligible for native
 fallback. The log covers the Worker's requests.
 
-The records are appended to hourly buckets in the existing D1 table. Each request uses one log
-update, and the existing expiry cleanup removes old buckets. The daily records retain their
-queue totals and the aggregate counts from before individual logging began.
+The draw queue checkpoints request details while its slot is active. The Worker appends those
+details to hourly D1 buckets together when the queue drains or the next slot starts. The existing
+expiry cleanup removes old buckets. Daily records retain their queue totals and earlier aggregate
+counts. The `draws_unchanged` counter indicates a successful check that reused the saved payload.
 
 Run this read-only query to list every recorded request for a Madrid date. Set the two scope
 bounds to the start of that date and the next date. The time gap is measured between consecutive

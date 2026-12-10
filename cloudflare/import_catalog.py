@@ -28,6 +28,10 @@ PROVIDER_KEY = re.compile(r"^w-[a-z0-9-]+-(\d{4})(?:-\d{3})?$", re.I)
 SOURCE_NAMES = {"wta": "wta", "itf": "itf", "gs": "grand_slam", "grand slam": "grand_slam",
                 "grand_slam": "grand_slam", "og": "olympics", "ol": "olympics", "olympics": "olympics",
                 "bjkc": "bjkc", "manual": "manual"}
+PROVIDER_CALENDARS = (
+    ("wta_full_calendar_cache.json", expand_wta_calendar_cache, "wta"),
+    ("itf_calendar_cache.json", expand_itf_calendar_cache, "itf"),
+)
 
 
 def text(value: object) -> str:
@@ -52,6 +56,37 @@ def date_only(value: object) -> str | None:
 def season(value: object) -> int | None:
     candidate = text(value)
     return int(candidate) if re.fullmatch(r"\d{4}", candidate) and 1800 <= int(candidate) <= 9999 else None
+
+
+def calendar_identity(source: str, item: dict) -> str:
+    key = text(item.get("tournamentKey") or item.get("calendarKey") or item.get("tournamentLink"))
+    if source == "itf":
+        return key.lower() if ITF_KEY.fullmatch(key) else ""
+    identifier = text(item.get("tournamentId") or (item.get("tournamentGroup") or {}).get("id"))
+    start = date_only(item.get("startDate") or item.get("date"))
+    year = season(item.get("year")) or (int(start[:4]) if start else None)
+    if match := WTA_URL.fullmatch(key) or WTA_KEY.fullmatch(key):
+        identifier, year = match.groups()
+    return f"wta:{identifier}:{year}" if re.fullmatch(r"[0-9]{1,15}", identifier) and year else ""
+
+
+def calendar_evidence_keys(source: str, items: list[dict]):
+    occurrences = Counter()
+    for item in items:
+        identity = calendar_identity(source, item)
+        occurrence = occurrences[identity]
+        occurrences[identity] += 1
+        yield f"{identity}:{occurrence}" if identity and occurrence else identity
+
+
+def legacy_calendar_positions(data_dir: Path) -> dict[str, int]:
+    """Anchor old provenance to each edition so existing D1 before-images stay exact."""
+    positions = {}
+    for filename, decoder, source in PROVIDER_CALENDARS:
+        payload = decoder(json.loads((data_dir / filename).read_text(encoding="utf-8-sig")))
+        identities = calendar_evidence_keys(source, payload.get("items", []))
+        positions.update({key: index for index, key in enumerate(identities) if key})
+    return positions
 
 
 class ImportCatalog:
@@ -184,9 +219,10 @@ class ImportCatalog:
         self._remember_source(raw_key, key, metadata)
         return key
 
-    def _record(self, filename: str, row_key: str, row: dict, raw_key: str | None = None) -> str:
+    def _record(self, filename: str, row_key: str, row: dict, raw_key: str | None = None,
+                *, evidence_key: str | None = None) -> str:
         self.counts[filename] += 1
-        evidence = {**row, "_import_source": filename, "_import_row": row_key}
+        evidence = {**row, "_import_source": filename, "_import_row": evidence_key or row_key}
         key = raw_key or text(row.get("tournamentKey") or row.get("calendarKey") or row.get("tournamentLink"))
         if not key:
             source = SOURCE_NAMES.get(text(row.get("source")).casefold(), "legacy")
@@ -212,19 +248,21 @@ class ImportCatalog:
             "wtarg_calendar_changes": list(self._changes), "wtarg_source_state": list(self._states),
         }
 
-    def load(self, data_dir: Path) -> ImportCatalog:
+    def load(self, data_dir: Path, calendar_positions: dict[str, int] | None = None) -> ImportCatalog:
         def read(filename):
             return json.loads((data_dir / filename).read_text(encoding="utf-8-sig"))
 
         mappings = read("itf_event_filters_cache.json")
         self._itf_ids = {text(key).lower(): text(value) for key, value in mappings.items()}
-        for filename, decoder, source in (
-            ("wta_full_calendar_cache.json", expand_wta_calendar_cache, "wta"),
-            ("itf_calendar_cache.json", expand_itf_calendar_cache, "itf"),
-        ):
+        for filename, decoder, source in PROVIDER_CALENDARS:
             payload = decoder(read(filename))
-            for index, item in enumerate(payload.get("items", [])):
-                self._record(filename, str(index), {**item, "source": source})
+            items = payload.get("items", [])
+            identities = calendar_evidence_keys(source, items) if calendar_positions is not None else [""] * len(items)
+            for index, (item, identity) in enumerate(zip(items, identities, strict=True)):
+                evidence_key = None
+                if calendar_positions is not None and identity:
+                    evidence_key = str(calendar_positions.get(identity, identity))
+                self._record(filename, str(index), {**item, "source": source}, evidence_key=evidence_key)
             outer = {key: value for key, value in payload.items() if key != "items"}
             self._states.append({"source": filename.removesuffix(".json"), "scope": "cache_metadata",
                                  "payload_json": packed(outer), "last_checked_at": payload.get("lastAttemptAt"),

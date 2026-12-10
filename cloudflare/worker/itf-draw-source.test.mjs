@@ -10,12 +10,22 @@ import worker from "./worker-source.mjs";
 const now = Date.parse("2026-11-12T12:15:00Z");
 const payload = { koGroups: [{ rounds: [{ matches: [{ teams: [{ players: [{ nationality: "ARG" }] }, {}] }] }] }] };
 const timestamp = time => new Date(time).toISOString();
-const runAt = (env, time, fetcher) => scheduledItfDrawSource(env, { now: time, clock: () => time, fetcher });
+function runAt(env, time, fetcher) {
+    let current = time;
+    return scheduledItfDrawSource(env, { now: time, clock: () => current, fetcher,
+        wait: async delay => { current += delay; } });
+}
 
 async function readAttempts(db) {
-    const { results } = await db.prepare("SELECT scope,payload_json FROM wta_snapshots " +
-        "WHERE kind='wtarg:itf_drawsheet_attempts' ORDER BY scope").all();
-    return results.flatMap(row => JSON.parse(row.payload_json).map(entry => ({ day: row.scope.slice(0, 10), ...entry })));
+    const [{ results }, checkpoint] = await Promise.all([
+        db.prepare("SELECT scope,payload_json FROM wta_snapshots WHERE kind='wtarg:itf_drawsheet_attempts' ORDER BY scope").all(),
+        db.prepare("SELECT json_extract(job_json,'$.attempts') AS attempts FROM wta_refresh_state " +
+            "WHERE kind='itf_drawsheet_source'").first("attempts"),
+    ]);
+    const madrid = new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Madrid",
+        year: "numeric", month: "2-digit", day: "2-digit" });
+    const archived = results.flatMap(row => JSON.parse(row.payload_json).map(entry => ({ day: row.scope.slice(0, 10), ...entry })));
+    return [...archived, ...(JSON.parse(checkpoint) || []).map(entry => ({ day: madrid.format(new Date(entry.timestamp)), ...entry }))];
 }
 
 async function setup(t) {
@@ -62,7 +72,7 @@ test("the Worker fetches eligible singles once per slot and saves the shared res
         "WHERE kind='wtarg:itf_drawsheet_daily' AND scope='2026-11-12'").first();
     assert.deepEqual(JSON.parse(daily.payload_json), { slots_started: 1, draws_queued: 2 });
     assert.deepEqual(await readAttempts(env.ENTRY_LISTS_DB), ["Q", "M"].map((draw, index) => ({
-        day: "2026-11-12", timestamp: timestamp(now + index * 60000), event_id: "100", draw, week: 0,
+        day: "2026-11-12", timestamp: timestamp(now + index * 13000), event_id: "100", draw, week: 0,
         outcome: "valid_draws", http_status: 200, counts: { requests: 1, valid_draws: 1, draws_saved: 1, draws_checked: 1 },
     })));
 });
@@ -119,10 +129,9 @@ test("the public menu and bracket appear from ITF collection before a site relea
     const menu = async () => (await (await worker.fetch(new Request("https://relay.example/wtarg/v1/itf-draws"), env)).json())
         .snapshot.tournaments;
     assert.deepEqual(await menu(), []);
-    await scheduledItfDrawSource(env, { now: time, fetcher });
-    assert.deepEqual((await menu())[0].types, ["QS"]);
+    await runAt(env, time, fetcher);
     time += 60000;
-    await scheduledItfDrawSource(env, { now: time, fetcher });
+    await runAt(env, time, fetcher);
     assert.deepEqual(await menu(), [{ key: "w-itf-arg-2026-100", name: "W15 Example", country: "ARG",
         start_date: "2026-11-09", end_date: "2026-11-15", types: ["MDS", "QS"] }]);
     const indexRows = () => db.prepare("SELECT scope, fetched_at FROM wta_snapshots WHERE kind = ? AND scope LIKE '100_%' ORDER BY scope")
@@ -130,7 +139,7 @@ test("the public menu and bracket appear from ITF collection before a site relea
     const original = (await indexRows()).results;
     for (const step of [1, 1, 27, 1]) {
         time += step * 60000;
-        await scheduledItfDrawSource(env, { now: time, fetcher });
+        await runAt(env, time, fetcher);
     }
     assert.deepEqual((await indexRows()).results, original);
     const schedule = await worker.fetch(new Request("https://relay.example/wtarg/v1/itf-schedule",
@@ -238,14 +247,12 @@ test("a blocked response waits before its one retry and keeps the last good draw
 
 test("redirects and network errors allow native fallback without following redirects", async t => {
     const env = await setup(t);
-    await runAt(env, now, async (_url, options) => {
+    await runAt(env, now, async (url, options) => {
         assert.equal(options.redirect, "manual");
+        if (url.searchParams.get("eventClassificationCode") === "M") throw new TypeError("Network connection failed");
         return Response.redirect("https://example.net/drawsheet");
     });
     const nextMinute = now + 60000;
-    await runAt(env, nextMinute, async () => {
-        throw new TypeError("Network connection failed");
-    });
     for (const code of ["M", "Q"]) {
         const result = await readItfDrawSource(env.ENTRY_LISTS_DB, env, `100_${code}_0`, nextMinute);
         assert.equal(result.retry, true);
@@ -255,15 +262,36 @@ test("redirects and network errors allow native fallback without following redir
     [["redirects", 302, 1], ["network_errors", null, 1]]);
 });
 
-test("busy slots use a second request only after the shared 13-second delay", async t => {
+test("unchanged draws keep their payload timestamp, and a later identical success clears fallback", async t => {
+    const env = await setup(t), db = env.ENTRY_LISTS_DB;
+    const read = (key, time) => readItfDrawSource(db, env, `100_${key}_0`, time);
+    await runAt(env, now, async () => Response.json(payload));
+    const next = now + 30 * 60000;
+    await runAt(env, next, async url => url.searchParams.get("eventClassificationCode") === "Q"
+        ? Response.redirect("https://example.net/drawsheet") : Response.json(payload));
+    assert.equal((await read("Q", next)).retry, true);
+    assert.equal((await read("M", next + 13000)).fetched_at, timestamp(now + 13000));
+    const unchanged = (await readAttempts(db)).at(-1);
+    assert.equal(unchanged.counts.draws_unchanged, 1);
+    assert.equal(unchanged.counts.draws_saved, undefined);
+    const recovered = next + 30 * 60000;
+    await runAt(env, recovered, async () => Response.json(payload));
+    assert.deepEqual(await read("Q", recovered), { enabled: true, retry: false, fetched_at: timestamp(recovered), data: payload });
+});
+
+test("busy slots share one checkpoint across paced requests and defer archiving until the slot ends", async t => {
     const env = await setup(t);
     for (let id = 300; id < 317; id++) await env.add(String(id), "2026-11-09", "2026-11-15");
-    const timestamps = [];
-    let current = now;
-    await scheduledItfDrawSource(env, { now, clock: () => current, wait: async delay => { current += delay; },
-        fetcher: async () => { timestamps.push(current); return Response.json(payload); } });
-    assert.deepEqual(timestamps, [now, now + 13000]);
+    const timestamps = [now, now + 13000, now + 26000];
+    await runAt(env, now, async () => Response.json(payload));
     assert.deepEqual((await readAttempts(env.ENTRY_LISTS_DB)).map(entry => entry.timestamp), timestamps.map(timestamp));
+    const count = () => env.ENTRY_LISTS_DB.prepare(
+        "SELECT count(*) AS total FROM wta_snapshots WHERE kind='wtarg:itf_drawsheet_attempts'").first("total");
+    assert.equal(await count(), 0);
+    await runAt(env, now + 60000, async () => assert.fail("the next minute should reuse the prior group"));
+    await runAt(env, now + 30 * 60000, async () => Response.json(payload));
+    assert.equal(await count(), 1);
+    assert.equal((await readAttempts(env.ENTRY_LISTS_DB)).length, 6);
 });
 
 test("daily data uses Madrid dates and distinguishes HTTP blocks, recovered retries and unpublished draws", async t => {
@@ -271,18 +299,18 @@ test("daily data uses Madrid dates and distinguishes HTTP blocks, recovered retr
     const evening = Date.parse("2026-11-12T22:45:00Z");
     await runAt(env, evening, async () => new Response(null, { status: 429 }));
     const localMidnight = Date.parse("2026-11-12T23:00:00Z");
-    await runAt(env, localMidnight, async () => Response.json(payload));
-    await runAt(env, localMidnight + 60000, async () => Response.json({ koGroups: [] }));
+    await runAt(env, localMidnight, async url => url.searchParams.get("eventClassificationCode") === "Q"
+        ? Response.json(payload) : Response.json({ koGroups: [] }));
     const log = await readAttempts(env.ENTRY_LISTS_DB);
     assert.deepEqual(log.map(entry => [entry.day, entry.timestamp, entry.outcome, entry.http_status]), [
         ["2026-11-12", timestamp(evening), "http_429", 429],
         ["2026-11-13", timestamp(localMidnight), "valid_draws", 200],
-        ["2026-11-13", timestamp(localMidnight + 60000), "unpublished_draws", 200],
+        ["2026-11-13", timestamp(localMidnight + 13000), "unpublished_draws", 200],
     ]);
     assert.equal(log[0].counts.retries, undefined);
     assert.equal(log[1].counts.recovered_after_block, 1);
     assert.equal(log[1].counts.retries, 1);
     await pruneSharedData(env.ENTRY_LISTS_DB, localMidnight + 35 * 86400000);
     assert.deepEqual((await readAttempts(env.ENTRY_LISTS_DB)).map(entry => entry.timestamp),
-        [timestamp(localMidnight), timestamp(localMidnight + 60000)]);
+        [timestamp(localMidnight), timestamp(localMidnight + 13000)]);
 });

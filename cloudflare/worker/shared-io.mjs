@@ -179,7 +179,7 @@ export function createSharedIO(db, { now = Date.now, fetch: upstream = globalThi
         } catch (error) { return /no such table: wta_snapshots/i.test(String(error?.message)) ? null : false; }
     }
     return {
-        async fetchJSON(path, params = {}) {
+        async fetchJSON(path, params = {}, { saveSource = true } = {}) {
             const details = requestDetails(path, params, now());
             const saved = await cached("source", details.scope, details.ttl);
             if (saved !== null) {
@@ -190,7 +190,7 @@ export function createSharedIO(db, { now = Date.now, fetch: upstream = globalThi
                 redirect: "manual", signal: AbortSignal.timeout(12000), cache: "no-store" });
             if (!response.ok) throw new Error("WTA returned an unsuccessful collection response.");
             const data = validateResponse(await responseJSON(response), details);
-            await cache("source", details.scope, data, details.ttl);
+            if (saveSource) await cache("source", details.scope, data, details.ttl);
             return data;
         },
         async cachedCalendar(from, to) {

@@ -124,7 +124,8 @@ def source_snapshots(data_dir: Path, import_id: str, stamp: str, ranking: dict) 
     return result
 
 
-def prepare_records(data_dir: Path, output: Path, import_id: str, stamp: str, recent_weeks: int) -> dict:
+def prepare_records(data_dir: Path, output: Path, import_id: str, stamp: str, recent_weeks: int,
+                    *, calendar_positions: dict[str, int] | None = None) -> dict:
     from cloudflare.import_catalog import ImportCatalog
     from cloudflare.import_operational import normalize_operational
     from cloudflare.import_rankings import prepare_rankings
@@ -140,7 +141,7 @@ def prepare_records(data_dir: Path, output: Path, import_id: str, stamp: str, re
         for table in TABLE_ORDER:
             if table != "wta_snapshots":
                 tables[table] = [dict(row) for row in core.execute(f'SELECT * FROM "{table}"')]
-    catalog = ImportCatalog(identities, stamp, tables["wtarg_tournaments"]).load(data_dir)
+    catalog = ImportCatalog(identities, stamp, tables["wtarg_tournaments"]).load(data_dir, calendar_positions)
     operational = normalize_operational(data_dir, identities, catalog.event_key, stamp)
     ranking = prepare_rankings(data_dir, identities, output, stamp, recent_weeks=recent_weeks)
     for group in (catalog.tables, operational["tables"], ranking["tables"]):
