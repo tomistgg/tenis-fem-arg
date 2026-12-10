@@ -13,7 +13,7 @@ from cloudflare.points_matches import refresh_matches
 from cloudflare.ranking_assets import read_points_assets
 from cloudflare.source_checkpoint import digest
 from points_archive import build_points_payload, points_identity_rows, ranking_weeks, tournament_monday
-from ranking_publication import ACCEPTED_RANKING_STATUSES, load_ranking_status
+from ranking_publication import ACCEPTED_RANKING_STATUSES, load_ranking_status, ranking_is_valid
 from runtime_paths import PROJECT_ROOT
 
 SEED_FROM = "2025-11-17"
@@ -32,7 +32,21 @@ def _lookups(data, earliest):
     birthdays = {identifier: date.fromisoformat(row["dob"]) for row in points_identity_rows(aliases)
                  if len(row.get("dob") or "") == 10
                  for identifier in [row["wta_id"], *row["additional_wta_ids"]] if identifier}
-    return ranking_path, aliases, weeks, birthdays
+    return aliases, weeks, birthdays
+
+
+def published_ranking(client, today):
+    """Read the latest already-published WTA singles ranking from the shared provider feed."""
+    snapshot = client.call("GET", "/data/rankings", public=True)["snapshot"]
+    week = date.fromisoformat(snapshot["date"])
+    rows = snapshot["rows"]
+    if week.weekday() != 0 or week > today or not isinstance(rows, list) or not ranking_is_valid(rows):
+        raise ValueError("The published WTA ranking feed is incomplete.")
+    rankings = sorted([{"id": str(row["id"]), "name": row["name"], "rank": int(row["rank"]),
+                        "points": int(row["points"])} for row in rows], key=lambda row: (row["rank"], row["id"]))
+    if any(not row["id"].isdecimal() or not row["name"] or row["rank"] < 1 or row["points"] < 0 for row in rankings):
+        raise ValueError("The published WTA ranking feed has invalid singles rows.")
+    return week.isoformat(), rankings
 
 
 def _calendar(client):
@@ -67,8 +81,7 @@ def _attach_zeros(payload, confirmed):
         player["commitmentZeros"] = sorted(set(player.get("commitmentZeros", ())) | additions)
 
 
-def _audit(data, bootstrap, payload, cutoff, weeks, state, candidates, birthdays, calendar):
-    rankings = points_ranking_rows(data, cutoff)
+def _audit(rankings, bootstrap, payload, cutoff, weeks, state, candidates, birthdays, calendar):
     if not rankings:
         raise ValueError("The accepted WTA ranking has no player rows.")
     checksum = digest(_encoded(rankings))
@@ -106,18 +119,30 @@ def prepare_points(work: Path, client, reference, today):
     database.write_bytes(gzip.decompress(packed))
 
     data = work / "data"
-    ranking_path, aliases, weeks, birthdays = _lookups(data, (
+    aliases, weeks, birthdays = _lookups(data, (
         date.fromisoformat(state["from"]) - timedelta(weeks=8)
     ).isoformat())
     verified = date.fromisoformat(state["through"])
     status = load_ranking_status(data)
+    warnings = []
+    provider_rankings = state.setdefault("providerRankings", {})
+    requested = ""
     if status.get("status") in ACCEPTED_RANKING_STATUSES:
         requested = status["requested_date"]
+    try:
+        provider_week, provider_rows = published_ranking(client, today)
+        provider_rankings[provider_week] = provider_rows
+        requested = max(requested, provider_week)
+    except (CollectorError, ValueError, TypeError, KeyError, AttributeError):
+        warnings.append("The latest published WTA ranking feed could not be verified on this run.")
+    for week, rows in provider_rankings.items():
+        weeks[week] = {row["id"]: (row["rank"], row["points"]) for row in rows}
+    minimum_cutoff = (date.fromisoformat(state["from"]) + timedelta(weeks=55)).isoformat()
+    if requested >= minimum_cutoff:
         newest_audit = max(state["audited"], default=SEED_THROUGH)
         needed = {week for week in weeks if newest_audit < week <= requested}
         state["pending"] = sorted(set(state["pending"]) | needed | {requested})
     cutoff = date.fromisoformat(max(state["pending"], default=state["through"]))
-    warnings = []
     if verified < cutoff <= today and state.get("refreshAttempt") != [today.isoformat(), cutoff.isoformat()]:
         state["refreshAttempt"] = [today.isoformat(), cutoff.isoformat()]
         retain_from = date.fromisoformat(min(state["pending"])) - timedelta(weeks=55, days=14)
@@ -130,7 +155,7 @@ def prepare_points(work: Path, client, reference, today):
             state["from"] = max(state["from"], retain_from.isoformat())
         packed = gzip.compress(database.read_bytes(), compresslevel=6, mtime=0)
 
-    payload = build_points_payload(database, verified, ranking_update=ranking_path, identities=aliases)
+    payload = build_points_payload(database, verified, identities=aliases, weekly_rankings=weeks)
     payload["coverage"]["from"] = state["from"]
     _attach_zeros(payload, state["confirmed"])
     try:
@@ -159,13 +184,18 @@ def prepare_points(work: Path, client, reference, today):
     if ready:
         bootstrap = json.loads((work / "site/data/read-bootstrap.json").read_bytes())["data"]
         for week in ready:
-            audit = _audit(data, bootstrap, payload, date.fromisoformat(week), weeks, state, candidates,
+            day = date.fromisoformat(week)
+            rows = provider_rankings.get(week) or points_ranking_rows(data, day)
+            audit = _audit(rows, bootstrap, payload, day, weeks, state, candidates,
                            birthdays, calendar)
             if audit:
                 audits.append(audit)
                 _attach_zeros(payload, state["confirmed"])
     state["pending"] = [week for week in state["pending"] if week not in ready]
     state["audited"] = {week: checksum for week, checksum in state["audited"].items() if week >= floor}
+    cutoff_recent = (today - timedelta(weeks=8)).isoformat()
+    state["providerRankings"] = {week: rows for week, rows in provider_rankings.items()
+                                 if week >= cutoff_recent or week in state["pending"]}
     if cutoff > verified and warnings:
         audits.append({"cutoff": cutoff.isoformat(), "error": "The singles archive has not yet verified this week."})
     reports = {"points_audits": audits, "points_commitment_notices": notices, "points_warnings": warnings}

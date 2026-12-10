@@ -409,18 +409,21 @@ def points_identity_rows(path):
     return list(rows.values())
 
 
-def build_points_payload(archive, verified_through=None, *, ranking_update=None, identities=None):
+def build_points_payload(archive, verified_through=None, *, ranking_update=None, identities=None,
+                         weekly_rankings=None):
     identity_rows = points_identity_rows(identities or DATA_DIR / "player_aliases_wta_itf.json")
     corrections = json.loads((PROJECT_ROOT / "data/points_archive_corrections.json").read_bytes())
     with closing(sqlite3.connect(archive.resolve().as_uri() + "?mode=ro", uri=True)) as db:
         db.row_factory = sqlite3.Row
         payload = preview_payload(db, identity_rows, corrections["matchAdditions"],
                                   edition_additions=corrections.get("editionAdditions"))
-    earliest = date.fromisoformat(min(event["start"] for event in payload["events"])) - timedelta(weeks=8)
-    base_rankings = DATA_DIR / "wta_rankings_20_29.csv"
-    weeks = ranking_weeks(base_rankings, earliest.isoformat()) if base_rankings.exists() else {}
-    if ranking_update is not None and ranking_update != base_rankings:
-        weeks.update(ranking_weeks(ranking_update, earliest.isoformat()))
+    weeks = weekly_rankings
+    if weeks is None:
+        earliest = date.fromisoformat(min(event["start"] for event in payload["events"])) - timedelta(weeks=8)
+        base_rankings = DATA_DIR / "wta_rankings_20_29.csv"
+        weeks = ranking_weeks(base_rankings, earliest.isoformat()) if base_rankings.exists() else {}
+        if ranking_update is not None and ranking_update != base_rankings:
+            weeks.update(ranking_weeks(ranking_update, earliest.isoformat()))
     adjustments = json.loads((PROJECT_ROOT / "points_commitment_results.json").read_bytes())
     exclusions = {player: {event: entry["reason"] for event, entry in results.items()}
                   for player, results in corrections["excludedResults"].items()}

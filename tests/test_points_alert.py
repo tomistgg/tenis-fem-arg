@@ -6,6 +6,7 @@ from datetime import date
 import pytest
 
 from cloudflare.points_alert import accepted_points_alert, compare_points
+from cloudflare.points_publication import prepare_points
 from generate_run_report import render_email_markdown
 
 pytestmark = pytest.mark.skipif(shutil.which("node") is None, reason="Node.js unavailable")
@@ -107,3 +108,46 @@ def test_ranking_audit_only_adds_a_zero_after_the_effective_date_and_when_eviden
     assert accepted["confirmed"] == [{"key": doha["key"], "player": "wta:100", "event": event["key"]}]
     assert accepted["differences"] == []
     assert [row["tournament"] for row in accepted["deductions"]] == ["Doha"]
+
+
+def test_current_published_ranking_is_audited_when_website_checkpoint_is_older(tmp_path, monkeypatch):
+    from cloudflare import points_publication
+
+    data = tmp_path / "data"
+    data.mkdir()
+    (data / "wta_ranking_refresh_status.json").write_text(
+        '{"requested_date":"2026-11-30","status":"confirmed_changed"}', encoding="utf-8",
+    )
+    (data / "wta_rankings_20_29.csv").write_text(
+        "week_date,id,rank,points\n2026-11-30,1,1,20\n", encoding="utf-8",
+    )
+    (data / "player_aliases_wta_itf.json").write_text("[]", encoding="utf-8")
+    bootstrap = tmp_path / "site/data/read-bootstrap.json"
+    bootstrap.parent.mkdir(parents=True)
+    bootstrap.write_text('{"data":{}}', encoding="utf-8")
+
+    rows = [{"id": str(rank), "name": f"Player {rank}", "rank": rank, "points": 30, "dob": "2000-01-01"}
+            for rank in range(1, 1001)]
+
+    class Client:
+        def call(self, method, path, *, public):
+            snapshots = {"/data/rankings": {"date": "2026-12-07", "rows": rows},
+                         "/data/wta-calendar": {"items": []}, "/entry-lists": {"models": []}}
+            return {"snapshot": snapshots[path]}
+
+    monkeypatch.setattr(points_publication, "build_points_payload", lambda *args, **kwargs: {
+        "players": [], "events": [], "matches": [], "coverage": {},
+    })
+    seen = []
+
+    def audit(payload, data, cutoff, previous, rankings, **kwargs):
+        seen.append((cutoff, previous, len(rankings)))
+        return {"cutoff": cutoff.isoformat(), "confirmed": []}
+
+    monkeypatch.setattr(points_publication, "compare_points", audit)
+    files, reports = prepare_points(tmp_path, Client(), None, date(2026, 12, 10))
+    assert seen == [(date(2026, 12, 7), date(2026, 11, 30), 1000)]
+    assert reports["points_audits"] == [{"cutoff": "2026-12-07"}]
+    monkeypatch.setattr(points_publication, "read_points_assets", lambda *args: files)
+    _, duplicate = prepare_points(tmp_path, Client(), {"accepted": True}, date(2026, 12, 10))
+    assert "points_audits" not in duplicate
