@@ -855,7 +855,7 @@
                 select.dataset.rtgsInit = '1';
                 const localArchive = document.querySelector('meta[name="wtarg-points-archive"]');
                 const search = { placeholder: localArchive ? 'Search singles players' : 'Select Player',
-                    allowClear: true, width: '100%' };
+                    allowClear: true, width: '100%', dropdownCssClass: 'roadtogs-player-dropdown' };
                 if (localArchive) {
                     search.minimumInputLength = 2;
                     search.matcher = (params, option) => {

@@ -29,6 +29,7 @@ WORKER_ERRORS = (
     "The free storage reserve would be exceeded. Saved data was kept; review collection storage before retrying.",
     "The database size could not be verified; collection remains stopped.",
     "The saved collector source changed.",
+    "ITF entry summaries must remain in the accepted checkpoint.",
     "The staged normalized plan differs from its applied journal.",
     "Ranking assets could not be verified against the release plan.",
     "Ranking assets are unavailable; the saved release was retained.",

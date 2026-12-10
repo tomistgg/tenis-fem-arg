@@ -3167,9 +3167,13 @@ async function buildQueue(db, now, includeLiveCalendar) {
         AND t.start_date>=? AND instr(lower(t.name),'cancel')=0
         AND NOT EXISTS(SELECT 1 FROM wtarg_entry_lists l WHERE l.tournament_key=t.tournament_key
             AND l.source='itf' AND l.is_complete=1 AND l.discipline='S' AND l.is_open=1
-            AND EXISTS(SELECT 1 FROM wtarg_entries e WHERE e.list_key=l.list_key AND e.list_version=l.version)
-            AND NOT EXISTS(SELECT 1 FROM wtarg_entries e WHERE e.list_key=l.list_key AND e.list_version=l.version
-                AND upper(e.country) IN ('ARG','')))
+            AND CASE WHEN json_type(l.payload_json,'$.entrySummary')='object' THEN
+                json_extract(l.payload_json,'$.entrySummary.entryCount')>0
+                AND json_extract(l.payload_json,'$.entrySummary.hasArgOrUnknown')=0
+            ELSE EXISTS(SELECT 1 FROM wtarg_entries e WHERE e.list_key=l.list_key AND e.list_version=l.version)
+                AND NOT EXISTS(SELECT 1 FROM wtarg_entries e WHERE e.list_key=l.list_key AND e.list_version=l.version
+                    AND upper(e.country) IN ('ARG',''))
+            END)
         ORDER BY t.start_date, s.event_id LIMIT 160`).bind(next, from, iso2(date4 - 21 * DAY6).slice(0, 10)).all();
   const queue = /* @__PURE__ */ new Map();
   for (const event of results) {
@@ -5550,6 +5554,7 @@ async function claim(db, env, body, now) {
     sourceManifest: source,
     repairing,
     staticHistorySupported: true,
+    itfEntrySummariesSupported: true,
     itfDrawSourceEnabled: itfDrawSourceEnabled(env),
     wtaHistoryManaged: env.WTARG_WTA_HISTORY_MANAGED === "true",
     bjkcSourceEnabled: env.WTARG_BJKC_SOURCE_ENABLED === "true",
@@ -5570,7 +5575,7 @@ function validTournamentHistory(history) {
 async function validateSource(manifest) {
   const inventoryVersion = manifest?.inventoryVersion === void 0 ? 1 : manifest.inventoryVersion;
   const files = SOURCE_INVENTORIES.get(inventoryVersion);
-  if (!object5(manifest) || manifest.schemaVersion !== 1 || !HASH2.test(manifest.sourceVersion) || !files || !/^[a-f0-9]{40}$/.test(manifest.sourceRevision || "") || !Array.isArray(manifest.files) || manifest.files.length !== files.size || manifest.normalizedAt !== void 0 && !timestamp(manifest.normalizedAt) || manifest.capturedAt !== void 0 && !timestamp(manifest.capturedAt) || manifest.matchHistorySince !== void 0 && (!historyTimestamp(manifest.matchHistorySince) || !historyTimestamp(manifest.capturedAt) || historyInstant(manifest.matchHistorySince) > historyInstant(manifest.capturedAt)) || manifest.gitIdentityHash !== void 0 && !HASH2.test(manifest.gitIdentityHash) || manifest.tournamentHistory !== void 0 && !validTournamentHistory(manifest.tournamentHistory) || manifest.rankingAssets !== void 0 && !validRankingAssetRef(manifest.rankingAssets) || manifest.stableEntryLists !== void 0 && (!Array.isArray(manifest.stableEntryLists) || manifest.stableEntryLists.length > 1e4 || new Set(manifest.stableEntryLists).size !== manifest.stableEntryLists.length || manifest.stableEntryLists.some((key) => typeof key !== "string" || !/^[^\x00-\x1f]{1,300}$/u.test(key))) || manifest.identityPatchRevision !== void 0 && (!/^[a-f0-9]{40}$/.test(manifest.identityPatchRevision) || manifest.identityPatchRevision !== manifest.sourceRevision) || manifest.canonicalKeyOverrides !== void 0 && (!object5(manifest.canonicalKeyOverrides) || Object.keys(manifest.canonicalKeyOverrides).length > 1e4 || Object.entries(manifest.canonicalKeyOverrides).some(([key, value]) => !key.length || key.length > 200 || /[\x00-\x1f]/.test(key) || typeof value !== "string" || !value.length || value.length > 200 || /[\x00-\x1f]/.test(value))) || manifest.rankingCheckpointWeeks !== void 0 && (!object5(manifest.rankingCheckpointWeeks) || Object.keys(manifest.rankingCheckpointWeeks).length > 1e4 || Object.entries(manifest.rankingCheckpointWeeks).some(([key, value]) => !day5(key) || !HASH2.test(value)))) {
+  if (!object5(manifest) || manifest.schemaVersion !== 1 || !HASH2.test(manifest.sourceVersion) || !files || !/^[a-f0-9]{40}$/.test(manifest.sourceRevision || "") || !Array.isArray(manifest.files) || manifest.files.length !== files.size || manifest.normalizedAt !== void 0 && !timestamp(manifest.normalizedAt) || manifest.capturedAt !== void 0 && !timestamp(manifest.capturedAt) || manifest.matchHistorySince !== void 0 && (!historyTimestamp(manifest.matchHistorySince) || !historyTimestamp(manifest.capturedAt) || historyInstant(manifest.matchHistorySince) > historyInstant(manifest.capturedAt)) || manifest.gitIdentityHash !== void 0 && !HASH2.test(manifest.gitIdentityHash) || manifest.tournamentHistory !== void 0 && !validTournamentHistory(manifest.tournamentHistory) || manifest.rankingAssets !== void 0 && !validRankingAssetRef(manifest.rankingAssets) || manifest.stableEntryLists !== void 0 && (!Array.isArray(manifest.stableEntryLists) || manifest.stableEntryLists.length > 1e4 || new Set(manifest.stableEntryLists).size !== manifest.stableEntryLists.length || manifest.stableEntryLists.some((key) => typeof key !== "string" || !/^[^\x00-\x1f]{1,300}$/u.test(key))) || manifest.summarizedItfEntryLists !== void 0 && (!Array.isArray(manifest.summarizedItfEntryLists) || manifest.summarizedItfEntryLists.length > 1e4 || new Set(manifest.summarizedItfEntryLists).size !== manifest.summarizedItfEntryLists.length || manifest.summarizedItfEntryLists.some((key) => typeof key !== "string" || !/^w-itf-[a-z]{3}-[0-9]{4}-[0-9]{1,6}$/i.test(key))) || manifest.identityPatchRevision !== void 0 && (!/^[a-f0-9]{40}$/.test(manifest.identityPatchRevision) || manifest.identityPatchRevision !== manifest.sourceRevision) || manifest.canonicalKeyOverrides !== void 0 && (!object5(manifest.canonicalKeyOverrides) || Object.keys(manifest.canonicalKeyOverrides).length > 1e4 || Object.entries(manifest.canonicalKeyOverrides).some(([key, value]) => !key.length || key.length > 200 || /[\x00-\x1f]/.test(key) || typeof value !== "string" || !value.length || value.length > 200 || /[\x00-\x1f]/.test(value))) || manifest.rankingCheckpointWeeks !== void 0 && (!object5(manifest.rankingCheckpointWeeks) || Object.keys(manifest.rankingCheckpointWeeks).length > 1e4 || Object.entries(manifest.rankingCheckpointWeeks).some(([key, value]) => !day5(key) || !HASH2.test(value)))) {
     fail2("Invalid collector source manifest.");
   }
   const overrides = new Map(Object.entries(manifest.canonicalKeyOverrides || {})), complete = /* @__PURE__ */ new Set();
@@ -5607,6 +5612,9 @@ async function validateReleasePlan(db, env, body, source, state) {
   }
   const sourceManifest = await validateSource(body.sourceManifest);
   if (body.manifest.sourceVersion !== sourceManifest.sourceVersion) fail2("Public release and source checkpoint differ.");
+  if (source.summarizedItfEntryLists !== void 0 && sourceManifest.summarizedItfEntryLists === void 0) {
+    fail2("ITF entry summaries must remain in the accepted checkpoint.", 409);
+  }
   if ((sourceManifest.inventoryVersion ?? 1) < (source.inventoryVersion ?? 1)) {
     fail2("Retired source files cannot be reintroduced by a collector update.", 409);
   }

@@ -117,6 +117,25 @@ async function setup(t) {
     return { mf, db, env, save, call, claim, cleanup, preflight, stage, upload, source, texts, manifest, raw, gzip, part };
 }
 
+test("a collector cannot discard the accepted ITF entry summary metadata", async t => {
+    const f = await setup(t);
+    await f.save("wtarg:source_manifest", f.source.sourceVersion, {
+        ...f.source, summarizedItfEntryLists: ["w-itf-fra-2027-001"],
+    });
+    const lease = await f.claim();
+    assert.equal(lease.itfEntrySummariesSupported, true);
+    const body = { ...lease, manifest: f.manifest(), sourceManifest: f.source,
+        deltaBudget: { operations: 0, batches: 0, bytes: 0 } };
+    const missing = await f.call("preflight", body);
+    assert.equal(missing.status, 409);
+    assert.equal(missing.data.error, "ITF entry summaries must remain in the accepted checkpoint.");
+    const invalid = await f.call("preflight", {
+        ...body, sourceManifest: { ...f.source, summarizedItfEntryLists: ["wta"] },
+    });
+    assert.equal(invalid.status, 400);
+    await f.preflight(lease, [], body.manifest, { ...f.source, summarizedItfEntryLists: [] });
+});
+
 async function rankingAssetsFixture(f, includeHistory = false) {
     const raw = Buffer.from("week_date,id,rank,points,player,country,dob\r\n2026-11-09,1,001,,Player,ARG,\r\n");
     const packed = gzipSync(raw), part = { sha256: hash(packed), bytes: packed.length };

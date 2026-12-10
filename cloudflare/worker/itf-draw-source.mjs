@@ -130,9 +130,13 @@ async function buildQueue(db, now, includeLiveCalendar) {
         AND t.start_date>=? AND instr(lower(t.name),'cancel')=0
         AND NOT EXISTS(SELECT 1 FROM wtarg_entry_lists l WHERE l.tournament_key=t.tournament_key
             AND l.source='itf' AND l.is_complete=1 AND l.discipline='S' AND l.is_open=1
-            AND EXISTS(SELECT 1 FROM wtarg_entries e WHERE e.list_key=l.list_key AND e.list_version=l.version)
-            AND NOT EXISTS(SELECT 1 FROM wtarg_entries e WHERE e.list_key=l.list_key AND e.list_version=l.version
-                AND upper(e.country) IN ('ARG','')))
+            AND CASE WHEN json_type(l.payload_json,'$.entrySummary')='object' THEN
+                json_extract(l.payload_json,'$.entrySummary.entryCount')>0
+                AND json_extract(l.payload_json,'$.entrySummary.hasArgOrUnknown')=0
+            ELSE EXISTS(SELECT 1 FROM wtarg_entries e WHERE e.list_key=l.list_key AND e.list_version=l.version)
+                AND NOT EXISTS(SELECT 1 FROM wtarg_entries e WHERE e.list_key=l.list_key AND e.list_version=l.version
+                    AND upper(e.country) IN ('ARG',''))
+            END)
         ORDER BY t.start_date, s.event_id LIMIT 160`).bind(next, from, iso(date - 21 * DAY).slice(0, 10)).all();
     const queue = new Map();
     for (const event of results) {

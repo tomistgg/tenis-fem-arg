@@ -21,6 +21,7 @@ MAX_FILE_BYTES = 128 * 1024 * 1024
 MAX_TOTAL_BYTES = 256 * 1024 * 1024
 MAX_GZIP_BYTES = 96 * 1024 * 1024
 MAX_STABLE_ENTRY_LISTS = 10000
+ITF_ENTRY_LIST_KEY = re.compile(r"w-itf-[a-z]{3}-[0-9]{4}-[0-9]{1,6}", re.IGNORECASE | re.ASCII)
 HASH = re.compile(r"^[a-f0-9]{64}$")
 AO_FILES = frozenset({"ao27_md_race.json", "ao27_q_race.json"})
 ITF_RANKING_FILE = "itf_rankings_cache.json"
@@ -82,6 +83,11 @@ def validate_manifest(manifest: dict) -> dict:
             or any(not isinstance(key, str) or not re.fullmatch(r"[^\x00-\x1f]{1,300}", key) for key in stable_lists)
             or len(set(stable_lists)) != len(stable_lists)):
         raise ValueError("Invalid stable entry-list keys in the source checkpoint.")
+    summarized_lists = manifest.get("summarizedItfEntryLists", [])
+    if (not isinstance(summarized_lists, list) or len(summarized_lists) > MAX_STABLE_ENTRY_LISTS
+            or any(not isinstance(key, str) or not ITF_ENTRY_LIST_KEY.fullmatch(key) for key in summarized_lists)
+            or len(set(summarized_lists)) != len(summarized_lists)):
+        raise ValueError("Invalid summarized ITF entry-list keys in the source checkpoint.")
     for key in ("normalizedAt", "capturedAt", "matchHistorySince"):
         if key in manifest:
             if not isinstance(manifest[key], str):

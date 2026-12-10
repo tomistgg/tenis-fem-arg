@@ -2479,6 +2479,12 @@
                     font-size: 9px;
                     padding: 3px 6px;
                 }
+                .roadtogs-player-dropdown .select2-search--dropdown { padding: 2px 3px; }
+                .roadtogs-player-dropdown .select2-search__field {
+                    height: 23px;
+                    padding: 1px 5px;
+                    line-height: 19px;
+                }
                 #roadtogs-points-total {
                     font-size: 11px !important;
                     white-space: nowrap;

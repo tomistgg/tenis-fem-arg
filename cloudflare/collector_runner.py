@@ -21,6 +21,7 @@ from cloudflare.collector_delta import (
     normalized_model,
     runtime_ranking_archives,
     stabilize_entry_keys,
+    summarize_itf_entry_lists,
     write_delta_plan,
 )
 from cloudflare.prepare_read_release import digest, encoded, resources_from_site, text_parts
@@ -463,6 +464,8 @@ def collect(*, client: CollectorClient | None = None, pipeline=run_pipeline, ass
         validate_manifest(source)
         if source["sourceVersion"] != claim.get("baseSourceVersion"):
             raise CollectorError("The claimed source version differs from its accepted checkpoint.")
+        if "summarizedItfEntryLists" in source and claim.get("itfEntrySummariesSupported") is not True:
+            raise CollectorError("The Worker must support the accepted ITF entry summaries before collection.")
         history_window = match_history_window(source)
         summary["match_history_window"] = history_window
         recover_history = repair_keys is None and (
@@ -562,6 +565,10 @@ def collect(*, client: CollectorClient | None = None, pipeline=run_pipeline, ass
         history = reconcile_tournament_history(after_model, prior_history, before_model=before_model)
         if any(history.values()):
             updated_source["tournamentHistory"] = history
+        if claim.get("itfEntrySummariesSupported") is True:
+            summarized = summarize_itf_entry_lists(before_model, after_model, source.get("summarizedItfEntryLists", []))
+            if summarized or "summarizedItfEntryLists" in source:
+                updated_source["summarizedItfEntryLists"] = summarized
         stable_lists = stabilize_entry_keys(before_model, after_model, source.get("stableEntryLists", []))
         if stable_lists:
             updated_source["stableEntryLists"] = stable_lists

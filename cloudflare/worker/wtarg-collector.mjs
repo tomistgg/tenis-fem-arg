@@ -239,6 +239,7 @@ async function claim(db, env, body, now) {
     return { jobId, leaseToken: token, leaseUntil: now + LEASE, baseSourceVersion: next.baseSourceVersion,
         baseReleaseId: next.baseReleaseId, sourceManifest: source, repairing,
         staticHistorySupported: true,
+        itfEntrySummariesSupported: true,
         itfDrawSourceEnabled: itfDrawSourceEnabled(env),
         wtaHistoryManaged: env.WTARG_WTA_HISTORY_MANAGED === "true",
         bjkcSourceEnabled: env.WTARG_BJKC_SOURCE_ENABLED === "true",
@@ -276,6 +277,11 @@ async function validateSource(manifest) {
         manifest.stableEntryLists !== undefined && (!Array.isArray(manifest.stableEntryLists) ||
             manifest.stableEntryLists.length > 10000 || new Set(manifest.stableEntryLists).size !== manifest.stableEntryLists.length ||
             manifest.stableEntryLists.some(key => typeof key !== "string" || !/^[^\x00-\x1f]{1,300}$/u.test(key))) ||
+        manifest.summarizedItfEntryLists !== undefined && (!Array.isArray(manifest.summarizedItfEntryLists) ||
+            manifest.summarizedItfEntryLists.length > 10000 ||
+            new Set(manifest.summarizedItfEntryLists).size !== manifest.summarizedItfEntryLists.length ||
+            manifest.summarizedItfEntryLists.some(key => typeof key !== "string" ||
+                !/^w-itf-[a-z]{3}-[0-9]{4}-[0-9]{1,6}$/i.test(key))) ||
         manifest.identityPatchRevision !== undefined && (!/^[a-f0-9]{40}$/.test(manifest.identityPatchRevision) ||
             manifest.identityPatchRevision !== manifest.sourceRevision) ||
         manifest.canonicalKeyOverrides !== undefined && (!object(manifest.canonicalKeyOverrides) ||
@@ -328,6 +334,9 @@ async function validateReleasePlan(db, env, body, source, state) {
     }
     const sourceManifest = await validateSource(body.sourceManifest);
     if (body.manifest.sourceVersion !== sourceManifest.sourceVersion) fail("Public release and source checkpoint differ.");
+    if (source.summarizedItfEntryLists !== undefined && sourceManifest.summarizedItfEntryLists === undefined) {
+        fail("ITF entry summaries must remain in the accepted checkpoint.", 409);
+    }
     if ((sourceManifest.inventoryVersion ?? 1) < (source.inventoryVersion ?? 1)) {
         fail("Retired source files cannot be reintroduced by a collector update.", 409);
     }

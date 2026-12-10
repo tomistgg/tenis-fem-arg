@@ -271,6 +271,60 @@ def test_stable_entry_keys_survive_reordering_and_legacy_slots_remain_compatible
     assert changes[-1]["key"]["row_key"].startswith("player:")
 
 
+def test_new_itf_roster_uses_one_summary_and_preserves_legacy_rows(tmp_path):
+    before, after = tmp_path / "before.sqlite", tmp_path / "after.sqlite"
+    model(before)
+    legacy, compact = "w-itf-fra-2027-001", "w-itf-fra-2027-002"
+    with closing(sqlite3.connect(before)) as db, db:
+        db.execute("INSERT INTO wtarg_entry_lists(list_key,version,tournament_key,source) VALUES (?,1,'event','itf')",
+                   (legacy,))
+        db.execute("INSERT INTO wtarg_entries(list_key,list_version,row_key,list_type,name) "
+                   "VALUES (?,1,'row:0','ALT','Legacy')", (legacy,))
+    shutil.copy2(before, after)
+    with closing(sqlite3.connect(after)) as db, db:
+        db.executemany("INSERT INTO wtarg_entry_lists(list_key,version,tournament_key,source) VALUES (?,1,'event',?)",
+                       [(compact, "itf"), ("different-wta-list", "wta")])
+        db.executemany("INSERT INTO wtarg_entries(list_key,list_version,row_key,list_type,name,country) "
+                       "VALUES (?,1,?,'ALT','Player',?)",
+                       [(compact, f"row:{slot}", "FRA") for slot in range(150)] + [
+                           (compact, "row:150", ""), ("different-wta-list", "row:0", "FRA"),
+                       ])
+        db.execute("INSERT INTO wtarg_entry_changes(change_key,tournament_key,list_key,source,action,list_type,name) "
+                   "VALUES ('withdrawal','event',?,'itf','withdrawn','QUAL','Player')", (compact,))
+    raw_after = tmp_path / "raw.sqlite"
+    shutil.copy2(after, raw_after)
+    legacy_plan = delta.write_delta_plan(before, after, tmp_path / "legacy-plan.json")
+
+    assert delta.summarize_itf_entry_lists(before, after, []) == [compact]
+    plan = delta.write_delta_plan(before, after, tmp_path / "summary-plan.json")
+    assert plan["operationsByTable"] == {"wtarg_entry_lists": 2, "wtarg_entries": 1, "wtarg_entry_changes": 1}
+    assert legacy_plan["estimatedWrites"] - plan["estimatedWrites"] == 151 * 7
+    with closing(sqlite3.connect(after)) as db:
+        assert {key for (key,) in db.execute("SELECT list_key FROM wtarg_entries")} == {legacy, "different-wta-list"}
+        raw, = db.execute("SELECT payload_json FROM wtarg_entry_lists WHERE list_key=?", (compact,)).fetchone()
+        assert json.loads(raw)["entrySummary"] == {"entryCount": 151, "hasArgOrUnknown": 1}
+
+    fresh_before, fresh_after = tmp_path / "fresh-before.sqlite", tmp_path / "fresh-after.sqlite"
+    shutil.copy2(raw_after, fresh_before)
+    shutil.copy2(raw_after, fresh_after)
+    with closing(sqlite3.connect(fresh_after)) as db, db:
+        db.execute("UPDATE wtarg_entries SET country='fra',position_label='20' WHERE list_key=?", (compact,))
+    assert delta.summarize_itf_entry_lists(fresh_before, fresh_after, [compact]) == [compact]
+    change, = delta.delta_operations(fresh_before, fresh_after)
+    assert change["table"] == "wtarg_entry_lists"
+    assert change["before"]["payload_json"] == raw
+    assert json.loads(change["after"]["payload_json"])["entrySummary"] == {"entryCount": 151, "hasArgOrUnknown": 0}
+
+    shutil.copy2(raw_after, fresh_before)
+    shutil.copy2(raw_after, fresh_after)
+    with closing(sqlite3.connect(fresh_after)) as db, db:
+        db.execute("DELETE FROM wtarg_entries WHERE list_key=?", (compact,))
+        db.execute("DELETE FROM wtarg_entry_lists WHERE list_key=?", (compact,))
+    assert delta.summarize_itf_entry_lists(fresh_before, fresh_after, [compact]) == []
+    retirement, = delta.delta_operations(fresh_before, fresh_after)
+    assert retirement["table"] == "wtarg_entry_lists" and retirement["after"] is None
+
+
 def test_runtime_delta_keeps_withdrawals_but_omits_duplicate_checkpoint_baselines(tmp_path):
     before, after = tmp_path / "before.sqlite", tmp_path / "after.sqlite"
     model(before)

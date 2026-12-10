@@ -13,7 +13,7 @@ from canonical_data import PlayerIdentityIndex
 from cloudflare.assess_import import ARCHIVE_FIELDS, ROOT, insert, json_text, ranking_weeks, read_json
 from cloudflare.import_rankings import _raw_weeks, ranking_archive_reference
 from cloudflare.rehearse_import import TABLE_ORDER, prepare_records, schema_keys
-from cloudflare.source_checkpoint import MAX_STABLE_ENTRY_LISTS, digest
+from cloudflare.source_checkpoint import ITF_ENTRY_LIST_KEY, MAX_STABLE_ENTRY_LISTS, digest
 
 TABLES = tuple(name for name in TABLE_ORDER if name != "wta_snapshots")
 DELETABLE = {"wtarg_rankings", "wtarg_entry_lists", "wtarg_entries", "wtarg_calendar_changes", "wtarg_source_state"}
@@ -103,6 +103,39 @@ def stabilize_entry_keys(before_path: Path, after_path: Path, saved_lists: list[
                 stable = "player:" + digest(json_text([identifier, occurrences[identity]]).encode("utf-8"))
                 db.execute("UPDATE wtarg_entries SET row_key=? WHERE list_key=? AND list_version=? AND row_key=?",
                            (stable, key, version, slot))
+    return sorted(next_lists)
+
+
+def summarize_itf_entry_lists(before_path: Path, after_path: Path, saved_lists: list[str]) -> list[str]:
+    """Keep new ITF rosters in the source checkpoint and publish only their draw-queue summary."""
+    with (closing(sqlite3.connect(before_path.resolve().as_uri() + "?mode=rw", uri=True)) as before,
+          closing(sqlite3.connect(after_path.resolve().as_uri() + "?mode=rw", uri=True)) as after,
+          before, after):
+        existing = {key for (key,) in before.execute("SELECT list_key FROM wtarg_entry_lists WHERE source='itf'")}
+        following = {key for (key,) in after.execute("SELECT list_key FROM wtarg_entry_lists WHERE source='itf'")}
+        saved = set(saved_lists)
+        if not saved <= existing:
+            raise ValueError("Summarized ITF lists are missing from the accepted entry checkpoint.")
+        retained = saved & following
+        available = MAX_STABLE_ENTRY_LISTS - len(retained)
+        newcomers = sorted(key for key in following - existing if ITF_ENTRY_LIST_KEY.fullmatch(key))
+        next_lists = retained | set(newcomers[:available])
+        # Existing lists keep their player rows until retirement, so activation creates no mass deletions.
+        for db, keys in ((before, saved), (after, next_lists)):
+            if not keys:
+                continue
+            selected = (json_text(sorted(keys)),)
+            db.execute("""
+                UPDATE wtarg_entry_lists AS l
+                SET payload_json = json_set(payload_json, '$.entrySummary', json_object(
+                    'entryCount', (SELECT count(*) FROM wtarg_entries e
+                        WHERE e.list_key=l.list_key AND e.list_version=l.version),
+                    'hasArgOrUnknown', EXISTS (SELECT 1 FROM wtarg_entries e
+                        WHERE e.list_key=l.list_key AND e.list_version=l.version AND upper(e.country) IN ('ARG',''))
+                ))
+                WHERE l.list_key IN (SELECT value FROM json_each(?))
+            """, selected)
+            db.execute("DELETE FROM wtarg_entries WHERE list_key IN (SELECT value FROM json_each(?))", selected)
     return sorted(next_lists)
 
 

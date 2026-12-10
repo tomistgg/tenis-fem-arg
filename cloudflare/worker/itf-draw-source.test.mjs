@@ -67,6 +67,32 @@ test("the Worker fetches eligible singles once per slot and saves the shared res
     })));
 });
 
+test("the draw queue treats compact and legacy acceptance lists consistently", async t => {
+    const env = await setup(t), db = env.ENTRY_LISTS_DB, fetched = [];
+    for (const [id, summary, country] of [
+        ["100", { entryCount: 150, hasArgOrUnknown: 0 }],
+        ["101", null, "FRA"],
+        ["102", { entryCount: 0, hasArgOrUnknown: 0 }],
+        ["103", { entryCount: 150, hasArgOrUnknown: 1 }],
+        ["104", null, ""],
+    ]) {
+        if (id !== "100") await env.add(id, "2026-11-09", "2026-11-15");
+        await db.prepare("INSERT INTO wtarg_entry_lists(list_key,version,tournament_key,source,is_complete,payload_json) " +
+            "VALUES (?,1,?,'itf',1,?)").bind(id, id, summary ? JSON.stringify({ entrySummary: summary }) : "{}").run();
+        if (!summary) {
+            await db.prepare("INSERT INTO wtarg_entries(list_key,list_version,row_key,list_type,name,country) " +
+                "VALUES (?,1,'row:0','MAIN','Player',?)").bind(id, country).run();
+        }
+    }
+    for (let minute = 0; minute <= 6; minute++) {
+        await runAt(env, now + minute * 60000, async url => {
+            fetched.push(url.searchParams.get("tournamentId"));
+            return Response.json(payload);
+        });
+    }
+    assert.deepEqual(fetched, ["102", "102", "103", "103", "104", "104"]);
+});
+
 test("the public menu and bracket appear from ITF collection before a site release", async t => {
     const env = await setup(t);
     let time = Date.parse("2026-11-16T12:15:00Z");
