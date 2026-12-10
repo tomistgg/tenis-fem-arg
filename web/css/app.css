@@ -2479,11 +2479,17 @@
                     font-size: 9px;
                     padding: 3px 6px;
                 }
-                .roadtogs-player-dropdown .select2-search--dropdown { padding: 2px 3px; }
+                .roadtogs-player-dropdown .select2-search--dropdown { padding: 1px 3px; }
                 .roadtogs-player-dropdown .select2-search__field {
-                    height: 23px;
+                    display: block;
+                    height: 17px;
                     padding: 1px 5px;
-                    line-height: 19px;
+                    font-size: 9px;
+                    line-height: 13px;
+                }
+                .roadtogs-player-dropdown .select2-search__field:focus {
+                    outline: 1px solid var(--c-focus-ring);
+                    outline-offset: -2px;
                 }
                 #roadtogs-points-total {
                     font-size: 11px !important;
