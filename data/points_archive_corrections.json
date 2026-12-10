@@ -1,0 +1,409 @@
+{
+  "editionAdditions": {
+    "itf:w-itf-tur-2026-009": {
+      "tournament_id": "w-itf-tur-2026-009",
+      "tournament_name": "W15 Antalya",
+      "category": "W15",
+      "start_date": "2026-03-02",
+      "end_date": "2026-03-08",
+      "sources": [
+        "https://www.tenniseurope.org/calendarevent/91003/Antalya",
+        "https://www.coretennis.net/majic/pageServer/0v0100000e/en/tid/128884/Tournament-Table.html",
+        "https://www.tennisora.com/tournaments/3312/2026",
+        "https://www.ttf.org.tr/en/news-detail/484"
+      ]
+    }
+  },
+  "matchAdditions": {
+    "itf:w-itf-tur-2026-009": [
+      {
+        "date": "2026-03-03",
+        "round": "1st Round",
+        "winner": ["800731312", "Sara Dols", "ESP"],
+        "loser": ["800644753", "Luna Maria Cinalli", "ARG"]
+      },
+      {
+        "date": "2026-03-03",
+        "round": "1st Round",
+        "winner": ["800394109", "Ilay Yoruk", "TUR"],
+        "loser": ["800462290", "Ikumi Yamazaki", "JPN"]
+      },
+      {
+        "date": "2026-03-03",
+        "round": "1st Round",
+        "winner": ["800343828", "Eva Marie Voracek", "GER"],
+        "loser": ["800532234", "Yujia Huang", "CHN"]
+      },
+      {
+        "date": "2026-03-03",
+        "round": "1st Round",
+        "winner": ["800555488", "Anastasia Bertacchi", "ITA"],
+        "loser": ["800517470", "Ranah Akua Stoiber", "GBR"]
+      },
+      {
+        "date": "2026-03-04",
+        "round": "1st Round",
+        "winner": ["800672579", "Tereza Hermanova", "CZE"],
+        "loser": ["800654486", "Teodora Vlajic", "SRB"]
+      },
+      {
+        "date": "2026-03-04",
+        "round": "1st Round",
+        "winner": ["800541118", "Francesca Gandolfi", "ITA"],
+        "loser": ["800566832", "Antonia Vergara Rivera", "CHI"]
+      },
+      {
+        "date": "2026-03-04",
+        "round": "1st Round",
+        "winner": ["800327651", "Ksenia Laskutova", "RUS"],
+        "loser": ["800531317", "Arina Bulatova", "RUS"]
+      },
+      {
+        "date": "2026-03-04",
+        "round": "1st Round",
+        "winner": ["800648056", "Meritxell Teixido Garcia", "ESP"],
+        "loser": ["800331383", "Daria Lodikova", "RUS"],
+        "status": "retired"
+      },
+      {
+        "date": "2026-03-04",
+        "round": "1st Round",
+        "winner": ["800370268", "Gergana Topalova", "BUL"],
+        "loser": ["800600531", "Mariana Isabel Higuita Barraza", "COL"]
+      },
+      {
+        "date": "2026-03-04",
+        "round": "1st Round",
+        "winner": ["800466246", "Marie Mettraux", "SUI"],
+        "loser": ["800329696", "Irina Fetecau", "ROU"]
+      },
+      {
+        "date": "2026-03-04",
+        "round": "1st Round",
+        "winner": ["800315881", "Tena Lukas", "CRO"],
+        "loser": ["800466578", "Beatrice Ricci", "ITA"]
+      },
+      {
+        "date": "2026-03-04",
+        "round": "1st Round",
+        "winner": ["800464256", "Joelle Lilly Sophie Steur", "GER"],
+        "loser": ["800528125", "Mandegar Farzami", "IRN"]
+      },
+      {
+        "date": "2026-03-04",
+        "round": "1st Round",
+        "winner": ["800557633", "Laima Vladson", "UZB"],
+        "loser": ["800292133", "Julia Stamatova", "BUL"]
+      },
+      {
+        "date": "2026-03-04",
+        "round": "1st Round",
+        "winner": ["800495699", "Maria Sara Popa", "ROU"],
+        "loser": ["800383783", "Selina Atay", "TUR"]
+      },
+      {
+        "date": "2026-03-04",
+        "round": "1st Round",
+        "winner": ["800591610", "Alesia Breaz", "ROU"],
+        "loser": ["800332242", "Alicia Smith", "AUS"]
+      },
+      {
+        "date": "2026-03-04",
+        "round": "1st Round",
+        "winner": ["800263092", "Sofia Shapatava", "GEO"],
+        "loser": ["800636913", "Zumra Balkan", "TUR"]
+      }
+    ],
+    "wta:1156:2026:2026-02-16": [
+      {
+        "draw": "QS",
+        "date": "2026-02-15",
+        "round": "1",
+        "winner": ["328628", "Gina Dittmann", "GER"],
+        "loser": ["337066", "Kika Lima", "POR"],
+        "source": "https://wtafiles.wtatennis.com/pdf/draws/2026/1156/QS.pdf"
+      }
+    ],
+    "wta:1160:2026:2026-05-04": [
+      {
+        "draw": "QS",
+        "date": "2026-05-03",
+        "round": "2",
+        "winner": ["325073", "Lucia Cortez Llorca", "ESP"],
+        "loser": ["330926", "Mia Ristic", "SRB"],
+        "source": "https://wtafiles.wtatennis.com/pdf/draws/2026/1160/QS.pdf"
+      }
+    ],
+    "wta:1124:2026:2026-02-24": [
+      {
+        "draw": "QS",
+        "date": "2026-02-22",
+        "round": "1",
+        "winner": ["320759", "Iryna Shymanovich", "BLR"],
+        "loser": ["329151", "Denislava Glushkova", "BUL"],
+        "source": "https://wtafiles.wtatennis.com/pdf/draws/2026/1124/QS.pdf"
+      },
+      {
+        "draw": "QS",
+        "date": "2026-02-22",
+        "round": "1",
+        "winner": ["324584", "Katarina Zavatska", "UKR"],
+        "loser": ["330058", "Defne Cirpanli", "TUR"],
+        "source": "https://wtafiles.wtatennis.com/pdf/draws/2026/1124/QS.pdf"
+      },
+      {
+        "draw": "QS",
+        "date": "2026-02-22",
+        "round": "1",
+        "winner": ["320369", "Martina Colmegna", "ITA"],
+        "loser": ["319305", "Carolina Alves", "BRA"],
+        "source": "https://wtafiles.wtatennis.com/pdf/draws/2026/1124/QS.pdf"
+      },
+      {
+        "draw": "QS",
+        "date": "2026-02-22",
+        "round": "1",
+        "winner": ["328466", "Anastasia Zolotareva", "RUS"],
+        "loser": ["334344", "Deniz Cakil", "TUR"],
+        "source": "https://wtafiles.wtatennis.com/pdf/draws/2026/1124/QS.pdf"
+      },
+      {
+        "draw": "QS",
+        "date": "2026-02-22",
+        "round": "1",
+        "winner": ["328131", "Amarissa Toth", "HUN"],
+        "loser": ["312623", "Sofia Shapatava", "GEO"],
+        "source": "https://wtafiles.wtatennis.com/pdf/draws/2026/1124/QS.pdf"
+      },
+      {
+        "draw": "QS",
+        "date": "2026-02-22",
+        "round": "1",
+        "winner": ["322510", "Dalila Spiteri", "ITA"],
+        "loser": ["328976", "Ikumi Yamazaki", "JPN"],
+        "source": "https://wtafiles.wtatennis.com/pdf/draws/2026/1124/QS.pdf"
+      },
+      {
+        "draw": "QS",
+        "date": "2026-02-22",
+        "round": "1",
+        "winner": ["330926", "Mia Ristic", "SRB"],
+        "loser": ["328578", "Darya Astakhova", "RUS"],
+        "source": "https://wtafiles.wtatennis.com/pdf/draws/2026/1124/QS.pdf"
+      },
+      {
+        "draw": "QS",
+        "date": "2026-02-22",
+        "round": "1",
+        "winner": ["332575", "Alevtina Ibragimova", "RUS"],
+        "loser": ["313968", "Polona Hercog", "SLO"],
+        "source": "https://wtafiles.wtatennis.com/pdf/draws/2026/1124/QS.pdf"
+      },
+      {
+        "draw": "QS",
+        "date": "2026-02-23",
+        "round": "2",
+        "winner": ["324584", "Katarina Zavatska", "UKR"],
+        "loser": ["320759", "Iryna Shymanovich", "BLR"],
+        "source": "https://wtafiles.wtatennis.com/pdf/draws/2026/1124/QS.pdf"
+      },
+      {
+        "draw": "QS",
+        "date": "2026-02-23",
+        "round": "2",
+        "winner": ["328466", "Anastasia Zolotareva", "RUS"],
+        "loser": ["320369", "Martina Colmegna", "ITA"],
+        "source": "https://wtafiles.wtatennis.com/pdf/draws/2026/1124/QS.pdf"
+      },
+      {
+        "draw": "QS",
+        "date": "2026-02-23",
+        "round": "2",
+        "winner": ["322510", "Dalila Spiteri", "ITA"],
+        "loser": ["328131", "Amarissa Toth", "HUN"],
+        "source": "https://wtafiles.wtatennis.com/pdf/draws/2026/1124/QS.pdf"
+      },
+      {
+        "draw": "QS",
+        "date": "2026-02-23",
+        "round": "2",
+        "winner": ["332575", "Alevtina Ibragimova", "RUS"],
+        "loser": ["330926", "Mia Ristic", "SRB"],
+        "source": "https://wtafiles.wtatennis.com/pdf/draws/2026/1124/QS.pdf"
+      }
+    ],
+    "wta:1110:2026:2026-11-02": [
+      {
+        "date": "2026-11-02",
+        "round": "1",
+        "winner": ["319305", "Carolina Alves", "BRA"],
+        "loser": ["319796", "Maria Paulina Perez Garcia", "COL"],
+        "source": "https://www.wtatennis.com/tournaments/1110/cali/2026/draws/"
+      }
+    ]
+  },
+  "rankingNotes": {
+    "wta:324267": {
+      "difference": 10,
+      "events": [
+        "wta:1038:2026:2026-04-21"
+      ],
+      "text": "The WTA’s May 4 ranking implies 30 points for Madrid. She keeps her 20 qualifying points as a lucky loser. Her bye and opening main-draw loss add 0 points. The ranking appears to have added 10 main-draw points."
+    },
+    "wta:332168": {
+      "difference": -1,
+      "events": [
+        "itf:w-itf-chn-2026-005"
+      ],
+      "text": "The WTA’s March 30 ranking implies 7 points for W50 Maanshan. Her second-round finish earns 6 main-draw points. Winning both qualifying matches earns a 2-point qualifier bonus, bringing her total to 8. The WTA appears to have applied a 1-point qualifier bonus."
+    },
+    "wta:330926": {
+      "difference": -3,
+      "events": [
+        "wta:1160:2026:2026-05-04"
+      ],
+      "text": "The WTA’s May 18 ranking implies 28 points for Istanbul 125, consistent with adding 1 qualifying point to 27 for the quarterfinal. The published draw lists 4 points for a final-round qualifying loss. She won main-draw matches as a lucky loser, so our breakdown counts those 4 points as well, for 31 total."
+    },
+    "wta:314660": {
+      "difference": 1,
+      "events": [
+        "wta:804:2026:2026-03-30"
+      ],
+      "text": "The WTA’s April 6 ranking implies 14 points for Charleston. She keeps her 13 qualifying points as a lucky loser. Her bye and opening main-draw loss add 0 points. The ranking appears to have added 1 main-draw point."
+    },
+    "wta:332575": {
+      "difference": -1,
+      "events": [
+        "itf:w-itf-chn-2026-005"
+      ],
+      "text": "The WTA’s March 30 ranking implies 12 points for W50 Maanshan. Her quarterfinal finish earns 11 main-draw points. Winning both qualifying matches earns a 2-point qualifier bonus, bringing her total to 13. The WTA appears to have applied a 1-point qualifier bonus."
+    },
+    "wta:331259": {
+      "difference": -1,
+      "events": [
+        "itf:w-itf-chn-2026-005"
+      ],
+      "text": "The WTA’s March 30 ranking implies 7 points for W50 Maanshan. Her second-round finish earns 6 main-draw points. Winning both qualifying matches earns a 2-point qualifier bonus, bringing her total to 8. The WTA appears to have applied a 1-point qualifier bonus."
+    },
+    "wta:332518": {
+      "difference": 1,
+      "events": [
+        "itf:w-itf-por-2026-002"
+      ],
+      "text": "The WTA’s February 9 ranking implies 2 points for W50 Porto. She earned 1 point for reaching the final qualifying round. Her first main-draw loss as a lucky loser adds 0 points, so the WTA appears to have added a point for that loss."
+    },
+    "wta:318480": {
+      "difference": -8,
+      "events": [
+        "itf:w-itf-pol-2026-002"
+      ],
+      "text": "We think the WTA excluded her 14-point semifinal at W35 Bolszewo. The June 29 ranking supports that explanation. Moving up her next-best result adds 6 points and explains the current 8-point gap."
+    },
+    "wta:334622": {
+      "difference": -1,
+      "events": [
+        "itf:w-itf-chn-2026-005"
+      ],
+      "text": "The WTA’s March 30 ranking implies 1 point for W50 Maanshan. Her first-round main-draw loss earns 0 main-draw points. Winning both qualifying matches earns a 2-point qualifier bonus, bringing her total to 2. The WTA appears to have applied a 1-point qualifier bonus."
+    },
+    "wta:324323": {
+      "difference": -1,
+      "events": [
+        "itf:w-itf-chn-2026-005"
+      ],
+      "text": "The WTA’s March 30 ranking implies 7 points for W50 Maanshan. Her second-round finish earns 6 main-draw points. Winning both qualifying matches earns a 2-point qualifier bonus, bringing her total to 8. The WTA appears to have applied a 1-point qualifier bonus."
+    },
+    "wta:320369": {
+      "difference": 1,
+      "events": [
+        "itf:w-itf-ita-2026-012"
+      ],
+      "text": "The WTA’s June 8 ranking implies 2 points for W75 Caserta. Her first-round main-draw loss as a lucky loser earns 1 point. A qualifying bye followed by a loss earns 0 qualifying points, so the WTA appears to have added 1 extra qualifying point."
+    },
+    "wta:331405": {
+      "difference": -3,
+      "events": [
+        "itf:w-itf-usa-2026-038"
+      ],
+      "text": "We think the WTA excluded her 4-point result at W35 Santa Fe. The August 3 ranking supports that explanation. Moving up her next-best result adds 1 point and explains the current 3-point gap."
+    },
+    "wta:335375": {
+      "difference": 2,
+      "events": [
+        "itf:w-itf-uae-2026-001"
+      ],
+      "text": "The WTA’s February 2 ranking implies 5 points for W100 Fujairah, which is the full qualifier award. She lost in the final qualifying round and entered as a lucky loser, so she earned 3 qualifying points. Her opening main-draw loss adds 0 points."
+    },
+    "wta:330526": {
+      "difference": 1,
+      "events": [
+        "itf:w-itf-por-2026-002"
+      ],
+      "text": "The WTA’s February 9 ranking implies 2 points for W50 Porto. She earned 1 point for reaching the final qualifying round. Her first main-draw loss as a lucky loser adds 0 points, so the WTA appears to have added a point for that loss."
+    },
+    "wta:328628": {
+      "difference": 2,
+      "events": [
+        "itf:w-itf-fra-2026-026"
+      ],
+      "text": "The WTA’s November 2 ranking implies 11 points for W75 Poitiers. Her run to the second round of the main draw as a lucky loser earns 9 points. A qualifying bye followed by a loss earns 0 qualifying points, so the WTA appears to have added 2 extra qualifying points."
+    },
+    "wta:332577": {
+      "difference": 1,
+      "events": [
+        "itf:w-itf-fra-2026-026"
+      ],
+      "text": "The WTA’s November 2 ranking implies 2 points for W75 Poitiers. Her first-round main-draw loss as a lucky loser earns 1 point. A qualifying bye followed by a loss earns 0 qualifying points, so the WTA appears to have added 1 extra qualifying point."
+    },
+    "wta:325592": {
+      "difference": 1,
+      "events": [
+        "itf:w-itf-fra-2026-012"
+      ],
+      "text": "The WTA’s April 13 ranking implies 2 points for W75 Calvi. Her first-round main-draw loss as a lucky loser earns 1 point. A qualifying bye followed by a loss earns 0 qualifying points, so the WTA appears to have added 1 extra qualifying point."
+    },
+    "wta:335295": {
+      "difference": -1,
+      "events": [
+        "wta:1128:2026:2026-10-12"
+      ],
+      "text": "We think the WTA removed her 1-point result from Mallorca 125 in the December 7 ranking update."
+    },
+    "wta:335306": {
+      "difference": 1,
+      "events": [
+        "itf:w-itf-fra-2026-013"
+      ],
+      "text": "The WTA’s June 22 ranking implies 2 points for W75 Blois. Her first-round main-draw loss as a lucky loser earns 1 point. A qualifying bye followed by a loss earns 0 qualifying points, so the WTA appears to have added 1 extra qualifying point."
+    },
+    "wta:330539": {
+      "difference": 1,
+      "events": [
+        "itf:w-itf-fra-2026-013"
+      ],
+      "text": "The WTA’s June 22 ranking implies 2 points for W75 Blois. Her first-round main-draw loss as a lucky loser earns 1 point. A qualifying bye followed by a loss earns 0 qualifying points, so the WTA appears to have added 1 extra qualifying point."
+    },
+    "wta:335195": {
+      "difference": -1,
+      "events": [
+        "itf:w-itf-chn-2026-005"
+      ],
+      "text": "Her May 4 ranking and the pattern across W50 Maanshan suggest she was credited 1 point for the event. Her first-round main-draw loss earns 0 main-draw points. Winning both qualifying matches earns a 2-point qualifier bonus, bringing her total to 2. The WTA appears to have applied a 1-point qualifier bonus."
+    },
+    "wta:334791": {
+      "difference": 0,
+      "events": [
+        "itf:w-itf-ger-2026-006"
+      ],
+      "text": "The July 20 ranking suggests W100 Aschaffenburg’s 39-point semifinal was removed and a 6-point result moved up. Her current total matches the WTA."
+    }
+  },
+  "excludedResults": {
+    "wta:334791": {
+      "itf:w-itf-ger-2026-006": {
+        "reason": "Estimated exclusion from the July 20, 2026 WTA ranking update",
+        "source": "https://tennistonic.com/stats-players/wta/87188/Teodora-Kostovic/live-rankings/"
+      }
+    }
+  }
+}

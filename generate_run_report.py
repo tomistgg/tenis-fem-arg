@@ -1002,6 +1002,31 @@ def _format_calendar_change(item):
     return f"{name}: {'; '.join(details)}"
 
 
+def _append_points_audit(lines, audit):
+    lines.extend(["## Points Breakdown audit", f"- WTA ranking cutoff {audit['cutoff']}."])
+    if error := audit.get("error"):
+        lines.extend([f"- {error}", ""])
+        return
+    differences = audit["differences"]
+    lines.extend([f"- Compared {audit['compared']:,} players. {len(differences):,} totals differ.", ""])
+    if differences:
+        lines.extend(["| Player | WTA | Points Breakdown | Difference |", "| --- | ---: | ---: | ---: |"])
+        for row in differences:
+            lines.append(f"| {row['name']} | {row['points']} | {row['breakdown']} | {row['difference']:+d} |")
+        lines.append("")
+    if audit["unlinked"]:
+        lines.append("### Players missing a WTA ID link in the archive")
+        for row in audit["unlinked"]:
+            lines.append(f"- {row['name']} (WTA {row['id']})")
+        lines.append("")
+    if audit["deductions"]:
+        lines.append("### New points deductions and commitment zeros")
+        for row in audit["deductions"]:
+            points = "0 points" if row["removed"] is None else f"{row['removed']} points removed"
+            lines.append(f"- {row['player']} at {row['tournament']} ({points}, {row['reason']}).")
+        lines.append("")
+
+
 def render_email_markdown(report):
     now_utc = utc_now().strftime("%Y-%m-%d %H:%M:%S UTC")
     lines = []
@@ -1041,6 +1066,10 @@ def render_email_markdown(report):
             bool(report.get("bad_draw_scores")),
             bool(report.get("flagless_player_countries")),
             bool(report.get("wta_ranking_status")),
+            bool(report.get("points_audit")),
+            bool(report.get("points_audits")),
+            bool(report.get("points_commitment_notices")),
+            bool(report.get("points_warnings")),
             bool(report.get("player_identity_links")),
             bool(report.get("player_identity_review_candidates")),
             status_name in {"failed", "partial", "degraded"},
@@ -1073,6 +1102,24 @@ def render_email_markdown(report):
             f"- {status.get('requested_date', 'current week')}: "
             f"{status.get('message', status.get('status', 'unknown'))}"
         )
+        lines.append("")
+
+    if report.get("points_audit"):
+        _append_points_audit(lines, report["points_audit"])
+    for audit in report.get("points_audits", ()):
+        _append_points_audit(lines, audit)
+
+    if report.get("points_commitment_notices"):
+        lines.extend(["## Possible WTA commitment penalties", ""])
+        for row in report["points_commitment_notices"]:
+            lines.append(f"- **{row['player']}** at **{row['name']}** (starts {row['start']}). "
+                         f"WTA No. {row['rank']} on {row['deadline']}, estimated cutoff No. {row['cutoff']}. "
+                         f"{row['reason']}")
+        lines.append("")
+
+    if report.get("points_warnings"):
+        lines.extend(["## Points Breakdown coverage", ""])
+        lines.extend(f"- {warning}" for warning in report["points_warnings"])
         lines.append("")
 
     if report.get("player_identity_links"):

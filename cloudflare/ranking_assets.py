@@ -41,6 +41,9 @@ RANKING_RESOURCE = re.compile(r"rankings-(?:latest|\d{4})")
 PUBLIC_ASSET_RESOURCE = re.compile(r"(?:rankings-(?:latest|\d{4})|history)")
 PROJECT = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?")
 DEFAULT_PROJECT = "wtarg-ranking-files"
+POINTS_FILES = {"points-archive.json", "points-matches.bin", "points-state.json"}
+POINTS_CORS = (b"/manifest.json\n  Access-Control-Allow-Origin: *\n"
+               b"/points-archive.json\n  Access-Control-Allow-Origin: *\n")
 
 
 def _safe_file(root: Path, relative: str) -> Path:
@@ -82,13 +85,21 @@ def _valid_parts(parts: object, total: int, limit: int) -> bool:
 
 
 def _validate_core(core: dict) -> dict:
-    if (not isinstance(core, dict) or set(core) != {"schemaVersion", "sources", "resources", "weeks"}
+    if (not isinstance(core, dict) or set(core) - {"points"} != {"schemaVersion", "sources", "resources", "weeks"}
             or type(core.get("schemaVersion")) is not int or core["schemaVersion"] != 1
             or not isinstance(core.get("sources"), dict) or set(core["sources"]) != set(RANKING_FILENAMES)
             or not isinstance(core.get("resources"), dict) or not 2 <= len(core["resources"]) <= 64
             or "rankings-latest" not in core["resources"] or not isinstance(core.get("weeks"), list)
             or not 0 < len(core["weeks"]) <= 10000):
         raise ValueError("Incomplete ranking asset inventory.")
+    if "points" in core and (
+        not isinstance(core["points"], dict) or set(core["points"]) != POINTS_FILES
+        or any(not isinstance(item, dict) or set(item) != {"sha256", "bytes"}
+               or not isinstance(item["sha256"], str) or not HASH.fullmatch(item["sha256"])
+               or type(item["bytes"]) is not int or not 0 < item["bytes"] <= MAX_ASSET_BYTES
+               for item in core["points"].values())
+    ):
+        raise ValueError("Invalid Points Breakdown archive inventory.")
     for source in core["sources"].values():
         if (not isinstance(source, dict)
                 or set(source) != {"rawSha256", "rawBytes", "gzipSha256", "gzipBytes", "parts"}
@@ -126,7 +137,8 @@ def _validate_core(core: dict) -> dict:
 
 
 def build_ranking_assets(data_dir: Path, resources: dict, source_manifest: dict,
-                         archive_dir: Path, output: Path, *, include_history: bool = False) -> dict:
+                         archive_dir: Path, output: Path, *, include_history: bool = False,
+                         points: dict | None = None) -> dict:
     """Build verified public JSON and exact CSV recovery chunks without altering collector inputs."""
     data_dir, archive_dir, output = Path(data_dir).resolve(), Path(archive_dir).resolve(), Path(output).resolve()
     if output.is_relative_to(data_dir) or data_dir.is_relative_to(output):
@@ -189,8 +201,12 @@ def build_ranking_assets(data_dir: Path, resources: dict, source_manifest: dict,
                       "bytes": len(body), "rows": item["rows"], "source_file": name})
     if observed != set(expected_weeks):
         raise ValueError("The ranking asset package omits historical ranking weeks.")
-    core = _validate_core({"schemaVersion": 1, "sources": source_files, "resources": public,
-                           "weeks": sorted(weeks, key=lambda item: item["week_date"])})
+    core = {"schemaVersion": 1, "sources": source_files, "resources": public,
+            "weeks": sorted(weeks, key=lambda item: item["week_date"])}
+    if points is not None:
+        core["points"] = {name: {"sha256": digest(body), "bytes": len(body)} for name, body in points.items()}
+        payloads.update(points, _headers=POINTS_CORS)
+    _validate_core(core)
     manifest_bytes = encoded(core)
     if len(manifest_bytes) > MAX_MANIFEST_BYTES:
         raise ValueError("The ranking asset manifest exceeds its verification limit.")
@@ -221,6 +237,15 @@ def _checked_package(package: dict) -> dict:
         raise ValueError("The prepared ranking asset manifest changed.")
     core = _validate_core(json.loads(body))
     expected = {"manifest.json"}
+    if "points" in core:
+        if _read_asset(assets, "_headers") != POINTS_CORS:
+            raise ValueError("The Points Breakdown CORS headers changed after preparation.")
+        expected.add("_headers")
+        for name, item in core["points"].items():
+            raw = _read_asset(assets, name)
+            if len(raw) != item["bytes"] or digest(raw) != item["sha256"]:
+                raise ValueError("A Points Breakdown asset changed after preparation.")
+            expected.add(name)
     for source in core["sources"].values():
         compressed = bytearray()
         for part in source["parts"]:
@@ -264,7 +289,8 @@ def _checked_package(package: dict) -> dict:
     return core
 
 
-def _remote_bytes(url: str, requester, headers: dict | None = None) -> bytes:
+def _remote_bytes(url: str, requester, headers: dict | None = None, *, limit=MAX_MANIFEST_BYTES,
+                  content_type="application/json") -> bytes:
     try:
         with requester(url, headers=headers or {"Accept": "application/json"}, timeout=(10, 30),
                        allow_redirects=False, stream=True) as response:
@@ -272,18 +298,39 @@ def _remote_bytes(url: str, requester, headers: dict | None = None) -> bytes:
                 advertised = int(response.headers.get("Content-Length", "0"))
             except (TypeError, ValueError):
                 raise ValueError("Ranking publication could not be verified.") from None
-            if (response.status_code != 200 or "application/json" not in response.headers.get("Content-Type", "")
-                    or advertised < 0 or advertised > MAX_MANIFEST_BYTES):
+            if (response.status_code != 200 or content_type not in response.headers.get("Content-Type", "")
+                    or advertised < 0 or advertised > limit):
                 raise ValueError("Ranking publication could not be verified.")
             body, size = [], 0
             for chunk in response.iter_content(65536):
                 size += len(chunk)
-                if size > MAX_MANIFEST_BYTES:
+                if size > limit:
                     raise ValueError("Ranking publication metadata exceeds its verification limit.")
                 body.append(chunk)
             return b"".join(body)
     except requests.RequestException:
         raise ValueError("Ranking publication could not be reached for verification.") from None
+
+
+def read_points_assets(reference, names, requester=None):
+    validate_ranking_reference(reference)
+    origin = reference["origin"]
+    requester = requester or requests.get
+    manifest = _remote_bytes(origin + "/manifest.json", requester)
+    if digest(manifest) != reference["bundleId"]:
+        raise ValueError("The immutable ranking deployment failed its manifest checksum.")
+    descriptors = _validate_core(json.loads(manifest)).get("points")
+    if descriptors is None:
+        return None
+    files = {}
+    for name in names:
+        item = descriptors[name]
+        body = _remote_bytes(origin + "/" + name, requester, limit=item["bytes"],
+                             content_type="application/json" if name.endswith(".json") else "")
+        if len(body) != item["bytes"] or digest(body) != item["sha256"]:
+            raise ValueError("The immutable Points Breakdown asset failed its checksum.")
+        files[name] = body
+    return files
 
 
 def _verify_reference(reference: dict, bundle_id: str, project: str, requester, *, check_history: bool = False) -> dict:
@@ -387,5 +434,8 @@ def publish_ranking_assets(package: dict, source_revision: str, *, previous: dic
     if heartbeat:
         heartbeat.check()
     _checked_package(package)
-    return _verify_reference({"schemaVersion": 1, "bundleId": bundle_id, "origin": origins.pop()},
-                             bundle_id, project, requester, check_history=True)
+    reference = _verify_reference({"schemaVersion": 1, "bundleId": bundle_id, "origin": origins.pop()},
+                                  bundle_id, project, requester, check_history=True)
+    if "points" in package["manifest"]:
+        read_points_assets(reference, sorted(POINTS_FILES), requester)
+    return reference

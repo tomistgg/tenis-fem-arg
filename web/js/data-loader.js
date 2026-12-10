@@ -19,7 +19,7 @@
             byte => byte.toString(16).padStart(2, '0')).join('');
     }
 
-    async function fetchJson(url, limit, timeout = 20000) {
+    async function fetchJson(url, limit, timeout = 20000, checksum = '') {
         const controller = new AbortController();
         const timer = setTimeout(() => controller.abort(), timeout);
         try {
@@ -47,6 +47,7 @@
                 bytes.set(chunk, offset);
                 offset += chunk.byteLength;
             }
+            if (checksum && await digest(bytes) !== checksum) throw new Error('Saved data failed verification.');
             return JSON.parse(new TextDecoder('utf-8', {fatal: true}).decode(bytes));
         } finally {
             clearTimeout(timer);
@@ -416,6 +417,20 @@
         }
         if (!Array.isArray(identities)) throw new Error('Saved player identities are invalid.');
         const reader = Object.freeze({releaseId: manifest.releaseId, manifest,
+            async loadPointsArchive() {
+                const asset = manifest.rankingAssets;
+                if (!asset || !HASH.test(asset.bundleId)
+                        || !/^https:\/\/[a-f0-9]{8,40}\.[a-z0-9-]+\.pages\.dev$/.test(asset.origin)) {
+                    throw new Error('The saved singles archive location is invalid.');
+                }
+                const bundle = await fetchJson(`${asset.origin}/manifest.json`, 1900000, 20000, asset.bundleId);
+                const descriptor = bundle.points?.['points-archive.json'];
+                if (!descriptor || !HASH.test(descriptor.sha256) || !Number.isInteger(descriptor.bytes)
+                        || descriptor.bytes < 1 || descriptor.bytes > MAX_BYTES) {
+                    throw new Error('The saved singles archive is missing.');
+                }
+                return fetchJson(`${asset.origin}/points-archive.json`, descriptor.bytes, 30000, descriptor.sha256);
+            },
             async loadBundle(file) {
                 let resource, name;
                 if (file === 'data/history_data_bundle.js') {

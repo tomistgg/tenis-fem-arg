@@ -1,0 +1,235 @@
+import json
+import sqlite3
+from contextlib import closing
+from datetime import date
+from unittest.mock import Mock
+
+from points_archive import annotate_points_rules, annotate_published_points, archive_players, preview_payload
+
+
+def test_singles_export_links_provider_ids_and_recovers_slam_qualifying_rounds():
+    identities = [{
+        "player_key": "wta:301000", "display_name": "Test Player", "country": "ESP",
+        "wta_id": "301000", "itf_id": "800301000",
+    }, {"player_key": "wta:301001", "display_name": "Test Player (WTA 301001)", "presentation_name": "Test Player",
+        "country": "ESP", "wta_id": "301001"},
+        {"player_key": "wta:301004", "display_name": "Legacy Profile", "country": "RSA", "wta_id": "301004"},
+        {"player_key": "wta:301005", "display_name": "Slam Entrant", "country": "ESP", "wta_id": "301005"}]
+    with closing(sqlite3.connect(":memory:")) as db:
+        db.row_factory = sqlite3.Row
+        db.execute("""
+            CREATE TABLE wtarg_match_archive (
+                source, edition_key, draw, start_date, end_date, played_on, tournament_id, tournament_name,
+                category, round_code, winner_side, player_a_id, player_b_id, participants_json, match_id, status
+            )
+        """)
+        for source, match_id, draw, code, first, second in [
+            ("wta", "q1a", "QS", "", "301000", "301001"),
+            ("wta", "q1b", "QS", "", "301002", "301003"),
+            ("wta", "q2", "QS", "", "301000", "301002"),
+            ("wta", "m1", "MDS", "1", "301004", "301000"),
+            ("itf", "i1", "MDS", "1st Round", "800301000", "800301002"),
+            ("itf", "d1", "MDD", "1st Round", "800301007", "800301008"),
+        ]:
+            is_wta = source == "wta"
+            sides = [[[first, "Test Player", "ESP"]], [[second, "Test Player", "ESP"]]]
+            if first == "301004":
+                sides[0] = [[first, "Slam Entrant", ""]]
+            if first == "800301000":
+                sides[0][0].append("Q")
+            db.execute("INSERT INTO wtarg_match_archive VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", (
+                source, "slam" if is_wta else "itf-week", draw, "2026-01-19", "2026-02-01",
+                "2026-01-19" if is_wta else None, "901" if is_wta else "321",
+                "AUSTRALIAN OPEN" if is_wta else "W35 Test", "Grand Slam" if is_wta else "W35",
+                code, 1, first, second, json.dumps(sides), match_id, "completed",
+            ))
+        result = preview_payload(db, identities)
+
+    players = result["players"]
+    canonical = next(index for index, value in enumerate(players) if value["key"] == "wta:301000")
+    assert players[canonical]["wtaIds"] == ("301000",)
+    assert players[canonical]["itfIds"] == ("800301000",)
+    assert players[canonical]["itfQualifiers"] == [0]
+    assert len({player["key"] for player in players}) == 6
+    assert {player["name"] for player in players} == {"Test Player", "Slam Entrant"}
+    assert players[result["matches"][1][4]]["key"] == "wta:301005"
+    assert len(result["matches"]) == 5
+    assert [row[3] for row in result["matches"] if row[1] == "Q"] == ["QR1", "QR1", "QR2"]
+    assert {result["events"][row[0]]["type"] for row in result["matches"] if canonical in row[4:6]} == {"ITF", "GS"}
+    assert result["matches"][0][2] == "2026-02-01"
+
+
+def singles_row(source, draw, code, winner, loser):
+    return {
+        "source": source, "edition_key": "edition", "draw": draw, "round_code": code,
+        "start_date": "2026-06-15", "end_date": "2026-06-21", "played_on": "2026-06-15",
+        "tournament_id": "test", "tournament_name": "Test Open", "category": "W35" if source == "itf" else "WTA 125",
+        "winner_side": 1, "player_a_id": winner[0], "player_b_id": loser[0],
+        "participants_json": json.dumps([[winner], [loser]]), "status": "completed",
+    }
+
+
+def test_supplement_restores_missing_qualifying_match_and_corrects_round_without_duplicates():
+    players = [[str(i), f"Player {i}", "CAN"] for i in range(1, 5)]
+    first, second, third, fourth = players
+    missing = singles_row("wta", "QS", "1", first, second)
+    final = singles_row("wta", "QS", "1", fourth, first)
+    corrections = {"wta:edition": [
+        {"draw": "QS", "round": "1", "date": "2026-06-15", "winner": first, "loser": second},
+        {"draw": "QS", "round": "2", "date": "2026-06-16", "winner": fourth, "loser": first},
+    ]}
+    main = singles_row("wta", "MDS", "1", third, fourth)
+    db = Mock()
+    for rows in ([main, final], [main, missing, {**final, "round_code": "2"}]):
+        db.execute.return_value = rows
+        payload = preview_payload(db, [], corrections)
+        assert payload["events"][0]["qual"] == 3
+        assert sorted(
+            (row[3], payload["players"][row[4]]["wtaIds"][0], payload["players"][row[5]]["wtaIds"][0])
+            for row in payload["matches"] if row[1] == "Q"
+        ) == [("QR1", "1", "2"), ("QR2", "4", "1")]
+
+
+def test_supplement_restores_a_missing_itf_edition_without_duplicating_archived_matches():
+    winner, loser = (["800301000", "Winner", "CAN"], ["800301001", "Loser", "CAN"])
+    archived = singles_row("itf", "MDS", "1st Round", winner, loser)
+    supplemental = {**archived, "tournament_id": "fallback"}
+    key = "itf:edition"
+    matches = {key: [
+        {"round": "1st Round", "date": "2026-06-15", "winner": winner, "loser": loser},
+        {"round": "1st Round", "date": "2026-06-16",
+         "winner": ["800301002", "Another entrant", "CAN"], "loser": ["800301003", "Fourth entrant", "CAN"]},
+    ]}
+    db = Mock()
+    for existing, expected_id in (([], "fallback"), ([archived], "test")):
+        db.execute.return_value = existing
+        payload = preview_payload(db, [], matches, edition_additions={key: supplemental})
+        assert len(payload["events"]) == 1
+        event = payload["events"][0]
+        assert (event["key"], event["id"], event["type"], event["main"]) == (key, expected_id, "ITF", 4)
+        assert [(row[1], row[2], row[3]) for row in payload["matches"]] == [
+            ("M", "2026-06-15", "1st Round"),
+            ("M", "2026-06-16", "1st Round"),
+        ]
+
+
+def test_complete_itf_draw_identifies_qualifier_replaced_by_lucky_loser():
+    qualifiers = [[str(i), f"Qualifier {i}", "CAN", "Q"] for i in range(8)]
+    opponents = [[str(i), f"Opponent {i}", "CAN", "DA"] for i in range(8, 32)]
+    lucky_loser = [*opponents[0][:3], "LL"]
+    main_draw = [*qualifiers[1:], lucky_loser, *opponents[1:], ["32", "Direct entry", "CAN", "DA"]]
+    main = [singles_row("itf", "MDS", "1st Round", a, b) for a, b in zip(main_draw[::2], main_draw[1::2], strict=True)]
+    finals = [
+        singles_row("itf", "QS", "2nd Round", a[:3], b[:3])
+        for a, b in zip(qualifiers, opponents[:8], strict=True)
+    ]
+    first_round = singles_row("itf", "QS", "1st Round", qualifiers[0][:3], ["33", "Another entrant", "CAN"])
+    db = Mock()
+    for rows, expected in ((main + [first_round] + finals, [0]), (main + [first_round] + finals[1:], [])):
+        db.execute.return_value = rows
+        payload = preview_payload(db, [])
+        by_id = {p["itfIds"][0]: p for p in payload["players"]}
+        assert by_id["0"].get("itfQualifiers", []) == expected
+        assert "itfQualifiers" not in by_id["8"]
+
+
+def test_archive_keeps_one_entry_for_linked_ids_and_preserves_namesakes():
+    identities = [{
+        "player_key": "wta:327283", "display_name": "Jazmín Ortenzi", "country": "ARG",
+        "wta_id": "327283", "additional_wta_ids": ["337811"], "itf_id": "800512761",
+    }, {"player_key": "wta:301000", "display_name": "Test Player", "wta_id": "301000"}]
+    observed = {}
+    for source, identifier, name, country, draw in [
+        ("wta", "327283", "Jazmin Ortenzi", "ARG", "wta"),
+        ("wta", "337811", "Jazmin Ortenzi", "", "slam"),
+        ("itf", "800512761", "Jazmin Ortenzi", "ARG", "itf"),
+        ("wta", "301000", "Test Player", "GRC", "wta"),
+        ("itf", "800301000", "Test Player", "GRE", "itf"),
+        ("itf", "800301001", "Test Player", "FRA", "itf"),
+        ("itf", "800301002", "Namesake", "CAN", "same draw"),
+        ("itf", "800301003", "Namesake", "CAN", "same draw"),
+    ]:
+        observed[(source, identifier)] = {"names": {(name, country): None}, "draws": {draw}}
+    players, numbers = archive_players(identities, observed)
+
+    assert len(players) == 5
+    ortenzi = numbers["wta", "327283"]
+    assert ortenzi == numbers["wta", "337811"] == numbers["itf", "800512761"]
+    assert players[ortenzi]["name"] == "Jazmín Ortenzi"
+    assert players[ortenzi]["wtaIds"] == ("327283", "337811")
+    assert numbers["wta", "301000"] == numbers["itf", "800301000"] != numbers["itf", "800301001"]
+    assert numbers["itf", "800301002"] != numbers["itf", "800301003"]
+
+
+def test_itf_play_down_uses_the_pre_tournament_ranking_for_the_linked_player():
+    payload = {
+        "players": [
+            {"key": "wta:a", "wtaIds": ("primary", "older")},
+            {"key": "wta:b", "wtaIds": ("b",)},
+            {"key": "itf:c", "wtaIds": ()},
+        ],
+        "events": [
+            {"key": "one", "type": "ITF", "category": "W35", "start": "2026-11-02"},
+            {"key": "two", "type": "ITF", "category": "W50", "start": "2026-11-02"},
+            {"key": "three", "type": "ITF", "category": "W15", "start": "2026-12-14"},
+        ],
+        "matches": [
+            [0, "M", "2026-11-03", "1st Round", 0, 1, False],
+            [1, "Q", "2026-11-02", "QR1", 1, 0, False],
+            [1, "M", "2026-11-06", "1st Round", 2, 1, False],
+            [2, "M", "2026-12-16", "1st Round", 1, 0, False],
+        ],
+    }
+    weeks = {
+        "2026-10-12": {"older": (150, 500), "b": (50, 900)},
+        "2026-11-02": {"primary": (51, 900), "b": (151, 490)},
+        "2026-12-07": {"primary": (51, 900), "b": (151, 490)},
+    }
+    matches_before = [row.copy() for row in payload["matches"]]
+    annotate_points_rules(payload, [{"player_key": "itf:c", "dob": "2012-11-04"}], weeks, {})
+
+    older, top50, under14 = payload["players"]
+    assert older["pointsExclusions"] == {0: "ITF play-down rule (WTA No. 150 on 2026-10-12)"}
+    assert top50["pointsExclusions"] == dict.fromkeys((0, 1), "ITF play-down rule (WTA No. 50 on 2026-10-12)")
+    assert under14["pointsExclusions"] == {1: "Age eligibility"}
+    assert payload["matches"] == matches_before
+
+
+def test_missed_wta_1000_candidates_use_the_original_entry_cutoff():
+    ids = ("41", "46", "38")
+    players = [{"key": f"wta:{identifier}", "wtaIds": (identifier,)} for identifier in ids]
+    payload = {
+        "players": [*players, {"key": "wta:opponent", "wtaIds": ("opponent",)}],
+        "events": [
+            {"key": "wuhan", "type": "WTA", "category": "WTA 1000", "start": "2026-10-12"},
+            {"key": "finals", "type": "WTA", "category": "Finals", "start": "2026-11-08", "end": "2026-11-15"},
+        ],
+        "matches": [[0, "Q", "2026-10-10", "QR1", 3, 2, False]],
+    }
+    weeks = {
+        "2026-09-14": {identifier: (int(identifier), 1000) for identifier in ids},
+        "2026-10-12": {"41": (51, 900), "46": (40, 1000), "38": (38, 1100)},
+        "2026-12-07": {"41": (78, 886), "46": (40, 1000), "38": (38, 1100)},
+    }
+    identities = [{"player_key": player["key"], "dob": "2001-01-03"} for player in players]
+    annotate_points_rules(payload, identities, weeks, {}, entry_cutoffs={"wuhan": ("2026-09-14", 45, "entry list")})
+
+    assert players[0]["commitmentCheck"]["events"] == [0]
+    assert "commitmentCheck" not in players[1]
+    assert "commitmentCheck" not in players[2]
+    assert all("commitmentZeros" not in player for player in players)
+
+
+def test_published_points_use_the_latest_covered_week_and_unambiguous_wta_ids():
+    players = [{"wtaIds": ids} for ids in (("primary", "older"), ("other", "older"), ("legacy", "unique"), ())]
+    weeks = {
+        "2026-11-30": {"primary": (1, 150)},
+        "2026-12-07": {"primary": (1, 120), "older": (2, 50), "unique": (3, 10)},
+        "2026-12-14": {"primary": (1, 200)},
+    }
+    payload = {"players": players}
+
+    annotate_published_points(payload, weeks, date(2026, 12, 10))
+
+    assert payload["rankingDate"] == "2026-12-07"
+    assert [player.get("rankingPoints") for player in players] == [None, None, 10, None]

@@ -435,6 +435,26 @@
             }
             .roadtogs-controls { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; }
             #roadtogs-points-total { color: var(--c-text-primary); }
+            #roadtogs-ranking-note { padding: 0 0 8px; text-align: left; }
+            #roadtogs-ranking-note > span {
+                display: block;
+                padding: 8px 12px;
+                border: 1px solid var(--c-border);
+                border-radius: 6px;
+                background: var(--c-primary-softer);
+                color: var(--c-text-secondary);
+                font-size: 12px;
+                line-height: 1.4;
+            }
+            #roadtogs-ranking-note > span::before { content: "!"; margin-inline-end: 0.45em; }
+            #roadtogs-ranking-note > span::before,
+            .rtgs-ranking-flag { color: var(--c-error-strong); font-weight: 800; }
+            [data-theme="dark"] #roadtogs-ranking-note > span::before,
+            [data-theme="dark"] .rtgs-ranking-flag { color: #fca5a5; }
+            @media (max-width: 767px) {
+                #roadtogs-ranking-note { padding-bottom: 5px; }
+                #roadtogs-ranking-note > span { padding: 5px 8px; font-size: 10px; }
+            }
             :is(#roadtogs-table, #op-breakdown-table) { width: 100%; }
             #view-roadtogs .content-card { max-width: 900px; margin: 0 auto; }
             :is(#roadtogs-table, #op-breakdown-table) { max-width: 900px; margin: 0 auto; }
@@ -680,7 +700,7 @@
             :is(#roadtogs-table, #op-breakdown-table) { table-layout: fixed !important; }
             :is(#roadtogs-table, #op-breakdown-table) col.rtgs-col-date { width: 102px; }
             :is(#roadtogs-table, #op-breakdown-table) col.rtgs-col-round { width: 102px; }
-            :is(#roadtogs-table, #op-breakdown-table) col.rtgs-col-points { width: 47px; }
+            :is(#roadtogs-table, #op-breakdown-table) col.rtgs-col-points { width: 64px; }
             :is(#roadtogs-table, #op-breakdown-table) col.rtgs-col-drop-date { width: 103px; }
             :is(#roadtogs-table, #op-breakdown-table) th:nth-child(1),
             :is(#roadtogs-table, #op-breakdown-table) td:nth-child(1),

@@ -41,6 +41,7 @@ jobs:
         env:
           WTARG_API_URL: ${{ vars.WTARG_API_URL }}
           WTARG_COLLECTOR_TOKEN: ${{ secrets.WTARG_COLLECTOR_TOKEN }}
+          WTARG_POINTS_ENABLED: "1"
           PYTHONDONTWRITEBYTECODE: "1"
         run: >-
           python -B -m cloudflare.build_website

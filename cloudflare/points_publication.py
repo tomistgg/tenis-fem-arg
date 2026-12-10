@@ -1,0 +1,175 @@
+"""Prepare the public rolling Points Breakdown snapshot and private collector alerts."""
+
+import gzip
+import json
+from collections import defaultdict
+from datetime import date, timedelta
+from pathlib import Path
+
+from cloudflare.collector_client import CollectorError
+from cloudflare.points_alert import compare_points, points_ranking_rows
+from cloudflare.points_commitments import MANDATORY, commitment_candidates, new_commitment_lists, season_500_proposals
+from cloudflare.points_matches import refresh_matches
+from cloudflare.ranking_assets import read_points_assets
+from cloudflare.source_checkpoint import digest
+from points_archive import build_points_payload, points_identity_rows, ranking_weeks, tournament_monday
+from ranking_publication import ACCEPTED_RANKING_STATUSES, load_ranking_status
+from runtime_paths import PROJECT_ROOT
+
+SEED_FROM = "2025-11-17"
+SEED_THROUGH = "2026-12-07"
+RECOVERY_FILES = ("points-matches.bin", "points-state.json")
+
+
+def _encoded(value):
+    return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
+
+
+def _lookups(data, earliest):
+    ranking_path = data / "wta_rankings_20_29.csv"
+    weeks = ranking_weeks(ranking_path, earliest)
+    aliases = data / "player_aliases_wta_itf.json"
+    birthdays = {identifier: date.fromisoformat(row["dob"]) for row in points_identity_rows(aliases)
+                 if len(row.get("dob") or "") == 10
+                 for identifier in [row["wta_id"], *row["additional_wta_ids"]] if identifier}
+    return ranking_path, aliases, weeks, birthdays
+
+
+def _calendar(client):
+    raw = client.call("GET", "/data/wta-calendar", public=True)["snapshot"]["items"]
+    return {f"{event['tournamentGroup']['id']}:{event['year']}": {
+        "start": event["startDate"][:10], "end": event["endDate"][:10], "level": event["level"],
+        "name": event.get("title") or event["tournamentGroup"]["name"],
+    } for event in raw if str(event["year"]) not in
+        str((event["tournamentGroup"].get("metadata") or {}).get("cancelledSeasons") or "")}
+
+
+def _attach_zeros(payload, confirmed):
+    editions = {event["key"]: i for i, event in enumerate(payload["events"])}
+    players = {player["key"]: i for i, player in enumerate(payload["players"])}
+    by_player = defaultdict(set)
+    for row in confirmed.values():
+        if row["event"] in editions and row["player"] in players:
+            idx, event = players[row["player"]], editions[row["event"]]
+            if row.get("shortfall"):
+                payload["players"][idx].setdefault("commitment500Zeros", {})[event] = row["shortfall"]
+            else:
+                by_player[idx].add(event)
+    if not by_player:
+        return
+    for event, _, _, _, winner, loser, walkover in payload["matches"]:
+        if not walkover:
+            for idx in (winner, loser):
+                if idx in by_player:
+                    by_player[idx].discard(event)
+    for idx, additions in by_player.items():
+        player = payload["players"][idx]
+        player["commitmentZeros"] = sorted(set(player.get("commitmentZeros", ())) | additions)
+
+
+def _audit(data, bootstrap, payload, cutoff, weeks, state, candidates, birthdays, calendar):
+    rankings = points_ranking_rows(data, cutoff)
+    if not rankings:
+        raise ValueError("The accepted WTA ranking has no player rows.")
+    checksum = digest(_encoded(rankings))
+    day = cutoff.isoformat()
+    if state["audited"].get(day) == checksum:
+        return None
+    prior = date.fromisoformat(max((week for week in weeks if week < day),
+                                   default=(cutoff - timedelta(days=7)).isoformat()))
+    previous_rankings = {identifier: points for identifier, (_, points) in weeks.get(prior.isoformat(), {}).items()}
+    proposals = season_500_proposals(state["lists"], weeks, birthdays, payload, calendar, cutoff, prior)
+    for key, candidate in candidates.items():
+        effective = tournament_monday(candidate["end"]) + timedelta(days=7)
+        if (candidate["level"] in MANDATORY and candidate["adult"] and candidate["event"] is not None
+                and prior < effective <= cutoff and key not in state["confirmed"]):
+            proposals.setdefault(candidate["id"], []).append({"key": key, "event": candidate["event"]})
+    audit = compare_points(payload, bootstrap, cutoff, prior, rankings, candidates=proposals,
+                           previous_rankings=previous_rankings)
+    for row in audit.pop("confirmed"):
+        state["confirmed"][row["key"]] = row
+    state["audited"][day] = checksum
+    return audit
+
+
+def prepare_points(work: Path, client, reference, today):
+    """Use only the last accepted snapshot as a baseline, so a failed run cannot consume an alert."""
+    assets = read_points_assets(reference, RECOVERY_FILES) if reference else None
+    if assets is None:
+        packed = (PROJECT_ROOT / "data/points_archive_seed.sqlite.gz").read_bytes()
+        state = {"from": SEED_FROM, "through": SEED_THROUGH, "lists": {}, "notified": {}, "confirmed": {},
+                 "pending": [], "audited": {}}
+    else:
+        packed = assets["points-matches.bin"]
+        state = json.loads(assets["points-state.json"])
+    database = work / "points-matches.sqlite"
+    database.write_bytes(gzip.decompress(packed))
+
+    data = work / "data"
+    ranking_path, aliases, weeks, birthdays = _lookups(data, (
+        date.fromisoformat(state["from"]) - timedelta(weeks=8)
+    ).isoformat())
+    verified = date.fromisoformat(state["through"])
+    status = load_ranking_status(data)
+    if status.get("status") in ACCEPTED_RANKING_STATUSES:
+        requested = status["requested_date"]
+        newest_audit = max(state["audited"], default=SEED_THROUGH)
+        needed = {week for week in weeks if newest_audit < week <= requested}
+        state["pending"] = sorted(set(state["pending"]) | needed | {requested})
+    cutoff = date.fromisoformat(max(state["pending"], default=state["through"]))
+    warnings = []
+    if verified < cutoff <= today and state.get("refreshAttempt") != [today.isoformat(), cutoff.isoformat()]:
+        state["refreshAttempt"] = [today.isoformat(), cutoff.isoformat()]
+        retain_from = date.fromisoformat(min(state["pending"])) - timedelta(weeks=55, days=14)
+        errors = refresh_matches(database, verified, cutoff, client, retain_from=retain_from)
+        if errors:
+            warnings.append("Singles results still need verification for " + ", ".join(sorted(set(errors))) + ".")
+        else:
+            verified = cutoff
+            state["through"] = cutoff.isoformat()
+            state["from"] = max(state["from"], retain_from.isoformat())
+        packed = gzip.compress(database.read_bytes(), compresslevel=6, mtime=0)
+
+    payload = build_points_payload(database, verified, ranking_update=ranking_path, identities=aliases)
+    payload["coverage"]["from"] = state["from"]
+    _attach_zeros(payload, state["confirmed"])
+    try:
+        calendar = _calendar(client)
+        models = client.call("GET", "/entry-lists", public=True)["snapshot"]["models"]
+        state["lists"] = new_commitment_lists(models, weeks, today, calendar, state["lists"])
+    except (CollectorError, ValueError, TypeError, KeyError):
+        calendar = {}
+        warnings.append("The published WTA entry lists could not be verified on this run.")
+    floor = (today - timedelta(weeks=55, days=14)).isoformat()
+    state["lists"] = {key: value for key, value in state["lists"].items() if value["end"] >= floor}
+    candidates = commitment_candidates(state["lists"], weeks, birthdays, payload, calendar, today)
+    labels = {identifier: player["name"] for player in payload["players"] for identifier in player["wtaIds"]}
+    notices = []
+    for key, candidate in candidates.items():
+        if key in state["notified"] or candidate["start"] <= today.isoformat():
+            continue
+        notices.append({**candidate, "player": labels.get(candidate["id"], "WTA " + candidate["id"])})
+        state["notified"][key] = candidate["start"]
+    state["notified"] = {key: day for key, day in state["notified"].items() if day >= floor}
+    state["confirmed"] = {key: row for key, row in state["confirmed"].items()
+                          if any(event["key"] == row["event"] for event in payload["events"])}
+
+    audits = []
+    ready = [week for week in state["pending"] if week <= verified.isoformat() and week in weeks]
+    if ready:
+        bootstrap = json.loads((work / "site/data/read-bootstrap.json").read_bytes())["data"]
+        for week in ready:
+            audit = _audit(data, bootstrap, payload, date.fromisoformat(week), weeks, state, candidates,
+                           birthdays, calendar)
+            if audit:
+                audits.append(audit)
+                _attach_zeros(payload, state["confirmed"])
+    state["pending"] = [week for week in state["pending"] if week not in ready]
+    state["audited"] = {week: checksum for week, checksum in state["audited"].items() if week >= floor}
+    if cutoff > verified and warnings:
+        audits.append({"cutoff": cutoff.isoformat(), "error": "The singles archive has not yet verified this week."})
+    reports = {"points_audits": audits, "points_commitment_notices": notices, "points_warnings": warnings}
+    files = {
+        "points-matches.bin": packed, "points-state.json": _encoded(state), "points-archive.json": _encoded(payload),
+    }
+    return files, {key: value for key, value in reports.items() if value}

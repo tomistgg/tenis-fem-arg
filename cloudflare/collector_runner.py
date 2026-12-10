@@ -362,6 +362,19 @@ def write_private_report(summary: dict) -> None:
 
             alerts = compute_report(str(work / "before"), str(work / "data"), sync_identities=False,
                                     today=run_madrid_date(state))
+            if summary.get("published") and os.environ.get("WTARG_POINTS_ENABLED") == "1":
+                for key in ("points_audits", "points_commitment_notices", "points_warnings"):
+                    if summary.get(key):
+                        alerts[key] = summary[key]
+            elif summary.get("published") and os.environ.get("WTARG_POINTS_ARCHIVE"):
+                from cloudflare.points_alert import accepted_points_alert
+
+                points_audit = accepted_points_alert(work / "before", work / "data",
+                                                     work / "site/data/read-bootstrap.json")
+                if points_audit:
+                    summary["points_audit"] = alerts["points_audit"] = points_audit
+                    if any(points_audit.get(key) for key in ("differences", "deductions", "unlinked", "error")):
+                        summary["notification_needed"] = True
             alerts["run_status"] = state
             report = render_email_markdown(alerts)
             full_report = True
@@ -563,6 +576,14 @@ def collect(*, client: CollectorClient | None = None, pipeline=run_pipeline, ass
         static_history = (claim.get("staticHistorySupported") is True
                           and os.environ.get("WTARG_STATIC_HISTORY_ENABLED") == "true")
         asset_options = {"include_history": True} if static_history else {}
+        points_report = {}
+        if os.environ.get("WTARG_POINTS_ENABLED") == "1":
+            from cloudflare.points_publication import prepare_points
+
+            heartbeat.update("Checking all-player singles rankings and WTA entry lists")
+            asset_options["points"], points_report = prepare_points(
+                work, client, source.get("rankingAssets"), run_madrid_date(state),
+            )
         package = build_ranking_assets(work / "data", resources, updated_source, after_model.parent,
                                        work / "ranking-assets", **asset_options)
         heartbeat.update("Verifying immutable release files")
@@ -608,6 +629,11 @@ def collect(*, client: CollectorClient | None = None, pipeline=run_pipeline, ass
                        source_version=updated_source["sourceVersion"],
                        match_history_since=history_since,
                        notification_needed=state["status"] == "degraded")
+        summary.update(points_report)
+        if (points_report.get("points_commitment_notices") or points_report.get("points_warnings")
+                or any(audit.get(key) for audit in points_report.get("points_audits", ())
+                       for key in ("differences", "deductions", "unlinked", "error"))):
+            summary["notification_needed"] = True
         needs_finish = False
         heartbeat.close()
         try:

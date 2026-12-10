@@ -93,10 +93,11 @@
         // but continue translating non-name controls such as the points cutoff.
         const selection = element.closest('.select2-selection__rendered');
         const result = element.closest('.select2-results__option:not(.select2-results__message)');
-        const owner = selection ? selection.id : result && result.parentElement.id;
+        const owner = selection ? selection.id : result?.parentElement?.id;
         if (owner && nameSelect.test(owner)) {
             const key = element.textContent.trim();
-            return !['Select Player', 'Select Player...', 'Select a player...', 'All Tournaments', 'All Opponents',
+            return !['Select Player', 'Select Player...', 'Select a player...', 'Search singles players',
+                'Buscar jugadoras de individuales', 'All Tournaments', 'All Opponents',
                 'ALL PLAYERS', 'Seleccionar jugadora', 'Seleccionar jugadora...', 'Seleccionar una jugadora...',
                 'Todos los torneos', 'Todas las rivales', 'TODAS LAS JUGADORAS'].includes(key);
         }

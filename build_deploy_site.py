@@ -3,6 +3,7 @@ import os
 import re
 import shutil
 import uuid
+from datetime import date
 from html import escape
 from pathlib import Path
 
@@ -71,7 +72,7 @@ def _copy_deploy_data(output_dir):
     return copied
 
 
-def _build_site_contents(output_dir, render=None):
+def _build_site_contents(output_dir, render=None, match_archive=None, archive_verified_through=None):
     output_dir = _prepare_output_dir(output_dir)
 
     for filename in COPY_ROOT_FILES:
@@ -92,10 +93,14 @@ def _build_site_contents(output_dir, render=None):
         render_site_from_data(DATA_DIR, output_dir)
     else:
         render(output_dir)
+    if match_archive is not None:
+        from points_archive import write_points_archive
+
+        write_points_archive(match_archive, output_dir, archive_verified_through)
     return sum(1 for path in (output_dir / "data").rglob("*") if path.is_file())
 
 
-def build_site(output_dir, *, render=None):
+def build_site(output_dir, *, render=None, match_archive=None, archive_verified_through=None):
     """Build completely off-path, then replace the deploy directory."""
 
     destination = _ensure_within_base(Path(output_dir))
@@ -103,7 +108,7 @@ def build_site(output_dir, *, render=None):
     staged = destination.with_name(f".{destination.name}.{transaction_id}.tmp")
     backup = destination.with_name(f".{destination.name}.{transaction_id}.backup")
     try:
-        data_copied = _build_site_contents(staged, render)
+        data_copied = _build_site_contents(staged, render, match_archive, archive_verified_through)
         if destination.exists():
             os.replace(destination, backup)
         try:
@@ -152,16 +157,22 @@ def main():
     parser = argparse.ArgumentParser(description="Build a local site from the public Cloudflare release.")
     parser.add_argument("--output", default=str(DEFAULT_OUTPUT_DIR), help="Output directory for the deploy site.")
     parser.add_argument("--wtarg-api", help="Opt into a read API origin, or '/' for the same-origin local preview.")
+    parser.add_argument("--match-archive", type=Path, help="Use a local SQLite match archive in Points Breakdown.")
+    parser.add_argument("--archive-verified-through", type=date.fromisoformat,
+                        help="Latest ranking cutoff verified against the supplied archive.")
     args = parser.parse_args()
+    if args.archive_verified_through and not args.match_archive:
+        parser.error("--archive-verified-through requires --match-archive.")
 
     if args.wtarg_api is not None:
         os.environ["WTARG_READ_API"] = args.wtarg_api
-    if os.environ.get("WTARG_DATA_DIR", "").strip():
-        build_site(Path(args.output))
-    else:
+    render = None
+    if not os.environ.get("WTARG_DATA_DIR", "").strip():
         from cloudflare.public_website import render_public_site
 
-        build_site(Path(args.output), render=render_public_site)
+        render = render_public_site
+    build_site(Path(args.output), render=render, match_archive=args.match_archive,
+               archive_verified_through=args.archive_verified_through)
 
 
 if __name__ == "__main__":

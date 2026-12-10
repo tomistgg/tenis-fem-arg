@@ -406,6 +406,19 @@ need monitoring before production is enabled.
 
 ## Singles WTN and alerts
 
+The collector verifies a rolling 55-week WTA and ITF singles archive. Its public ledger and compressed
+recovery copy follow the accepted release in the existing immutable ranking-file bundle. The website
+ships an accepted copy and reads the latest accepted archive when Points Breakdown opens.
+
+The existing update email compares all WTA singles totals at the publication cutoff and includes newly
+effective deductions and zeros. Provider gaps leave the last verified cutoff in place and trigger a
+coverage alert. Collection retries those results before reporting an audit as complete.
+
+New verified WTA entry lists are checked against deadline rankings and the estimated direct-acceptance
+cutoff. The email marks potential penalties for review. Scoring uses completed draw results and the
+first effective ranking cutoff. A new zero must uniquely explain the change in the official ranking gap.
+WTA 500 screening also accounts for the season commitment.
+
 WTN eligibility remains singles-only: doubles draws do not enqueue profile lookups. The existing
 five-day reuse rules, previous-week eligibility, forty-player bound and quiet periods remain.
 Verified profile observations and negative checks are independently recoverable when the broader

@@ -1,0 +1,109 @@
+import csv
+import json
+import shutil
+from datetime import date
+
+import pytest
+
+from cloudflare.points_alert import accepted_points_alert, compare_points
+from generate_run_report import render_email_markdown
+
+pytestmark = pytest.mark.skipif(shutil.which("node") is None, reason="Node.js unavailable")
+
+
+def test_accepted_rankings_report_all_differences_and_new_rule_adjustments(tmp_path, monkeypatch):
+    before, after = tmp_path / "before", tmp_path / "after"
+    before.mkdir()
+    after.mkdir()
+    status = {"requested_date": "2026-12-07", "status": "confirmed_changed"}
+    (after / "wta_ranking_refresh_status.json").write_text(json.dumps(status), encoding="utf-8")
+    (before / "wta_ranking_refresh_status.json").write_text(
+        json.dumps({**status, "requested_date": "2026-11-30"}), encoding="utf-8",
+    )
+    with (after / "wta_rankings_20_29.csv").open("w", encoding="utf-8", newline="") as target:
+        writer = csv.writer(target)
+        writer.writerow(["week_date", "id", "player", "rank", "points"])
+        writer.writerows([
+            ["2026-12-07", "100", "W50 Player", 1, 21],
+            ["2026-12-07", "101", "Skipping Player", 2, 0],
+            ["2026-12-07", "102", "Unlinked Player", 3, 5],
+        ])
+    archive = {
+        "coverage": {"from": "2025-11-17", "verifiedThrough": "2026-12-07"},
+        "players": [
+            {"key": "wta:100", "name": "W50 Player", "wtaIds": ["100"],
+             "pointsExclusions": {"0": "ITF play-down rule"}},
+            {"key": "wta:101", "name": "Skipping Player", "wtaIds": ["101"], "commitmentZeros": [1, 2]},
+            {"key": "itf:103", "name": "Opponent", "wtaIds": []},
+        ],
+        "events": [
+            {"key": "itf:orlando", "id": "orlando", "name": "W35 Orlando", "category": "W35", "type": "ITF",
+             "start": "2026-11-23", "end": "2026-11-29", "main": 32, "qual": 32},
+            {"key": "wta:doha", "id": "1003", "name": "Doha", "category": "WTA 1000", "type": "WTA",
+             "start": "2026-11-30", "end": "2026-12-06", "main": 56, "qual": 32},
+            {"key": "wta:dubai", "id": "718", "name": "Dubai", "category": "WTA 1000", "type": "WTA",
+             "start": "2026-11-16", "end": "2026-11-22", "main": 56, "qual": 32},
+            {"key": "itf:live", "id": "live", "name": "W50 Live", "category": "W50", "type": "ITF",
+             "start": "2026-12-07", "end": "2026-12-13", "main": 32, "qual": 32},
+        ],
+        "matches": [[0, "M", "2026-11-24", "1st Round", 0, 2, False],
+                    [0, "M", "2026-11-25", "2nd Round", 1, 0, False],
+                    [3, "M", "2026-12-07", "1st Round", 0, 2, False]],
+    }
+    archive_path = tmp_path / "points-archive.json"
+    archive_path.write_text(json.dumps(archive), encoding="utf-8")
+    monkeypatch.setenv("WTARG_POINTS_ARCHIVE", str(archive_path))
+    data = {"pointsDistribution": [
+        {"Description": "W35 (32M, 64/48/32/24Q)", "R16": 4},
+        {"Description": "W50 (32M, 32Q)", "R16": 6, "R32": 1},
+    ], "itfDrawSizes": [], "wtaDrawSizes": []}
+    bootstrap = tmp_path / "read-bootstrap.json"
+    bootstrap.write_text(json.dumps({"data": data}), encoding="utf-8")
+
+    audit = accepted_points_alert(before, after, bootstrap)
+    assert audit["compared"] == 2
+    assert [(row["name"], row["difference"]) for row in audit["differences"]] == [("W50 Player", -21)]
+    assert [row["name"] for row in audit["unlinked"]] == ["Unlinked Player"]
+    assert [(row["tournament"], row["removed"]) for row in audit["deductions"]] == [
+        ("W35 Orlando", 4), ("Doha", None),
+    ]
+    report = render_email_markdown({"points_audit": audit})
+    assert "W50 Player | 21 | 0 | -21" in report
+    assert "Skipping Player at Doha (0 points, Missed tournament)" in report
+    assert accepted_points_alert(after, after, bootstrap) is None
+
+    archive["coverage"]["verifiedThrough"] = date(2026, 11, 30).isoformat()
+    archive_path.write_text(json.dumps(archive), encoding="utf-8")
+    assert "error" in accepted_points_alert(before, after, bootstrap)
+
+
+def test_ranking_audit_only_adds_a_zero_after_the_effective_date_and_when_evidence_is_unique():
+    prior = date(2026, 11, 30)
+    cutoff = date(2026, 12, 7)
+    event = {"key": "wta:1003:2026:2026-11-30", "id": "1003", "name": "Doha", "category": "WTA 1000",
+             "type": "WTA", "start": "2026-11-30", "end": "2026-12-06", "main": 56, "qual": 32}
+    results = [{**event, "key": f"itf:week{i}", "id": str(i), "name": f"W50 Week {i}", "category": "W50",
+                "type": "ITF", "start": f"2026-11-{1 + i:02d}", "end": f"2026-11-{1 + i:02d}",
+                "main": 32, "qual": 32} for i in range(18)]
+    archive = {
+        "coverage": {"from": "2025-11-10", "verifiedThrough": "2026-12-07"},
+        "players": [{"key": "wta:100", "name": "Example", "wtaIds": ["100"]},
+                    {"key": "itf:103", "name": "Opponent", "wtaIds": []}],
+        "events": [event, *results, {**event, "key": "wta:718:2026:2026-11-30", "id": "718", "name": "Dubai"}],
+        "matches": [[i + 1, "M", result["end"], "1st Round", 1, 0, False] for i, result in enumerate(results)],
+    }
+    data = {"pointsDistribution": [{"Description": "W50 (32M, 32Q)", "R32": 1}],
+            "itfDrawSizes": [], "wtaDrawSizes": []}
+    ranking = [{"id": "100", "name": "Example", "rank": 4, "points": 17}]
+    doha = {"key": "1003:2026:100", "event": 0}
+    dubai = {"key": "718:2026:100", "event": 19}
+    options = {"previous_rankings": {"100": 18}}
+    early = compare_points(archive, data, prior, prior, ranking, candidates={"100": [doha]}, **options)
+    assert early["confirmed"] == []
+    ambiguous = compare_points(archive, data, cutoff, prior, ranking, candidates={"100": [doha, dubai]}, **options)
+    assert ambiguous["confirmed"] == []
+    assert ambiguous["differences"][0]["difference"] == 1
+    accepted = compare_points(archive, data, cutoff, prior, ranking, candidates={"100": [doha]}, **options)
+    assert accepted["confirmed"] == [{"key": doha["key"], "player": "wta:100", "event": event["key"]}]
+    assert accepted["differences"] == []
+    assert [row["tournament"] for row in accepted["deductions"]] == ["Doha"]

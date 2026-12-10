@@ -384,7 +384,7 @@
             }
 
             function collectRoadToGSUrlState() {
-                const selectedPlayer = getNormalizedPlayerSelection('roadtogsPlayerSelect');
+                const selectedPlayer = roadToGSPlayerSelection();
                 const state = selectedPlayer ? { player: selectedPlayer } : {};
                 const cutoffSelect = document.getElementById('roadtogs-cutoff-select');
                 if (cutoffSelect && cutoffSelect.value && cutoffSelect.value !== 'live') {
@@ -399,7 +399,10 @@
                 if (cutoffSelect) setSelectValueFromSlug(cutoffSelect, cutoff);
                 const select = document.getElementById('roadtogsPlayerSelect');
                 if (!select) return;
-                const player = params.get('player') || '';
+                await loadRoadToGSArchive();
+                if (_currentTabName !== 'roadtogs') return;
+                const requested = params.get('player') || '';
+                const player = roadToGSArchiveSelection(requested) || requested;
                 if (player && !findSelectValueBySlug(select, player)) {
                     await checkRecentHistory();
                     if (_currentTabName !== 'roadtogs') return;
@@ -728,6 +731,7 @@
                     const known = new Set(Array.from(select.options, option => option.value.toUpperCase()));
                     for (const name of names) {
                         if (known.has(name.toUpperCase())) continue;
+                        if (id === 'roadtogsPlayerSelect' && roadToGSArchiveSelection(name, 'ARG')) continue;
                         select.add(new Option(name, name));
                         known.add(name.toUpperCase());
                     }
@@ -3050,11 +3054,11 @@
                 if (name.toUpperCase().includes('MALLORCA')) return 'WTA 125 Mallorca';
                 const displayCategory = category && category.toUpperCase() === 'WT' ? 'World Tour' : (category && category.toUpperCase() === 'OG' ? '' : category);
                 const sep = name.lastIndexOf(' - ');
-                if (sep === -1) return displayCategory ? displayCategory + ' ' + name : name;
-                let city = name.slice(sep + 3);
-                const comma = city.indexOf(',');
-                if (comma !== -1) city = city.slice(0, comma).trim();
-                return displayCategory ? displayCategory + ' ' + city : city;
+                let label = sep === -1 ? name : name.slice(sep + 3).split(',')[0].trim();
+                if (/^(?:WTA 125|125K(?: Series)?)$/i.test(displayCategory || '')) {
+                    label = label.replace(/(?:^|\s+)(?:WTA\s+)?125(?:K(?:\s+Series)?)?(?=\s|$)/gi, '').trim();
+                }
+                return [displayCategory, label].filter(Boolean).join(' ');
             }
 
             function getRoundFilterLabel(row) {

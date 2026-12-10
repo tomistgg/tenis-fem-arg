@@ -106,6 +106,25 @@ def test_opted_in_public_history_uses_the_same_verified_bundle(prepared):
         assets._verify_reference(ref, ref["bundleId"], "wtarg-ranking-files", corrupt_history, check_history=True)
 
 
+def test_points_archive_is_verified_with_the_accepted_ranking_bundle(prepared):
+    companions = {"points-archive.json": b'{"events":[]}', "points-state.json": b'{}', "points-matches.bin": b"sqlite"}
+    package = assets.build_ranking_assets(prepared["data"], prepared["resources"], prepared["source"],
+                                         prepared["archives"], prepared["tmp"] / "with-points", points=companions)
+    directory = Path(package["assets"])
+    reference = {"schemaVersion": 1, "bundleId": package["bundle_id"], "origin": ORIGIN}
+
+    def requester(url, **_kwargs):
+        return Response((directory / url.removeprefix(ORIGIN + "/")).read_bytes())
+
+    assert assets.read_points_assets(reference, companions, requester) == companions
+    assert b"/points-archive.json\n  Access-Control-Allow-Origin: *" in (directory / "_headers").read_bytes()
+    (directory / "points-archive.json").write_bytes(b'{"events":[1]}')
+    with pytest.raises(ValueError, match="Points Breakdown"):
+        assets._checked_package(package)
+    with pytest.raises(ValueError):
+        assets.read_points_assets(reference, companions, requester)
+
+
 def test_source_storage_migration_never_loses_recovery_bytes(prepared):
     data = prepared["data"]
     legacy, legacy_blobs = checkpoint.checkpoint_sources(data, REVISION, normalized_at=STAMP, captured_at=STAMP)

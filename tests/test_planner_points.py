@@ -64,6 +64,83 @@ def test_points_gain_replaces_the_weakest_counted_result():
     """)
 
 
+def test_commitment_zeros_take_ranking_slots_and_ineligible_points_cannot_count():
+    run_points_check("""
+        const wta = (tournament, category, points, date, other = {}) => ({
+            ...result(points, tournament), tournament, category, date, archiveEvent: {}, ...other
+        });
+        const combined = ['Indian Wells', 'Miami', 'Madrid', 'Montreal', 'Cincinnati', 'Rome', 'Beijing'];
+        const combinedPoints = [1000, 1000, 215, 120, 120, 65, 65];
+        const zero = (tournament, category) =>
+            wta(tournament, category, 0, '2026-10-01', {commitmentZero: true, bestMainRound: null});
+        const excluded = {...result(0, 'Orlando'), pointsExclusion: 'ITF play-down rule'};
+        const value = select([
+            ...combined.map((name, i) => wta(name, 'WTA 1000', combinedPoints[i],
+                name === 'Beijing' ? '2026-09-28' : '2026-05-04')),
+            ...[1300, 1300, 430, 240].map((points, i) => ({...result(points, i), isGS: true})),
+            ...['Dubai', 'Doha'].map(name => zero(name, 'WTA 1000')),
+            ...['Guadalajara', 'Singapore', 'Tokyo', 'WTA 500 commitment'].map(name => zero(name, 'WTA 500')),
+            wta('Wuhan', 'WTA 1000', 10, '2026-10-12'),
+            wta('Brisbane', 'WTA 500', 500, '2026-01-05'),
+            wta('Berlin', 'WTA 500', 195, '2026-06-15'),
+            {...result(200, 'Finals'), wtaFinals: true},
+            excluded,
+        ]);
+        assert.equal(value.totalPoints, 6685);
+        assert.equal(value.countable.length, 19);
+        assert.equal(value.countable.filter(row => row.commitmentZero).length, 6);
+        assert.equal(value.countable.find(row => row.tournament === 'Rome').points, 65);
+        assert.equal(value.nonCountable.find(row => row.tournament === 'Beijing').points, 65);
+        assert.equal(value.nonCountable.find(row => row.tournament === 'Wuhan').points, 10);
+        assert.ok(value.nonCountable.includes(excluded));
+    """)
+
+
+def test_commitment_reconciliation_uses_the_minimum_and_skips_ambiguous_events():
+    run_points_check("""
+        vm.runInContext(`_rtgsArchive = {freezeWeeks: new Set(), events: [
+            {name:'Tokyo',id:'tokyo',type:'WTA',category:'WTA 500',
+                start:'2026-10-26',week:'2026-10-26',end:'2026-11-01'},
+            {name:'Singapore',id:'singapore',type:'WTA',category:'WTA 500',
+                start:'2026-09-21',week:'2026-09-21',end:'2026-09-27'}
+        ]}`, context);
+        const reconcile = context._rtgsReconcileCommitments;
+        const check = {date:'2026-11-30', points:1700, events:[], shortfall:3, last500:0};
+        const inferred = reconcile({key:'fixture', matches:[], commitmentCheck:check});
+        assert.equal(inferred.length, 1);
+        assert.equal(inferred[0].shortfall, true);
+        assert.equal(reconcile({key:'fixture', matches:[],
+            commitmentCheck:{...check, events:[0,1],shortfall:0}}).length, 0);
+    """)
+
+
+def test_ranking_gap_notes_compare_as_of_the_published_date():
+    run_points_check("""
+        vm.runInContext(`_rtgsArchive = {rankingDate: '2026-12-07'}`, context);
+        const published = {totalPoints: 766, countable: [], nonCountable: []};
+        context._rtgsComputeBreakdown = (key, cutoff) => {
+            assert.equal(key, 'blinkova');
+            assert.equal(cutoff, '2026-12-07');
+            return published;
+        };
+        const note = context._rtgsRankingGapNote;
+        const player = {name: 'Anna Blinkova', key: 'blinkova', rankingPoints: 776,
+            rankingNote: {difference: 10, text: 'Madrid explains the gap.', events: ['madrid']}};
+        const current = note(player, {totalPoints: 776}, '2026-12-14', true);
+        assert.match(current.text, /10 points more.*Madrid explains/);
+        assert.deepEqual(current.events, ['madrid']);
+        assert.match(note({...player, rankingPoints: 765}, published, '2026-12-07', true).text,
+            /1 point fewer.*still unconfirmed/);
+        assert.equal(note({...player, rankingPoints: 766}, published, '2026-12-07', true), null);
+        assert.equal(note(player, published, '2026-12-14', false), null);
+        assert.equal(note(player, published, '2026-11-30', true), null);
+        const resolved = {...player, rankingPoints: 766,
+            rankingNote: {difference: 0, text: 'Madrid was excluded.', events: ['madrid']}};
+        const excluded = {...published, nonCountable: [{archiveEvent: {key: 'madrid'}}]};
+        assert.equal(note(resolved, excluded, '2026-12-07', true).text, 'Madrid was excluded.');
+    """)
+
+
 def test_projected_breakdown_moves_displaced_results_without_mutating_the_baseline():
     run_points_check("""
         const value = scenario(event, 'SF');
@@ -268,6 +345,83 @@ def test_recorded_w15_w35_points_wait_until_the_second_monday_without_moving_exp
         assert(published.countable.every(t=>t.dropDate==='2027-10-18'));
         assert.equal(realBreakdown('TEST PLAYER','2027-10-18').totalPoints,0);
         assert.equal(context.plannerPointDate({level:'W15',endDate:'2026-10-11'}),'2026-10-19');
+    """)
+
+
+def test_breakdown_awards_played_round_points_for_byes_walkovers_and_qualifiers():
+    run_points_check("""
+        context.pointsDistribution = [
+            {Description:'WTA 1000 (96M, 48Q)',R128:10,R64:35,R32:65,QR1:2,QR2:20,QLFR:30},
+            {Description:'W50 (32M, 32Q)',R32:1,R16:6,QR1:0,QR2:1,QLFR:2}];
+        context.itfDrawSizes = [];
+        context.wtaDrawSizes = [
+            {tournamentId:'902',description:'WTA 1000 (96M, 48Q)',mainDrawSize:96}];
+        context.getDisplayName = name => name;
+        context.abbrevRound = round => round;
+        const row = (round, result, score, draw = 'M', type = 'WTA') => ({
+            DATE:'2026-03-22', TOURNAMENT:type === 'WTA' ? 'Miami' : 'W50 Test', TOURNAMENT_ID:'902',
+            CATEGORY:type === 'WTA' ? 'WTA 1000' : 'W50',MATCH_TYPE:type,DRAW:draw,ROUND:round,SCORE:score,
+            _winnerName:result === 'W' ? 'Test Player' : 'Opponent',
+            _loserName:result === 'W' ? 'Opponent' : 'Test Player'
+        });
+        const breakdown = (...rows) => {
+            context.historyData = rows;
+            return realBreakdown('TEST PLAYER','2026-04-06');
+        };
+        assert.equal(breakdown(row('2nd Round','L','6-4 3-2 RET')).totalPoints, 10);
+        assert.equal(breakdown(row('2nd Round','L','W/O')).countable[0].commitmentZero, true);
+        assert.equal(breakdown(row('1st Round','W','W/O'),row('2nd Round','L','6-4 6-4')).totalPoints, 10);
+        assert.equal(breakdown(row('2nd Round','W','WO'),row('3rd Round','L','6-4 6-4')).totalPoints, 35);
+        assert.equal(breakdown(row('1st Round','W','6-4 6-4'),row('2nd Round','W','W/O'),
+            row('3rd Round','L','6-4 6-4')).totalPoints, 65);
+        assert.equal(breakdown(row('QR2','W','W/O','Q'),row('1st Round','L','6-4 6-4')).totalPoints, 10);
+        assert.equal(breakdown(row('QR2','W','6-4 6-4','Q'),row('1st Round','L','6-4 6-4')).totalPoints, 30);
+        assert.equal(breakdown(row('QR1','W','6-4 6-4','Q'),row('QR2','L','6-4 6-4','Q'),
+            row('1st Round','L','6-4 6-4')).totalPoints, 20);
+        assert.equal(breakdown(row('1st Round','W','W/O','M','ITF'),
+            row('2nd Round','L','6-4 6-4','M','ITF')).totalPoints, 1);
+        assert.equal(breakdown(row('1st Round','W','W/O','M','ITF')).totalPoints, 0);
+        assert.equal(breakdown(row('1st Round','W','W/O','M','ITF'),
+            row('2nd Round','L','W/O','M','ITF')).totalPoints, 0);
+        context.recentHistoryRows = [{...row('QR1','W','6-4 6-4','Q'), _mainDrawSize:96, _qualifyingDrawSize:32}];
+        assert.equal(breakdown(row('QR1','W','6-4 6-4','Q'),row('1st Round','W','6-4 6-4'),
+            row('2nd Round','L','6-4 6-4')).totalPoints, 55);
+    """)
+
+
+def test_archived_itf_qualifier_withdrawals_and_lucky_loser_points():
+    run_points_check("""
+        context.pointsDistribution = [
+            {Description:'W35 (32M, 64/48/32/24Q)', QLFR:1},
+            {Description:'W100 (32M, 32Q)', R32:1, R16:12, QR2:3, QLFR:5}
+        ];
+        context.itfDrawSizes = [];
+        context.wtaDrawSizes = [];
+        context.abbrevRound = round => round;
+        const events = ['W35', 'W100', 'W100', 'W100'].map((category, i) => ({
+            key: String(i), name: category + ' Open ' + i, id: String(i), category, type: 'ITF',
+            start: '2026-06-15', end: '2026-06-21', main: 32, qual: 32
+        }));
+        const players = [{key:'subject', itfQualifiers:[0]}, {key:'opponent'}];
+        const matches = [
+            [0, 'Q', '2026-06-15', 'QR2', 0, 1, false],
+            [1, 'Q', '2026-06-15', 'QR1', 0, 1, false],
+            [1, 'Q', '2026-06-16', 'QR2', 1, 0, false],
+            [1, 'M', '2026-06-17', '1st Round', 1, 0, false],
+            [2, 'Q', '2026-06-15', 'QR1', 0, 1, false],
+            [2, 'Q', '2026-06-16', 'QR2', 1, 0, false],
+            [2, 'M', '2026-06-17', '1st Round', 0, 1, false],
+            [2, 'M', '2026-06-18', '2nd Round', 1, 0, false],
+            [3, 'Q', '2026-06-16', 'QR2', 1, 0, false],
+            [3, 'M', '2026-06-17', '1st Round', 1, 0, false]
+        ];
+        context._rtgsPrepareArchive({events, players, matches});
+        const rows = realBreakdown('subject', '2026-06-29').countable;
+        assert.equal(rows.find(t => t.archiveEvent.index === 0).roundDisplay, 'QLFR');
+        assert.equal(rows.find(t => t.archiveEvent.index === 0).points, 1);
+        assert.equal(rows.find(t => t.archiveEvent.index === 1).points, 3);
+        assert.equal(rows.find(t => t.archiveEvent.index === 2).points, 15);
+        assert.equal(rows.find(t => t.archiveEvent.index === 3).points, 1);
     """)
 
 
@@ -874,6 +1028,8 @@ def test_displaced_results_use_shared_compact_tournament_names_and_point_units()
         const replaced = [
             {tournament:'Cincinnati Open - Cincinnati, OH', category:'WTA 1000', matchType:'WTA', points:2},
             {tournament:'Open - Buenos Aires, ARG', category:'WTA 125', matchType:'WTA', points:5},
+            {tournament:'Buenos Aires 125', category:'WTA 125', matchType:'WTA', points:6},
+            {tournament:'Oeiras 125 Indoor #2', category:'WTA 125', matchType:'WTA', points:7},
             {tournament:'W35 Monastir 3', category:'W35', matchType:'ITF', points:8},
             {tournament:'Wimbledon', category:'GS', matchType:'GS', points:10},
         ];
@@ -884,6 +1040,8 @@ def test_displaced_results_use_shared_compact_tournament_names_and_point_units()
         const rendered = root.innerHTML.replace(/<[^>]*>/g, '');
         assert(rendered.includes('WTA 1000 Cincinnati (2 pts)'));
         assert(rendered.includes('WTA 125 Buenos Aires (5 pts)'));
+        assert(rendered.includes('WTA 125 Buenos Aires (6 pts)'));
+        assert(rendered.includes('WTA 125 Oeiras Indoor #2 (7 pts)'));
         assert(rendered.includes('W35 Monastir (8 pts)'));
         assert(rendered.includes('Wimbledon (10 pts)'));
         assert(!rendered.includes('Cincinnati Open'));

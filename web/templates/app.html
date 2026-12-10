@@ -546,7 +546,7 @@
                     </div>
                     <div class="roadtogs-controls">
                         <div class="player-select-container">
-                            <select id="roadtogsPlayerSelect" data-wtarg-fragment="ROADTOGS_PLAYER_OPTIONS" data-wtarg-preserve-selection>
+                            <select id="roadtogsPlayerSelect" aria-label="Search singles players" data-wtarg-fragment="ROADTOGS_PLAYER_OPTIONS" data-wtarg-preserve-selection>
                                 <option data-wtarg-static value="" selected>Select Player</option>
                                 @@WTARG_ROADTOGS_PLAYER_OPTIONS@@
                             </select>
@@ -580,6 +580,7 @@
                     <div class="content-card">
                         <div class="table-wrapper">
                             <table id="roadtogs-table">
+                                <caption id="roadtogs-ranking-note" hidden><span></span></caption>
                                 <colgroup>
                                     <col class="rtgs-col-date">
                                     <col class="rtgs-col-tournament">

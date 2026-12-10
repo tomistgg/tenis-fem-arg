@@ -106,6 +106,15 @@ def prepare(output: Path | None = None, client=None, *, renderer=None) -> dict:
         raise ValueError("The accepted checkpoint changed during the build; retry with the new release.")
     if digest(encoded(before)) != source["sourceVersion"]:
         raise ValueError("The restored website sources differ from their complete accepted checkpoint.")
+    if os.environ.get("WTARG_POINTS_ENABLED") == "1":
+        from cloudflare.ranking_assets import read_points_assets
+        from points_archive import install_points_archive
+
+        reference = manifest.get("rankingAssets")
+        assets = read_points_assets(reference, ["points-archive.json"]) if reference else None
+        if not assets:
+            raise ValueError("Accept a verified Points Breakdown archive before publishing the website.")
+        install_points_archive(staged, assets["points-archive.json"])
     destination = _output_path(destination)
     destination.parent.mkdir(parents=True, exist_ok=True)
     os.replace(staged, destination)
