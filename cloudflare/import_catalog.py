@@ -70,14 +70,22 @@ def calendar_identity(source: str, item: dict) -> str:
     return f"wta:{identifier}:{year}" if re.fullmatch(r"[0-9]{1,15}", identifier) and year else ""
 
 
+def calendar_evidence_keys(source: str, items: list[dict]):
+    occurrences = Counter()
+    for item in items:
+        identity = calendar_identity(source, item)
+        occurrence = occurrences[identity]
+        occurrences[identity] += 1
+        yield f"{identity}:{occurrence}" if identity and occurrence else identity
+
+
 def legacy_calendar_positions(data_dir: Path) -> dict[str, int]:
     """Anchor old provenance to each edition so existing D1 before-images stay exact."""
     positions = {}
     for filename, decoder, source in PROVIDER_CALENDARS:
         payload = decoder(json.loads((data_dir / filename).read_text(encoding="utf-8-sig")))
-        identities = [calendar_identity(source, row) for row in payload.get("items", [])]
-        counts = Counter(identities)
-        positions.update({key: index for index, key in enumerate(identities) if key and counts[key] == 1})
+        identities = calendar_evidence_keys(source, payload.get("items", []))
+        positions.update({key: index for index, key in enumerate(identities) if key})
     return positions
 
 
@@ -249,12 +257,10 @@ class ImportCatalog:
         for filename, decoder, source in PROVIDER_CALENDARS:
             payload = decoder(read(filename))
             items = payload.get("items", [])
-            identities = [calendar_identity(source, item) for item in items] if calendar_positions is not None else []
-            counts = Counter(identities)
-            for index, item in enumerate(items):
-                identity = identities[index] if identities else ""
+            identities = calendar_evidence_keys(source, items) if calendar_positions is not None else [""] * len(items)
+            for index, (item, identity) in enumerate(zip(items, identities, strict=True)):
                 evidence_key = None
-                if calendar_positions is not None and identity and counts[identity] == 1:
+                if calendar_positions is not None and identity:
                     evidence_key = str(calendar_positions.get(identity, identity))
                 self._record(filename, str(index), {**item, "source": source}, evidence_key=evidence_key)
             outer = {key: value for key, value in payload.items() if key != "items"}

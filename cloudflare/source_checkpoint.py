@@ -81,7 +81,7 @@ def validate_manifest(manifest: dict) -> dict:
     positions = manifest.get("calendarPositions", {})
     if not isinstance(positions, dict) or len(positions) > 10000 or any(
         not isinstance(key, str)
-        or not re.fullmatch(r"(?:wta:[0-9]{1,15}:[0-9]{4}|w-itf-[a-z]{3}-[0-9]{4}-[0-9]{3})", key)
+        or not re.fullmatch(r"(?:wta:[0-9]{1,15}:[0-9]{4}|w-itf-[a-z]{3}-[0-9]{4}-[0-9]{3})(?::[0-9]{1,4})?", key)
         or type(index) is not int or not 0 <= index < 10000 for key, index in positions.items()
     ):
         raise ValueError("Invalid calendar positions in the source checkpoint.")

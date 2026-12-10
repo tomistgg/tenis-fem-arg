@@ -111,16 +111,17 @@ class ImportCatalogTests(unittest.TestCase):
         for name in names:
             is_itf = name.startswith("itf")
             first, second, new = (edition(number, is_itf) for number in (100, 101, 102))
-            self.save(name, {"items": [first, second]})
+            duplicate = {**first, "surface": "Hard"}
+            self.save(name, {"items": [first, second, duplicate]})
             original = ImportCatalog(self.identities, STAMP).load(self.data).tables
             positions = legacy_calendar_positions(self.data)
             self.assertEqual(ImportCatalog(self.identities, STAMP).load(self.data, positions).tables, original)
-            self.save(name, {"items": [new, second, first]})
+            self.save(name, {"items": [new, second, first, duplicate]})
             reordered = ImportCatalog(self.identities, STAMP).load(self.data, positions).tables
             for table in ("wtarg_tournaments", "wtarg_tournament_sources"):
                 self.assertEqual(len(reordered[table]), len(original[table]) + 1)
                 self.assertTrue(all(row in reordered[table] for row in original[table]))
-            self.save(name, {"items": [new, {**second, "surface": "Clay"}, first]})
+            self.save(name, {"items": [new, {**second, "surface": "Clay"}, first, duplicate]})
             changed = ImportCatalog(self.identities, STAMP).load(self.data, positions).tables
             for table in ("wtarg_tournaments", "wtarg_tournament_sources"):
                 delta = [row for row in changed[table] if row not in reordered[table]]

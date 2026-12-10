@@ -289,7 +289,7 @@ async function validateSource(manifest) {
         manifest.rankingAssets !== undefined && !validRankingAssetRef(manifest.rankingAssets) ||
         manifest.calendarPositions !== undefined && (!object(manifest.calendarPositions) ||
             Object.keys(manifest.calendarPositions).length > 10000 || Object.entries(manifest.calendarPositions).some(
-                ([key, index]) => !/^(?:wta:[0-9]{1,15}:[0-9]{4}|w-itf-[a-z]{3}-[0-9]{4}-[0-9]{3})$/.test(key) ||
+                ([key, index]) => !/^(?:wta:[0-9]{1,15}:[0-9]{4}|w-itf-[a-z]{3}-[0-9]{4}-[0-9]{3})(?::[0-9]{1,4})?$/.test(key) ||
                     !Number.isSafeInteger(index) || index < 0 || index >= 10000)) ||
         manifest.stableEntryLists !== undefined && (!Array.isArray(manifest.stableEntryLists) ||
             manifest.stableEntryLists.length > 10000 || new Set(manifest.stableEntryLists).size !== manifest.stableEntryLists.length ||
