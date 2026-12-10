@@ -35,6 +35,41 @@ jobs:
       - name: Verify dependency consistency
         run: python -m pip check
 
+      - name: Flag protected production data changes
+        if: github.event_name == 'pull_request' && github.base_ref == 'main'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          python - <<'PY'
+          import os
+          import subprocess
+
+          from cloudflare.identity_patch import REGISTRY
+          from cloudflare.source_checkpoint import authored_names
+
+          protected = [f"data/{name}" for name in sorted(authored_names() | {REGISTRY})]
+          changed = subprocess.check_output(
+              ["git", "diff", "--name-only", "--no-renames", "-z", os.environ["BASE_SHA"], "HEAD", "--", *protected],
+              text=True,
+          ).strip("\0")
+          if changed:
+              files = changed.split("\0")
+              print(f"::warning::Protected production data changed ({', '.join(files)}). See the job summary.")
+              guide = "https://github.com/tomistgg/tenis-fem-arg/blob/main/cloudflare/COLLECTION.md"
+              with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary:
+                  print("### Protected production data changes\n", file=summary)
+                  for path in files:
+                      instruction = (
+                          "Prepare an exact-record identity patch or a reviewed migration for player merges."
+                          if path == f"data/{REGISTRY}" else
+                          "Approve the exact Git revision for production publication."
+                      )
+                      print(f"- `{path}`. {instruction}", file=summary)
+                  print(f"\n[Production data publication guide]({guide}#reviewed-authored-corrections)", file=summary)
+          else:
+              print("No protected production data changes.")
+          PY
+
       - name: Install Google Chrome and matching driver
         id: chrome
         uses: browser-actions/setup-chrome@2e1d749697dd1612b833dba4a722266286fbefcd # v2.1.2
