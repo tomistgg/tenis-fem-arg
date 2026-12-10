@@ -67,6 +67,35 @@ def test_website_build_applies_the_same_draw_cutoff_to_wta_and_itf(tmp_path, mon
     assert json.loads(path.read_text(encoding="utf-8")) == saved
 
 
+def test_website_hides_closed_entry_lists_from_saved_data_without_closure_markers(tmp_path, monkeypatch):
+    events = [
+        ("w-itf-per-2026-002", "2026-12-07", "ARG", "MDS"),
+        ("w-itf-bra-2026-017", "2026-12-07", "ARG", "QS"),
+        ("w-itf-usa-2026-065", "2026-12-07", "USA", None),
+        ("w-itf-usa-2026-066", "2026-12-14", "USA", None),
+    ]
+    snapshot = {
+        key: {"name": key, "level": "W15", "startDate": start, "endDate": start, "surface": "Hard",
+              "country": country, "week": f"Week of December {int(start[-2:])}"}
+        for key, start, country, _ in events
+    }
+    players = {key: [{"name": "Player", "country": country, "type": "MAIN"}] for key, _, country, _ in events}
+    draws = {key: {"draws": {draw: {"players": players[key]}}} for key, _, _, draw in events if draw}
+    files = {"tournament_snapshot": snapshot, "entry_lists_cache": players,
+             "draws_store_cache": compress_draws_store_cache(draws)}
+    for name, value in files.items():
+        (tmp_path / f"{name}.json").write_text(json.dumps(value), encoding="utf-8")
+    monkeypatch.setattr(site_renderer, "madrid_today", lambda: date(2026, 12, 10))
+    rendered = {}
+    monkeypatch.setattr(site_renderer, "generate_html", lambda *args, **kwargs: rendered.update(kwargs))
+
+    site_renderer.render_site_from_data(tmp_path, tmp_path / "site")
+
+    closed = {"w-itf-per-2026-002", "w-itf-usa-2026-065"}
+    assert rendered["entry_list_hidden_keys"] == closed
+    assert {key for key, event in rendered["schedule"]["events"].items() if event["closed"]} == closed
+
+
 def test_schedule_starts_with_wta_ranked_players_only(tmp_path: Path, monkeypatch):
     (tmp_path / "wta_rankings_20_29.csv").write_text(
         "week_date,id,rank,points,player,country,dob\n"

@@ -529,7 +529,8 @@ def test_published_qualifying_draw_closes_acceptance_but_keeps_cached_list(monke
     assert updated_cache[tournament_key]
 
 
-def test_argless_entry_list_is_marked_for_removal_on_start_monday(monkeypatch):
+@pytest.mark.parametrize("day,open_for_entries", [(9, True), (10, False), (11, False)])
+def test_argless_entry_list_closes_even_if_the_monday_job_was_missed(monkeypatch, day, open_for_entries):
     tournament_key = "w-itf-bra-2026-010"
     week = "Week of August 10"
     acceptance_state = {
@@ -547,11 +548,17 @@ def test_argless_entry_list_is_marked_for_removal_on_start_monday(monkeypatch):
             "pos_num": 1,
         }
     ]
-    monkeypatch.setattr(main, "utc_now", lambda: datetime(2026, 8, 10, 10, 0, tzinfo=UTC))
+    monkeypatch.setattr(main, "utc_now", lambda: datetime(2026, 8, day, 10, 0, tzinfo=UTC))
     monkeypatch.setattr(main, "_load_acceptance_state", lambda: acceptance_state)
     monkeypatch.setattr(main, "_save_acceptance_state", lambda state: None)
     monkeypatch.setattr(main, "get_wta_rankings_cached", lambda *args, **kwargs: [])
-    monkeypatch.setattr(main, "get_itf_players", lambda *args, **kwargs: [])
+    fetches = []
+
+    def fetch_players(key, driver):
+        fetches.append(key)
+        return []
+
+    monkeypatch.setattr(main, "get_itf_players", fetch_players)
 
     tournament_store, _ = main.process_tournaments(
         driver=None,
@@ -569,12 +576,15 @@ def test_argless_entry_list_is_marked_for_removal_on_start_monday(monkeypatch):
         },
         monday_map={"2026-08-10": week},
         entry_cache={tournament_key: players},
+        force_itf_acceptance=True,
         qualifying_draw_available_keys={tournament_key},
         main_draw_available_keys={tournament_key},
     )
 
     assert tournament_store[tournament_key]
-    assert acceptance_state[tournament_key]["argless_entry_list_removed_date"] == "2026-08-10"
+    state = acceptance_state[tournament_key]
+    assert fetches == ([tournament_key] if open_for_entries else [])
+    assert state.get("argless_entry_list_removed_date") == (None if open_for_entries else f"2026-08-{day}")
     assert "qualifying_draw_available_date" not in acceptance_state[tournament_key]
     assert "main_draw_available_date" not in acceptance_state[tournament_key]
 
@@ -1276,7 +1286,7 @@ def test_itf_event_filter_ids_for_next_week_are_deferred_on_weekdays(monkeypatch
     assert load_run_state(status_path)["issues"] == []
 
 
-def test_scheduled_draws_fill_sunday_finals_on_monday_and_remove_them_on_tuesday(monkeypatch):
+def test_scheduled_draws_fill_sunday_finals_on_monday_and_remove_them_on_tuesday(monkeypatch, tmp_path):
     wta_key = "https://www.wtatennis.com/tournaments/2056/angers-125/2026/player-list"
     itf_key = "w-itf-per-2026-001"
     today = date(2026, 12, 7)
@@ -1294,6 +1304,7 @@ def test_scheduled_draws_fill_sunday_finals_on_monday_and_remove_them_on_tuesday
     completed, fetched = set(), []
 
     monkeypatch.setattr(main, "madrid_today", lambda: today)
+    monkeypatch.setattr(main, "ITF_ACCEPTANCE_STATE_FILE", str(tmp_path / "itf_acceptance_state.json"))
     monkeypatch.setattr(main, "madrid_now", lambda: datetime.combine(today, datetime.min.time()))
     monkeypatch.setattr(itf, "madrid_today", lambda: today)
     monkeypatch.setattr(itf, "_fetch_itf_calendar_raw", lambda driver: [{
@@ -1314,6 +1325,8 @@ def test_scheduled_draws_fill_sunday_finals_on_monday_and_remove_them_on_tuesday
         if path == main.DRAWS_STORE_CACHE_FILE:
             saved.clear()
             saved.update(utils.compress_draws_store_cache(data))
+        elif path == main.ITF_ACCEPTANCE_STATE_FILE:
+            utils.save_json_file(path, data, **kwargs)
 
     def fetch_wta(key, year, *, start_date, draw_types):
         assert (key, year, start_date, draw_types) == (wta_key, "2026", "2026-11-30", ["MDS"])
@@ -1334,6 +1347,10 @@ def test_scheduled_draws_fill_sunday_finals_on_monday_and_remove_them_on_tuesday
     restored = utils.expand_draws_store_cache(saved)
     for key in fetched:
         assert restored[key]["draws"]["MDS"]["matches"][-1] == final
+    acceptance = main._load_acceptance_state()
+    assert acceptance[wta_key]["main_draw_available_date"] == "2026-12-07"
+    assert acceptance[itf_key]["main_draw_available_date"] == "2026-12-07"
+    assert acceptance[itf_key]["qualifying_draw_available_date"] == "2026-12-07"
 
     main._collect_scheduled_itf_draws(driver=None)
     assert len(fetched) == 2

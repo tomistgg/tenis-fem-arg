@@ -21,10 +21,12 @@ from main import (
     EXCLUDED_ENTRY_LIST_TOURNAMENT_IDS,
     MANUAL_ENTRY_LIST_TOURNAMENT_IDS,
     _append_schedule_label,
+    _entry_list_proves_no_arg,
     _filter_itf_draws_for_website,
     _is_excluded_draw_tournament,
     _is_excluded_entry_list_tournament,
     _prune_expired_draws,
+    _published_draw_has_content,
     _schedule_tournament_name,
     enrich_history_with_wta_ranks,
     load_match_history,
@@ -388,6 +390,17 @@ def render_site_from_data(data_dir: str | Path, site_root: str | Path) -> None:
     schedule_dates = {label: monday for monday, label in monday_map.items()}
     monday_map = _visible_schedule_monday_map(monday_map)
     hidden_entry_keys = _entry_list_hidden_keys(data_dir)
+    hidden_entry_keys.update(
+        key for key, entry in draws_store.items()
+        if isinstance(entry, dict) and _published_draw_has_content((entry.get("draws") or {}).get("MDS"))
+    )
+    today = madrid_today()
+    hidden_entry_keys.update(
+        key for week, tournaments in tournament_groups.items()
+        if week in schedule_dates and schedule_dates[week] <= today.isoformat()
+        for key in tournaments
+        if key.startswith("w-itf-") and _entry_list_proves_no_arg(tournament_store.get(key))
+    )
     schedule = {
         "weeks": list(monday_map),
         "events": {
@@ -418,7 +431,7 @@ def render_site_from_data(data_dir: str | Path, site_root: str | Path) -> None:
     visible_draws = {
         key: entry for key, entry in draws_store.items() if not _is_excluded_draw_tournament(key, entry)
     }
-    _prune_expired_draws(visible_draws, set(), madrid_today())
+    _prune_expired_draws(visible_draws, set(), today)
 
     generate_html(
         tournament_groups,
