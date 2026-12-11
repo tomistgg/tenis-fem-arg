@@ -135,6 +135,19 @@ def _valid_wtn(value):
         return False
 
 
+def saved_wta_singles_wtn(cache_path):
+    """Map WTA singles player IDs to their latest saved singles WTN."""
+    from config import PLAYER_IDENTITY_INDEX
+
+    cache = _normalize_cache(_load_cache(cache_path))
+    ratings = {}
+    for wta_id, player in PLAYER_IDENTITY_INDEX.by_wta_id.items():
+        value = cache.get(player.itf_id, {}).get("wtn")
+        if _valid_wtn(value):
+            ratings[wta_id] = float(value)
+    return ratings
+
+
 def _observation_priority(observation):
     source_date = observation.get("observed_on") or (
         "" if observation.get("source") == "entry_list" else observation.get("retrieved_at")

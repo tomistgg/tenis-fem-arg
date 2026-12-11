@@ -2419,15 +2419,17 @@
             }
 
             function addLiveEntryMenuItem(menu, key, week, model, source) {
-                const title = new Intl.DateTimeFormat('en-US', {month: 'long', day: 'numeric', timeZone: 'UTC'})
-                    .format(week).toUpperCase();
-                let heading = [...menu.querySelectorAll('.entry-menu-week')].find(item => item.textContent.trim() === title);
+                const weekDate = week.toISOString().slice(0, 10);
+                const headings = [...menu.querySelectorAll('.entry-menu-week')];
+                let heading = headings.find(item => item.dataset.entryWeek === weekDate);
                 if (!heading) {
                     heading = document.createElement('div');
                     heading.className = 'entry-menu-week';
+                    heading.dataset.entryWeek = weekDate;
                     heading.dataset.sharedWtaWeek = '';
-                    heading.textContent = title;
-                    menu.append(heading);
+                    heading.textContent = new Intl.DateTimeFormat('en-US', {month: 'long', day: 'numeric', timeZone: 'UTC'})
+                        .format(week).toUpperCase();
+                    menu.insertBefore(heading, headings.find(item => item.dataset.entryWeek > weekDate) || null);
                 }
                 const item = document.createElement('div');
                 item.dataset[source] = '';
@@ -2436,11 +2438,11 @@
                 item.dataset.level = model.level;
                 const country = typeof model.country === 'string' ? model.country : '';
                 item.dataset.country = country;
-                const isManual = source === 'manualEntryList';
-                const surfaceDot = isManual && model.surface === 'Hard'
-                    ? '<span class="tournament-surface-dot entry-menu-dot" style="background:#3b82f6" role="img" aria-label="Hard court" title="Hard court"></span>' : '';
-                const gmBadge = isManual
-                    ? '<span class="entry-menu-gm" title="WTN geometric mean"><span class="entry-menu-gm-value">-</span></span>' : '';
+                const surface = /\b(hard|clay|grass|carpet)\b/i.exec(model.surface)?.[0].toLowerCase();
+                const colors = {hard: '#3b82f6', clay: '#f97316', grass: '#22c55e', carpet: '#a855f7'};
+                const surfaceDot = surface ? `<span class="tournament-surface-dot entry-menu-dot" style="background:${colors[surface]}" ` +
+                    `role="img" aria-label="${surface} court" title="${surface} court"></span>` : '';
+                const gmBadge = '<span class="entry-menu-gm" title="WTN geometric mean"><span class="entry-menu-gm-value">-</span></span>';
                 item.innerHTML = `<div class="entry-menu-top">${surfaceDot}<span class="entry-menu-level">${escapeHtml(model.level)}</span>` +
                     `<span class="entry-menu-flag">${countryFlag(country, false)}</span>${gmBadge}</div>` +
                     `<div class="entry-menu-name">${escapeHtml(model.label || model.name)}</div>`;
@@ -2459,6 +2461,7 @@
                 const edition = key => /^https:\/\/www\.wtatennis\.com\/tournaments\/(\d+)\/[a-z\d-]+\/(\d{4})\/player-list$/i.exec(key)
                     ?.slice(1).join(':');
                 const keys = new Map(Object.keys(saved).filter(key => edition(key)).map(key => [edition(key), key]));
+                const singlesWtn = window.WTARG_DATA.wtaSinglesWtn || {};
                 const visible = new Set([...menu.querySelectorAll('.entry-menu-item')].map(item => item.dataset.key));
                 const next = new Map();
                 const withdrawals = new Map();
@@ -2476,12 +2479,16 @@
                         if (!list.length || list.some(player => !/^\d+$/.test(player?.id) || typeof player.name !== 'string')) {
                             return previous.filter(player => player.type === type);
                         }
-                        return list.map((player, index) => ({...previousById.get(player.id),
-                            player_id: player.id, name: getDisplayNameForIdentity('wta', player.id, player.name),
-                            country: String(player.country || '-'), rank: Object.hasOwn(player, 'rank')
-                                ? player.rank ?? '-' : previousById.get(player.id)?.rank ?? '-', type,
-                            ...(Object.hasOwn(player, 'seed_rank') ? {seed_rank: player.seed_rank, seed: player.seed} : {}),
-                            pos: String(index + 1), pos_num: index + 1}));
+                        return list.map((player, index) => {
+                            const previousPlayer = previousById.get(player.id);
+                            return {...previousPlayer,
+                                player_id: player.id, name: getDisplayNameForIdentity('wta', player.id, player.name),
+                                country: String(player.country || '-'), rank: Object.hasOwn(player, 'rank')
+                                    ? player.rank ?? '-' : previousPlayer?.rank ?? '-', type,
+                                wtn: singlesWtn[player.id] ?? previousPlayer?.wtn,
+                                ...(Object.hasOwn(player, 'seed_rank') ? {seed_rank: player.seed_rank, seed: player.seed} : {}),
+                                pos: String(index + 1), pos_num: index + 1};
+                        });
                     });
                     if (!players.length) continue;
                     next.set(key, [...players, ...previous.filter(player => !['MAIN', 'QUAL'].includes(player.type))]);
@@ -2501,7 +2508,7 @@
                     }
                     if (removals.length) withdrawals.set(key, removals);
                     if (visible.has(key)) continue;
-                    addLiveEntryMenuItem(menu, key, week, model, 'sharedWta');
+                    addLiveEntryMenuItem(menu, key, new Date(week), model, 'sharedWta');
                     visible.add(key);
                 }
                 for (const item of menu.querySelectorAll('[data-shared-wta]')) {

@@ -76,6 +76,7 @@ def test_generated_site_loads_rankings_bundle_offline(offline_generated_site):
         assert "Failed to load local rankings data" not in body_text
 
         driver.execute_script('''
+            window.WTARG_DATA = {...window.WTARG_DATA, wtaSinglesWtn: {90123: 8.4}};
             window.readSharedWtaSnapshot = async resource => resource === 'rankings' ? {
                 date: window.WTARG_DATA.rankingsLatestDate,
                 rows: Array.from({length: 1000}, (_, index) => ({
@@ -84,20 +85,43 @@ def test_generated_site_loads_rankings_bundle_offline(offline_generated_site):
                 })),
             } : resource === 'entries' ? {
                 saved_at: new Date().toISOString(), models: [{
-                    player_list_path: '/tournaments/90111/shared-test/2026/player-list',
-                    week: '2080-11-18', name: 'Cloudflare Entry Event', level: 'WTA 250', country: 'ARG',
+                    player_list_path: '/tournaments/90111/shared-test/2080/player-list',
+                    week: '2080-12-30', name: 'Cloudflare Entry Event', level: 'WTA 250',
+                    country: 'ARG', surface: 'Outdoor Hard',
                     main: [{id: '90123', name: 'Shared Entry Player', country: 'ARG', rank: 17}], qualifying: [],
+                }, {
+                    player_list_path: '/tournaments/90112/later-test/2081/player-list',
+                    week: '2081-01-13', name: 'Later Entry Event', level: 'WTA 250',
+                    main: [{id: '90124', name: 'Later Entry Player'}], qualifying: [],
                 }],
             } : null;
             switchTab('rankings');
         ''')
         wait.until(lambda current: 'Cloudflare Ranked Player' in current.find_element(By.ID, 'rankings-body').text)
+        driver.execute_script('''
+            const menu = document.querySelector('#view-entrylists .entry-menu');
+            const heading = document.createElement('div');
+            heading.className = 'entry-menu-week';
+            heading.dataset.entryWeek = '2081-01-06';
+            heading.textContent = 'JANUARY 6';
+            menu.append(heading);
+        ''')
         driver.execute_script("switchTab('entrylists')")
         shared_entry = wait.until(expected_conditions.visibility_of_element_located(
             (By.CSS_SELECTOR, '[data-shared-wta][data-key*="/90111/"]')
         ))
+        assert shared_entry.find_element(By.CSS_SELECTOR, '.entry-menu-dot').get_attribute('title') == 'hard court'
+        assert shared_entry.find_element(By.CSS_SELECTOR, '.entry-menu-gm-value').text == '8.4'
         shared_entry.click()
         wait.until(lambda current: 'Shared Entry Player' in current.find_element(By.ID, 'entry-body').text)
+        strength = driver.find_element(By.CSS_SELECTOR, '#entry-strength .entry-gm-value')
+        assert strength.text == '8.4'
+        strength.click()
+        assert '8.4' in driver.find_element(By.ID, 'entry-body').text
+        assert driver.execute_script('''
+            return [...document.querySelectorAll('#view-entrylists .entry-menu-week[data-entry-week^="208"]')]
+                .map(heading => heading.dataset.entryWeek);
+        ''') == ['2080-12-30', '2081-01-06', '2081-01-13']
 
         driver.execute_script("switchTab('calendar')")
         changes_toggle = wait.until(
