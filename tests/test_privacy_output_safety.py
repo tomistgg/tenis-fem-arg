@@ -25,9 +25,10 @@ def test_all_site_routes_and_filter_visits_are_accepted_by_analytics_receiver():
         }
         function browser(path, navigator = {}) {
             const events = [], listeners = {};
+            const players = [{value: 'Solana Sierra', text: 'Solana Sierra'}];
             const context = {URL, Intl, console, location: new URL(path, 'https://wtarg.com/'),
                 navigator: {userAgent: 'Mozilla/5.0', ...navigator},
-                document: {querySelectorAll: () => [{value: 'Solana Sierra'}]},
+                document: {querySelectorAll: () => players},
                 setTimeout: () => 1, clearTimeout() {},
                 addEventListener: (name, callback) => { listeners[name] = callback; },
                 fetch: (url, options) => {
@@ -46,7 +47,7 @@ def test_all_site_routes_and_filter_visits_are_accepted_by_analytics_receiver():
             };
             context.window = context;
             vm.runInNewContext(input.browser, context);
-            return {context, events, listeners};
+            return {context, events, listeners, players};
         }
         const flush = () => new Promise(resolve => setImmediate(resolve));
         (async () => {
@@ -79,6 +80,28 @@ def test_all_site_routes_and_filter_visits_are_accepted_by_analytics_receiver():
                 await flush();
                 assert.equal(page.events[0].content_id, expected, path);
             }
+            const archivePlayer = {value: 'wta:334280', text: 'Carlota Luj\u00e1n Jecalo'};
+            const points = browser('/roadtogs/');
+            points.players.push(archivePlayer);
+            points.context.history.replaceState(null, '', '/roadtogs/?player=wta-334280');
+            points.context.trackVisit();
+            points.context.history.replaceState(null, '', '/roadtogs/?player=wta-334280&cutoff=ao-2027');
+            await flush();
+            assert.deepEqual(points.events.map(event => event.content_id), [
+                '', 'carlota-lujan-jecalo', 'player=carlota-lujan-jecalo&cutoff=ao-2027'
+            ]);
+            const deepLink = browser('/roadtogs/?player=wta-334280');
+            await flush();
+            assert.equal(deepLink.events.length, 0);
+            deepLink.players.push(archivePlayer);
+            deepLink.context.trackVisit();
+            deepLink.context.trackVisit();
+            await flush();
+            assert.deepEqual(deepLink.events.map(event => event.content_id), ['carlota-lujan-jecalo']);
+            const invalidPlayer = browser('/roadtogs/?player=private%40example.com&cutoff=ao-2027');
+            invalidPlayer.context.history.replaceState(null, '', '/roadtogs/?cutoff=ao-2027');
+            await flush();
+            assert.deepEqual(invalidPlayer.events.map(event => event.content_id), ['cutoff=ao-2027']);
             const page = browser('/calendar/');
             await flush();
             page.context.history.pushState(null, '', '/planner/?player=solana-sierra');
