@@ -1,0 +1,45 @@
+{
+  "schemaVersion": 1,
+  "expectedSourceVersion": "5bbdf99eaef72001aa6636ff59d5411711ecac49879e189cf5365c40d1f70e72",
+  "registrySha256": "b15efaf20966062b6f5b5e690cb8828d217dc06dae63d5d92698b9f20286a2f4",
+  "updates": [
+    {
+      "canonicalName": "Giselle Isabell Guillen",
+      "beforeSha256": "1cc4905bd4f11d84105c7566d719033f98a37de376e5fcc5dca8b2c090874d04",
+      "record": {
+        "player_key": "wta:335550",
+        "display_name": "Giselle Isabella Guillen",
+        "country": "AUS",
+        "dob": "2008-05-21",
+        "wta_id": "335550",
+        "wta_name": "Giselle Isabell Guillen",
+        "itf_id": "800672091",
+        "itf_name": "Giselle Isabella Guillen",
+        "bjkc_id": "",
+        "bjkc_name": "",
+        "aliases": [],
+        "additional_wta_ids": [],
+        "additional_itf_ids": [],
+        "additional_bjkc_ids": []
+      }
+    }
+  ],
+  "additions": [
+    {
+      "player_key": "wta:334280",
+      "display_name": "Carlota Luján Jecalo",
+      "country": "ESP",
+      "dob": "2009-09-16",
+      "wta_id": "334280",
+      "wta_name": "Carlota Lujan Jecalo",
+      "itf_id": "800677249",
+      "itf_name": "Carlota Lujan",
+      "bjkc_id": "",
+      "bjkc_name": "",
+      "aliases": [],
+      "additional_wta_ids": [],
+      "additional_itf_ids": [],
+      "additional_bjkc_ids": []
+    }
+  ]
+}

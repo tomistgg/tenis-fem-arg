@@ -32,6 +32,10 @@ on:
         description: "Space-separated ITF keys for a limited publication. Use website for code and date fixes only."
         type: string
         required: false
+      identity_patch:
+        description: "Name of a reviewed patch in cloudflare/identity-patches (without .json)."
+        type: string
+        required: false
 
 permissions:
   contents: read
@@ -114,6 +118,7 @@ jobs:
           CATCH_UP_MATCH_HISTORY: ${{ inputs.catch_up_match_history }}
           REFRESH_ITF_CALENDAR: ${{ inputs.refresh_itf_calendar }}
           REPAIR_ITF_ENTRIES: ${{ inputs.repair_itf_entries }}
+          IDENTITY_PATCH: ${{ inputs.identity_patch }}
           TRIGGER_SCHEDULE: ${{ github.event.schedule }}
         run: |
           for required in WTARG_API_URL WTARG_COLLECTOR_TOKEN WTARG_RANKING_PAGES_PROJECT CLOUDFLARE_ACCOUNT_ID CLOUDFLARE_API_TOKEN; do
@@ -125,6 +130,16 @@ jobs:
           args=(--recovery-status .run_state/cloudflare-recovery.json)
           if [[ -n "$REPAIR_ITF_ENTRIES" ]]; then
             args+=("--repair-itf-entries=$REPAIR_ITF_ENTRIES")
+          fi
+          if [[ -n "$IDENTITY_PATCH" ]]; then
+            if [[ ! "$IDENTITY_PATCH" =~ ^[a-zA-Z0-9_-]+$ ]]; then
+              echo "::error::Use the name of a reviewed identity patch."
+              exit 2
+            fi
+            patch_path="$RUNNER_TEMP/wtarg-identity-patch.json"
+            jq --arg revision "$GITHUB_SHA" '. + {sourceRevision: $revision}' \
+              "cloudflare/identity-patches/$IDENTITY_PATCH.json" > "$patch_path"
+            args+=("--identity-patch=$patch_path")
           fi
           case "$TRIGGER_SCHEDULE" in
             '15 */2 * * *') args+=(--scheduled-itf-job=full) ;;
