@@ -959,7 +959,11 @@
             .entry-menu-item.active { background: var(--c-primary-soft); color: var(--c-primary-deep); font-weight: bold; }
             .entry-menu-top { display: flex; align-items: center; justify-content: center; gap: 1px; font-size: 10px; line-height: 1.05; width: 100%; text-align: center; transform: translateY(-1px); }
             .entry-menu-level { display: none; }
-            .entry-menu-dot { order: 1; }
+            .entry-menu-dot { order: 1; background: var(--c-text-muted); }
+            .entry-menu-dot[data-surface="hard"] { background: #3b82f6; }
+            .entry-menu-dot[data-surface="clay"] { background: #f97316; }
+            .entry-menu-dot[data-surface="grass"] { background: #22c55e; }
+            .entry-menu-dot[data-surface="carpet"] { background: #a855f7; }
             .entry-menu-flag { order: 2; display: inline-flex; align-items: center; }
             .entry-menu-gm { order: 3; white-space: nowrap; margin-left: 4px; }
             .entry-menu-flag img { width: 16px !important; height: 11px !important; vertical-align: middle; margin-right: 0 !important; transform: translateY(-1px); }

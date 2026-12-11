@@ -93,7 +93,14 @@ def test_generated_site_loads_rankings_bundle_offline(offline_generated_site):
                     player_list_path: '/tournaments/90112/later-test/2081/player-list',
                     week: '2081-01-13', name: 'Later Entry Event', level: 'WTA 250',
                     main: [{id: '90124', name: 'Later Entry Player'}], qualifying: [],
+                }, {
+                    player_list_path: '/tournaments/90113/late-surface/2081/player-list',
+                    week: '2081-01-13', name: 'Late Surface Event', level: 'WTA 250',
+                    main: [{id: '90125', name: 'Late Surface Player'}], qualifying: [],
                 }],
+            } : resource === 'calendar' ? {
+                items: [{tournamentGroup: {id: 90112}, year: 2081, surface: 'Indoor Carpet'},
+                    {tournamentGroup: {id: 90112}, year: 2080, surface: 'Clay'}],
             } : null;
             switchTab('rankings');
         ''')
@@ -110,7 +117,7 @@ def test_generated_site_loads_rankings_bundle_offline(offline_generated_site):
         shared_entry = wait.until(expected_conditions.visibility_of_element_located(
             (By.CSS_SELECTOR, '[data-shared-wta][data-key*="/90111/"]')
         ))
-        assert shared_entry.find_element(By.CSS_SELECTOR, '.entry-menu-dot').get_attribute('title') == 'hard court'
+        assert shared_entry.find_element(By.CSS_SELECTOR, '.entry-menu-dot').get_attribute('title') == 'Hard court'
         assert shared_entry.find_element(By.CSS_SELECTOR, '.entry-menu-gm-value').text == '8.4'
         shared_entry.click()
         wait.until(lambda current: 'Shared Entry Player' in current.find_element(By.ID, 'entry-body').text)
@@ -122,6 +129,20 @@ def test_generated_site_loads_rankings_bundle_offline(offline_generated_site):
             return [...document.querySelectorAll('#view-entrylists .entry-menu-week[data-entry-week^="208"]')]
                 .map(heading => heading.dataset.entryWeek);
         ''') == ['2080-12-30', '2081-01-06', '2081-01-13']
+        later = driver.find_element(By.CSS_SELECTOR, '[data-shared-wta][data-key*="/90112/"] .entry-menu-dot')
+        wait.until(lambda _: later.get_attribute('title') == 'Carpet court')
+        delayed = driver.find_element(By.CSS_SELECTOR, '[data-shared-wta][data-key*="/90113/"] .entry-menu-dot')
+        assert delayed.get_attribute('aria-label') == 'Surface unconfirmed'
+        driver.execute_async_script('''
+            const done = arguments[arguments.length - 1];
+            window.readSharedWtaSnapshot('entries').then(snapshot => {
+                snapshot.saved_at = new Date(Date.now() - 1000).toISOString();
+                snapshot.models.find(model => model.name === 'Late Surface Event').surface = 'Grass';
+                applySharedWtaEntries(snapshot);
+                done();
+            });
+        ''')
+        assert delayed.get_attribute('title') == 'Grass court'
 
         driver.execute_script("switchTab('calendar')")
         changes_toggle = wait.until(
