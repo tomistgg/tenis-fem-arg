@@ -64,6 +64,7 @@ jobs:
       WTARG_ITF_PROFILES_ENABLED: ${{ vars.WTARG_ITF_PROFILES_ENABLED }}
       WTARG_BJKC_SOURCE_ENABLED: ${{ vars.WTARG_BJKC_SOURCE_ENABLED }}
       WTARG_DRAW_SIZES_FROM_CLOUDFLARE: ${{ vars.WTARG_DRAW_SIZES_FROM_CLOUDFLARE }}
+      REPAIR_ITF_ENTRIES: ${{ inputs.repair_itf_entries }}
       PYTHONDONTWRITEBYTECODE: "1"
 
     steps:
@@ -92,6 +93,7 @@ jobs:
 
       - name: Recover pending verified singles WTN observations
         id: recovery
+        if: inputs.repair_itf_entries != 'website'
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: python -B -m cloudflare.recover_collector_wtn
@@ -117,7 +119,6 @@ jobs:
           CHROMEDRIVER: ${{ steps.chrome.outputs.chromedriver-path }}
           CATCH_UP_MATCH_HISTORY: ${{ inputs.catch_up_match_history }}
           REFRESH_ITF_CALENDAR: ${{ inputs.refresh_itf_calendar }}
-          REPAIR_ITF_ENTRIES: ${{ inputs.repair_itf_entries }}
           IDENTITY_PATCH: ${{ inputs.identity_patch }}
           TRIGGER_SCHEDULE: ${{ github.event.schedule }}
         run: |
@@ -127,7 +128,10 @@ jobs:
               exit 1
             fi
           done
-          args=(--recovery-status .run_state/cloudflare-recovery.json)
+          args=()
+          if [[ "$REPAIR_ITF_ENTRIES" != 'website' ]]; then
+            args+=(--recovery-status .run_state/cloudflare-recovery.json)
+          fi
           if [[ -n "$REPAIR_ITF_ENTRIES" ]]; then
             args+=("--repair-itf-entries=$REPAIR_ITF_ENTRIES")
           fi
@@ -180,17 +184,19 @@ jobs:
           report_path = Path(".run_snapshot/cloudflare_email_report.md")
           pending_path = Path(".run_state/cloudflare-wtn-pending.json")
           recovery_path = Path(".run_state/cloudflare-recovery.json")
-          recovery_known = os.environ.get("RECOVERY_OUTCOME") == "success"
+          recovery_required = os.environ.get("REPAIR_ITF_ENTRIES") != "website"
+          recovery_known = recovery_required and os.environ.get("RECOVERY_OUTCOME") == "success"
           recovered = {}
-          try:
-              recovery = json.loads(recovery_path.read_text(encoding="utf-8"))
-              recovered = recovery["pending_wtn_observations"]
-              if recovery.get("schemaVersion") != 1 or not isinstance(recovered, dict):
-                  raise ValueError("Invalid recovery checkpoint")
-          except (OSError, ValueError, KeyError, TypeError):
-              recovery_known = False
+          if recovery_required:
+              try:
+                  recovery = json.loads(recovery_path.read_text(encoding="utf-8"))
+                  recovered = recovery["pending_wtn_observations"]
+                  if recovery.get("schemaVersion") != 1 or not isinstance(recovered, dict):
+                      raise ValueError("Invalid recovery checkpoint")
+              except (OSError, ValueError, KeyError, TypeError):
+                  recovery_known = False
           pending = None
-          if pending_path.exists():
+          if recovery_required and pending_path.exists():
               try:
                   checkpoint = json.loads(pending_path.read_text(encoding="utf-8"))
                   pending = checkpoint["pending_wtn_observations"]
@@ -223,7 +229,7 @@ jobs:
                   pending_path.parent.mkdir(parents=True, exist_ok=True)
                   pending_path.write_text(json.dumps({"schemaVersion": 1, "pending_wtn_observations": remaining}),
                                           encoding="utf-8")
-          if not recovery_known:
+          if recovery_required and not recovery_known:
               error = ("The WTN recovery step failed. See that step's log for the reason."
                        if os.environ.get("RECOVERY_OUTCOME") == "failure"
                        else "No valid WTN checkpoint was saved. See the first failed workflow step.")
@@ -250,9 +256,9 @@ jobs:
           artifact.mkdir(parents=True, exist_ok=True)
           (artifact / "cloudflare-latest.json").write_bytes(summary_path.read_bytes())
           (artifact / "email_report.md").write_bytes(report_path.read_bytes())
-          if pending_path.exists():
+          if recovery_required and pending_path.exists():
               (artifact / "cloudflare-wtn-pending.json").write_bytes(pending_path.read_bytes())
-          if not recovery_known:
+          if recovery_required and not recovery_known:
               raise SystemExit(1)
           PY
 

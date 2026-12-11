@@ -278,3 +278,22 @@ def test_workflow_carries_pending_after_runner_kill_and_does_not_mask_failed_rec
         exec(compile(outcome_script(), "collector outcome", "exec"), {})
     assert "artifact_name=wtarg-cloudflare-diagnostic-999-2\n" in (tmp_path / "output").read_text(encoding="utf-8")
     assert "The WTN recovery step failed" in (private / "cloudflare-latest.json").read_text(encoding="utf-8")
+
+
+def test_website_only_report_does_not_supersede_the_wtn_checkpoint(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("GITHUB_OUTPUT", str(tmp_path / "output"))
+    monkeypatch.setenv("GITHUB_RUN_ID", "999")
+    monkeypatch.setenv("REPAIR_ITF_ENTRIES", "website")
+    monkeypatch.setenv("RECOVERY_OUTCOME", "skipped")
+    monkeypatch.setenv("COLLECTION_OUTCOME", "success")
+    summary = {"status": "success", "finished_at": "2026-11-14T12:00:00Z", "published": True}
+    (tmp_path / ".run_state").mkdir()
+    (tmp_path / ".run_state/cloudflare-latest.json").write_text(json.dumps(summary), encoding="utf-8")
+
+    exec(compile(outcome_script(), "collector outcome", "exec"), {})
+
+    private = tmp_path / ".run_snapshot/cloudflare-collector-report"
+    assert json.loads((private / "cloudflare-latest.json").read_text(encoding="utf-8")) == summary
+    assert not (private / "cloudflare-wtn-pending.json").exists()
+    assert "artifact_name=wtarg-cloudflare-diagnostic-999-" in (tmp_path / "output").read_text(encoding="utf-8")
