@@ -1,13 +1,14 @@
 """Catalog import safety checks; all inputs and SQLite state are local temporary fixtures."""
 
 import json
+import shutil
 import sqlite3
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from canonical_data import PlayerIdentityIndex, canonical_tournament
-from cloudflare.import_catalog import ImportCatalog, legacy_calendar_positions
+from cloudflare.import_catalog import ImportCatalog, legacy_calendar_positions, reconcile_catalog_row_keys
 
 ROOT = Path(__file__).resolve().parents[1]
 STAMP = "2026-11-13T20:00:00Z"
@@ -127,6 +128,35 @@ class ImportCatalogTests(unittest.TestCase):
                 delta = [row for row in changed[table] if row not in reordered[table]]
                 self.assertEqual(len(delta), 1)
                 self.assertIn("Clay", delta[0]["payload_json"])
+
+    def test_draw_size_prune_keeps_existing_source_keys_and_real_edits(self):
+        filename = "tournament_draw_sizes.json"
+        rows = [{"source": "ITF", "date": "2026-11-09", "tournamentName": name, "mainDrawSize": 32}
+                for name in ("Expired", "Unchanged", "Corrected", "Added")]
+        before, after = self.data / "before", self.data / "after"
+        self.save(filename, rows[:3])
+        shutil.copytree(self.data, before, ignore=shutil.ignore_patterns("before", "after"))
+        self.save(filename, [{**rows[2], "mainDrawSize": 48}, rows[1], rows[3]])
+        shutil.copytree(self.data, after, ignore=shutil.ignore_patterns("before", "after"))
+        keys = reconcile_catalog_row_keys(before, after, None)
+
+        def source_rows(path, row_keys=None):
+            tables = ImportCatalog(self.identities, STAMP).load(path, catalog_row_keys=row_keys).tables
+            return {row["source_event_key"]: row for row in tables["wtarg_tournament_sources"]}
+
+        original, candidate = source_rows(before), source_rows(after, keys)
+        self.assertEqual(candidate[f"{filename}:1"], original[f"{filename}:1"])
+        self.assertEqual(candidate[f"{filename}:2"]["tournament_key"], original[f"{filename}:2"]["tournament_key"])
+        self.assertIn('"mainDrawSize":48', candidate[f"{filename}:2"]["payload_json"])
+        self.assertNotIn(f"{filename}:0", candidate)
+        self.assertIn(f"{filename}:stable:1", candidate)
+
+        self.save(filename, [rows[1], rows[0]])
+        next_keys = reconcile_catalog_row_keys(after, self.data, keys)
+        following = source_rows(self.data, next_keys)
+        self.assertEqual(following[f"{filename}:1"], candidate[f"{filename}:1"])
+        self.assertIn(f"{filename}:stable:2", following)
+        self.assertNotIn(f"{filename}:stable:1", following)
 
     def test_compact_catalogs_preserve_mixed_sources_draw_sizes_manual_and_profile_evidence(self):
         self.save("wta_missing_tournaments.json", [

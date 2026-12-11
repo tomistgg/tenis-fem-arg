@@ -5,7 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
-from collections import Counter, defaultdict
+from collections import Counter, defaultdict, deque
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -32,6 +32,11 @@ PROVIDER_CALENDARS = (
     ("wta_full_calendar_cache.json", expand_wta_calendar_cache, "wta"),
     ("itf_calendar_cache.json", expand_itf_calendar_cache, "itf"),
 )
+POSITIONAL_CATALOGS = {
+    "calendar_snapshot.json": expand_calendar_snapshot,
+    "tournament_draw_sizes.json": expand_tournament_draw_sizes,
+}
+MAX_CATALOG_ROWS = 10000
 
 
 def text(value: object) -> str:
@@ -87,6 +92,76 @@ def legacy_calendar_positions(data_dir: Path) -> dict[str, int]:
         identities = calendar_evidence_keys(source, payload.get("items", []))
         positions.update({key: index for index, key in enumerate(identities) if key})
     return positions
+
+
+def validate_catalog_row_keys(keys: dict) -> None:
+    if not isinstance(keys, dict) or set(keys) != set(POSITIONAL_CATALOGS):
+        raise ValueError("Invalid catalog row keys in the source checkpoint.")
+    for data in keys.values():
+        if not isinstance(data, dict) or set(data) != {"slots", "next"}:
+            raise ValueError("Invalid catalog row keys in the source checkpoint.")
+        slots, next_slot = data["slots"], data["next"]
+        if (type(next_slot) is not int or not 1 <= next_slot <= 2**31
+                or not isinstance(slots, list) or len(slots) > MAX_CATALOG_ROWS
+                or any(type(slot) is not int or not -next_slot < slot < MAX_CATALOG_ROWS for slot in slots)
+                or len(slots) != len(set(slots))):
+            raise ValueError("Invalid catalog row keys in the source checkpoint.")
+
+
+def _catalog_rows(data_dir: Path, filename: str) -> list[dict]:
+    return POSITIONAL_CATALOGS[filename](json.loads((data_dir / filename).read_text(encoding="utf-8-sig")))
+
+
+def _catalog_edition(row: dict) -> tuple | None:
+    for field in ("tournamentKey", "calendarKey", "tournamentLink"):
+        if key := text(row.get(field)):
+            return (field, key)
+    source = text(row.get("source")).casefold()
+    day = date_only(row.get("startDate") or row.get("date"))
+    year = season(row.get("year")) or (int(day[:4]) if day else None)
+    identifier = text(row.get("tournamentId"))
+    if source and identifier and year:
+        return ("provider", source, identifier, year)
+    name = text(row.get("tournamentName") or row.get("name"))
+    if source and day and name:
+        return ("dated", source, day, name, text(row.get("category") or row.get("level")))
+    return None
+
+
+def reconcile_catalog_row_keys(before: Path, after: Path, accepted: dict | None) -> dict:
+    """Keep accepted provenance and reserve a separate, never-reused namespace for new records."""
+    result = {}
+    for filename in POSITIONAL_CATALOGS:
+        old, new = _catalog_rows(before, filename), _catalog_rows(after, filename)
+        previous = accepted[filename] if accepted is not None else {"slots": list(range(len(old))), "next": 1}
+        unmatched = dict(zip(previous["slots"], old, strict=True))
+        exact = defaultdict(deque)
+        for slot, row in unmatched.items():
+            exact[packed(row)].append(slot)
+        slots = [None] * len(new)
+        pending = defaultdict(list)
+        for index, row in enumerate(new):
+            if matches := exact.get(packed(row)):
+                slot = matches.popleft()
+                slots[index] = slot
+                del unmatched[slot]
+            else:
+                pending[_catalog_edition(row)].append(index)
+        previous_editions = defaultdict(list)
+        for slot, row in unmatched.items():
+            previous_editions[_catalog_edition(row)].append(slot)
+        for identity, indexes in pending.items():
+            candidates = previous_editions.get(identity, [])
+            if identity is not None and len(candidates) == len(indexes) == 1:
+                slots[indexes[0]] = candidates[0]
+        next_slot = previous["next"]
+        for index, slot in enumerate(slots):
+            if slot is None:
+                slots[index] = -next_slot
+                next_slot += 1
+        result[filename] = {"slots": slots, "next": next_slot}
+    validate_catalog_row_keys(result)
+    return result
 
 
 class ImportCatalog:
@@ -248,7 +323,8 @@ class ImportCatalog:
             "wtarg_calendar_changes": list(self._changes), "wtarg_source_state": list(self._states),
         }
 
-    def load(self, data_dir: Path, calendar_positions: dict[str, int] | None = None) -> ImportCatalog:
+    def load(self, data_dir: Path, calendar_positions: dict[str, int] | None = None,
+             catalog_row_keys: dict | None = None) -> ImportCatalog:
         def read(filename):
             return json.loads((data_dir / filename).read_text(encoding="utf-8-sig"))
 
@@ -289,13 +365,14 @@ class ImportCatalog:
         for filename, source in (("current_gs.json", "grand_slam"), ("olympic_games.json", "olympics")):
             for index, row in enumerate(expand_gs_calendar_cache(read(filename))):
                 self._record(filename, str(index), {**row, "source": source})
-        for filename, rows in (
-            ("manual_calendar_entries.json", read("manual_calendar_entries.json")),
-            ("calendar_snapshot.json", expand_calendar_snapshot(read("calendar_snapshot.json"))),
-            ("tournament_draw_sizes.json", expand_tournament_draw_sizes(read("tournament_draw_sizes.json"))),
-        ):
-            for index, row in enumerate(rows):
-                self._record(filename, str(index), row)
+        for index, row in enumerate(read("manual_calendar_entries.json")):
+            self._record("manual_calendar_entries.json", str(index), row)
+        for filename in POSITIONAL_CATALOGS:
+            rows = _catalog_rows(data_dir, filename)
+            slots = range(len(rows)) if catalog_row_keys is None else catalog_row_keys[filename]["slots"]
+            # Keep evidence precedence for accepted records even when the input rows change order.
+            for slot, row in sorted(zip(slots, rows, strict=True), key=lambda pair: (pair[0] < 0, abs(pair[0]))):
+                self._record(filename, str(slot) if slot >= 0 else f"stable:{-slot}", row)
         for raw_key, row in expand_tournament_snapshot(read("tournament_snapshot.json")).items():
             self._record("tournament_snapshot.json", raw_key, row, raw_key)
         for raw_key, identifier in mappings.items():

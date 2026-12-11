@@ -78,6 +78,10 @@ def validate_manifest(manifest: dict) -> dict:
         validate_ranking_reference(manifest["rankingAssets"])
     if "tournamentHistory" in manifest:
         validate_tournament_history(manifest["tournamentHistory"])
+    if "catalogRowKeys" in manifest:
+        from cloudflare.import_catalog import validate_catalog_row_keys
+
+        validate_catalog_row_keys(manifest["catalogRowKeys"])
     positions = manifest.get("calendarPositions", {})
     if not isinstance(positions, dict) or len(positions) > 10000 or any(
         not isinstance(key, str)

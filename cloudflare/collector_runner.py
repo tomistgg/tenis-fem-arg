@@ -18,6 +18,7 @@ from cloudflare.assess_import import ROOT, fingerprints, json_text, read_json
 from cloudflare.collector_client import CollectorClient, CollectorError, Heartbeat, log_workflow_error
 from cloudflare.collector_delta import (
     DeltaBudgetExceeded,
+    migrate_legacy_entry_keys,
     normalized_model,
     runtime_ranking_archives,
     stabilize_entry_keys,
@@ -355,6 +356,30 @@ def normalization_budget(batches: list[list[dict]]) -> dict:
             "bytes": sum((len(encoded(batch)) * 101 + 99) // 100 + 1024 for batch in batches)}
 
 
+def preflight_release(client: CollectorClient, manifest: dict, source: dict, plan: dict,
+                      migration: tuple[str, dict] | None = None) -> tuple[dict, list[list[dict]], dict]:
+    def approve(candidate_source, candidate_plan):
+        batches = read_json(Path(candidate_plan["path"]))
+        storage = client.call("POST", "/preflight", {
+            "manifest": manifest, "sourceManifest": candidate_source, "deltaBudget": normalization_budget(batches),
+        })
+        return storage, batches, candidate_plan
+
+    if migration:
+        key, migrated_plan = migration
+        stable_lists = sorted([*source.get("stableEntryLists", []), key])
+        try:
+            approved = approve({**source, "stableEntryLists": stable_lists}, migrated_plan)
+        except CollectorError as error:
+            # A capacity refusal with a quote occurs before the Worker saves a publication plan.
+            if error.status not in {429, 507} or not error.write_reservation:
+                raise
+        else:
+            source["stableEntryLists"] = stable_lists
+            return approved
+    return approve(source, plan)
+
+
 def read_write_budget(client: CollectorClient) -> dict | None:
     try:
         budget = client.call("GET", "/write-budget")
@@ -620,14 +645,18 @@ def collect(*, client: CollectorClient | None = None, pipeline=run_pipeline, ass
                 needs_finish = False
                 summary.update(status="success", notification_needed=False, unchanged=True)
                 return summary
-        from cloudflare.import_catalog import legacy_calendar_positions
+        from cloudflare.import_catalog import legacy_calendar_positions, reconcile_catalog_row_keys
 
         calendar_positions = source.get("calendarPositions")
+        catalog_row_keys = source.get("catalogRowKeys")
         before_model = normalized_model(work / "before", work / "models/before", normalized_at,
-                                        source.get("rankingCheckpointWeeks", {}), calendar_positions=calendar_positions)
+                                        source.get("rankingCheckpointWeeks", {}), calendar_positions=calendar_positions,
+                                        catalog_row_keys=catalog_row_keys)
         if calendar_positions is None:
             calendar_positions = legacy_calendar_positions(work / "before")
         updated_source["calendarPositions"] = calendar_positions
+        catalog_row_keys = reconcile_catalog_row_keys(work / "before", work / "data", catalog_row_keys)
+        updated_source["catalogRowKeys"] = catalog_row_keys
         from cloudflare.canonical_keys import apply_key_overrides, reconcile_canonical_keys
 
         prior_keys = source.get("canonicalKeyOverrides", {})
@@ -636,7 +665,7 @@ def collect(*, client: CollectorClient | None = None, pipeline=run_pipeline, ass
         reconcile_tournament_history(before_model, prior_history)
         heartbeat.check()
         after_model = normalized_model(work / "data", work / "models/after", normalized_at,
-                                       calendar_positions=calendar_positions)
+                                       calendar_positions=calendar_positions, catalog_row_keys=catalog_row_keys)
         updated_source["canonicalKeyOverrides"] = reconcile_canonical_keys(before_model, after_model, prior_keys)
         history = reconcile_tournament_history(after_model, prior_history, before_model=before_model)
         if any(history.values()):
@@ -646,14 +675,22 @@ def collect(*, client: CollectorClient | None = None, pipeline=run_pipeline, ass
             if summarized or "summarizedItfEntryLists" in source:
                 updated_source["summarizedItfEntryLists"] = summarized
         stable_lists = stabilize_entry_keys(before_model, after_model, source.get("stableEntryLists", []))
-        if stable_lists:
-            updated_source["stableEntryLists"] = stable_lists
         updated_source["rankingCheckpointWeeks"] = runtime_ranking_archives(
             before_model, after_model, source.get("rankingCheckpointWeeks", {}),
         )
         summary["daily_write_budget"] = read_write_budget(client)
         plan = write_delta_plan(before_model, after_model, work / "normalized-deltas.json",
                                 checkpoint_entry_baselines=True)
+        migration = None
+        budget = summary["daily_write_budget"]
+        if full_collection and budget and plan["operationsByTable"].get("wtarg_entries"):
+            migrated = migrate_legacy_entry_keys(before_model, after_model, plan, stable_lists, budget["remaining"])
+            if migrated:
+                migration = (migrated, write_delta_plan(before_model, after_model,
+                                                       work / "normalized-deltas-stable-entries.json",
+                                                       checkpoint_entry_baselines=True))
+        if stable_lists:
+            updated_source["stableEntryLists"] = stable_lists
         summary["normalized_delta"] = plan
         phase = "prepare immutable release files"
         resources = resources_from_site(work / "site")
@@ -678,11 +715,9 @@ def collect(*, client: CollectorClient | None = None, pipeline=run_pipeline, ass
                                      "reused": source.get("rankingAssets") == updated_source["rankingAssets"]}
         manifest, parts = make_read_release(resources, updated_source, current, static_history=static_history)
         verify_source_head(revision, client.origin)
-        batches = read_json(Path(plan["path"]))
         phase = "check the publication write and storage budget"
-        summary["storage_plan"] = client.call("POST", "/preflight", {
-            "manifest": manifest, "sourceManifest": updated_source, "deltaBudget": normalization_budget(batches),
-        })
+        summary["storage_plan"], batches, plan = preflight_release(client, manifest, updated_source, plan, migration)
+        summary["normalized_delta"] = plan
         hashes = []
         for index, operations in enumerate(batches):
             phase = f"save normalized batch {index + 1} of {len(batches)}"

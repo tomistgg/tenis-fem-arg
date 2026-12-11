@@ -34,12 +34,13 @@ def _readonly(path: Path) -> sqlite3.Connection:
 
 
 def normalized_model(directory: Path, output: Path, stamp: str, checkpoint_weeks: dict | None = None,
-                     *, calendar_positions: dict[str, int] | None = None) -> Path:
+                     *, calendar_positions: dict[str, int] | None = None, catalog_row_keys: dict | None = None) -> Path:
     output.mkdir(parents=True, exist_ok=True)
     path = output / "model.sqlite"
     if path.exists():
         raise ValueError("Normalized collector models require a fresh run directory.")
-    prepared = prepare_records(directory, output, "collector-model", stamp, 8, calendar_positions=calendar_positions)
+    prepared = prepare_records(directory, output, "collector-model", stamp, 8, calendar_positions=calendar_positions,
+                               catalog_row_keys=catalog_row_keys)
     with closing(sqlite3.connect(path)) as db:
         db.execute("PRAGMA foreign_keys=ON")
         db.executescript((ROOT / "cloudflare/schema.sql").read_text(encoding="utf-8"))
@@ -82,6 +83,23 @@ def runtime_ranking_archives(before_path: Path, after_path: Path, previous: dict
     return result
 
 
+def _assign_stable_entry_keys(db: sqlite3.Connection, keys: list[str]) -> None:
+    occurrences = Counter()
+    rows = db.execute(
+        "SELECT list_key,list_version,row_key,source_player_id FROM wtarg_entries "
+        "WHERE source_player_id IS NOT NULL AND source_player_id <> '' "
+        "AND list_key IN (SELECT value FROM json_each(?)) "
+        "ORDER BY list_key,list_version,length(row_key),row_key",
+        (json_text(keys),),
+    ).fetchall()
+    for key, version, slot, identifier in rows:
+        identity = (key, version, identifier)
+        occurrences[identity] += 1
+        stable = "player:" + digest(json_text([identifier, occurrences[identity]]).encode("utf-8"))
+        db.execute("UPDATE wtarg_entries SET row_key=? WHERE list_key=? AND list_version=? AND row_key=?",
+                   (stable, key, version, slot))
+
+
 def stabilize_entry_keys(before_path: Path, after_path: Path, saved_lists: list[str]) -> list[str]:
     """Keep accepted positional keys for legacy lists and assign stable IDs to new lists."""
     with (closing(sqlite3.connect(before_path.resolve().as_uri() + "?mode=rw", uri=True)) as before,
@@ -93,22 +111,41 @@ def stabilize_entry_keys(before_path: Path, after_path: Path, saved_lists: list[
         retained = saved & following
         available = MAX_STABLE_ENTRY_LISTS - len(retained)
         next_lists = retained | set(sorted(following - existing - retained)[:available])
-        for db, keys in ((before, saved), (after, next_lists)):
-            occurrences = Counter()
-            rows = db.execute(
-                "SELECT list_key,list_version,row_key,source_player_id FROM wtarg_entries "
-                "WHERE source_player_id IS NOT NULL AND source_player_id <> '' "
-                "AND list_key IN (SELECT value FROM json_each(?)) "
-                "ORDER BY list_key,list_version,length(row_key),row_key",
-                (json_text(sorted(keys)),),
-            ).fetchall()
-            for key, version, slot, identifier in rows:
-                identity = (key, version, identifier)
-                occurrences[identity] += 1
-                stable = "player:" + digest(json_text([identifier, occurrences[identity]]).encode("utf-8"))
-                db.execute("UPDATE wtarg_entries SET row_key=? WHERE list_key=? AND list_version=? AND row_key=?",
-                           (stable, key, version, slot))
+        _assign_stable_entry_keys(before, sorted(saved))
+        _assign_stable_entry_keys(after, sorted(next_lists))
     return sorted(next_lists)
+
+
+def migrate_legacy_entry_keys(before_path: Path, after_path: Path, plan: dict, stable_lists: list[str],
+                              daily_remaining: int | None = None) -> str | None:
+    """Move one affected list to player keys when its full replacement fits the remaining plan."""
+    limit = plan["planningAllowance"]
+    if daily_remaining is not None:
+        limit = min(limit, daily_remaining)
+    headroom = limit - plan["estimatedWrites"]
+    if headroom <= 0 or len(stable_lists) >= MAX_STABLE_ENTRY_LISTS:
+        return None
+    saved = set(stable_lists)
+    candidates = Counter()
+    for batch in read_json(Path(plan["path"])):
+        for operation in batch:
+            if operation["table"] != "wtarg_entries" or not operation["before"] or not operation["after"]:
+                continue
+            old, new = operation["before"], operation["after"]
+            if (old["list_key"] not in saved and old["source_player_id"] and new["source_player_id"]
+                    and old["source_player_id"] != new["source_player_id"]):
+                candidates[old["list_key"]] += 1
+    if not candidates:
+        return None
+    with closing(_readonly(before_path)) as before, closing(sqlite3.connect(after_path)) as after, after:
+        cost = _row_write_cost(before, "wtarg_entries")
+        for key, _ in sorted(candidates.items(), key=lambda item: (-item[1], item[0])):
+            rows = sum(db.execute("SELECT count(*) FROM wtarg_entries WHERE list_key=?", (key,)).fetchone()[0]
+                       for db in (before, after))
+            if rows * cost <= headroom:
+                _assign_stable_entry_keys(after, [key])
+                return key
+    return None
 
 
 def summarize_itf_entry_lists(before_path: Path, after_path: Path, saved_lists: list[str]) -> list[str]:
@@ -245,6 +282,10 @@ def delta_operations(before_path: Path, after_path: Path):
                     yield operation
 
 
+def _row_write_cost(db: sqlite3.Connection, table: str) -> int:
+    return 5 + len(db.execute(f'PRAGMA index_list("{table}")').fetchall())
+
+
 def write_delta_plan(before_path: Path, after_path: Path, target: Path, *, max_writes: int = 40000,
                      checkpoint_entry_baselines: bool = False) -> dict:
     """The planning ceiling includes indexes and journal overhead; actual billing is still measured separately."""
@@ -253,7 +294,7 @@ def write_delta_plan(before_path: Path, after_path: Path, target: Path, *, max_w
     batches, batch, size, estimated = [], [], 0, 0
     changes = Counter()
     with closing(_readonly(before_path)) as db:
-        write_cost = {table: 5 + len(db.execute(f'PRAGMA index_list("{table}")').fetchall()) for table in TABLES}
+        write_cost = {table: _row_write_cost(db, table) for table in TABLES}
     for operation in delta_operations(before_path, after_path):
         if (checkpoint_entry_baselines and operation["table"] == "wtarg_entry_changes"
                 and operation["after"] is not None and operation["after"]["action"] == "baseline"):

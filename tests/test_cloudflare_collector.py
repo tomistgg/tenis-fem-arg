@@ -300,6 +300,63 @@ def test_stable_entry_keys_survive_reordering_and_legacy_slots_remain_compatible
     assert changes[-1]["key"]["row_key"].startswith("player:")
 
 
+def test_legacy_entry_key_migration_fits_remaining_budget_and_preserves_real_changes(tmp_path):
+    before, after, following = (tmp_path / f"{name}.sqlite" for name in ("before", "after", "following"))
+    for path, order in ((before, ("41", "42")), (after, ("42", "41")), (following, ("41", "42"))):
+        model(path)
+        with closing(sqlite3.connect(path)) as db, db:
+            db.executemany(
+                "INSERT INTO wtarg_entries(list_key,list_version,row_key,list_type,source_player_id,name) "
+                "VALUES ('legacy',1,?,'ALT',?,?)",
+                [(f"row:{slot}", player, player) for slot, player in enumerate(order)] + [("row:2", None, "No ID")],
+            )
+    baseline = delta.write_delta_plan(before, after, tmp_path / "baseline.json")
+    assert baseline["operations"] == 2
+    assert delta.migrate_legacy_entry_keys(before, after, baseline, [], daily_remaining=20) is None
+    assert delta.migrate_legacy_entry_keys(before, after, baseline, []) == "legacy"
+    replacement = list(delta.delta_operations(before, after))
+    assert len(replacement) == 4
+    assert sum(row["after"] is None for row in replacement) == 2
+    assert all(row["key"]["row_key"] != "row:2" for row in replacement)
+
+    reconstructed = tmp_path / "reconstructed.sqlite"
+    shutil.copy2(following, reconstructed)
+    delta.stabilize_entry_keys(reconstructed, following, ["legacy"])
+    assert list(delta.delta_operations(after, following)) == []
+    with closing(sqlite3.connect(following)) as db, db:
+        db.execute("UPDATE wtarg_entries SET position_label='7' WHERE source_player_id='41'")
+    corrected, = delta.delta_operations(after, following)
+    assert corrected["before"]["source_player_id"] == "41"
+    assert corrected["after"]["position_label"] == "7"
+
+
+def test_optional_entry_key_migration_defers_to_ordinary_release_on_quota_refusal(tmp_path):
+    class Client:
+        def __init__(self):
+            self.sources = []
+
+        def call(self, method, path, body):
+            assert (method, path) == ("POST", "/preflight")
+            self.sources.append(body["sourceManifest"]["stableEntryLists"])
+            if "legacy" in self.sources[-1]:
+                raise CollectorError("Daily write reserve exhausted.", status=429,
+                                     write_reservation={"normalizedBatches": 30})
+            return {"approved": True}
+
+    ordinary = {"path": str(tmp_path / "ordinary.json")}
+    migrated = {"path": str(tmp_path / "migrated.json")}
+    Path(ordinary["path"]).write_text('[[{"table":"wtarg_entry_lists"}]]', encoding="utf-8")
+    Path(migrated["path"]).write_text('[[{"table":"wtarg_entries"}]]', encoding="utf-8")
+    client = Client()
+    source = {"stableEntryLists": ["stable"]}
+    approval, batches, used = runner.preflight_release(client, {}, source, ordinary, ("legacy", migrated))
+    assert approval == {"approved": True}
+    assert client.sources == [["legacy", "stable"], ["stable"]]
+    assert batches == [[{"table": "wtarg_entry_lists"}]]
+    assert used is ordinary
+    assert source["stableEntryLists"] == ["stable"]
+
+
 def test_new_itf_roster_uses_one_summary_and_preserves_legacy_rows(tmp_path):
     before, after = tmp_path / "before.sqlite", tmp_path / "after.sqlite"
     model(before)
@@ -438,6 +495,9 @@ def test_runner_publishes_only_after_bounded_deltas_checkpoint_and_parts(
     monkeypatch.setattr(runner, "restore_verified_profiles", lambda *args: None)
     monkeypatch.setattr(runner, "runtime_ranking_archives", lambda *args: {})
     monkeypatch.setattr("cloudflare.import_catalog.legacy_calendar_positions", lambda *args: {})
+    catalog_keys = {filename: {"slots": [], "next": 1}
+                    for filename in ("calendar_snapshot.json", "tournament_draw_sizes.json")}
+    monkeypatch.setattr("cloudflare.import_catalog.reconcile_catalog_row_keys", lambda *args: catalog_keys)
     patch_path = None
     if identity_only:
         patch_path = tmp_path / "reviewed.json"
@@ -593,6 +653,7 @@ def test_runner_publishes_only_after_bounded_deltas_checkpoint_and_parts(
     assert "/rollback" not in paths
     assert bool(result.get("cleanup_warning")) == cleanup_fails
     accepted = client.staged["sourceManifest"]
+    assert accepted["catalogRowKeys"] == catalog_keys
     assert (accepted["sourceVersion"] == source["sourceVersion"]) == catching_up
     expected_history_start = (STAMP if outcome == "success" and repair_keys is None and not identity_only
                               else source["matchHistorySince"])
