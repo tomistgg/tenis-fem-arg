@@ -175,10 +175,20 @@ def stop_owned_process(process: subprocess.Popen) -> None:
         process.wait(timeout=10)
 
 
+def render_saved_website(work: Path, client: CollectorClient, heartbeat: Heartbeat) -> dict:
+    from cloudflare.build_website import _render
+
+    heartbeat.update("Building the website from the saved data and validated corrections")
+    _render(work / "data", work / "site", timestamp(), client.origin)
+    return {"status": "success", "finished_at": timestamp(), "promotion": {"deploy_site_promoted": True}}
+
+
 def run_pipeline(
     work: Path, client: CollectorClient, heartbeat: Heartbeat, *, repair_keys: list[str] | None = None,
-    scheduled_itf_job: str | None = None, itf_history_start: str | None = None,
+    scheduled_itf_job: str | None = None, itf_history_start: str | None = None, identity_only: bool = False,
 ) -> dict:
+    if identity_only:
+        return render_saved_website(work, client, heartbeat)
     environment = dict(os.environ)
     environment.pop("WTARG_TRANSACTION_ACTIVE", None)
     environment.pop("CLOUDFLARE_API_TOKEN", None)
@@ -234,11 +244,7 @@ def run_pipeline(
     if repair_keys is not None:
         if process.returncode:
             raise CollectorError("The limited entry-list and history repair failed. See the private collector log.")
-        from cloudflare.build_website import _render
-
-        heartbeat.update("Building the website from the saved data and validated corrections")
-        _render(work / "data", work / "site", timestamp(), client.origin)
-        return {"status": "success", "finished_at": timestamp(), "promotion": {"deploy_site_promoted": True}}
+        return render_saved_website(work, client, heartbeat)
     status_path = work / "state/latest.json"
     if not status_path.exists():
         raise CollectorError("The transactional collector did not create a final status.")
@@ -468,6 +474,7 @@ def collect(*, client: CollectorClient | None = None, pipeline=run_pipeline, ass
     heartbeat = None
     claim = None
     needs_finish = False
+    identity_only = identity_patch is not None
     scoped_itf_job = scheduled_itf_job not in {None, "full"}
     if scheduled_itf_job:
         summary["scheduled_itf_job"] = scheduled_itf_job
@@ -483,7 +490,7 @@ def collect(*, client: CollectorClient | None = None, pipeline=run_pipeline, ass
         verify_source_head(revision, client.origin)
         phase = "claim collection and check storage"
         summary["cleanup_before"] = cleanup(client)
-        claim_options = {"website_only": True} if repair_keys == [] else {}
+        claim_options = {"website_only": True} if identity_only or repair_keys == [] else {}
         if scoped_itf_job:
             claim_options["itf_only"] = True
         claim = client.claim(**claim_options)
@@ -527,26 +534,27 @@ def collect(*, client: CollectorClient | None = None, pipeline=run_pipeline, ass
             raise CollectorError("The Worker must support the accepted ITF entry summaries before collection.")
         history_window = match_history_window(source)
         summary["match_history_window"] = history_window
-        recover_history = repair_keys is None and (
+        recover_history = not identity_only and repair_keys is None and (
             scheduled_itf_job == "history"
             or (not scoped_itf_job and history_window["itfCatchup"])
             or (scheduled_itf_job == "draws" and history_window["sinceMonday"] == history_window["wtaWindowStart"])
         )
-        full_collection = repair_keys is None and not scoped_itf_job and not recover_history
+        full_collection = not identity_only and repair_keys is None and not scoped_itf_job and not recover_history
         unpack_sources(source, work / "before", lambda checksum: client.call("GET", "/source/blobs/" + checksum))
         heartbeat.check()
         shutil.copytree(work / "before", work / "data")
         summary["retired_sources"] = retire_sources(work / "data", source)
         if (ROOT / "data/flags").is_dir():
             shutil.copytree(ROOT / "data/flags", work / "data/flags")
-        checkout_authored(work / "authored", revision)
-        summary["authored_overlays"] = overlay_authored(work / "authored", work / "data")
+        if not identity_only:
+            checkout_authored(work / "authored", revision)
+            summary["authored_overlays"] = overlay_authored(work / "authored", work / "data")
         if full_collection:
             from cloudflare.tournament_strength_backfill import apply_reviewed_metrics
 
             summary["reviewed_tournament_metrics"] = apply_reviewed_metrics(work / "authored", work / "data")
         git_identity = reviewed_identity_hash(revision)
-        identity_source = identity_basis(source, git_identity, has_patch=identity_patch is not None)
+        identity_source = identity_basis(source, git_identity, has_patch=identity_only)
         if identity_patch:
             from cloudflare.identity_patch import MAX_PATCH_BYTES, apply_identity_patch
 
@@ -565,6 +573,8 @@ def collect(*, client: CollectorClient | None = None, pipeline=run_pipeline, ass
             with suppress(CollectorError):
                 upload_pending(client, PENDING)
         pipeline_options = {} if repair_keys is None else {"repair_keys": repair_keys}
+        if identity_only:
+            pipeline_options["identity_only"] = True
         if scheduled_itf_job:
             pipeline_options["scheduled_itf_job"] = scheduled_itf_job
         if recover_history:
@@ -775,7 +785,7 @@ def main() -> None:
     parser.add_argument("--recovery-status", type=Path)
     parser.add_argument("--seed-data", type=Path,
                         help="Only validates an approved bootstrap seed; never starts an import.")
-    parser.add_argument("--identity-patch", type=Path, help="An explicit reviewed per-record identity correction plan.")
+    parser.add_argument("--identity-patch", type=Path, help="Publish a reviewed identity patch against saved data.")
     parser.add_argument("--repair-itf-entries", help="Space-separated active ITF keys, or website for site fixes only.")
     parser.add_argument("--scheduled-itf-job", choices=("full", "draws", "entries06", "entries08", "entries10",
                                                        "calendar", "details", "history"))

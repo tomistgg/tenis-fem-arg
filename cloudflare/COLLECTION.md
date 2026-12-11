@@ -455,7 +455,9 @@ ranking/match references. Alias/provider-ID removals require a separate reviewed
 
 After approving the exact `main` revision with `WTARG_AUTHORED_REVISION`, manually dispatch **Collect
 Cloudflare Data** with `identity_patch` set to the plan's file name without `.json`. The workflow
-binds the committed plan to its checked-out revision. Leave the other collector inputs empty.
+binds the committed plan to its checked-out revision and publishes it using the saved checkpoint.
+Leave the other collector inputs empty. The patch run keeps the accepted match-history coverage and
+leaves provider collection to the regular schedule.
 
 ## Local rehearsal
 

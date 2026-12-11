@@ -411,14 +411,15 @@ def test_provider_pacing_is_opt_in_and_covers_actual_sends_and_backoff(monkeypat
     assert feedback == ["wta"]
 
 
-@pytest.mark.parametrize("repair_keys,publication_failure,cleanup_fails,scheduled_job", [
-    (None, None, False, None), (None, "preflight", False, None), (None, None, True, None),
-    (None, "ranking", False, None), (None, "planning", False, None), ([], None, False, None),
-    (None, None, False, "draws"), (None, None, False, "history"),
+@pytest.mark.parametrize("repair_keys,publication_failure,cleanup_fails,scheduled_job,identity_only", [
+    (None, None, False, None, False), (None, "preflight", False, None, False), (None, None, True, None, False),
+    (None, "ranking", False, None, False), (None, "planning", False, None, False), ([], None, False, None, False),
+    (None, None, False, "draws", False), (None, None, False, "history", False), (None, None, False, None, True),
 ])
 @pytest.mark.parametrize("outcome", ["success", "degraded"])
 def test_runner_publishes_only_after_bounded_deltas_checkpoint_and_parts(
-    small_sources, tmp_path, monkeypatch, repair_keys, publication_failure, cleanup_fails, scheduled_job, outcome,
+    small_sources, tmp_path, monkeypatch, repair_keys, publication_failure, cleanup_fails, scheduled_job, identity_only,
+    outcome,
 ):
     _, source, blobs = small_sources
     source["gitIdentityHash"] = "f" * 64
@@ -437,6 +438,12 @@ def test_runner_publishes_only_after_bounded_deltas_checkpoint_and_parts(
     monkeypatch.setattr(runner, "restore_verified_profiles", lambda *args: None)
     monkeypatch.setattr(runner, "runtime_ranking_archives", lambda *args: {})
     monkeypatch.setattr("cloudflare.import_catalog.legacy_calendar_positions", lambda *args: {})
+    patch_path = None
+    if identity_only:
+        patch_path = tmp_path / "reviewed.json"
+        patch_path.write_text("{}", encoding="utf-8")
+        monkeypatch.setattr(runner, "identity_basis", lambda *args, **kwargs: {"rawSha256": "a" * 64})
+        monkeypatch.setattr("cloudflare.identity_patch.apply_identity_patch", lambda *args, **kwargs: {"added": 1})
     metric_calls = []
 
     def apply_reviewed_metrics(*args):
@@ -484,8 +491,10 @@ def test_runner_publishes_only_after_bounded_deltas_checkpoint_and_parts(
             self.committed = False
 
         def claim(self, **options):
-            assert options == ({"itf_only": True} if catching_up else {"website_only": True} if repair_keys == []
-                               else {})
+            if identity_only or repair_keys == []:
+                assert options == {"website_only": True}
+            else:
+                assert options == ({"itf_only": True} if catching_up else {})
             return {"jobId": self.job_id, "leaseToken": self.lease_token, "baseSourceVersion": source["sourceVersion"],
                     "baseReleaseId": self.current["releaseId"], "repairing": False}
 
@@ -537,8 +546,11 @@ def test_runner_publishes_only_after_bounded_deltas_checkpoint_and_parts(
         if catching_up:
             assert options == {"scheduled_itf_job": "history", "itf_history_start": "2026-11-02"}
         else:
-            assert options == ({"repair_keys": repair_keys} if repair_keys is not None
-                               else {"itf_history_start": "2026-11-09"})
+            if identity_only:
+                assert options == {"identity_only": True}
+            else:
+                assert options == ({"repair_keys": repair_keys} if repair_keys is not None
+                                   else {"itf_history_start": "2026-11-09"})
             (work / "data/settings.json").write_text('{"updated":true}', encoding="utf-8")
         return {"status": outcome, "started_at": STAMP, "finished_at": "2026-11-14T03:00:00+00:00", "issues": [],
                 "promotion": {"deploy_site_promoted": True}}
@@ -546,11 +558,11 @@ def test_runner_publishes_only_after_bounded_deltas_checkpoint_and_parts(
     client = Client()
     result = runner.collect(
         client=client, pipeline=collect_fixture, asset_publisher=publish_fixture, repair_keys=repair_keys,
-        scheduled_itf_job=scheduled_job,
+        scheduled_itf_job=scheduled_job, identity_patch=patch_path,
     )
     paths = [path for method, path, body in client.calls]
     assert paths[:3] == ["/gc", "/gc", "/storage"]
-    assert len(metric_calls) == (1 if repair_keys is None and not catching_up else 0)
+    assert len(metric_calls) == (1 if repair_keys is None and not catching_up and not identity_only else 0)
     if publication_failure:
         assert result["published"] is False and result["status"] == "failed"
         assert all(path not in paths for path in ("/delta", "/stage", "/part", "/commit", "/rollback"))
@@ -582,8 +594,12 @@ def test_runner_publishes_only_after_bounded_deltas_checkpoint_and_parts(
     assert bool(result.get("cleanup_warning")) == cleanup_fails
     accepted = client.staged["sourceManifest"]
     assert (accepted["sourceVersion"] == source["sourceVersion"]) == catching_up
-    expected_history_start = STAMP if outcome == "success" and repair_keys is None else source["matchHistorySince"]
+    expected_history_start = (STAMP if outcome == "success" and repair_keys is None and not identity_only
+                              else source["matchHistorySince"])
     assert accepted["matchHistorySince"] == expected_history_start
+    if identity_only:
+        assert accepted["identityPatchRevision"] == REVISION
+        assert "authored_overlays" not in result
 
 
 @pytest.mark.parametrize("capacity_ready", [True, False])
