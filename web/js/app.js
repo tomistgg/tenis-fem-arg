@@ -307,7 +307,9 @@
                         if (shown) updateEntryList();
                         else shown = renderSelection(false);
                     }));
-                if (stillViewing() && !shown && !renderSelection(true)) setEntryListState('empty');
+                if (!stillViewing()) return;
+                if (!shown && !renderSelection(true)) setEntryListState('empty');
+                void fillEntryMenuSurfaces();
             }
 
             function collectCalendarUrlState() {
@@ -2408,13 +2410,60 @@
                     window.WTARG_DATA.tournaments?.[key] || tournamentData[key];
             }
 
+            function entryWtaEdition(key) {
+                return /^https:\/\/www\.wtatennis\.com\/tournaments\/(\d+)\/[a-z\d-]+\/(\d{4})\/player-list$/i.exec(key)
+                    ?.slice(1).join(':');
+            }
+
+            function setEntryMenuSurface(item, value) {
+                if (typeof value !== 'string') return;
+                const surface = /\b(hard|clay|grass|carpet)\b/i.exec(value)?.[0].toLowerCase();
+                const marker = item.querySelector('.entry-menu-dot');
+                if (!surface || !marker || marker.dataset.surface === surface) return;
+                const label = surface[0].toUpperCase() + surface.slice(1) + ' court';
+                marker.dataset.surface = surface;
+                marker.title = label;
+                marker.setAttribute('aria-label', label);
+            }
+
+            async function fillEntryMenuSurfaces() {
+                const pending = new Map();
+                const saved = window.WTARG_DATA.entryCalendarSurfaces || {};
+                for (const marker of document.querySelectorAll('#view-entrylists .entry-menu-dot[data-surface=""]')) {
+                    const item = marker.closest('.entry-menu-item');
+                    const key = item.dataset.key.replace(/#qual$/, '');
+                    const edition = entryWtaEdition(key);
+                    const calendarKey = edition ? `wta:${edition}` : `itf:${key}`;
+                    if (Object.hasOwn(saved, calendarKey)) setEntryMenuSurface(item, saved[calendarKey]);
+                    else if (edition || key.startsWith('w-itf-')) pending.set(marker, calendarKey);
+                }
+                if (!pending.size) return;
+                const keys = [...pending.values()];
+                const [wta, itf] = await Promise.all([
+                    keys.some(key => key.startsWith('wta:')) && window.readSharedWtaSnapshot?.('calendar'),
+                    keys.some(key => key.startsWith('itf:')) && window.readSharedWtaSnapshot?.('itfCalendar'),
+                ]);
+                const surfaces = new Map();
+                if (Array.isArray(wta?.items)) {
+                    for (const event of wta.items) surfaces.set(`wta:${event?.tournamentGroup?.id}:${event?.year}`, event?.surface);
+                }
+                if (Array.isArray(itf?.items)) {
+                    for (const event of itf.items) surfaces.set(event?.key, event?.surface);
+                }
+                for (const [marker, key] of pending) {
+                    if (marker.isConnected && !marker.dataset.surface) {
+                        setEntryMenuSurface(marker.closest('.entry-menu-item'), surfaces.get(key));
+                    }
+                }
+            }
+
             function addManualEntryLists() {
                 const menu = document.querySelector('#view-entrylists .entry-menu');
-                const visible = new Set([...menu.querySelectorAll('.entry-menu-item')].map(item => item.dataset.key));
+                const visible = new Map([...menu.querySelectorAll('.entry-menu-item')].map(item => [item.dataset.key, item]));
                 for (const [key, list] of manualEntryLists) {
-                    if (!visible.has(key)) {
-                        addLiveEntryMenuItem(menu, key, new Date(list.week + 'T00:00:00Z'), list, 'manualEntryList');
-                    }
+                    const item = visible.get(key) || addLiveEntryMenuItem(menu, key, new Date(list.week + 'T00:00:00Z'),
+                        list, 'manualEntryList');
+                    setEntryMenuSurface(item, list.surface);
                 }
             }
 
@@ -2438,10 +2487,8 @@
                 item.dataset.level = model.level;
                 const country = typeof model.country === 'string' ? model.country : '';
                 item.dataset.country = country;
-                const surface = /\b(hard|clay|grass|carpet)\b/i.exec(model.surface)?.[0].toLowerCase();
-                const colors = {hard: '#3b82f6', clay: '#f97316', grass: '#22c55e', carpet: '#a855f7'};
-                const surfaceDot = surface ? `<span class="tournament-surface-dot entry-menu-dot" style="background:${colors[surface]}" ` +
-                    `role="img" aria-label="${surface} court" title="${surface} court"></span>` : '';
+                const surfaceDot = '<span class="tournament-surface-dot entry-menu-dot" data-surface="" ' +
+                    'role="img" title="Surface unconfirmed" aria-label="Surface unconfirmed"></span>';
                 const gmBadge = '<span class="entry-menu-gm" title="WTN geometric mean"><span class="entry-menu-gm-value">-</span></span>';
                 item.innerHTML = `<div class="entry-menu-top">${surfaceDot}<span class="entry-menu-level">${escapeHtml(model.level)}</span>` +
                     `<span class="entry-menu-flag">${countryFlag(country, false)}</span>${gmBadge}</div>` +
@@ -2449,6 +2496,7 @@
                 let last = heading;
                 while (last.nextElementSibling?.classList.contains('entry-menu-item')) last = last.nextElementSibling;
                 last.after(item);
+                return item;
             }
 
             function applySharedWtaEntries(snapshot) {
@@ -2458,16 +2506,14 @@
                 const menu = document.querySelector('#view-entrylists .entry-menu');
                 if (!menu) return false;
                 const saved = window.WTARG_DATA.tournaments || tournamentData;
-                const edition = key => /^https:\/\/www\.wtatennis\.com\/tournaments\/(\d+)\/[a-z\d-]+\/(\d{4})\/player-list$/i.exec(key)
-                    ?.slice(1).join(':');
-                const keys = new Map(Object.keys(saved).filter(key => edition(key)).map(key => [edition(key), key]));
+                const keys = new Map(Object.keys(saved).filter(key => entryWtaEdition(key)).map(key => [entryWtaEdition(key), key]));
                 const singlesWtn = window.WTARG_DATA.wtaSinglesWtn || {};
-                const visible = new Set([...menu.querySelectorAll('.entry-menu-item')].map(item => item.dataset.key));
+                const visible = new Map([...menu.querySelectorAll('.entry-menu-item')].map(item => [item.dataset.key, item]));
                 const next = new Map();
                 const withdrawals = new Map();
                 for (const model of snapshot.models) {
                     const sourceKey = `https://www.wtatennis.com${model?.player_list_path || ''}`;
-                    const id = edition(sourceKey);
+                    const id = entryWtaEdition(sourceKey);
                     const week = Date.parse(model?.week + 'T00:00:00Z');
                     if (!id || !Number.isFinite(week) || typeof model.name !== 'string' || typeof model.level !== 'string' ||
                         !Array.isArray(model.main) || !Array.isArray(model.qualifying)) continue;
@@ -2507,9 +2553,9 @@
                             position: Number.isInteger(change.pos) ? `${change.pos}-${draw}` : '—'});
                     }
                     if (removals.length) withdrawals.set(key, removals);
-                    if (visible.has(key)) continue;
-                    addLiveEntryMenuItem(menu, key, new Date(week), model, 'sharedWta');
-                    visible.add(key);
+                    const item = visible.get(key) || addLiveEntryMenuItem(menu, key, new Date(week), model, 'sharedWta');
+                    visible.set(key, item);
+                    setEntryMenuSurface(item, model.surface);
                 }
                 for (const item of menu.querySelectorAll('[data-shared-wta]')) {
                     if (!next.has(item.dataset.key)) item.remove();
@@ -2530,11 +2576,12 @@
                 if (version === _itfEntriesVersion) return false;
                 const menu = document.querySelector('#view-entrylists .entry-menu');
                 if (!menu) return false;
-                const visible = new Set([...menu.querySelectorAll('.entry-menu-item')].map(item => item.dataset.key));
+                const visible = new Map([...menu.querySelectorAll('.entry-menu-item')].map(item => [item.dataset.key, item]));
                 const entries = new Map();
                 for (const model of snapshot.models) {
                     if (!/^w-itf-[a-z]{3}-\d{4}-\d{1,6}$/.test(model?.key) || !Array.isArray(model.players) ||
-                        !model.players.length || typeof model.name !== 'string' || typeof model.level !== 'string') continue;
+                        !model.players.length || typeof model.name !== 'string' || typeof model.level !== 'string' ||
+                        manualEntryLists.has(model.key)) continue;
                     const start = new Date(model.startDate + 'T00:00:00Z');
                     if (!Number.isFinite(start.getTime())) continue;
                     const saved = new Map((window.WTARG_DATA.tournaments?.[model.key] || [])
@@ -2547,10 +2594,10 @@
                             wtn: previous?.wtn && previous.wtn !== '-' ? previous.wtn : player.wtn };
                     });
                     entries.set(model.key, { ...model, players });
-                    if (visible.has(model.key)) continue;
                     start.setUTCDate(start.getUTCDate() - (start.getUTCDay() + 6) % 7);
-                    addLiveEntryMenuItem(menu, model.key, start, model, 'sharedItf');
-                    visible.add(model.key);
+                    const item = visible.get(model.key) || addLiveEntryMenuItem(menu, model.key, start, model, 'sharedItf');
+                    visible.set(model.key, item);
+                    setEntryMenuSurface(item, model.surface);
                 }
                 for (const item of menu.querySelectorAll('[data-shared-itf]')) {
                     if (!entries.has(item.dataset.key)) item.remove();
@@ -2577,6 +2624,7 @@
                     const wtaChanged = snapshot && applySharedWtaEntries(snapshot);
                     const itfChanged = other && applySharedItfEntries(other);
                     if (wtaChanged || itfChanged) updateEntryList();
+                    await fillEntryMenuSurfaces();
                 } else {
                     const selected = collectRankingsUrlState().date;
                     const previous = latestRankingDate();

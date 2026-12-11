@@ -1231,25 +1231,12 @@ def generate_html(
     wta_draw_sizes = [t for t in all_draw_sizes if t.get("source") == "WTA"]
 
     # Build tournament name â†’ surface lookup (used by Schedule and Entry Lists)
-    _SCHED_SURFACE_COLORS = {
-        "clay": "#f97316",
-        "hard": "#3b82f6",
-        "grass": "#22c55e",
-        "carpet": "#a855f7",
-    }
     _name_to_surface = {}
+    entry_calendar_surfaces = {}
 
     def _normalize_surface_key(surface_value):
-        s = (surface_value or "").strip().lower()
-        if "clay" in s:
-            return "clay"
-        if "grass" in s:
-            return "grass"
-        if "carpet" in s:
-            return "carpet"
-        if "hard" in s:
-            return "hard"
-        return ""
+        match = re.search(r"\b(hard|clay|grass|carpet)\b", str(surface_value or ""), re.IGNORECASE)
+        return match[0].lower() if match else ""
 
     def _register_surface(name_value, surface_value):
         _n = (name_value or "").strip()
@@ -1271,6 +1258,9 @@ def generate_html(
             for _ct in _cw.get("columns", {}).get(_ck, {}).values():
                 for _t in _ct:
                     _register_surface(_t.get("name", ""), _t.get("surface", ""))
+                    _surface = _normalize_surface_key(_t.get("surface"))
+                    if _surface and _t.get("calendarKey"):
+                        entry_calendar_surfaces[_t["calendarKey"].removesuffix("|qualifying")] = _surface
 
     for _week_tourneys in (tournament_groups or {}).values():
         for _t_info in _week_tourneys.values():
@@ -1300,6 +1290,9 @@ def generate_html(
                 _country = _normalize_entry_country(_t.get("country", ""))
                 if _id and _country:
                     wta_country_map[_id] = _country
+                _surface = _normalize_surface_key(_t.get("surface"))
+                if _id and _t.get("year") and _surface:
+                    entry_calendar_surfaces.setdefault(f'wta:{_id}:{_t["year"]}', _surface)
     except Exception:
         wta_country_map = {}
 
@@ -1342,12 +1335,15 @@ def generate_html(
         key = str(t_key or "")
         return key in hidden_entry_list_keys or "wimbledon/2026/player-list#qual" in key
 
-    def _sched_dot(entry):
-        base = _schedule_tournament_base_name(entry)
-        color = _SCHED_SURFACE_COLORS.get(_normalize_surface_key(_name_to_surface.get(base.lower(), "")), "")
-        if not color:
-            return ""
-        return f'<span class="tournament-surface-dot" style="background:{color};"></span>'
+    def _entry_surface_dot(key, tournament):
+        edition = re.search(r"/tournaments/(\d+)/[^/]+/(\d{4})/player-list", key)
+        calendar_key = f"wta:{edition[1]}:{edition[2]}" if edition else f'itf:{key.removesuffix("#qual")}'
+        surface = _normalize_surface_key(tournament.get("surface")) or entry_calendar_surfaces.get(calendar_key, "")
+        label = f"{surface.title()} court" if surface else "Surface unconfirmed"
+        return (
+            f'<span class="tournament-surface-dot entry-menu-dot" data-surface="{surface}" '
+            f'role="img" title="{label}" aria-label="{label}"></span>'
+        )
 
     # Build tournament side menu HTML for Entry Lists
     entry_menu_html = ""
@@ -1398,7 +1394,7 @@ def generate_html(
             t_country = _entry_country_from_key(t_key, t_info)
             t_flag = country_flag_html(t_country, show_code=False) if t_country else ""
             t_flag_html = f'<span class="entry-menu-flag">{t_flag}</span>' if t_flag else ""
-            t_dot = _sched_dot(t_source_name)
+            t_dot = _entry_surface_dot(t_key, t_info)
             active = " active" if first_key is None else ""
             balance = _entry_menu_balance_class(index, len(visible_tourneys))
             if first_key is None:
@@ -2367,6 +2363,7 @@ def generate_html(
         "wtnTournamentGm": wtn_tstrength_json_list,
         "wtaSinglesWtn": saved_wta_singles_wtn(Path(source_data_dir) / ITF_WTN_CACHE_FILENAME),
         "tournaments": tournament_store,
+        "entryCalendarSurfaces": entry_calendar_surfaces,
         "entryWithdrawals": public_withdrawals(
             load_withdrawals(os.path.join(source_data_dir, WITHDRAWALS_FILENAME)), tournament_groups,
         ),
