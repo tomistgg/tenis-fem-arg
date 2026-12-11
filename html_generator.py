@@ -28,6 +28,7 @@ from config import (
     resolve_player_presentation_name,
 )
 from entry_withdrawals import WITHDRAWALS_FILENAME, load_withdrawals, public_withdrawals
+from itf_wtn import ITF_WTN_CACHE_FILENAME, saved_wta_singles_wtn
 from milestones import build_milestones_data
 from pipeline_errors import DataValidationError
 from planner import build_planner_data, planner_slam_deadlines
@@ -150,7 +151,7 @@ def _read_api_base():
     return value
 
 
-def _week_label_sort_key(label):
+def _week_label_sort_key(label, reference_date=None):
     """Return a chronological key for labels such as ``Week of August 17``."""
     if not label:
         return datetime.max
@@ -163,13 +164,24 @@ def _week_label_sort_key(label):
         return datetime.max
     month = match.group(1)
     day = int(match.group(2))
-    year = int(match.group(3)) if match.group(3) else madrid_today().year
+    year = int(match.group(3)) if match.group(3) else (reference_date or madrid_today()).year
+    years = (year - 1, year, year + 1) if reference_date and not match.group(3) else (year,)
     for month_format in ("%B", "%b"):
-        try:
-            return datetime.strptime(f"{month} {day} {year}", f"{month_format} %d %Y")
-        except ValueError:
-            continue
+        dates = []
+        for candidate in years:
+            with contextlib.suppress(ValueError):
+                dates.append(datetime.strptime(f"{month} {day} {candidate}", f"{month_format} %d %Y"))
+        if dates:
+            return min(dates, key=lambda dt: abs(dt.date() - reference_date)) if reference_date else dates[0]
     return datetime.max
+
+
+def _entry_menu_week_date(week, tournaments):
+    for tournament in tournaments.values():
+        with contextlib.suppress(ValueError):
+            start = datetime.strptime(str(tournament.get("startDate", ""))[:10], "%Y-%m-%d").date()
+            return _week_label_sort_key(week, start)
+    return _week_label_sort_key(week)
 
 
 def _draw_wtn_name_key(name):
@@ -1341,7 +1353,7 @@ def generate_html(
     entry_menu_html = ""
     first_key = None
     legend_html = '<div class="entry-menu-legend"><span class="entry-menu-gm-sample">9.9</span> Draw quality measured by player\'s WTN.</div>'
-    for week, tourneys in sorted(tournament_groups.items(), key=lambda item: _week_label_sort_key(item[0])):
+    for week, tourneys in sorted(tournament_groups.items(), key=lambda item: _entry_menu_week_date(*item)):
         week_has_data = False
         for t_key in tourneys:
             if (
@@ -1363,7 +1375,10 @@ def generate_html(
             and tournament_store[t_key]
         ]
         entry_week_heading = re.sub(r"^Week of\s+", "", week, flags=re.IGNORECASE)
-        entry_menu_html += f'<div class="entry-menu-week">{escape(entry_week_heading.upper())}</div>'
+        week_date = _entry_menu_week_date(week, tourneys).date().isoformat()
+        entry_menu_html += (
+            f'<div class="entry-menu-week" data-entry-week="{week_date}">{escape(entry_week_heading.upper())}</div>'
+        )
 
         def _entry_menu_balance_class(index, count):
             remainder = count % 4
@@ -2350,6 +2365,7 @@ def generate_html(
         },
         "tstrength": tstrength_json_list,
         "wtnTournamentGm": wtn_tstrength_json_list,
+        "wtaSinglesWtn": saved_wta_singles_wtn(Path(source_data_dir) / ITF_WTN_CACHE_FILENAME),
         "tournaments": tournament_store,
         "entryWithdrawals": public_withdrawals(
             load_withdrawals(os.path.join(source_data_dir, WITHDRAWALS_FILENAME)), tournament_groups,
