@@ -42,11 +42,13 @@
             .slice(0, 80);
     }
 
-    var analyticsPlayerSlugs = new Set(
-        Array.from(document.querySelectorAll('#roadtogsPlayerSelect option'))
-            .map(function (option) { return analyticsSlug(option.value); })
-            .filter(Boolean)
-    );
+    function roadtogsPlayerSlug(value) {
+        var slug = analyticsSlug(value);
+        if (!slug) return '';
+        var option = Array.from(document.querySelectorAll('#roadtogsPlayerSelect option'))
+            .find(function (entry) { return analyticsSlug(entry.value) === slug; });
+        return option ? analyticsSlug(option.text || option.value) : '';
+    }
 
     function canonicalFilterContentId(url, pageType) {
         var allowedKeys = ANALYTICS_FILTER_PARAMS[pageType] || [];
@@ -77,15 +79,17 @@
         if (ANALYTICS_PAGES.has(hashTab)) pageType = hashTab;
         if (!ANALYTICS_PAGES.has(pageType)) pageType = 'home';
 
-        var contentId = canonicalFilterContentId(url, pageType);
+        var playerSlug = '';
         if (pageType === 'roadtogs') {
-            var playerSlug = analyticsSlug(url.searchParams.get('player') || '');
-            if (analyticsPlayerSlugs.has(playerSlug)) url.searchParams.set('player', playerSlug);
+            var requestedPlayer = url.searchParams.get('player');
+            playerSlug = roadtogsPlayerSlug(requestedPlayer);
+            // URL restoration tracks again after the archive options are loaded or the selection is cleared.
+            if (requestedPlayer && !playerSlug) return null;
+            if (playerSlug) url.searchParams.set('player', playerSlug);
             else url.searchParams.delete('player');
-            contentId = url.searchParams.get('cutoff')
-                ? canonicalFilterContentId(url, pageType)
-                : (analyticsPlayerSlugs.has(playerSlug) ? playerSlug : '');
         }
+        var contentId = pageType === 'roadtogs' && !url.searchParams.get('cutoff')
+            ? playerSlug : canonicalFilterContentId(url, pageType);
         return { page_type: pageType, content_id: contentId };
     }
 
@@ -167,7 +171,9 @@
             url = location.href;
         }
         if (lastTrackedUrl === url) return;
-        sendAggregatePage(normalizedAggregatePage(url));
+        var page = normalizedAggregatePage(url);
+        if (!page) return;
+        sendAggregatePage(page);
         lastTrackedUrl = url;
     }
     window.trackVisit = trackVisit;
