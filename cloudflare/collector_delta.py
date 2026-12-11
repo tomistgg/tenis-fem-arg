@@ -286,7 +286,7 @@ def _row_write_cost(db: sqlite3.Connection, table: str) -> int:
     return 5 + len(db.execute(f'PRAGMA index_list("{table}")').fetchall())
 
 
-def write_delta_plan(before_path: Path, after_path: Path, target: Path, *, max_writes: int = 40000,
+def write_delta_plan(before_path: Path, after_path: Path, target: Path, *, max_writes: int = 60000,
                      checkpoint_entry_baselines: bool = False) -> dict:
     """The planning ceiling includes indexes and journal overhead; actual billing is still measured separately."""
     if not 1 <= max_writes <= 60000:
