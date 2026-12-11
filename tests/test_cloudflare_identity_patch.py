@@ -43,6 +43,27 @@ def test_reviewed_replacement_preserves_unmentioned_discoveries_and_input_record
     assert identities.record_sha256(rows[0]) == identities.record_sha256(dict(reversed(list(rows[0].items()))))
 
 
+def test_reviewed_patch_adds_a_new_identity_and_updates_an_existing_one():
+    rows = [player(1, "Reviewed Player"), player(2, "Automatically Discovered Player")]
+    patch = patch_for(rows)
+    new_player = {**player(3, "New Player"), "itf_id": "800001234", "itf_name": "New ITF Player"}
+    patch["additions"] = [new_player]
+    result = corrected(rows, patch)
+    assert result == [patch["updates"][0]["record"], rows[1], new_player]
+    assert len(rows) == 2
+    assert corrected(rows, {**patch, "updates": []}) == [*rows, new_player]
+
+
+@pytest.mark.parametrize("field,value", [("player_key", "wta:1"), ("wta_id", "1"),
+                                         ("display_name", "Reviewed Player"), ("dob", "2001-02-29")])
+def test_reviewed_addition_cannot_duplicate_an_identity_or_add_invalid_data(field, value):
+    rows = [player(1, "Reviewed Player")]
+    patch = patch_for(rows)
+    patch["additions"] = [{**player(2, "New Player"), field: value}]
+    with pytest.raises(ValueError):
+        corrected(rows, patch)
+
+
 @pytest.mark.parametrize("field,value", [("expectedSourceVersion", "d" * 64), ("registrySha256", "d" * 64),
                                          ("sourceRevision", "d" * 40), ("schemaVersion", True)])
 def test_patch_requires_the_exact_reviewed_source_registry_and_revision(field, value):
@@ -89,7 +110,7 @@ def test_deletion_key_changes_conflicting_source_ids_and_invalid_schema_are_reje
 def test_patch_is_bounded_and_never_adds_or_updates_one_identity_twice():
     rows = [player(1, "Reviewed Player")]
     patch = patch_for(rows)
-    patch["updates"] *= 101
+    patch["additions"] = [player(2, "New Player")] * 100
     with pytest.raises(ValueError):
         corrected(rows, patch)
     patch = patch_for(rows)

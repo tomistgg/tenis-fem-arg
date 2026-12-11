@@ -1,8 +1,8 @@
-"""Apply explicitly reviewed corrections to existing canonical identities in isolated collector data.
+"""Apply explicitly reviewed canonical identity changes in isolated collector data.
 
-Manual path: read the accepted registry/source hashes, replace at most 100 full existing records in
-an identity patch, and run the collector with --identity-patch. ``canonicalName`` identifies the
-exact current ``display_name``; ``record_sha256`` computes each sorted-key compact JSON before hash.
+An identity patch adds or replaces at most 100 full records against the accepted registry/source
+hashes. ``canonicalName`` identifies the exact current ``display_name`` for a replacement, and
+``record_sha256`` computes each sorted-key compact JSON before hash.
 The patch pins its reviewed Git revision. Backend WTARG_AUTHORED_REVISION approval remains required;
 this helper never authorizes a deployment, deletes an identity, or replaces discovered records.
 Existing normalized aliases and provider IDs must remain represented. Their removal requires a
@@ -54,14 +54,18 @@ def patched_registry(rows: list[dict], patch: dict, *, accepted_source_version: 
     if not all(isinstance(value, str) and HASH.fullmatch(value)
                for value in (accepted_source_version, registry_sha256)):
         raise ValueError("Identity review requires accepted source and registry hashes.")
-    if (not isinstance(patch, dict) or set(patch) != {
-        "schemaVersion", "expectedSourceVersion", "registrySha256", "sourceRevision", "updates",
-    } or type(patch.get("schemaVersion")) is not int or patch.get("schemaVersion") != 1
+    required = {"schemaVersion", "expectedSourceVersion", "registrySha256", "sourceRevision", "updates"}
+    if (not isinstance(patch, dict) or set(patch) - {"additions"} != required
+            or type(patch.get("schemaVersion")) is not int or patch.get("schemaVersion") != 1
             or patch.get("expectedSourceVersion") != accepted_source_version
             or patch.get("registrySha256") != registry_sha256 or patch.get("sourceRevision") != source_revision
-            or not isinstance(source_revision, str) or not REVISION.fullmatch(source_revision)
-            or not isinstance(patch.get("updates"), list) or not 1 <= len(patch["updates"]) <= 100):
+            or not isinstance(source_revision, str) or not REVISION.fullmatch(source_revision)):
         raise ValueError("The reviewed identity patch differs from its accepted source or Git revision.")
+    updates = patch["updates"]
+    additions = patch.get("additions", [])
+    if (not isinstance(updates, list) or not isinstance(additions, list)
+            or not 1 <= len(updates) + len(additions) <= 100):
+        raise ValueError("The reviewed identity patch must contain 1 to 100 updates and additions in total.")
     if len(json.dumps(patch, ensure_ascii=False, allow_nan=False).encode("utf-8")) > MAX_PATCH_BYTES:
         raise ValueError("The reviewed identity patch exceeds its bounded size.")
     schema = Draft202012Validator(json.loads(SCHEMA.read_text(encoding="utf-8")))
@@ -70,7 +74,7 @@ def patched_registry(rows: list[dict], patch: dict, *, accepted_source_version: 
     PlayerIdentityIndex(rows)
     positions = {row["display_name"]: position for position, row in enumerate(rows)}
     result, seen = copy.deepcopy(rows), set()
-    for update in patch["updates"]:
+    for update in updates:
         if not isinstance(update, dict) or set(update) != {"canonicalName", "beforeSha256", "record"}:
             raise ValueError("Identity updates must be complete, explicit record replacements.")
         name = update["canonicalName"]
@@ -96,6 +100,12 @@ def patched_registry(rows: list[dict], patch: dict, *, accepted_source_version: 
         if replacement["dob"]:
             date.fromisoformat(replacement["dob"])
         result[position] = copy.deepcopy(replacement)
+    if next(schema.iter_errors(additions), None) is not None:
+        raise ValueError("Added identities must be complete canonical records.")
+    for addition in additions:
+        if addition["dob"]:
+            date.fromisoformat(addition["dob"])
+    result.extend(copy.deepcopy(additions))
     PlayerIdentityIndex(result)
     return result
 
@@ -130,5 +140,5 @@ def apply_identity_patch(target_data_dir: Path, patch: dict, *, accepted_source_
     finally:
         if temporary is not None:
             temporary.unlink(missing_ok=True)
-    return {"updated": len(patch["updates"]), "registrySha256": hashlib.sha256(body).hexdigest(),
-            "sourceRevision": source_revision}
+    return {"updated": len(patch["updates"]), "added": len(patch.get("additions", [])),
+            "registrySha256": hashlib.sha256(body).hexdigest(), "sourceRevision": source_revision}

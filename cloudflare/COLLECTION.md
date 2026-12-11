@@ -447,13 +447,15 @@ The active configuration/manual files remain Git-authored. Replacing their saved
 approve its own authored changes.
 
 The identity registry contains both authored corrections and automatic discoveries. A changed Git
-identity directory must be accompanied by an explicit `--identity-patch`; replacing the entire saved
-registry would lose discoveries. `identity_patch.py` accepts at most 100 exact-before full-record
-corrections against a specific accepted source/registry hash and reviewed Git revision. It preserves
-stable canonical keys and unmentioned identities and validates ranking/match references. Scalar
-corrections and added aliases/IDs are supported. Alias/provider-ID removals require a separate
-reviewed identity migration, because ordinary collection preserves those permanent index records.
-The backend also requires approval of the patch's revision.
+registry requires a reviewed patch against the accepted source and registry hashes. Commit the plan
+under `cloudflare/identity-patches/` alongside the registry change. Use `updates` for full replacement
+records with the exact existing name and before hash, and `additions` for new full canonical records.
+The patch supports up to 100 changes in total and preserves stable keys, unmentioned identities and
+ranking/match references. Alias/provider-ID removals require a separate reviewed migration.
+
+After approving the exact `main` revision with `WTARG_AUTHORED_REVISION`, manually dispatch **Collect
+Cloudflare Data** with `identity_patch` set to the plan's file name without `.json`. The workflow
+binds the committed plan to its checked-out revision. Leave the other collector inputs empty.
 
 ## Local rehearsal
 
