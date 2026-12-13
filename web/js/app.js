@@ -304,12 +304,18 @@
                 if (!shown) setEntryListState('loading');
                 await Promise.allSettled([['entries', applySharedWtaEntries], ['itfEntries', applySharedItfEntries]]
                     .map(async ([resource, apply]) => {
-                        const snapshot = await window.readSharedWtaSnapshot?.(resource);
-                        if (!snapshot) return;
-                        await window.__WTARG_APP_READY__;
-                        if (!stillViewing() || !apply(snapshot)) return;
-                        if (shown) updateEntryList();
-                        else shown = renderSelection(false);
+                        const live = window.readSharedWtaSnapshot?.(resource);
+                        const applied = resource === 'entries' ? _sharedEntriesSavedAt : _itfEntriesVersion;
+                        const saved = applied ? null : window.readSharedWtaSnapshot?.(resource, {savedOnly: true});
+                        for (const pending of [saved, live]) {
+                            const snapshot = await pending;
+                            if (!snapshot) continue;
+                            await window.__WTARG_APP_READY__;
+                            if (!stillViewing()) return;
+                            if (!apply(snapshot)) continue;
+                            if (shown) updateEntryList();
+                            else shown = renderSelection(false);
+                        }
                     }));
                 if (!stillViewing()) return;
                 if (!shown && !renderSelection(true)) setEntryListState('empty');

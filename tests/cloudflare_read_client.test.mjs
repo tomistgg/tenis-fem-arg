@@ -187,6 +187,32 @@ test('an identity download failure after valid HTML staging leaves all baseline 
     assert.equal(result.slot.childNodes[0].text, 'baseline');
 });
 
+test('a slow manifest and identity download share one startup deadline', async () => {
+    let now = 0;
+    const timeouts = [];
+    const result = await boot({tags: [{dataset: {src: 'app.js'}}], prepareContext(context) {
+        const fetch = context.fetch;
+        context.Date = class extends Date { static now() { return now; } };
+        context.setTimeout = (callback, timeout) => {
+            timeouts.push(timeout);
+            return setTimeout(callback, timeout === 500 ? 0 : timeout);
+        };
+        context.fetch = (url, options) => {
+            if (url.endsWith('/manifest')) now += 1500;
+            if (url.includes('/resources/identities/')) {
+                return new Promise((_, reject) => {
+                    options.signal.addEventListener('abort', () => reject(options.signal.reason), {once: true});
+                });
+            }
+            return fetch(url);
+        };
+    }});
+    assert.deepEqual(timeouts, [2000, 500, 500]);
+    assert.deepEqual(result.scripts, ['app.js']);
+    assert.equal(result.context.WTARG_READ_API, undefined);
+    assert.equal(result.slot.childNodes[0].text, 'baseline');
+});
+
 test('an unsafe fragment rejects activation before any DOM mutation', async () => {
     const result = await boot({mutate(f) {
         const value = JSON.parse(f.texts.bootstrap);

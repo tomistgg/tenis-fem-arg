@@ -106,14 +106,14 @@
     const validWtaEntries = snapshot => record(snapshot) && Array.isArray(snapshot.models) &&
         Date.parse(snapshot.saved_at) <= Date.now();
 
-    async function keepWtaEntries(live) {
+    async function keepWtaEntries(live, saved = null) {
         let cached;
         try {
             cached = JSON.parse(global.localStorage.getItem(wtaEntryStorageKey));
         } catch { /* Storage can be disabled. */ }
-        const bundled = validWtaEntries(live) ? null :
+        const bundled = saved ?? (validWtaEntries(live) ? null :
             await fetchJson(new URL('data/wta-entry-lists.json', document.baseURI), 2 * 1024 * 1024, 3000)
-                .catch(() => null);
+                .catch(() => null));
         const snapshot = [live, cached, bundled].filter(validWtaEntries)
             .sort((a, b) => Date.parse(b.saved_at) - Date.parse(a.saved_at))[0] || null;
         if (snapshot && snapshot.saved_at !== cached?.saved_at) {
@@ -155,10 +155,11 @@
         return latest?.snapshot || null;
     }
 
-    async function readPublicSnapshot(config, path, limit, valid) {
+    async function readPublicSnapshot(config, path, limit, valid, saved = null) {
         const live = await Promise.resolve().then(() => fetchJson(`${apiOrigin(config)}${path}`, limit, 6000))
             .then(response => response?.snapshot).catch(() => null);
-        if (!valid(live)) return readSavedSnapshot(path, limit, valid);
+        if (!valid(live)) return saved ?? readSavedSnapshot(path, limit, valid);
+        if (saved && Date.parse((await saved)?.saved_at) > Date.parse(live.saved_at)) return saved;
         await rememberSnapshot(path, live);
         return live;
     }
@@ -184,7 +185,7 @@
         bjkc: value => Array.isArray(value?.ties),
     };
 
-    global.readSharedWtaSnapshot = function readSharedWtaSnapshot(resource) {
+    global.readSharedWtaSnapshot = function readSharedWtaSnapshot(resource, {savedOnly = false} = {}) {
         const path = { entries: '/entry-lists', rankings: '/data/rankings', calendar: '/data/wta-calendar',
             itfCalendar: '/wtarg/v1/itf-calendar', itfEntries: '/wtarg/v1/itf-entries',
             itfProfiles: '/wtarg/v1/itf-profiles', bjkc: '/wtarg/v1/bjkc-results', argRankingWeeks: '/wtarg/v1/arg-ranking-weeks',
@@ -194,21 +195,27 @@
         const config = meta('wtarg-api');
         if (!path || !config) return Promise.resolve(null);
         const previous = sharedReads.get(resource);
-        if (previous && Date.now() - previous.started < 120000) return previous.pending;
+        if (previous && Date.now() - previous.started < 120000) return savedOnly ? previous.saved : previous.pending;
         const valid = savedFeedChecks[resource] ||
             (/^\d{4}-\d{2}-\d{2}$/.test(resource) ? value => validRankingSnapshot(value) && value.date === resource : null);
+        const limit = 2 * 1024 * 1024;
+        let saved = null;
+        if (resource === 'entries') saved = keepWtaEntries(null);
+        if (resource === 'itfEntries') saved = readSavedSnapshot(path, limit, valid);
         let pending;
         if (valid) {
-            pending = readPublicSnapshot(config, path, 2 * 1024 * 1024, valid);
+            pending = readPublicSnapshot(config, path, limit, valid, saved);
         } else {
-            pending = Promise.resolve().then(() => fetchJson(`${apiOrigin(config)}${path}`, 2 * 1024 * 1024, 6000))
+            pending = Promise.resolve().then(() => fetchJson(`${apiOrigin(config)}${path}`, limit, 6000))
                 .then(response => record(response?.snapshot) ? response.snapshot : null)
                 .catch(() => null);
-            if (resource === 'entries') pending = pending.then(keepWtaEntries);
+            if (resource === 'entries') {
+                pending = pending.then(async live => validWtaEntries(live) ? keepWtaEntries(live, await saved) : saved);
+            }
             if (resource === 'rankingWeeks') pending = pending.then(snapshot => snapshot || readSavedRankingWeeks());
         }
-        sharedReads.set(resource, {pending, started: Date.now()});
-        return pending;
+        sharedReads.set(resource, {pending, saved, started: Date.now()});
+        return savedOnly ? saved : pending;
     };
 
     global.readLiveDrawResults = async function readLiveDrawResults(tournament, type, hasLiveWtaDraw = false) {
@@ -383,30 +390,29 @@
         const pending = new Map();
         const waiting = [];
         let active = 0;
-        async function boundedFetch(url, limit, timeout) {
+        async function boundedFetch(url, limit, deadline) {
             if (active >= 4) await new Promise(resolve => waiting.push(resolve));
             else active++;
             try {
-                return await fetchJson(url, limit, timeout);
+                const remaining = deadline - Date.now();
+                if (remaining <= 0) throw new Error('Saved data took too long to load.');
+                return await fetchJson(url, limit, Math.min(20000, remaining));
             } finally {
                 if (waiting.length) waiting.shift()();
                 else active--;
             }
         }
-        async function loadResource(key) {
+        async function loadResource(key, deadline) {
             const descriptor = manifest.resources[key];
             if (!descriptor) throw new Error('This release does not contain the requested data.');
             const parts = new Array(descriptor.parts.length);
-            const deadline = Date.now() + 60000;
             let next = 0;
             await Promise.all(Array.from({length: Math.min(4, parts.length)}, async () => {
                 while (next < parts.length) {
                     const index = next++;
                     const expected = descriptor.parts[index];
-                    const remaining = deadline - Date.now();
-                    if (remaining <= 0) throw new Error('Saved data took too long to load.');
                     const url = `${origin}/wtarg/v1/releases/${manifest.releaseId}/resources/${key}/parts/${index}`;
-                    const payload = await boundedFetch(url, expected.bytes * 6 + 128, Math.min(20000, remaining));
+                    const payload = await boundedFetch(url, expected.bytes * 6 + 128, deadline);
                     if (!record(payload) || typeof payload.text !== 'string') {
                         throw new Error('A saved-data part is invalid.');
                     }
@@ -424,9 +430,9 @@
             }
             return JSON.parse(text);
         }
-        return key => {
+        return (key, deadline = Date.now() + 60000) => {
             if (!pending.has(key)) {
-                pending.set(key, loadResource(key).catch(error => {
+                pending.set(key, loadResource(key, deadline).catch(error => {
                     pending.delete(key);
                     throw error;
                 }));
@@ -506,13 +512,18 @@
     }
 
     async function activateRemote(config) {
+        const startupTimeout = 2000;
+        const deadline = Date.now() + startupTimeout;
         const origin = apiOrigin(config);
         const applicationVersion = meta('wtarg-application-version');
         if (!HASH.test(applicationVersion)) throw new Error('The website code version is missing.');
-        const manifest = validateManifest(await fetchJson(`${origin}/wtarg/v1/manifest`, 256 * 1024), applicationVersion);
+        const manifest = validateManifest(
+            await fetchJson(`${origin}/wtarg/v1/manifest`, 256 * 1024, startupTimeout), applicationVersion);
         const read = releaseReader(origin, manifest);
         const bundled = manifest.resources.bootstrap.sha256 === meta('wtarg-bootstrap-sha256');
-        const [payload, identities] = await Promise.all([bundled ? null : read('bootstrap'), read('identities')]);
+        const [payload, identities] = await Promise.all([
+            bundled ? null : read('bootstrap', deadline), read('identities', deadline),
+        ]);
         const staged = bundled ? [] : stageBootstrap(payload, applicationVersion);
         const data = bundled ? baseline : payload.data;
         for (const year of Object.keys(data.rankingsDatesIndex || {})) {
