@@ -113,7 +113,7 @@ def test_generated_site_loads_rankings_bundle_offline(offline_generated_site):
         driver.execute_script("window.restoreEntryFixture();")
 
         driver.execute_script('''
-            window.WTARG_DATA = {...window.WTARG_DATA, wtaSinglesWtn: {90123: 8.4}};
+            window.WTARG_DATA = {...window.WTARG_DATA, wtaSinglesWtn: {90123: 8.4, 90126: 10.1, 90127: 9.5}};
             window.readSharedWtaSnapshot = async resource => resource === 'rankings' ? {
                 date: window.WTARG_DATA.rankingsLatestDate,
                 rows: Array.from({length: 1000}, (_, index) => ({
@@ -126,6 +126,14 @@ def test_generated_site_loads_rankings_bundle_offline(offline_generated_site):
                     week: '2080-12-30', name: 'Cloudflare Entry Event', level: 'WTA 250',
                     country: 'ARG', surface: 'Outdoor Hard',
                     main: [{id: '90123', name: 'Shared Entry Player', country: 'ARG', rank: 17}], qualifying: [],
+                }, {
+                    player_list_path: '/tournaments/90114/weaker-field/2080/player-list',
+                    week: '2080-12-30', name: 'Weaker Field', level: 'WTA 500',
+                    main: [{id: '90126', name: 'Weaker Field Player'}], qualifying: [],
+                }, {
+                    player_list_path: '/tournaments/90115/stronger-field/2080/player-list',
+                    week: '2080-12-30', name: 'Stronger Field', level: 'WTA 500',
+                    main: [{id: '90127', name: 'Stronger Field Player'}], qualifying: [],
                 }, {
                     player_list_path: '/tournaments/90112/later-test/2081/player-list',
                     week: '2081-01-13', name: 'Later Entry Event', level: 'WTA 250',
@@ -156,6 +164,15 @@ def test_generated_site_loads_rankings_bundle_offline(offline_generated_site):
         ))
         assert shared_entry.find_element(By.CSS_SELECTOR, '.entry-menu-dot').get_attribute('title') == 'Hard court'
         assert shared_entry.find_element(By.CSS_SELECTOR, '.entry-menu-gm-value').text == '8.4'
+        assert driver.execute_script('''
+            const heading = document.querySelector('.entry-menu-week[data-entry-week="2080-12-30"]');
+            const names = [];
+            for (let item = heading.nextElementSibling; item?.classList.contains('entry-menu-item');
+                item = item.nextElementSibling) {
+                names.push(item.querySelector('.entry-menu-name').textContent);
+            }
+            return names;
+        ''') == ['Stronger Field', 'Weaker Field', 'Cloudflare Entry Event']
         shared_entry.click()
         wait.until(lambda current: 'Shared Entry Player' in current.find_element(By.ID, 'entry-body').text)
         strength = driver.find_element(By.CSS_SELECTOR, '#entry-strength .entry-gm-value')
