@@ -18,7 +18,7 @@ accepted WTARG release.
 
 Match History loads the accepted archive and adds permanent Argentine singles results observed by the
 shared Worker. WTA results use the existing shared collection, including verified late results from
-title catch-up. ITF uses the saved :15 and :45 drawsheets and continues polling a filled roster until
+title catch-up. ITF reuses saved drawsheets for an hour and continues polling a filled roster until
 the final results are reported. The Worker saves changed tournament snapshots and retains them after
 drawsheets expire. After the first load the browser requests only snapshots updated since its last read.
 The accepted record wins when both sources contain a match, preserving reviewed dates and ranking
@@ -55,7 +55,7 @@ using the existing Pages archive for older weeks.
 | WTA results, draws and titles | The shared live feed keeps its five-minute cadence. Completed singles results from observed WTA editions go to a separate durable archive. WTARG history and draw projections that require the native parser keep their existing collector. |
 | WTA entry lists and changes | Shared Cloudflare refresh every 30 minutes. WTARG can show verified pre-draw withdrawals from that snapshot alongside its saved records. |
 | WTA calendar and changes | Cloudflare refreshes at 10:00 and 20:00 Madrid time. The native collector combines it with WTARG's ITF and manual calendar data. |
-| ITF match history and singles draws | The Cloudflare drawsheet source starts at :15 and :45 every Madrid hour when enabled. The native collector reuses its saved responses for both history and brackets, and publishes them on the same cadence during rollout. |
+| ITF match history and singles draws | The Cloudflare queue starts at :15 and :45 every Madrid hour when enabled. Each valid drawsheet stays fresh for one hour, including unchanged responses. The native collector reuses the same saved drawsheet for history and brackets. |
 | ITF acceptance lists and withdrawals | Native collector at 06:00, 08:00 and 10:00 Madrid time, with the existing Wednesday withdrawal boundary. |
 | ITF calendar and changes | Native collector at 07:00 and 19:00 Madrid time. Replace the saved calendar after validating the complete provider response. |
 | ITF player details | Native collector at 02:00 Madrid time with the existing profile retry rules. |
