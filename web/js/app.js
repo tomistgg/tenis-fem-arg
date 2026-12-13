@@ -1,7 +1,6 @@
             const tournamentData = window.WTARG_DATA.tournaments;
             const _localScriptPromises = {};
             function _loadLocalScriptOnce(src) {
-                if (window.WTARG_READ_API) return window.WTARG_READ_API.loadBundle(src);
                 if (_localScriptPromises[src]) return _localScriptPromises[src];
                 _localScriptPromises[src] = new Promise((resolve, reject) => {
                     if (!src) {
@@ -11,7 +10,7 @@
                     const script = document.createElement('script');
                     const version = document.querySelector?.('meta[name="wtarg-baseline-version"]')?.content;
                     script.src = version ? src + (src.includes('?') ? '&' : '?') + 'v=' + version : src;
-                    const integrity = window.WTARG_DATA.baselineBundles?.[src];
+                    const integrity = window.WTARG_BUNDLED_INTEGRITY?.[src];
                     if (integrity) {
                         script.integrity = integrity;
                         script.crossOrigin = 'anonymous';
@@ -28,6 +27,11 @@
                     document.head.appendChild(script);
                 });
                 return _localScriptPromises[src];
+            }
+
+            function loadDataBundle(src) {
+                return window.WTARG_READ_API?.loadBundle(src).catch(() => _loadLocalScriptOnce(src)) ||
+                    _loadLocalScriptOnce(src);
             }
 
             const URL_STATE_TABS = new Set([
@@ -697,7 +701,7 @@
                     return Promise.resolve(historyData);
                 }
                 if (_historyDataPromise) return _historyDataPromise;
-                _historyDataPromise = _loadLocalScriptOnce('data/history_data_bundle.js')
+                _historyDataPromise = loadDataBundle('data/history_data_bundle.js')
                     .then(() => {
                         const d = window.__WTA_HISTORY_DATA__;
                         if (!Array.isArray(d)) throw new Error('History bundle did not initialize');
@@ -1949,7 +1953,7 @@
                     _rankingBundleCaches[file] = existing;
                     return Promise.resolve(existing);
                 }
-                _rankingBundlePromises[file] = _loadLocalScriptOnce(file)
+                _rankingBundlePromises[file] = loadDataBundle(file)
                     .then(() => {
                         const data = window[info.globalName];
                         if (!data || typeof data !== 'object') {

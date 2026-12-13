@@ -16,13 +16,22 @@ from unittest.mock import patch
 import requests
 
 from cloudflare.assess_import import ROOT, fingerprints, read_json
-from cloudflare.collector_client import CollectorClient, CollectorError
+from cloudflare.collector_client import PUBLIC_DRAW_READ, CollectorClient, CollectorError
 from cloudflare.prepare_read_release import digest, encoded, resources_from_site
 from cloudflare.source_checkpoint import unpack_sources, validate_manifest
 from cloudflare.verify_import_views import _instant
+from time_utils import utc_timestamp
 
 LOCAL = ROOT / "cloudflare/.local"
 HASH = re.compile(r"[a-f0-9]{64}")
+WTA_DRAW_EDITION = re.compile(r"https://www\.wtatennis\.com/tournaments/(\d+)/[a-z\d-]+/(\d{4})/player-list")
+HISTORY_PATH = "/wtarg/v1/match-history"
+HISTORY_START = "1970-01-01T00:00:00.000Z"
+SAVED_FEEDS = (
+    "/data/rankings", "/data/wta-calendar", "/wtarg/v1/itf-calendar", "/wtarg/v1/itf-entries",
+    "/wtarg/v1/itf-draws", "/wtarg/v1/wta-draws", "/wtarg/v1/itf-schedule", "/wtarg/v1/wta-schedule",
+    "/wtarg/v1/bjkc-results",
+)
 
 
 def _output_path(value: Path) -> Path:
@@ -73,6 +82,70 @@ def _public(client, application_version: str) -> dict:
     return manifest
 
 
+def _saved_draw_paths(feeds: dict, draw_info: dict) -> list[str]:
+    paths = set()
+    for source in ("itf", "wta"):
+        catalogue = feeds.get(f"/wtarg/v1/{source}-draws") or {}
+        for event in catalogue.get("tournaments", []):
+            key = event["key"]
+            if source == "wta":
+                match = WTA_DRAW_EDITION.fullmatch(key)
+                if not match:
+                    continue
+                key = "/".join(match.groups())
+            for kind in event["types"]:
+                path = f"/wtarg/v1/draw-results/{source}/{key}/{kind}"
+                if PUBLIC_DRAW_READ.fullmatch(path):
+                    paths.add(path)
+    for key in draw_info:
+        match = WTA_DRAW_EDITION.fullmatch(key)
+        if match:
+            path = f"/wtarg/v1/draw-results/wta/{'/'.join(match.groups())}"
+            if PUBLIC_DRAW_READ.fullmatch(path):
+                paths.add(path)
+    return sorted(paths)
+
+
+def _saved_match_history(client) -> dict:
+    events, through, after = [], "", ""
+    for _ in range(512):
+        page = client.call("GET", HISTORY_PATH, public=True,
+                           params={"updatedSince": HISTORY_START, "through": through, "after": after})
+        chunk, stamp, cursor = page.get("events"), page.get("through"), page.get("next")
+        if (not isinstance(chunk, list) or not isinstance(stamp, str) or not stamp.endswith("Z")
+                or through and stamp != through
+                or cursor is not None and (not isinstance(cursor, str) or cursor <= after)
+                or any(not isinstance(event, dict) or not isinstance(event.get("scope"), str)
+                       or not isinstance(event.get("rows"), list) for event in chunk)):
+            raise ValueError("The public match history backup is incomplete.")
+        _instant(stamp)
+        events.extend(chunk)
+        through = stamp
+        if cursor is None:
+            return {"through": through, "events": events}
+        after = cursor
+    raise ValueError("The public match history backup exceeded its page limit.")
+
+
+def _copy_saved_feeds(client, site: Path, bootstrap: dict) -> None:
+    feeds = {path: client.call("GET", path, public=True).get("snapshot") for path in SAVED_FEEDS}
+    for path in _saved_draw_paths(feeds, bootstrap["data"].get("drawsTournamentInfo", {})):
+        feeds[path] = client.call("GET", path, public=True).get("snapshot")
+    feeds[HISTORY_PATH] = _saved_match_history(client)
+    saved_at = utc_timestamp()
+    for path, snapshot in feeds.items():
+        if snapshot is None:
+            continue
+        if not isinstance(snapshot, dict):
+            raise ValueError("A public website backup is invalid.")
+        target = site / f"data/live{path}.json"
+        target.parent.mkdir(parents=True, exist_ok=True)
+        content = encoded({"saved_at": saved_at, "snapshot": snapshot})
+        if len(content) > 16 * 1024 * 1024:
+            raise ValueError("A public website backup exceeded its size limit.")
+        target.write_bytes(content)
+
+
 def prepare(output: Path | None = None, client=None, *, renderer=None) -> dict:
     from html_generator import frontend_application_version
 
@@ -115,6 +188,7 @@ def prepare(output: Path | None = None, client=None, *, renderer=None) -> dict:
         entry_backup = staged / "data/wta-entry-lists.json"
         entry_backup.parent.mkdir(parents=True, exist_ok=True)
         entry_backup.write_bytes(encoded(entry_snapshot))
+    _copy_saved_feeds(client, staged, resources["bootstrap"])
     if os.environ.get("WTARG_POINTS_ENABLED") == "1":
         from cloudflare.ranking_assets import read_points_assets
         from points_archive import install_points_archive
