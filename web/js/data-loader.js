@@ -8,6 +8,7 @@
         return;
     }
     global.WTARG_DATA = Object.freeze(baseline);
+    global.WTARG_BUNDLED_INTEGRITY = baseline.baselineBundles || {};
     delete global.__WTARG_GENERATED_DATA__;
     const HASH = /^[a-f0-9]{64}$/;
     const MAX_BYTES = 32 * 1024 * 1024;
@@ -123,6 +124,66 @@
         return snapshot;
     }
 
+    const savedLiveUrl = path => new URL('data/live' + path + '.json', document.baseURI);
+    const savedLiveCache = 'wtarg-live-data-v1';
+
+    async function readRememberedSnapshot(path) {
+        try {
+            const cache = await global.caches.open(savedLiveCache);
+            return await (await cache.match(savedLiveUrl(path)))?.json();
+        } catch {
+            return null;
+        }
+    }
+
+    async function rememberSnapshot(path, snapshot, savedAt = new Date().toISOString()) {
+        try {
+            const cache = await global.caches.open(savedLiveCache);
+            await cache.put(savedLiveUrl(path), new Response(JSON.stringify({saved_at: savedAt, snapshot})));
+        } catch { /* The website copy is available without browser storage. */ }
+    }
+
+    async function readSavedSnapshot(path, limit, valid) {
+        const [remembered, bundled] = await Promise.all([
+            readRememberedSnapshot(path), fetchJson(savedLiveUrl(path), limit, 3000).catch(() => null),
+        ]);
+        const stamp = ({snapshot, saved_at}) =>
+            Date.parse(snapshot.fetched_at || snapshot.saved_at || snapshot.date || snapshot.through || saved_at);
+        const copies = [remembered, bundled].filter(copy => copy && valid(copy.snapshot));
+        const latest = copies.sort((a, b) => stamp(b) - stamp(a))[0];
+        if (latest && latest === bundled) await rememberSnapshot(path, latest.snapshot, latest.saved_at);
+        return latest?.snapshot || null;
+    }
+
+    async function readPublicSnapshot(config, path, limit, valid) {
+        const live = await Promise.resolve().then(() => fetchJson(`${apiOrigin(config)}${path}`, limit, 6000))
+            .then(response => response?.snapshot).catch(() => null);
+        if (!valid(live)) return readSavedSnapshot(path, limit, valid);
+        await rememberSnapshot(path, live);
+        return live;
+    }
+
+    async function readSavedRankingWeeks() {
+        try {
+            const cache = await global.caches.open(savedLiveCache);
+            return {dates: (await cache.keys()).flatMap(({url}) => {
+                const match = /\/data\/live\/data\/rankings\/(\d{4}-\d{2}-\d{2})\.json$/.exec(url);
+                return match ? [match[1]] : [];
+            })};
+        } catch {
+            return null;
+        }
+    }
+
+    const validRankingSnapshot = value => Array.isArray(value?.rows) && Number.isFinite(Date.parse(value.date));
+    const isCalendarSnapshot = version => value => value?.schema_version === version && Array.isArray(value.items) &&
+        Number.isFinite(Date.parse(value.fetched_at));
+    const savedFeedChecks = {
+        rankings: validRankingSnapshot, calendar: isCalendarSnapshot(2), itfCalendar: isCalendarSnapshot(1),
+        itfEntries: value => value?.schema_version === 1 && Array.isArray(value.models),
+        bjkc: value => Array.isArray(value?.ties),
+    };
+
     global.readSharedWtaSnapshot = function readSharedWtaSnapshot(resource) {
         const path = { entries: '/entry-lists', rankings: '/data/rankings', calendar: '/data/wta-calendar',
             itfCalendar: '/wtarg/v1/itf-calendar', itfEntries: '/wtarg/v1/itf-entries',
@@ -134,10 +195,18 @@
         if (!path || !config) return Promise.resolve(null);
         const previous = sharedReads.get(resource);
         if (previous && Date.now() - previous.started < 120000) return previous.pending;
-        const live = Promise.resolve().then(() => fetchJson(`${apiOrigin(config)}${path}`, 2 * 1024 * 1024, 6000))
-            .then(response => record(response?.snapshot) ? response.snapshot : null)
-            .catch(() => null);
-        const pending = resource === 'entries' ? live.then(keepWtaEntries) : live;
+        const valid = savedFeedChecks[resource] ||
+            (/^\d{4}-\d{2}-\d{2}$/.test(resource) ? value => validRankingSnapshot(value) && value.date === resource : null);
+        let pending;
+        if (valid) {
+            pending = readPublicSnapshot(config, path, 2 * 1024 * 1024, valid);
+        } else {
+            pending = Promise.resolve().then(() => fetchJson(`${apiOrigin(config)}${path}`, 2 * 1024 * 1024, 6000))
+                .then(response => record(response?.snapshot) ? response.snapshot : null)
+                .catch(() => null);
+            if (resource === 'entries') pending = pending.then(keepWtaEntries);
+            if (resource === 'rankingWeeks') pending = pending.then(snapshot => snapshot || readSavedRankingWeeks());
+        }
         sharedReads.set(resource, {pending, started: Date.now()});
         return pending;
     };
@@ -153,55 +222,49 @@
             if (wta) path = `wta/${wta[1]}/${wta[2]}${hasLiveWtaDraw ? '/' + type : ''}`;
         }
         if (!path) return null;
-        try {
-            const response = await fetchJson(`${apiOrigin(config)}/wtarg/v1/draw-results/${path}`, 256 * 1024, 6000);
-            const snapshot = response?.snapshot;
-            if (!Array.isArray(snapshot?.matches) || !Number.isFinite(Date.parse(snapshot.fetched_at))) return null;
-            return { ...snapshot, matches: snapshot.matches.filter(match => record(match) &&
-                typeof match.winner === 'string' && typeof match.loser === 'string' && typeof match.score === 'string') };
-        } catch {
-            return null;
-        }
+        const snapshot = await readPublicSnapshot(config, `/wtarg/v1/draw-results/${path}`, 256 * 1024,
+            value => Array.isArray(value?.matches) && Number.isFinite(Date.parse(value.fetched_at)));
+        return snapshot && { ...snapshot, matches: snapshot.matches.filter(match => record(match) &&
+            typeof match.winner === 'string' && typeof match.loser === 'string' && typeof match.score === 'string') };
     };
 
     global.readLiveDrawCatalogue = async function readLiveDrawCatalogue(source) {
         const config = meta('wtarg-api');
         if (!config || !['itf', 'wta'].includes(source)) return null;
-        try {
-            const response = await fetchJson(`${apiOrigin(config)}/wtarg/v1/${source}-draws`, 128 * 1024, 6000);
-            const tournaments = response?.snapshot?.tournaments;
-            if (!Array.isArray(tournaments)) return null;
+        const snapshot = await readPublicSnapshot(config, `/wtarg/v1/${source}-draws`, 128 * 1024,
+            value => Array.isArray(value?.tournaments));
+        if (snapshot) {
             const key = source === 'itf' ? /^w-itf-[a-z]{3}-\d{4}-\d{1,6}$/ :
                 /^https:\/\/www\.wtatennis\.com\/tournaments\/[1-9]\d{0,9}\/[a-z\d-]+\/\d{4}\/player-list$/;
             const types = source === 'itf' ? ['QS', 'MDS'] : ['QS', 'MDS', 'MDD'];
-            return tournaments.filter(event => record(event) && key.test(event.key) &&
+            const today = Date.parse(new Intl.DateTimeFormat('en-CA', {timeZone: 'Europe/Madrid',
+                year: 'numeric', month: '2-digit', day: '2-digit'}).format(new Date()) + 'T00:00:00Z');
+            return snapshot.tournaments.filter(event => record(event) && key.test(event.key) &&
                 typeof event.name === 'string' && typeof event.country === 'string' &&
                 /^\d{4}-\d{2}-\d{2}$/.test(event.start_date) && Number.isFinite(Date.parse(event.start_date)) &&
+                Date.parse(event.end_date) >= today - 86400000 && Date.parse(event.start_date) <= today + 2 * 86400000 &&
                 Array.isArray(event.types) && event.types.length && event.types.every(type => types.includes(type)));
-        } catch {
-            return null;
         }
+        return null;
     };
     global.readLiveItfDraws = () => global.readLiveDrawCatalogue('itf');
 
     global.readLiveScheduleRosters = async function readLiveScheduleRosters(source) {
         const config = meta('wtarg-api');
         if (!config || !['itf', 'wta'].includes(source)) return null;
-        try {
-            const response = await fetchJson(`${apiOrigin(config)}/wtarg/v1/${source}-schedule`, 256 * 1024, 6000);
-            const rosters = response?.snapshot?.rosters;
-            if (!Array.isArray(rosters) || rosters.length > 256) return null;
+        const snapshot = await readPublicSnapshot(config, `/wtarg/v1/${source}-schedule`, 256 * 1024,
+            value => Array.isArray(value?.rosters) && value.rosters.length <= 256);
+        if (snapshot) {
             const key = source === 'itf' ? /^w-itf-[a-z]{3}-\d{4}-\d{1,6}$/ :
                 /^https:\/\/www\.wtatennis\.com\/tournaments\/[1-9]\d{0,9}\/[a-z\d-]+\/\d{4}\/player-list$/;
-            return rosters.filter(draw => record(draw) && key.test(draw.key) &&
+            return snapshot.rosters.filter(draw => record(draw) && key.test(draw.key) &&
                 /^\d{4}-\d{2}-\d{2}$/.test(draw.start_date) && Number.isFinite(Date.parse(draw.start_date)) &&
                 ['MDS', 'QS'].includes(draw.type) && typeof draw.name === 'string' && typeof draw.complete === 'boolean' &&
                 typeof draw.country === 'string' && Array.isArray(draw.players) && draw.players.length <= 256 &&
                 draw.players.every(player => record(player) && /^[1-9]\d{0,14}$/.test(player.id) &&
                     typeof player.name === 'string' && player.name.trim()));
-        } catch {
-            return null;
         }
+        return null;
     };
     global.readLiveItfSchedule = () => global.readLiveScheduleRosters('itf');
 
@@ -209,11 +272,24 @@
     const historyEvents = new Map();
     let savedHistory = [];
     let pendingHistoryUpdates;
+    const historyPath = '/wtarg/v1/match-history';
+    const validHistoryBackup = value => Number.isFinite(Date.parse(value?.through)) && Array.isArray(value?.events) &&
+        value.events.every(event => typeof event?.scope === 'string' && Array.isArray(event.rows));
 
     const historyRows = rows => rows.filter(row => record(row) && ['WTA', 'ITF'].includes(row.MATCH_TYPE) &&
         typeof row._matchId === 'string' && typeof row.TOURNAMENT_ID === 'string' &&
         /^\d{4}-\d{2}-\d{2}$/.test(row.DATE) && typeof row.SCORE === 'string' &&
         (row._winnerCountry === 'ARG' || row._loserCountry === 'ARG'));
+
+    async function restoreSavedHistory() {
+        const snapshot = await readSavedSnapshot(historyPath, 16 * 1024 * 1024, validHistoryBackup);
+        if (!snapshot) return;
+        for (const {scope, rows} of snapshot.events) {
+            historyEvents.set(scope, {serialized: JSON.stringify(rows), rows: historyRows(rows)});
+        }
+        savedHistory = [...historyEvents.values()].flatMap(event => event.rows);
+        historyThrough = snapshot.through;
+    }
 
     async function readHistoryUpdates(origin) {
         // A small overlap also covers an edition changing while older pages are loading.
@@ -222,7 +298,7 @@
         let through = '', after = '';
         do {
             const query = new URLSearchParams({ updatedSince: since, through, after });
-            const page = await fetchJson(`${origin}/wtarg/v1/match-history?${query}`, 1500000, 6000);
+            const page = await fetchJson(`${origin}${historyPath}?${query}`, 1500000, 6000);
             if (!Array.isArray(page?.events)) {
                 if (!historyThrough && !after && Array.isArray(page?.rows)) return null;
                 throw new Error('Invalid match history updates.');
@@ -245,6 +321,8 @@
         if (changes.size) {
             for (const [scope, event] of changes) historyEvents.set(scope, event);
             savedHistory = [...historyEvents.values()].flatMap(event => event.rows);
+            await rememberSnapshot(historyPath,
+                {through, events: [...historyEvents].map(([scope, event]) => ({scope, rows: event.rows}))});
         }
         historyThrough = through;
         return savedHistory;
@@ -257,12 +335,16 @@
         try {
             const origin = apiOrigin(config);
             pendingHistoryUpdates ||= (async () => {
+                if (!historyThrough) await restoreSavedHistory();
                 const first = !historyThrough;
                 const saved = await readHistoryUpdates(origin);
                 // New visitors share cached archive pages through midnight and then load today's changes.
                 return first && saved ? readHistoryUpdates(origin).catch(() => saved) : saved;
             })().finally(() => { pendingHistoryUpdates = null; });
-            const saved = await pendingHistoryUpdates;
+            const saved = await pendingHistoryUpdates.catch(error => {
+                if (!historyThrough) throw error;
+                return savedHistory;
+            });
             const rows = saved ? [...saved] : [];
             if (!saved) {
                 // Older Workers still expose the original start-date pagination.
@@ -293,7 +375,7 @@
             }
             return rows;
         } catch {
-            return null;
+            return savedHistory.length ? savedHistory : null;
         }
     };
 

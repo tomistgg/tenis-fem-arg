@@ -680,7 +680,8 @@ def test_generated_site_loads_rankings_bundle_offline(offline_generated_site):
                     rows: [entry(wta, 'Fixture Removed', 'MAIN'), entry(itf, 'Fixture Ranked', 'ALT'),
                         entry(empty, 'Fixture Ranked', 'MAIN')],
                 });
-                window.readSharedWtaSnapshot = async () => ({saved_at: now.toISOString(), models: [
+                const savedAt = new Date(+now - 3 * 3600000).toISOString();
+                window.readSharedWtaSnapshot = async () => ({saved_at: savedAt, models: [
                     {player_list_path: wtaPath, week, name: 'Fixture Open', level: 'WTA 125', country: 'PER',
                         verified: {main: true}, main: [{id: '90001', name: 'Fixture Ranked', country: 'ARG'}],
                         qualifying: []},
@@ -856,6 +857,65 @@ def test_generated_site_loads_rankings_bundle_offline(offline_generated_site):
         assert live_views == {
             "planner": True, "livePoints": 1, "first": "Fixture Pro", "results": 1,
             "debuts": ["Fixture Ace Debuted together", "Fixture Pro Debuted together"],
+        }
+
+        driver.get(f"http://127.0.0.1:{server.server_port}/app.html?outage=1#rankings")
+        saved_views = driver.execute_async_script(r'''
+            const done = arguments[arguments.length - 1];
+            (async () => {
+                await window.__WTARG_APP_READY__;
+                document.querySelector('meta[name=wtarg-api]').content = location.origin;
+                const now = new Date();
+                const today = new Intl.DateTimeFormat('en-CA', {timeZone: 'Europe/Madrid', year: 'numeric',
+                    month: '2-digit', day: '2-digit'}).format(now);
+                const key = 'w-itf-per-2026-003', matchId = 'outage-history';
+                const drawPath = '/wtarg/v1/draw-results/itf/' + key + '/QS';
+                const draw = {fetched_at: now.toISOString(), matches: [{winner: 'One', loser: 'Two', score: '6-4'}]};
+                const saved = {
+                    '/data/rankings': {date: '2026-07-27', rows: [{name: 'Saved Ranked Player'}]},
+                    '/data/wta-calendar': {schema_version: 2, fetched_at: now.toISOString(),
+                        items: [{city: 'Saved Calendar City'}]},
+                    '/wtarg/v1/itf-draws': {tournaments: [{key, name: 'W35 Lima', country: 'PER',
+                        start_date: today, end_date: today, types: ['QS']}]},
+                    '/wtarg/v1/match-history': {through: now.toISOString(), events: [{scope: key, rows: [
+                        {MATCH_TYPE: 'ITF', TOURNAMENT_ID: '123', DATE: today,
+                            SCORE: '6-4', _matchId: matchId, _winnerCountry: 'ARG'},
+                    ]}]},
+                };
+                const originalFetch = window.fetch;
+                const json = body => new Response(JSON.stringify(body),
+                    {headers: {'Content-Type': 'application/json'}});
+                let drawLive = true;
+                window.fetch = async (target, options) => {
+                    const path = new URL(target, document.baseURI).pathname;
+                    if (path === drawPath && drawLive) return json({snapshot: draw});
+                    if (path.startsWith('/data/live/')) {
+                        const snapshot = saved[path.slice('/data/live'.length, -'.json'.length)];
+                        if (snapshot) return json({saved_at: now.toISOString(), snapshot});
+                        throw new TypeError('Fixture website copy unavailable');
+                    }
+                    if (path in saved || path === drawPath) {
+                        throw new TypeError('Fixture Worker unavailable');
+                    }
+                    return originalFetch(target, options);
+                };
+                const [rankings, calendar, catalogue, history, receivedDraw] = await Promise.all([
+                    window.readSharedWtaSnapshot('rankings'), window.readSharedWtaSnapshot('calendar'),
+                    window.readLiveItfDraws(), window.readLiveMatchHistory(), window.readLiveDrawResults(key, 'QS'),
+                ]);
+                drawLive = false;
+                const rememberedDraw = await window.readLiveDrawResults(key, 'QS');
+                return {
+                    rankings: rankings?.rows[0]?.name, calendar: calendar?.items[0]?.city,
+                    catalogue: catalogue?.[0]?.key, history: history?.[0]?._matchId,
+                    rememberedDraw: receivedDraw?.matches[0]?.score === '6-4' &&
+                        rememberedDraw?.matches[0]?.score === '6-4',
+                };
+            })().then(done).catch(error => done({error: String(error)}));
+        ''')
+        assert saved_views == {
+            "rankings": "Saved Ranked Player", "calendar": "Saved Calendar City", "catalogue": "w-itf-per-2026-003",
+            "history": "outage-history", "rememberedDraw": True,
         }
 
         messages = "\n".join(entry["message"] for entry in driver.get_log("browser"))

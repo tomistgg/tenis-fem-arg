@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import threading
 import time
 from urllib.parse import urlsplit
@@ -11,7 +12,15 @@ from urllib.parse import urlsplit
 import requests
 
 PRIVATE = "/wtarg/internal/v1"
-PUBLIC_READS = {"/wtarg/v1/manifest", "/data/rankings", "/data/wta-calendar", "/entry-lists"}
+PUBLIC_READS = {
+    "/wtarg/v1/manifest", "/data/rankings", "/data/wta-calendar", "/entry-lists",
+    "/wtarg/v1/itf-calendar", "/wtarg/v1/itf-entries", "/wtarg/v1/match-history", "/wtarg/v1/bjkc-results",
+    "/wtarg/v1/itf-draws", "/wtarg/v1/wta-draws", "/wtarg/v1/itf-schedule", "/wtarg/v1/wta-schedule",
+}
+PUBLIC_DRAW_READ = re.compile(
+    r"/wtarg/v1/draw-results/(?:itf/w-itf-[a-z]{3}-\d{4}-\d{1,6}/(?:MDS|QS)"
+    r"|wta/[1-9]\d{0,9}/\d{4}(?:/(?:MDS|QS|MDD))?)",
+)
 MAX_RESPONSE = 1_900_000
 LEASE_ERRORS = (
     "Collector lease expired or changed.",
@@ -85,11 +94,14 @@ class CollectorClient:
         return cls(os.environ.get("WTARG_API_URL", ""), os.environ.get("WTARG_COLLECTOR_TOKEN", ""))
 
     def call(self, method: str, path: str, payload: dict | None = None, *, fenced: bool = True,
-             public: bool = False):
+             public: bool = False, params: dict[str, str] | None = None):
         if not path.startswith("/") or "?" in path or "#" in path or ".." in path:
             raise ValueError("Invalid private collector route.")
-        if public and (method != "GET" or path not in PUBLIC_READS):
+        if public and (method != "GET" or path not in PUBLIC_READS and not PUBLIC_DRAW_READ.fullmatch(path)):
             raise ValueError("The collector may only use its approved public read routes.")
+        if params is not None and (not public or path != "/wtarg/v1/match-history"
+                                   or params.keys() - {"updatedSince", "through", "after"}):
+            raise ValueError("Invalid public match history parameters.")
         route = "/source/blobs/{checksum}" if path.startswith("/source/blobs/") else path
         operation = f"{method} {route}"
         body = dict(payload or {})
@@ -105,6 +117,7 @@ class CollectorClient:
                                  timeout=(10, 30), stream=True, allow_redirects=False,
                                  headers={**({"Authorization": "Bearer " + self._token} if not public else {}),
                                           "Accept": "application/json", "Content-Type": "application/json"},
+                                 **({"params": params} if params is not None else {}),
                                  **({"data": encoded} if method != "GET" else {})) as response:
                 status = response.status_code
                 if status in {401, 403}:

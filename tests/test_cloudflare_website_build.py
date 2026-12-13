@@ -15,6 +15,8 @@ APP = "a" * 64
 REVISION = "b" * 40
 STAMP = "2026-11-15T00:00:00+00:00"
 ORIGIN = "https://tennis-wta-api.example.workers.dev"
+DRAW_PATH = "/wtarg/v1/draw-results/itf/w-itf-per-2026-003/QS"
+HISTORY_THROUGH = "2026-11-15T00:05:00.000Z"
 
 
 def public_resources():
@@ -39,14 +41,28 @@ class Client:
         self.entry_snapshot = {"saved_at": STAMP, "models": [
             {"week": "2027-01-04", "name": "WTA Auckland", "main": [{"id": "123", "name": "Example"}]},
         ]}
+        self.saved_feeds = {
+            "/data/rankings": {"date": "2026-11-09", "rows": [{"id": "123"}]},
+            "/data/wta-calendar": {"schema_version": 2, "fetched_at": STAMP, "items": []},
+            "/wtarg/v1/itf-draws": {"tournaments": [{"key": "w-itf-per-2026-003", "types": ["QS"]}]},
+            DRAW_PATH: {"fetched_at": STAMP, "matches": [{"winner": "Example"}]},
+        }
 
-    def call(self, method, path, payload=None, *, fenced=True, public=False):
+    def call(self, method, path, payload=None, *, fenced=True, public=False, params=None):
         self.calls.append((method, path, public))
         assert method == "GET", "A website build must never acquire a lease or mutate remote state"
         assert payload is None
         if public:
             if path == "/entry-lists":
                 return {"snapshot": copy.deepcopy(self.entry_snapshot)}
+            if path == website.HISTORY_PATH:
+                if not params["after"]:
+                    assert not params["through"]
+                    return {"through": HISTORY_THROUGH, "next": "first", "events": [{"scope": "first", "rows": []}]}
+                assert params["through"] == HISTORY_THROUGH and params["after"] == "first"
+                return {"through": HISTORY_THROUGH, "next": None, "events": [{"scope": "second", "rows": []}]}
+            if path in website.SAVED_FEEDS or path == DRAW_PATH:
+                return {"snapshot": copy.deepcopy(self.saved_feeds.get(path))}
             assert path == "/wtarg/v1/manifest"
             self.public_reads += 1
             result = self.public_after if self.public_reads > 1 and self.public_after else self.manifest
@@ -103,6 +119,13 @@ def test_website_build_restores_exact_accepted_bytes_using_get_requests_only(inp
     assert all(method == "GET" for method, _, _ in inputs["client"].calls)
     assert inputs["client"].public_reads >= 2
     assert json.loads((output / "data/wta-entry-lists.json").read_bytes()) == inputs["client"].entry_snapshot
+    for path in ("/data/rankings", "/data/wta-calendar", "/wtarg/v1/itf-draws", DRAW_PATH):
+        assert json.loads((output / f"data/live{path}.json").read_bytes())["snapshot"] == (
+            inputs["client"].saved_feeds[path]
+        )
+    history = json.loads((output / f"data/live{website.HISTORY_PATH}.json").read_bytes())["snapshot"]
+    assert history["through"] == HISTORY_THROUGH
+    assert [event["scope"] for event in history["events"]] == ["first", "second"]
     assert not (output / "data/settings.json").exists()
 
 

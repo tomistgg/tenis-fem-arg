@@ -278,8 +278,7 @@
         const attempt = active;
         const [wta, itf, itfEntries, wtaRosters, rankings] = await attempt;
         if (attempt !== active || _currentTabName !== 'upcoming') return;
-        const age = Date.now() - Date.parse(wta?.saved_at);
-        if (Array.isArray(wta?.models) && age >= 0 && age < 7200000) savedWta = wta;
+        if (Array.isArray(wta?.models) && Date.parse(wta.saved_at) <= Date.now()) savedWta = wta;
         if (itf) savedItf = itf;
         if (itfEntries?.schema_version === 1 && Array.isArray(itfEntries.models)) savedItfEntries = itfEntries;
         if (wtaRosters) savedWtaRosters = wtaRosters;
