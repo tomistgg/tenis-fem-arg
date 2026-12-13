@@ -5304,6 +5304,7 @@ var quote = (name) => `"${name}"`;
 var journalScope = (jobId, batchId) => `${jobId}:${String(batchId).padStart(6, "0")}`;
 var fence = "EXISTS (SELECT 1 FROM wtarg_jobs WHERE job_key = ? AND lease_token = ? AND lease_until > ? AND job_expires_at > ? AND json_extract(payload_json, '$.jobId') = ?) AND NOT EXISTS (SELECT 1 FROM wta_snapshots WHERE kind='wtarg:admin_lock' AND scope='global')";
 var fenceValues = (body, now) => [JOB_KEY, body.leaseToken, now, now, body.jobId];
+var totalsMatch = "(SELECT payload_json FROM wta_snapshots WHERE kind='wtarg:delta_totals' AND scope=?) IS ?";
 function validIdentity(body) {
   if (!object4(body) || !/^[A-Za-z0-9-]{1,44}$/.test(body.jobId || "") || typeof body.leaseToken !== "string" || body.leaseToken.length < 16 || body.leaseToken.length > 200) {
     throw failure2("Invalid collector job identity.", 400);
@@ -5353,9 +5354,11 @@ function mutation(db, table, schema, row, key) {
   const update = schema.columns.filter((name) => !schema.keys.includes(name));
   return db.prepare(`INSERT INTO ${quote(table)} (${schema.columns.map(quote).join(",")}) VALUES (` + schema.columns.map(() => "?").join(",") + `) ON CONFLICT (${schema.keys.map(quote).join(",")}) ` + (update.length ? "DO UPDATE SET " + update.map((name) => `${quote(name)}=excluded.${quote(name)}`).join(",") : "DO NOTHING")).bind(...schema.columns.map((name) => row[name]));
 }
-function guardBatch(db, body, now, scope, totals, operations, schemas, expected) {
-  const checks = operations.map((operation, index) => predicate(operation.table, schemas.get(operation.table), operation[expected], operation.key, index));
-  return db.prepare("WITH expected(rows) AS (VALUES (?)) INSERT INTO wta_snapshots(kind,scope,payload_json,fetched_at,expires_at) SELECT 'wtarg:delta_guard',?,CASE WHEN " + fence + " AND (SELECT payload_json FROM wta_snapshots WHERE kind='wtarg:delta_totals' AND scope=?) IS ? AND " + checks.map((check) => check.sql).join(" AND ") + " THEN '{}' ELSE '[' END,?,NULL FROM expected").bind(
+function rowChecks(operations, schemas, expected) {
+  return operations.map((operation, index) => predicate(operation.table, schemas.get(operation.table), operation[expected], operation.key, index));
+}
+function guardBatch(db, body, now, scope, totals, checks) {
+  return db.prepare("WITH expected(rows) AS (VALUES (?)) INSERT INTO wta_snapshots(kind,scope,payload_json,fetched_at,expires_at) SELECT 'wtarg:delta_guard',?,CASE WHEN " + fence + " AND " + totalsMatch + " AND " + checks.map((check) => check.sql).join(" AND ") + " THEN '{}' ELSE '[' END,?,NULL FROM expected").bind(
     json(checks.map((check) => check.values)),
     scope,
     ...fenceValues(body, now),
@@ -5363,6 +5366,15 @@ function guardBatch(db, body, now, scope, totals, operations, schemas, expected)
     totals.raw,
     new Date(now).toISOString()
   );
+}
+async function batchStateAfterFailure(db, body, now, totals, checks) {
+  const rowMatches = checks.map((check, index) => `(${check.sql}) AS row_${index}`);
+  const result = await db.prepare(`WITH expected(rows) AS (VALUES (?)) SELECT (${fence}) AS fence_matches, (${totalsMatch}) AS totals_match, ${rowMatches.join(", ")} FROM expected`).bind(json(checks.map((check) => check.values)), ...fenceValues(body, now), body.jobId, totals.raw).first();
+  return {
+    fenceMatches: !!result.fence_matches,
+    totalsMatch: !!result.totals_match,
+    mismatchedRows: body.operations.flatMap(({ table }, index) => result[`row_${index}`] ? [] : [{ table, index }])
+  };
 }
 async function deltaJournal(db, jobId) {
   if (!/^[A-Za-z0-9-]{1,44}$/.test(jobId || "")) throw failure2("Invalid collector job identity.", 400);
@@ -5428,7 +5440,8 @@ async function applyDelta(db, body, now = Date.now(), approvedBudget = null) {
     if (seen.has(identity)) throw failure2("Repeated row in canonical batch.", 400);
     seen.add(identity);
   }
-  const statements = [guardBatch(db, body, now, scope, totals, body.operations, schemas, "before")];
+  const checks = rowChecks(body.operations, schemas, "before");
+  const statements = [guardBatch(db, body, now, scope, totals, checks)];
   for (const operation of body.operations) {
     const schema = schemas.get(operation.table);
     statements.push(mutation(db, operation.table, schema, operation.after, operation.key));
@@ -5443,7 +5456,15 @@ async function applyDelta(db, body, now = Date.now(), approvedBudget = null) {
   statements.push(db.prepare("DELETE FROM wta_snapshots WHERE kind='wtarg:delta_guard' AND scope=?").bind(scope));
   try {
     await db.batch(statements);
-  } catch {
+  } catch (error) {
+    const afterFailure = await batchStateAfterFailure(db, body, now, totals, checks).catch(() => null);
+    console.error("WTARG canonical batch failed", {
+      jobId: body.jobId,
+      batchId: body.batchId,
+      tables: [...schemas.keys()],
+      databaseError: String(error?.cause?.message || error?.message || error).slice(0, 512),
+      afterFailure
+    });
     throw failure2("Canonical batch conflicted with the current rows or collector lease.");
   }
   return { applied: true, batchId: body.batchId };
@@ -5470,7 +5491,8 @@ async function rollbackDelta(db, body, now = Date.now()) {
     validateOperation(operation, schema, true);
     mutations.push(mutation(db, operation.table, schema, operation.before, operation.key));
   }
-  const statements = [guardBatch(db, body, now, last.scope, totals, last.operations, schemas, "after"), ...mutations];
+  const checks = rowChecks(last.operations, schemas, "after");
+  const statements = [guardBatch(db, body, now, last.scope, totals, checks), ...mutations];
   statements.push(db.prepare("DELETE FROM wta_snapshots WHERE kind=? AND scope=?").bind(KIND7, last.scope));
   statements.push(writeTotals(db, body.jobId, {
     batches: totals.batches - 1,

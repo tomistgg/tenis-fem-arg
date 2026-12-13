@@ -21,6 +21,7 @@ const fence = "EXISTS (SELECT 1 FROM wtarg_jobs WHERE job_key = ? AND lease_toke
     "AND job_expires_at > ? AND json_extract(payload_json, '$.jobId') = ?) " +
     "AND NOT EXISTS (SELECT 1 FROM wta_snapshots WHERE kind='wtarg:admin_lock' AND scope='global')";
 const fenceValues = (body, now) => [JOB_KEY, body.leaseToken, now, now, body.jobId];
+const totalsMatch = "(SELECT payload_json FROM wta_snapshots WHERE kind='wtarg:delta_totals' AND scope=?) IS ?";
 
 function validIdentity(body) {
     if (!object(body) || !/^[A-Za-z0-9-]{1,44}$/.test(body.jobId || "") ||
@@ -87,18 +88,30 @@ function mutation(db, table, schema, row, key) {
         .bind(...schema.columns.map(name => row[name]));
 }
 
-function guardBatch(db, body, now, scope, totals, operations, schemas, expected) {
-    const checks = operations.map((operation, index) =>
+function rowChecks(operations, schemas, expected) {
+    return operations.map((operation, index) =>
         predicate(operation.table, schemas.get(operation.table), operation[expected], operation.key, index));
+}
+
+function guardBatch(db, body, now, scope, totals, checks) {
     // Validate the starting image for every distinct row. The schema has no cascading writes.
     // The JSON validity constraint aborts the transaction if any precondition fails.
     return db.prepare("WITH expected(rows) AS (VALUES (?)) " +
         "INSERT INTO wta_snapshots(kind,scope,payload_json,fetched_at,expires_at) " +
         "SELECT 'wtarg:delta_guard',?,CASE WHEN " + fence +
-        " AND (SELECT payload_json FROM wta_snapshots WHERE kind='wtarg:delta_totals' AND scope=?) IS ? AND " +
+        " AND " + totalsMatch + " AND " +
         checks.map(check => check.sql).join(" AND ") + " THEN '{}' ELSE '[' END,?,NULL FROM expected")
         .bind(json(checks.map(check => check.values)), scope, ...fenceValues(body, now), body.jobId, totals.raw,
             new Date(now).toISOString());
+}
+
+async function batchStateAfterFailure(db, body, now, totals, checks) {
+    const rowMatches = checks.map((check, index) => `(${check.sql}) AS row_${index}`);
+    const result = await db.prepare("WITH expected(rows) AS (VALUES (?)) SELECT " +
+        `(${fence}) AS fence_matches, (${totalsMatch}) AS totals_match, ${rowMatches.join(", ")} FROM expected`)
+        .bind(json(checks.map(check => check.values)), ...fenceValues(body, now), body.jobId, totals.raw).first();
+    return { fenceMatches: !!result.fence_matches, totalsMatch: !!result.totals_match,
+        mismatchedRows: body.operations.flatMap(({ table }, index) => result[`row_${index}`] ? [] : [{ table, index }]) };
 }
 
 export async function deltaJournal(db, jobId) {
@@ -180,7 +193,8 @@ export async function applyDelta(db, body, now = Date.now(), approvedBudget = nu
         if (seen.has(identity)) throw failure("Repeated row in canonical batch.", 400);
         seen.add(identity);
     }
-    const statements = [guardBatch(db, body, now, scope, totals, body.operations, schemas, "before")];
+    const checks = rowChecks(body.operations, schemas, "before");
+    const statements = [guardBatch(db, body, now, scope, totals, checks)];
     for (const operation of body.operations) {
         const schema = schemas.get(operation.table);
         statements.push(mutation(db, operation.table, schema, operation.after, operation.key));
@@ -192,7 +206,13 @@ export async function applyDelta(db, body, now = Date.now(), approvedBudget = nu
         operationBytes: totals.operationBytes + operationBytes }, now));
     statements.push(db.prepare("DELETE FROM wta_snapshots WHERE kind='wtarg:delta_guard' AND scope=?").bind(scope));
     try { await db.batch(statements); }
-    catch { throw failure("Canonical batch conflicted with the current rows or collector lease."); }
+    catch (error) {
+        const afterFailure = await batchStateAfterFailure(db, body, now, totals, checks).catch(() => null);
+        console.error("WTARG canonical batch failed", { jobId: body.jobId, batchId: body.batchId,
+            tables: [...schemas.keys()], databaseError: String(error?.cause?.message || error?.message || error).slice(0, 512),
+            afterFailure });
+        throw failure("Canonical batch conflicted with the current rows or collector lease.");
+    }
     return { applied: true, batchId: body.batchId };
 }
 
@@ -213,7 +233,8 @@ export async function rollbackDelta(db, body, now = Date.now()) {
         validateOperation(operation, schema, true);
         mutations.push(mutation(db, operation.table, schema, operation.before, operation.key));
     }
-    const statements = [guardBatch(db, body, now, last.scope, totals, last.operations, schemas, "after"), ...mutations];
+    const checks = rowChecks(last.operations, schemas, "after");
+    const statements = [guardBatch(db, body, now, last.scope, totals, checks), ...mutations];
     statements.push(db.prepare("DELETE FROM wta_snapshots WHERE kind=? AND scope=?").bind(KIND, last.scope));
     statements.push(writeTotals(db, body.jobId, { batches: totals.batches - 1, bytes: totals.bytes - payloadBytes,
         operations: Math.max(0, totals.operations - last.operations.length),

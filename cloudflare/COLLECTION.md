@@ -185,6 +185,16 @@ Count `http_403`, `http_429` and `html_blocks` as observed blocks. Report timeou
 observations separately. An interrupted or failed upload can leave a gap. The publisher reports upload failures
 in its GitHub run. The audit keeps only request metadata and allowed query fields.
 
+### Collector failure diagnostics
+
+For a failed normalized batch, search the private Worker logs for `WTARG canonical batch failed` and the
+collector job ID. The entry includes the database error, batch number, affected tables and a read-only
+check of the lease, journal totals and starting rows after the failure.
+
+The private D1 `wtarg:collector_diagnostic` snapshot uses the collector job ID as its scope. It includes the
+GitHub run ID, the failed phase and up to 8 KiB from the end of the collector log when native collection fails.
+The cleanup job expires these diagnostics after seven days.
+
 ### ITF drawsheet request log
 
 The Worker records each outbound drawsheet attempt, including retries, for 35 days. Each record
