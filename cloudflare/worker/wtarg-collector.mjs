@@ -2,6 +2,7 @@ import { acceptedWtargManifest, validWtargManifest, validateWtargResourceBacking
 import { applyDelta, rollbackDelta, deltaJournal, deltaSummary } from "./wtarg-delta.mjs";
 import { payloadBytes, storageCharge, wtargStorage, requireWtargStorage } from "./wtarg-storage.mjs";
 import { itfDrawSourceEnabled, readItfDrawSource } from "./itf-draw-source.mjs";
+import { saveNativeItfAudit } from "./itf-request-audit.mjs";
 import { rankingStrengthEnabled } from "./tournament-strength-store.mjs";
 import { RANKING_SOURCE_FILES, rankingSourceBlob, validRankingAssetRef, validateRankingAssets,
     validateRankingWeekIndex } from "./wtarg-ranking-assets.mjs";
@@ -98,6 +99,7 @@ async function immutablePut(db, kind, scope, value, body, now) {
 export function getWtargCollectorRoute(pathname) {
     if (pathname === "/wtarg/v1/status") return { operation: "status", method: "GET", public: true };
     if (pathname === "/wtarg/internal/v1/write-budget") return { operation: "write-budget", method: "GET", public: false };
+    if (pathname === "/wtarg/internal/v1/itf-request-audit") return { operation: "itf-request-audit", method: "POST", public: false };
     const draw = /^\/wtarg\/internal\/v1\/itf-drawsheet\/(\d{1,15}_[MQ]_[012])$/.exec(pathname);
     if (draw) return { operation: "itf-drawsheet", key: draw[1], method: "GET", public: false };
     const match = /^\/wtarg\/internal\/v1\/(claim|heartbeat|preflight|storage|stage|part|delta|rollback|commit|finish|pace|wtn|wtn-page|gc|source(?:\/blobs\/([a-f0-9]{64}))?)$/.exec(pathname);
@@ -939,6 +941,7 @@ export async function wtargCollectorResponse(request, env, headers = {}, now = D
         if (route.operation === "itf-drawsheet") return reply(await readItfDrawSource(db, env, route.key, now));
         if (route.operation === "source" && request.method === "GET") return reply(await privateSource(db, env, route, request));
         const body = await readBody(request);
+        if (route.operation === "itf-request-audit") return reply(await saveNativeItfAudit(db, env, body, now));
         if (route.operation === "claim") return reply(await claim(db, env, body, now));
         if (route.operation === "heartbeat") return reply(await heartbeat(db, body, now));
         if (route.operation === "preflight") return reply(await preflight(db, env, body, now));

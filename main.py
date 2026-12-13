@@ -48,6 +48,7 @@ from calendar_builder import (
     get_previous_monday,
 )
 from calendar_changes import update_calendar_change_history
+from cloudflare.itf_request_audit import audit_itf_browser, enable_itf_browser_audit
 from config import (
     ENTRY_LISTS_CACHE_FILE,
     ITF_ACCEPTANCE_STATE_FILE,
@@ -990,6 +991,7 @@ def create_driver():
     if uc is not None and os.getenv("USE_UNDETECTED_CHROME", "1").strip().lower() not in {"0", "false", "no"}:
         try:
             chrome_options = uc.ChromeOptions()
+            enable_itf_browser_audit(chrome_options)
             chrome_options.add_argument("--no-sandbox")
             chrome_options.add_argument("--disable-dev-shm-usage")
             chrome_options.add_argument("--disable-gpu")
@@ -1011,6 +1013,7 @@ def create_driver():
 
     if driver is None:
         chrome_options = Options()
+        enable_itf_browser_audit(chrome_options)
         chrome_options.add_argument("--headless=new")
         chrome_options.add_argument("--no-sandbox")
         chrome_options.add_argument("--disable-dev-shm-usage")
@@ -1041,7 +1044,7 @@ def create_driver():
     # The HTTP transport to ChromeDriver can still hang longer, so cap it too.
     if hasattr(driver, "command_executor") and hasattr(driver.command_executor, "client_config"):
         driver.command_executor.client_config.timeout = 20
-    return driver
+    return audit_itf_browser(driver)
 
 
 def _quit_driver(driver, operation="quit browser"):

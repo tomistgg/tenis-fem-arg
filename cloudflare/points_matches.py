@@ -10,6 +10,7 @@ from urllib.parse import urlencode
 
 import requests
 
+from cloudflare.itf_request_audit import audit_itf_browser, enable_itf_browser_audit
 from itf_drawsheet_cache import drawsheet_is_complete
 
 WTA_LEVELS = {"WTA 125", "WTA 250", "WTA 500", "WTA 1000", "Finals", "WTA Finals", "Grand Slam"}
@@ -179,12 +180,14 @@ def _refresh_itf(db, start, cutoff, client, errors):
     from itf import _ensure_itf_session, _fetch_itf_json
 
     options = webdriver.ChromeOptions()
+    enable_itf_browser_audit(options)
     options.add_argument("--headless=new")
     options.add_argument("--no-sandbox")
     options.add_argument("--disable-dev-shm-usage")
     if os.environ.get("CHROME_BINARY"):
         options.binary_location = os.environ["CHROME_BINARY"]
-    with webdriver.Chrome(service=Service(os.environ.get("CHROMEDRIVER")), options=options) as browser:
+    service = Service(os.environ.get("CHROMEDRIVER"))
+    with audit_itf_browser(webdriver.Chrome(service=service, options=options)) as browser:
         browser.set_page_load_timeout(30)
         browser.set_script_timeout(20)
         client.pace("itf", "browser")

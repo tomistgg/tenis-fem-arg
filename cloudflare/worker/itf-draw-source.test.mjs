@@ -73,6 +73,9 @@ test("the Worker fetches eligible singles once per slot and saves the shared res
     assert.deepEqual(JSON.parse(daily.payload_json), { slots_started: 1, draws_queued: 2 });
     assert.deepEqual(await readAttempts(env.ENTRY_LISTS_DB), ["Q", "M"].map((draw, index) => ({
         day: "2026-11-12", timestamp: timestamp(now + index * 13000), event_id: "100", draw, week: 0,
+        source: "worker", transport: "http", method: "GET", host: "www.world.tennis",
+        operation: "GetDrawsheet", path: "/tennis/api/TournamentApi/GetDrawsheet",
+        parameters: { eventClassificationCode: draw, matchTypeCode: "S", tourType: "N", tournamentId: "100", weekNumber: "0" },
         outcome: "valid_draws", http_status: 200, counts: { requests: 1, valid_draws: 1, draws_saved: 1, draws_checked: 1 },
     })));
 });

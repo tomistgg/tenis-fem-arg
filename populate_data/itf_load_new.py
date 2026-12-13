@@ -18,6 +18,7 @@ if _REPO_ROOT not in sys.path:
     sys.path.insert(0, _REPO_ROOT)
 
 from canonical_data import normalized_identifier, source_match_key, sync_itf_players
+from cloudflare.itf_request_audit import audit_itf_browser, enable_itf_browser_audit
 from config import ITF_CALENDAR_CACHE_FILE
 from draws import _draw_is_complete, _drawsheet_has_arg_in_round1
 from http_client import get_with_retry
@@ -364,6 +365,7 @@ def _get_chrome_executable_path():
 
 def create_driver():
     opts = uc.ChromeOptions()
+    enable_itf_browser_audit(opts)
     opts.page_load_strategy = "eager"
     opts.add_argument("--no-sandbox")
     opts.add_argument("--disable-dev-shm-usage")
@@ -379,7 +381,7 @@ def create_driver():
     driver = uc.Chrome(**kwargs)
     driver.set_page_load_timeout(ITF_PAGE_LOAD_TIMEOUT_SECONDS)
     driver.set_script_timeout(ITF_SCRIPT_TIMEOUT_SECONDS)
-    return driver
+    return audit_itf_browser(driver)
 
 
 def get_itf_calendar_for_range(start_date, end_date, driver=None):

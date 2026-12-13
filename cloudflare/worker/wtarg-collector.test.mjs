@@ -214,6 +214,29 @@ test("private routes authenticate before reading bodies and reject browser crede
     assert.equal((await f.call("claim", {}, now, { headers: { "Content-Type": "text/plain" } })).status, 415);
 });
 
+test("the private ITF audit accepts native batches without a lease and stores retries once", async t => {
+    const f = await setup(t);
+    const record = { timestamp: new Date(now).toISOString(), source: "github", transport: "http", method: "GET",
+        host: "www.world.tennis", path: "/tennis/api/TournamentApi/GetCalendar", operation: "GetCalendar",
+        parameters: { page: "1" }, http_status: 429, outcome: "http_429", retry_after: "120" };
+    const body = { runId: "123", attempt: 1, batch: 0, records: [record] };
+    assert.equal((await f.call("itf-request-audit", body, now, { headers: { Authorization: "Bearer wrong" } })).status, 401);
+    assert.equal((await f.call("itf-request-audit", { ...body, records: [
+        { ...record, parameters: { token: "secret" } },
+    ] })).status, 400);
+    for (const time of [now, now + 1000]) {
+        const response = await f.call("itf-request-audit", body, time);
+        assert.equal(response.status, 200);
+        assert.equal(response.data.count, 1);
+    }
+    assert.equal((await f.call("itf-request-audit", { ...body, records: [
+        { ...record, retry_after: "60" },
+    ] })).status, 409);
+    const { results } = await f.db.prepare("SELECT scope,payload_json FROM wta_snapshots WHERE kind=?")
+        .bind("wtarg:itf_native_request_attempts").all();
+    assert.deepEqual(results, [{ scope: "123:1:0", payload_json: json([record]) }]);
+});
+
 test("scheduled claims adopt a legacy queue and enforce a two-hour provider-start interval", async t => {
     const f = await setup(t);
     const jobId = crypto.randomUUID();

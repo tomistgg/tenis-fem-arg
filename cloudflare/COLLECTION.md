@@ -150,6 +150,41 @@ that feed is verified in production.
 and live draw-size coverage has been checked. The settings currently default to the existing
 collector. The tournament-feed rollout above is required to exercise the complete live path.
 
+### ITF request audit
+
+Start a measurement window by inserting a `wtarg:itf_request_audit_window` snapshot with the UTC start timestamp
+as its scope and `started_at` in its JSON payload. Use the newest marker as the comparison cutoff. Existing
+drawsheet records continue to support the one-hour cache and remain available for the baseline comparison.
+
+The Worker retains attempts for 35 days in the hourly `wtarg:itf_drawsheet_attempts` buckets and the active
+draw queue's `job_json.attempts`. These include drawsheet fetches, event filters, calendar pages, acceptance
+lists and player details when the corresponding job runs. GitHub records native HTTP and Chrome requests to ITF
+hosts, including singles WTN and Points Breakdown, and uploads batches to `wtarg:itf_native_request_attempts`
+in the private database after the collection step. Those records also expire after 35 days. Browser cache hits
+are excluded. A browser request still pending when the collector closes is marked `incomplete`.
+
+Use this query to export the current window as individual JSON records.
+
+```sql
+WITH cutoff AS (
+    SELECT max(scope) AS started_at FROM wta_snapshots WHERE kind = 'wtarg:itf_request_audit_window'
+), attempts AS (
+    SELECT a.value AS request FROM wta_snapshots s, cutoff c, json_each(s.payload_json) a
+    WHERE s.kind IN ('wtarg:itf_drawsheet_attempts', 'wtarg:itf_native_request_attempts')
+      AND s.fetched_at >= c.started_at
+    UNION ALL
+    SELECT a.value FROM wta_refresh_state r, json_each(r.job_json, '$.attempts') a
+    WHERE r.kind = 'itf_drawsheet_source' AND r.scope = 'global'
+)
+SELECT request FROM attempts, cutoff
+WHERE json_extract(request, '$.timestamp') >= started_at
+ORDER BY json_extract(request, '$.timestamp');
+```
+
+Count `http_403`, `http_429` and `html_blocks` as observed blocks. Report timeouts, redirects and incomplete
+observations separately. An interrupted or failed upload can leave a gap. The publisher reports upload failures
+in its GitHub run. The audit keeps only request metadata and allowed query fields.
+
 ### ITF drawsheet request log
 
 The Worker records each outbound drawsheet attempt, including retries, for 35 days. Each record
@@ -179,6 +214,7 @@ WITH requests AS (
         coalesce(json_extract(a.value, '$.counts.draws_saved'), 0) AS saved
     FROM wta_snapshots s CROSS JOIN json_each(s.payload_json) a
     WHERE s.kind = 'wtarg:itf_drawsheet_attempts' AND s.scope >= '2026-12-08' AND s.scope < '2026-12-09'
+      AND json_extract(a.value, '$.draw') IS NOT NULL
 )
 SELECT *, round(86400 * (julianday(timestamp_utc) -
     julianday(lag(timestamp_utc) OVER (ORDER BY timestamp_utc))), 3) AS seconds_since_previous

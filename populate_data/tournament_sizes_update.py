@@ -26,6 +26,7 @@ _REPO_ROOT = os.path.dirname(BASE_DIR)
 if _REPO_ROOT not in sys.path:
     sys.path.insert(0, _REPO_ROOT)
 
+from cloudflare.itf_request_audit import audit_itf_browser, enable_itf_browser_audit
 from config import ITF_CALENDAR_CACHE_FILE
 from http_client import get_with_retry
 from itf import ITF_BASE_URL, ITF_CALENDAR_PAGE_URL, _is_cancelled_itf_calendar_item, get_itf_level
@@ -482,6 +483,7 @@ def _normalize_itf_tournament_id(value):
 
 def _make_itf_driver():
     chrome_options = Options()
+    enable_itf_browser_audit(chrome_options)
     chrome_options.add_argument("--headless=new")
     chrome_options.add_argument("--no-sandbox")
     chrome_options.add_argument("--disable-dev-shm-usage")
@@ -493,7 +495,7 @@ def _make_itf_driver():
         "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/114.0.0.0 Safari/537.36"
     )
     service = Service(ChromeDriverManager().install())
-    return webdriver.Chrome(service=service, options=chrome_options)
+    return audit_itf_browser(webdriver.Chrome(service=service, options=chrome_options))
 
 
 def _fill_ids_via_selenium(tournaments):

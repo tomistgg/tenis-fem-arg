@@ -1,5 +1,6 @@
 import { payloadBytes, requireWtargStorage, storageCharge } from "./wtarg-storage.mjs";
 import { itfDrawRoster } from "./itf-draw-roster.mjs";
+import { attemptHour, attemptStatements, auditItfFetch, ITF_ATTEMPTS, ITF_LOG_RETENTION } from "./itf-request-audit.mjs";
 import { changedHistory, itfHistoryEvents } from "./wtarg-live-history.mjs";
 
 const KIND = "wtarg:itf_drawsheet";
@@ -9,18 +10,15 @@ export const ITF_LIVE_CALENDAR = "wtarg:itf_calendar_live";
 export const ITF_EVENT_ID = "wtarg:itf_event_id";
 const JOB = "itf_drawsheet_source";
 const DAILY = "wtarg:itf_drawsheet_daily";
-const ATTEMPTS = "wtarg:itf_drawsheet_attempts";
 const SLOT = 30 * 60 * 1000;
 const HOUR = 60 * 60 * 1000;
 const DAY = 24 * 60 * 60 * 1000;
-const LOG_RETENTION = 35 * DAY;
 export const ITF_REQUEST_GAP = 13000;
 const BACKOFF = 60000;
 const MAX_DRAW_BYTES = 500000;
 const dateInMadrid = new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Madrid",
     year: "numeric", month: "2-digit", day: "2-digit" });
 const iso = now => new Date(now).toISOString();
-const attemptHour = stamp => `${dateInMadrid.format(new Date(stamp))}:${stamp.slice(0, 13)}`;
 const drawKey = ({ id, code, week }) => `${id}_${code}_${week}`;
 
 export const itfDrawSourceEnabled = env => env.WTARG_ITF_DRAW_SOURCE_ENABLED === "true";
@@ -35,32 +33,10 @@ async function recordDay(db, now, counts) {
                         UNION ALL SELECT key,value FROM json_each(excluded.payload_json)
                     ) GROUP BY key
                 )
-            )`).bind(DAILY, dateInMadrid.format(new Date(now)), JSON.stringify(counts), iso(now), now + LOG_RETENTION).run();
+            )`).bind(DAILY, dateInMadrid.format(new Date(now)), JSON.stringify(counts), iso(now), now + ITF_LOG_RETENTION).run();
     } catch {
         console.warn("ITF drawsheet daily counters could not be saved.");
     }
-}
-
-function attemptStatements(db, attempts, token) {
-    const hours = new Map();
-    for (const attempt of attempts) {
-        const hour = attemptHour(attempt.timestamp);
-        if (!hours.has(hour)) hours.set(hour, []);
-        hours.get(hour).push(attempt);
-    }
-    return [...hours].map(([hour, entries]) => {
-        const timestamp = entries.at(-1).timestamp;
-        const expires = (Math.floor(Date.parse(timestamp) / HOUR) + 1) * HOUR + LOG_RETENTION;
-        return db.prepare(`INSERT INTO wta_snapshots(kind,scope,payload_json,fetched_at,expires_at)
-            SELECT ?,?,?,?,? WHERE EXISTS(SELECT 1 FROM wta_refresh_state
-                WHERE kind=? AND scope='global' AND lease_token=?)
-            ON CONFLICT(kind,scope) DO UPDATE SET fetched_at=max(fetched_at,excluded.fetched_at),payload_json=(
-                SELECT json_group_array(json(value)) FROM (
-                    SELECT value FROM json_each(wta_snapshots.payload_json)
-                    UNION ALL SELECT value FROM json_each(excluded.payload_json)
-                )
-            )`).bind(ATTEMPTS, hour, JSON.stringify(entries), timestamp, expires, JOB, token);
-    });
 }
 
 async function drawCacheExpiry(db, now) {
@@ -83,7 +59,7 @@ async function drawCacheExpiry(db, now) {
         SELECT good.scope, max(good.fetched_at,coalesce(confirmed.checked_at,'')) AS checked_at
         FROM wta_snapshots good LEFT JOIN confirmed ON good.scope=confirmed.key
         WHERE good.kind=? AND good.expires_at>? AND (good.fetched_at>? OR confirmed.checked_at IS NOT NULL)`)
-        .bind(ATTEMPTS, attemptHour(cutoff), attemptHour(stamp), JOB, cutoff, stamp, KIND, now, cutoff).all();
+        .bind(ITF_ATTEMPTS, attemptHour(cutoff), attemptHour(stamp), JOB, cutoff, stamp, KIND, now, cutoff).all();
     return new Map(results.map(row => [row.scope, Date.parse(row.checked_at) + HOUR]));
 }
 
@@ -226,7 +202,8 @@ async function resolveDrawEvent(db, queue, fetcher, now, slotEnd, attempts) {
     const job = queue.shift();
     const url = new URL("https://www.world.tennis/tennis/api/TournamentApi/GetEventFilters");
     url.searchParams.set("tournamentKey", job.event.key);
-    const response = await fetcher(url, { headers: { Accept: "application/json" }, redirect: "error", signal: AbortSignal.timeout(15000) });
+    const response = await auditItfFetch(attempts, fetcher, () => now)(url,
+        { headers: { Accept: "application/json" }, redirect: "error", signal: AbortSignal.timeout(15000) });
     const content = response.headers.get("content-type") || "";
     if ([403, 429].includes(response.status) || content.includes("text/html")) {
         await response.body?.cancel();
@@ -248,7 +225,7 @@ async function resolveDrawEvent(db, queue, fetcher, now, slotEnd, attempts) {
         .bind(ITF_EVENT_ID, job.event.key, JSON.stringify(provider), iso(now), Date.parse(job.event.end_date) + 2 * DAY).run();
     const cachedUntil = await drawCacheExpiry(db, now);
     for (const attempt of attempts) {
-        if (attempt.counts.draws_unchanged) {
+        if (attempt.counts?.draws_unchanged) {
             cachedUntil.set(`${attempt.event_id}_${attempt.draw}_${attempt.week}`, Date.parse(attempt.timestamp) + HOUR);
         }
     }
@@ -368,8 +345,9 @@ function drawIndexStatement(db, job, key, data, now, confirmedAt) {
 
 async function collectDrawsheet(db, env, queue, fetcher, now, attempts) {
     const job = queue[0], key = drawKey(job);
+    const request = [];
     let result;
-    try { result = await fetchDrawsheet(job, fetcher); }
+    try { result = await fetchDrawsheet(job, auditItfFetch(request, fetcher, () => now)); }
     catch (error) {
         result = { outcome: error?.name === "TimeoutError" ? "timeouts" : "network_errors" };
     }
@@ -428,8 +406,8 @@ async function collectDrawsheet(db, env, queue, fetcher, now, attempts) {
         counts.storage_errors = 1;
         throw error;
     } finally {
-        attempts.push({ timestamp: iso(now), event_id: job.id, draw: job.code, week: job.week,
-            outcome: result.outcome, http_status: result.httpStatus ?? null, counts });
+        attempts.push({ ...request[0], timestamp: iso(now), event_id: job.id, draw: job.code, week: job.week,
+            outcome: result.outcome, http_status: result.httpStatus ?? request[0]?.http_status ?? null, counts });
     }
 }
 
