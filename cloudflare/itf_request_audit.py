@@ -17,6 +17,7 @@ import requests
 from selenium.webdriver.remote.command import Command
 
 from cloudflare.collector_client import CollectorClient, CollectorError, log_workflow_error
+from time_utils import utc_now
 
 LOG_PATH = "WTARG_ITF_REQUEST_LOG_FILE"
 ITF_DOMAINS = {"itftennis.com", "world.tennis"}
@@ -33,7 +34,7 @@ logger = logging.getLogger(__name__)
 
 
 def _stamp(seconds=None):
-    instant = datetime.now(UTC) if seconds is None else datetime.fromtimestamp(seconds, UTC)
+    instant = utc_now() if seconds is None else datetime.fromtimestamp(seconds, UTC)
     return instant.isoformat(timespec="milliseconds").replace("+00:00", "Z")
 
 
