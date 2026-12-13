@@ -672,6 +672,7 @@ def test_nonpromotable_run_keeps_saved_release_and_does_not_invent_pending_rollb
     source["matchHistorySince"] = STAMP
     monkeypatch.setattr(runner, "utc_now", lambda: datetime.fromisoformat("2026-11-14T03:22:42+00:00"))
     monkeypatch.setenv("WTARG_COLLECTOR_ENABLED", "1")
+    monkeypatch.setenv("WTARG_COLLECTOR_TOKEN", "auth-token-test-fixture")
     for key, value in (("WORK_ROOT", tmp_path / "runs"), ("PENDING", tmp_path / "pending.json"),
                        ("SUMMARY", tmp_path / "summary.json"), ("EMAIL", tmp_path / "email.md")):
         monkeypatch.setattr(runner, key, value)
@@ -689,7 +690,7 @@ def test_nonpromotable_run_keeps_saved_release_and_does_not_invent_pending_rollb
             self.calls = []
 
         def claim(self):
-            return {"jobId": self.job_id, "baseSourceVersion": source["sourceVersion"]}
+            return {"jobId": self.job_id, "leaseToken": self.lease_token, "baseSourceVersion": source["sourceVersion"]}
 
         def heartbeat(self, *args):
             return {}
@@ -705,18 +706,31 @@ def test_nonpromotable_run_keeps_saved_release_and_does_not_invent_pending_rollb
             if path.startswith("/source/blobs/"):
                 return blobs[path.rsplit("/", 1)[1]]
             if path == "/finish":
+                self.diagnostics = body["details"]
                 return {"needsRollback": False}
             raise AssertionError(f"Unexpected API call: {path}")
 
+    def failed_pipeline(work, *args, **kwargs):
+        (work / "collector.log").write_text(
+            "older logs " + "x" * 9000 + "\nValueError: malformed singles draw auth-token-test-fixture lease\n",
+            encoding="utf-8",
+        )
+        return {"status": "partial", "finished_at": STAMP, "issues": [], "promotion": {"deploy_site_promoted": False}}
+
     client = Client()
-    result = runner.collect(client=client, pipeline=lambda *args, **kwargs: {
-        "status": "partial", "finished_at": STAMP, "issues": [], "promotion": {"deploy_site_promoted": False},
-    })
+    result = runner.collect(client=client, pipeline=failed_pipeline)
     assert result["status"] == ("partial" if capacity_ready else "failed") and result["published"] is False
     assert "/commit" not in client.calls and "/rollback" not in client.calls
     assert not result.get("rollback_pending")
     assert client.calls[-1] == "/gc"
     assert ("/source" in client.calls) == capacity_ready
+    if capacity_ready:
+        assert client.diagnostics["phase"] == "collect and validate provider data"
+        assert client.diagnostics["collector_log_tail"] == "ValueError: malformed singles draw [redacted] [redacted]\n"
+        assert "malformed singles draw" not in runner.SUMMARY.read_text(encoding="utf-8")
+        assert "malformed singles draw" not in runner.EMAIL.read_text(encoding="utf-8")
+    else:
+        assert "collector_log_tail" not in client.diagnostics
 
 
 def test_runtime_ranking_archive_uri_reconstructs_exact_nullable_week(tmp_path):

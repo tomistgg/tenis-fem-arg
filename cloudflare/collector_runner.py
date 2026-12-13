@@ -490,6 +490,33 @@ def write_private_report(summary: dict) -> None:
     _atomic_json(SUMMARY, summary)
 
 
+def failure_details(summary: dict, lease_token: str | None) -> dict:
+    details = {
+        "phase": summary["failure_phase"], "reason": summary["failure_reason"],
+        "github_run_id": os.environ.get("GITHUB_RUN_ID"), "github_run_attempt": os.environ.get("GITHUB_RUN_ATTEMPT"),
+        "issues": summary.get("run_status", {}).get("issues", [])[:30],
+    }
+    if details["phase"] == "collect and validate provider data" and (work := summary.get("work_dir")):
+        with suppress(OSError):
+            with (Path(work) / "collector.log").open("rb") as log:
+                start = max(0, log.seek(0, os.SEEK_END) - 8192)
+                log.seek(start)
+                tail = log.read(8192)
+            if start:
+                tail = tail.partition(b"\n")[2]
+            message = tail.decode("utf-8", errors="replace").replace("\r\n", "\n")
+            for secret in (lease_token, os.environ.get("WTARG_COLLECTOR_TOKEN"),
+                           os.environ.get("CLOUDFLARE_API_TOKEN"), os.environ.get("GH_TOKEN"),
+                           os.environ.get("GITHUB_TOKEN")):
+                if secret:
+                    message = message.replace(secret, "[redacted]")
+            details["collector_log_tail"] = message
+    # Keep the emergency finish payload small enough to close the lease and roll back.
+    while details["issues"] and len(json_text(details).encode("utf-8")) > 60000:
+        details["issues"].pop()
+    return details
+
+
 def collect(*, client: CollectorClient | None = None, pipeline=run_pipeline, asset_publisher=publish_ranking_assets,
             recovery_status: Path | None = None, seed_data: Path | None = None,
             identity_patch: Path | None = None, repair_keys: list[str] | None = None,
@@ -784,7 +811,7 @@ def collect(*, client: CollectorClient | None = None, pipeline=run_pipeline, ass
             with suppress(CollectorError):
                 upload_pending(client, PENDING)
             try:
-                details = {"issues": summary.get("run_status", {}).get("issues", [])[:30]}
+                details = failure_details(summary, claim.get("leaseToken"))
                 finished = client.call("POST", "/finish", {"state": summary["status"],
                                                             "error": "Collector update was not published.",
                                                             "details": details})

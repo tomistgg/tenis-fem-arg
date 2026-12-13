@@ -53,6 +53,7 @@ test("canonical batches are sequential, idempotent, reversible and keep shared a
 
 test("before-image drift and a lease lost immediately before SQL cannot publish mutations", async t => {
     const db = await setup(t);
+    const log = t.mock.method(console, "error", () => {});
     await applyDelta(db, call([insert("wta:1")]), now);
     const before = player("wta:1");
     const change = { table: "wtarg_players", key: { player_key: "wta:1" }, before,
@@ -68,15 +69,28 @@ test("before-image drift and a lease lost immediately before SQL cannot publish 
     await assert.rejects(applyDelta(late, call([insert("wta:2")], 1), now), /lease/);
     assert.equal(await db.prepare("SELECT * FROM wtarg_players WHERE player_key='wta:2'").first(), null);
     assert.equal((await deltaJournal(db, identity.jobId)).length, 1);
+    const [drift, lease] = log.mock.calls.map(entry => entry.arguments[1]);
+    assert.equal(drift.jobId, identity.jobId);
+    assert.equal(drift.batchId, 1);
+    assert.deepEqual(drift.tables, ["wtarg_players"]);
+    assert.deepEqual(drift.afterFailure, { fenceMatches: true, totalsMatch: true,
+        mismatchedRows: [{ table: "wtarg_players", index: 1 }] });
+    assert.deepEqual(lease.afterFailure, { fenceMatches: false, totalsMatch: true, mismatchedRows: [] });
+    assert.doesNotMatch(JSON.stringify(log.mock.calls.map(entry => entry.arguments)),
+        /a-private-fixture-lease-token|wta:1|New Name/);
 });
 
 test("foreign-key errors roll back every operation and the undo journal together", async t => {
     const db = await setup(t);
+    const log = t.mock.method(console, "error", () => {});
     const invalidAlias = { table: "wtarg_player_aliases", key: { player_key: "wta:missing", alias: "Alias" }, before: null,
         after: { player_key: "wta:missing", alias: "Alias", normalized_alias: "alias", source: "import" } };
     await assert.rejects(applyDelta(db, call([insert("wta:1"), invalidAlias]), now), /conflicted/);
     assert.equal((await db.prepare("SELECT count(*) AS n FROM wtarg_players").first()).n, 0);
     assert.equal((await deltaJournal(db, identity.jobId)).length, 0);
+    const diagnostic = log.mock.calls[0].arguments[1];
+    assert.match(diagnostic.databaseError, /FOREIGN KEY constraint failed/i);
+    assert.deepEqual(diagnostic.afterFailure, { fenceMatches: true, totalsMatch: true, mismatchedRows: [] });
 });
 
 test("private deltas cannot touch arbitrary tables, runtime coordination, frozen metrics or delete history", async t => {
