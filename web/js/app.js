@@ -2255,6 +2255,11 @@
             }
 
             function sortEntryMenuByCategoryThenGm(rows) {
+                // Match the generated Entry Lists order in utils.get_tournament_sort_order.
+                const categories = [
+                    'GRANDSLAM', 'WTA1000', 'WTA500', 'WTA250', 'WTA125',
+                    'W100', 'W75', 'W60', 'W50', 'W35', 'W25', 'W15',
+                ];
                 const gmByItem = new Map(rows.map(row => [row.item, row.gm]));
                 document.querySelectorAll('#view-entrylists .entry-menu-week').forEach(weekHeader => {
                     const items = [];
@@ -2265,7 +2270,7 @@
                     }
                     if (items.length < 2) return;
 
-                    const categoryOrder = new Map();
+                    const categoryOrder = new Map(categories.map((category, index) => [category, index]));
                     const originalOrder = new Map();
                     const categoryFor = item => String(item.getAttribute('data-level') || '')
                         .replace(/\s+/g, '').toUpperCase();
