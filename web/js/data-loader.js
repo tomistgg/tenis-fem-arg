@@ -101,6 +101,28 @@
     }
 
     const sharedReads = new Map();
+    const wtaEntryStorageKey = 'wtarg:wta-entry-lists:v1';
+    const validWtaEntries = snapshot => record(snapshot) && Array.isArray(snapshot.models) &&
+        Date.parse(snapshot.saved_at) <= Date.now();
+
+    async function keepWtaEntries(live) {
+        let cached;
+        try {
+            cached = JSON.parse(global.localStorage.getItem(wtaEntryStorageKey));
+        } catch { /* Storage can be disabled. */ }
+        const bundled = validWtaEntries(live) ? null :
+            await fetchJson(new URL('data/wta-entry-lists.json', document.baseURI), 2 * 1024 * 1024, 3000)
+                .catch(() => null);
+        const snapshot = [live, cached, bundled].filter(validWtaEntries)
+            .sort((a, b) => Date.parse(b.saved_at) - Date.parse(a.saved_at))[0] || null;
+        if (snapshot && snapshot.saved_at !== cached?.saved_at) {
+            try {
+                global.localStorage.setItem(wtaEntryStorageKey, JSON.stringify(snapshot));
+            } catch { /* The website copy is also available on first visit. */ }
+        }
+        return snapshot;
+    }
+
     global.readSharedWtaSnapshot = function readSharedWtaSnapshot(resource) {
         const path = { entries: '/entry-lists', rankings: '/data/rankings', calendar: '/data/wta-calendar',
             itfCalendar: '/wtarg/v1/itf-calendar', itfEntries: '/wtarg/v1/itf-entries',
@@ -112,9 +134,10 @@
         if (!path || !config) return Promise.resolve(null);
         const previous = sharedReads.get(resource);
         if (previous && Date.now() - previous.started < 120000) return previous.pending;
-        const pending = Promise.resolve().then(() => fetchJson(`${apiOrigin(config)}${path}`, 2 * 1024 * 1024, 6000))
+        const live = Promise.resolve().then(() => fetchJson(`${apiOrigin(config)}${path}`, 2 * 1024 * 1024, 6000))
             .then(response => record(response?.snapshot) ? response.snapshot : null)
             .catch(() => null);
+        const pending = resource === 'entries' ? live.then(keepWtaEntries) : live;
         sharedReads.set(resource, {pending, started: Date.now()});
         return pending;
     };

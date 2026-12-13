@@ -75,6 +75,43 @@ def test_generated_site_loads_rankings_bundle_offline(offline_generated_site):
         body_text = driver.find_element(By.TAG_NAME, "body").text
         assert "Failed to load local rankings data" not in body_text
 
+        saved = driver.execute_async_script(r'''
+            const done = arguments[arguments.length - 1];
+            const api = document.querySelector('meta[name=wtarg-api]');
+            const originalApi = api.content;
+            const originalFetch = window.fetch;
+            const model = (id, week) => ({
+                player_list_path: '/tournaments/' + id + '/fallback/2080/player-list',
+                week, name: 'Saved Entry Event', level: 'WTA 250', surface: 'Hard',
+                main: [{id: '90123', name: 'Saved Entry Player', country: 'ARG'}], qualifying: [],
+            });
+            api.content = location.origin;
+            window.fetch = async (target, options) => {
+                const url = new URL(target, document.baseURI);
+                if (url.pathname === '/entry-lists') throw new TypeError('Live source unavailable');
+                if (url.href === location.origin + '/data/wta-entry-lists.json') {
+                    return new Response(JSON.stringify({
+                        saved_at: new Date(Date.now() - 3 * 3600000).toISOString(),
+                        models: [model(90110, '2080-12-30'), model(90109, '2020-01-06')],
+                    }), {headers: {'Content-Type': 'application/json'}});
+                }
+                return originalFetch(target, options);
+            };
+            const loaded = window.readSharedWtaSnapshot('entries');
+            switchTab('entrylists');
+            loaded.then(() => {
+                const stored = JSON.parse(localStorage.getItem('wtarg:wta-entry-lists:v1'));
+                done(stored?.models?.length);
+            }).catch(error => done(String(error)));
+            window.restoreEntryFixture = () => { window.fetch = originalFetch; api.content = originalApi; };
+        ''')
+        assert saved == 2
+        wait.until(expected_conditions.visibility_of_element_located(
+            (By.CSS_SELECTOR, '[data-shared-wta][data-key*="/90110/"]')
+        ))
+        assert not driver.find_elements(By.CSS_SELECTOR, '[data-shared-wta][data-key*="/90109/"]')
+        driver.execute_script("window.restoreEntryFixture();")
+
         driver.execute_script('''
             window.WTARG_DATA = {...window.WTARG_DATA, wtaSinglesWtn: {90123: 8.4}};
             window.readSharedWtaSnapshot = async resource => resource === 'rankings' ? {
