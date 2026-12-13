@@ -86,9 +86,10 @@ def test_generated_site_loads_rankings_bundle_offline(offline_generated_site):
                 main: [{id: '90123', name: 'Saved Entry Player', country: 'ARG'}], qualifying: [],
             });
             api.content = location.origin;
+            let failLive;
             window.fetch = async (target, options) => {
                 const url = new URL(target, document.baseURI);
-                if (url.pathname === '/entry-lists') throw new TypeError('Live source unavailable');
+                if (url.pathname === '/entry-lists') return new Promise((_, reject) => { failLive = reject; });
                 if (url.href === location.origin + '/data/wta-entry-lists.json') {
                     return new Response(JSON.stringify({
                         saved_at: new Date(Date.now() - 3 * 3600000).toISOString(),
@@ -97,13 +98,17 @@ def test_generated_site_loads_rankings_bundle_offline(offline_generated_site):
                 }
                 return originalFetch(target, options);
             };
-            const loaded = window.readSharedWtaSnapshot('entries');
+            const loaded = window.readSharedWtaSnapshot('entries', {savedOnly: true});
             switchTab('entrylists');
             loaded.then(() => {
                 const stored = JSON.parse(localStorage.getItem('wtarg:wta-entry-lists:v1'));
                 done(stored?.models?.length);
             }).catch(error => done(String(error)));
-            window.restoreEntryFixture = () => { window.fetch = originalFetch; api.content = originalApi; };
+            window.restoreEntryFixture = () => {
+                failLive(new TypeError('Live source unavailable'));
+                window.fetch = originalFetch;
+                api.content = originalApi;
+            };
         ''')
         assert saved == 2
         wait.until(expected_conditions.visibility_of_element_located(
