@@ -74,7 +74,7 @@ async function readItfResults(db, env, route, start, end, now) {
     const code = route.type === "QS" ? "Q" : "M";
     for (const week of event.multi_week ? [1, 2] : [0]) {
         const key = `${event.event_id}_${code}_${week}`;
-        const saved = await readItfDrawSource(db, env, key, now);
+        const saved = await readItfDrawSource(db, env, key, now, { checkFallback: false });
         const published = projectItfDraw(saved.data);
         if (published) {
             const index = await db.prepare("SELECT payload_json FROM wta_snapshots WHERE kind = ? AND scope = ? AND expires_at > ?")

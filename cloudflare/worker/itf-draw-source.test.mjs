@@ -226,7 +226,7 @@ test("a blocked response waits before its one retry and keeps the last good draw
     const fetcher = async () => Response.json(payload);
     await runAt(env, now, fetcher);
     await runAt(env, now + 60000, fetcher);
-    const slot = now + 30 * 60000;
+    const slot = now + 60 * 60000;
     let attempts = 0;
     const blocked = async () => { attempts++; return new Response("<html>blocked</html>"); };
     await runAt(env, slot, blocked);
@@ -266,7 +266,7 @@ test("unchanged draws keep their payload timestamp, and a later identical succes
     const env = await setup(t), db = env.ENTRY_LISTS_DB;
     const read = (key, time) => readItfDrawSource(db, env, `100_${key}_0`, time);
     await runAt(env, now, async () => Response.json(payload));
-    const next = now + 30 * 60000;
+    const next = now + 60 * 60000;
     await runAt(env, next, async url => url.searchParams.get("eventClassificationCode") === "Q"
         ? Response.redirect("https://example.net/drawsheet") : Response.json(payload));
     assert.equal((await read("Q", next)).retry, true);
@@ -277,6 +277,34 @@ test("unchanged draws keep their payload timestamp, and a later identical succes
     const recovered = next + 30 * 60000;
     await runAt(env, recovered, async () => Response.json(payload));
     assert.deepEqual(await read("Q", recovered), { enabled: true, retry: false, fetched_at: timestamp(recovered), data: payload });
+});
+
+test("the hourly cache shares unchanged draws with GitHub and refreshes each draw when due", async t => {
+    const env = await setup(t), db = env.ENTRY_LISTS_DB, fetched = [];
+    const minute = 60000;
+    const fetcher = async url => {
+        fetched.push(url.searchParams.get("eventClassificationCode"));
+        return Response.json(payload);
+    };
+    await runAt(env, now, fetcher);
+    await db.prepare("UPDATE wta_snapshots SET fetched_at=? WHERE kind='wtarg:itf_drawsheet' AND scope='100_M_0'")
+        .bind(timestamp(now + 10 * minute)).run();
+    await runAt(env, now + 30 * minute, fetcher);
+    assert.deepEqual(fetched, ["Q", "M"]);
+
+    const hourly = now + 60 * minute;
+    await runAt(env, hourly, fetcher);
+    assert.deepEqual(fetched, ["Q", "M", "Q"]);
+    await db.prepare("INSERT INTO wta_snapshots VALUES('wtarg:itf_drawsheet_failed','100_Q_0','{}',?,?)")
+        .bind(timestamp(hourly + 30000), hourly + 61 * minute).run();
+    const read = time => readItfDrawSource(db, env, "100_Q_0", time);
+    assert.deepEqual(await read(hourly + minute), { enabled: true, retry: false, fetched_at: timestamp(now), data: payload });
+
+    await runAt(env, hourly + 10 * minute, fetcher);
+    await runAt(env, hourly + 30 * minute, fetcher);
+    assert.deepEqual(fetched, ["Q", "M", "Q", "M"]);
+    assert.equal((await read(hourly + 30 * minute)).retry, false);
+    assert.equal((await read(hourly + 60 * minute)).retry, true);
 });
 
 test("busy slots share one checkpoint across paced requests and defer archiving until the slot ends", async t => {

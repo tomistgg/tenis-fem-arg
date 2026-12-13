@@ -20,6 +20,7 @@ const MAX_DRAW_BYTES = 500000;
 const dateInMadrid = new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Madrid",
     year: "numeric", month: "2-digit", day: "2-digit" });
 const iso = now => new Date(now).toISOString();
+const attemptHour = stamp => `${dateInMadrid.format(new Date(stamp))}:${stamp.slice(0, 13)}`;
 const drawKey = ({ id, code, week }) => `${id}_${code}_${week}`;
 
 export const itfDrawSourceEnabled = env => env.WTARG_ITF_DRAW_SOURCE_ENABLED === "true";
@@ -43,7 +44,7 @@ async function recordDay(db, now, counts) {
 function attemptStatements(db, attempts, token) {
     const hours = new Map();
     for (const attempt of attempts) {
-        const hour = `${dateInMadrid.format(new Date(attempt.timestamp))}:${attempt.timestamp.slice(0, 13)}`;
+        const hour = attemptHour(attempt.timestamp);
         if (!hours.has(hour)) hours.set(hour, []);
         hours.get(hour).push(attempt);
     }
@@ -59,6 +60,37 @@ function attemptStatements(db, attempts, token) {
                     UNION ALL SELECT value FROM json_each(excluded.payload_json)
                 )
             )`).bind(ATTEMPTS, hour, JSON.stringify(entries), timestamp, expires, JOB, token);
+    });
+}
+
+async function drawCacheExpiry(db, now) {
+    const stamp = iso(now), cutoff = iso(now - HOUR);
+    // An unchanged response confirms the cached payload without rewriting it.
+    const { results } = await db.prepare(`WITH attempts AS (
+            SELECT a.value FROM wta_snapshots s CROSS JOIN json_each(s.payload_json) a
+                WHERE s.kind=? AND s.scope BETWEEN ? AND ?
+            UNION ALL
+            SELECT a.value FROM wta_refresh_state s CROSS JOIN json_each(s.job_json,'$.attempts') a
+                WHERE s.kind=? AND s.scope='global'
+        ), confirmed AS (
+            SELECT json_extract(value,'$.event_id') || '_' || json_extract(value,'$.draw') || '_' ||
+                json_extract(value,'$.week') AS key, max(json_extract(value,'$.timestamp')) AS checked_at
+            FROM attempts WHERE json_extract(value,'$.timestamp')>? AND json_extract(value,'$.timestamp')<=?
+                AND json_extract(value,'$.outcome')='valid_draws'
+                AND (json_extract(value,'$.counts.draws_saved')=1 OR json_extract(value,'$.counts.draws_unchanged')=1)
+            GROUP BY key
+        )
+        SELECT good.scope, max(good.fetched_at,coalesce(confirmed.checked_at,'')) AS checked_at
+        FROM wta_snapshots good LEFT JOIN confirmed ON good.scope=confirmed.key
+        WHERE good.kind=? AND good.expires_at>? AND (good.fetched_at>? OR confirmed.checked_at IS NOT NULL)`)
+        .bind(ATTEMPTS, attemptHour(cutoff), attemptHour(stamp), JOB, cutoff, stamp, KIND, now, cutoff).all();
+    return new Map(results.map(row => [row.scope, Date.parse(row.checked_at) + HOUR]));
+}
+
+function drawsDueThisSlot(queue, cachedUntil, slotEnd) {
+    return queue.flatMap(job => {
+        const fetchAfter = cachedUntil.get(drawKey(job)) || 0;
+        return fetchAfter < slotEnd ? [{ ...job, fetchAfter }] : [];
     });
 }
 
@@ -190,7 +222,7 @@ function discoveredDraws(provider, event) {
         provider.codes.map(code => ({ id: provider.id, code, week, event })));
 }
 
-async function resolveDrawEvent(db, queue, fetcher, now) {
+async function resolveDrawEvent(db, queue, fetcher, now, slotEnd, attempts) {
     const job = queue.shift();
     const url = new URL("https://www.world.tennis/tennis/api/TournamentApi/GetEventFilters");
     url.searchParams.set("tournamentKey", job.event.key);
@@ -214,7 +246,15 @@ async function resolveDrawEvent(db, queue, fetcher, now) {
     await db.prepare(`INSERT INTO wta_snapshots(kind,scope,payload_json,fetched_at,expires_at) VALUES(?,?,?,?,?)
         ON CONFLICT(kind,scope) DO UPDATE SET payload_json=excluded.payload_json,fetched_at=excluded.fetched_at,expires_at=excluded.expires_at`)
         .bind(ITF_EVENT_ID, job.event.key, JSON.stringify(provider), iso(now), Date.parse(job.event.end_date) + 2 * DAY).run();
-    queue.push(...discoveredDraws(provider, job.event));
+    const cachedUntil = await drawCacheExpiry(db, now);
+    for (const attempt of attempts) {
+        if (attempt.counts.draws_unchanged) {
+            cachedUntil.set(`${attempt.event_id}_${attempt.draw}_${attempt.week}`, Date.parse(attempt.timestamp) + HOUR);
+        }
+    }
+    const queued = new Set(queue.map(drawKey));
+    const draws = discoveredDraws(provider, job.event).filter(draw => !queued.has(drawKey(draw)));
+    queue.push(...drawsDueThisSlot(draws, cachedUntil, slotEnd));
 }
 
 export async function reserveItf(db, now) {
@@ -230,12 +270,13 @@ export async function scheduledItfDrawSource(env, { now = Date.now(), fetcher = 
     const db = env.ENTRY_LISTS_DB;
     if (!db || !itfDrawSourceEnabled(env)) return;
     const slot = Math.floor((now - SLOT / 2) / SLOT) * SLOT + SLOT / 2;
+    const slotEnd = slot + SLOT;
     const state = await db.prepare("SELECT job_json IS NOT NULL AS queued,json_extract(job_json,'$.resumeAt') AS resume_at," +
         "next_refresh_at,lease_until FROM wta_refresh_state " +
         "WHERE kind=? AND scope='global'").bind(JOB).first();
     if (!state && now - slot >= 60000) return;
     if (state?.lease_until > now || (!state?.queued && state?.next_refresh_at > now)) return;
-    if (state?.resume_at > now && state.next_refresh_at === slot + SLOT && now < slot + SLOT - 120000) return;
+    if (state?.resume_at > now && state.next_refresh_at === slotEnd && now < slotEnd - 120000) return;
     if (await db.prepare("SELECT 1 FROM wta_snapshots WHERE kind='wtarg:admin_lock' AND scope='global'").first()) return;
     if (state && await db.prepare("SELECT 1 FROM wtarg_source_state WHERE source='wtarg:pace' AND scope='itf' " +
         "AND (not_before>? OR backoff_until>? OR last_checked_at>?)").bind(now, now, iso(now - ITF_REQUEST_GAP)).first()) return;
@@ -247,27 +288,30 @@ export async function scheduledItfDrawSource(env, { now = Date.now(), fetcher = 
         RETURNING job_json,next_refresh_at`).bind(JOB, token, now + 90000, now + 2 * SLOT, now, now).first();
     if (!lease) return;
     let queue, attempts = [], completedAttempts = [], startedRequests = 0;
-    const remainingTicks = Math.ceil((slot + SLOT - now) / 60000);
+    const remainingTicks = Math.ceil((slotEnd - now) / 60000);
     try {
         const saved = lease.job_json && JSON.parse(lease.job_json);
         const priorQueue = Array.isArray(saved) ? saved : saved?.queue;
-        if (lease.next_refresh_at === slot + SLOT) attempts = saved?.attempts || [];
+        if (lease.next_refresh_at === slotEnd) attempts = saved?.attempts || [];
         else completedAttempts = saved?.attempts || [];
-        if (priorQueue && lease.next_refresh_at >= slot - SLOT) queue = priorQueue;
-        else {
-            queue = await buildQueue(db, now, env.WTARG_ITF_CALENDAR_ENABLED === "true");
-            await recordDay(db, now, { slots_started: 1, draws_queued: queue.length });
+        const rebuild = !priorQueue || lease.next_refresh_at < slot - SLOT;
+        queue = rebuild ? await buildQueue(db, now, env.WTARG_ITF_CALENDAR_ENABLED === "true") : priorQueue;
+        if (rebuild || lease.next_refresh_at !== slotEnd) {
+            queue = drawsDueThisSlot(queue, await drawCacheExpiry(db, now), slotEnd);
         }
+        if (rebuild) await recordDay(db, now, { slots_started: 1, draws_queued: queue.length });
         const steps = queue.length > remainingTicks ? 3 : 2;
         let lastRequestAt = now;
         for (let step = 0; step < steps && queue.length; step++) {
             if (step) await wait(Math.max(0, lastRequestAt + ITF_REQUEST_GAP - clock()));
             const started = Math.max(now, clock());
-            if (started >= slot + SLOT) return;
-            if (!await reserveItf(db, started)) return;
+            if (started >= slotEnd) return;
+            const ready = queue.findIndex(job => (job.fetchAfter || 0) <= started);
+            if (ready < 0 || !await reserveItf(db, started)) return;
+            if (ready > 0) queue.unshift(...queue.splice(ready, 1));
             startedRequests++;
             lastRequestAt = Math.max(started, clock());
-            if (queue[0].resolve) await resolveDrawEvent(db, queue, fetcher, lastRequestAt);
+            if (queue[0].resolve) await resolveDrawEvent(db, queue, fetcher, lastRequestAt, slotEnd, attempts);
             else if (await collectDrawsheet(db, env, queue, fetcher, lastRequestAt, attempts)) return;
         }
     } finally {
@@ -277,9 +321,11 @@ export async function scheduledItfDrawSource(env, { now = Date.now(), fetcher = 
                 attempts = [];
             }
             const canSkipTick = startedRequests >= 2 && queue.length <= 2 * (remainingTicks - 2);
-            const checkpoint = queue.length ? JSON.stringify({ queue, attempts, resumeAt: canSkipTick ? now + 90000 : 0 }) : null;
+            const firstDue = Math.min(...queue.map(job => job.fetchAfter || 0));
+            const resumeAt = Math.max(canSkipTick ? now + 90000 : 0, firstDue);
+            const checkpoint = queue.length ? JSON.stringify({ queue, attempts, resumeAt }) : null;
             const save = db.prepare("UPDATE wta_refresh_state SET job_json=?,next_refresh_at=?,lease_token=NULL,lease_until=0,error=NULL " +
-                "WHERE kind=? AND scope='global' AND lease_token=?").bind(checkpoint, slot + SLOT, JOB, token);
+                "WHERE kind=? AND scope='global' AND lease_token=?").bind(checkpoint, slotEnd, JOB, token);
             if (completedAttempts.length) await db.batch([...attemptStatements(db, completedAttempts, token), save]);
             else await save.run();
         } else await db.prepare("UPDATE wta_refresh_state SET lease_token=NULL,lease_until=0 " +
@@ -387,13 +433,15 @@ async function collectDrawsheet(db, env, queue, fetcher, now, attempts) {
     }
 }
 
-export async function readItfDrawSource(db, env, key, now) {
+export async function readItfDrawSource(db, env, key, now, { checkFallback = true } = {}) {
     if (!itfDrawSourceEnabled(env)) return { enabled: false };
     const { results } = await db.prepare("SELECT kind, payload_json, fetched_at " +
         "FROM wta_snapshots WHERE kind IN (?,?) AND scope=? AND expires_at>?")
         .bind(KIND, FAILED, key, now).all();
     const good = results.find(row => row.kind === KIND);
     const failed = results.find(row => row.kind === FAILED);
-    return { enabled: true, retry: Boolean(failed && (!good || failed.fetched_at > good.fetched_at)),
+    let retry = checkFallback && Boolean(failed && (!good || failed.fetched_at > good.fetched_at));
+    if (retry && good) retry = !(await drawCacheExpiry(db, now)).has(key);
+    return { enabled: true, retry,
         fetched_at: good?.fetched_at ?? null, data: good ? JSON.parse(good.payload_json) : null };
 }
