@@ -8,6 +8,7 @@ import { scheduledItfDrawSource } from "./itf-draw-source.mjs";
 import { scheduledWtaDrawSource } from "./wta-draw-source.mjs";
 import { scheduledItfCalendarEntries } from "./itf-calendar-entries.mjs";
 import { scheduledItfProfiles } from "./itf-profile-source.mjs";
+import { attemptStatements, auditItfFetch } from "./itf-request-audit.mjs";
 import { scheduledBjkcSource } from "./bjkc-source.mjs";
 
 // Both GitHub Pages websites share this origin, even though their paths differ.
@@ -257,8 +258,16 @@ export default {
             return;
         }
         ctx.waitUntil((async () => {
-            const nextItfRequest = await (async () => await scheduledItfCalendarEntries(env) || await scheduledItfProfiles(env))()
+            const attempts = [];
+            const options = { fetcher: auditItfFetch(attempts) };
+            const nextItfRequest = await (async () => await scheduledItfCalendarEntries(env, options) ||
+                await scheduledItfProfiles(env, options))()
                 .catch(() => { console.warn("The ITF calendar, acceptance-list or profile job could not advance."); });
+            if (attempts.length) {
+                await env.ENTRY_LISTS_DB.batch(attemptStatements(env.ENTRY_LISTS_DB, attempts)).catch(() => {
+                    console.warn("The ITF request audit could not be saved.");
+                });
+            }
             if (nextItfRequest > Date.now()) {
                 await new Promise(resolve => setTimeout(resolve, nextItfRequest - Date.now()));
             }

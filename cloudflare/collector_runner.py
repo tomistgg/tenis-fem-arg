@@ -25,6 +25,7 @@ from cloudflare.collector_delta import (
     summarize_itf_entry_lists,
     write_delta_plan,
 )
+from cloudflare.itf_request_audit import install_itf_http_audit
 from cloudflare.prepare_read_release import digest, encoded, resources_from_site, text_parts
 from cloudflare.ranking_assets import build_ranking_assets, publish_ranking_assets
 from cloudflare.source_checkpoint import (
@@ -816,6 +817,7 @@ def collect(*, client: CollectorClient | None = None, pipeline=run_pipeline, ass
 
 
 def main() -> None:
+    install_itf_http_audit()
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--recovery-status", type=Path)
     parser.add_argument("--seed-data", type=Path,

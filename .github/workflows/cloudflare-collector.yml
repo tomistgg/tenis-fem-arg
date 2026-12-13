@@ -65,6 +65,7 @@ jobs:
       WTARG_BJKC_SOURCE_ENABLED: ${{ vars.WTARG_BJKC_SOURCE_ENABLED }}
       WTARG_DRAW_SIZES_FROM_CLOUDFLARE: ${{ vars.WTARG_DRAW_SIZES_FROM_CLOUDFLARE }}
       REPAIR_ITF_ENTRIES: ${{ inputs.repair_itf_entries }}
+      WTARG_ITF_REQUEST_LOG_FILE: ${{ github.workspace }}/.run_state/itf-requests.jsonl
       PYTHONDONTWRITEBYTECODE: "1"
 
     steps:
@@ -166,6 +167,12 @@ jobs:
             *) echo "::error::No collector job is configured for this schedule."; exit 2 ;;
           esac
           python -B -m cloudflare.collector_runner "${args[@]}"
+
+      - name: Save native ITF requests to the private audit
+        if: always() && (steps.collect_data.outcome == 'success' || steps.collect_data.outcome == 'failure' || steps.collect_data.outcome == 'cancelled')
+        env:
+          WTARG_COLLECTOR_TOKEN: ${{ secrets.WTARG_COLLECTOR_TOKEN }}
+        run: python -B -m cloudflare.itf_request_audit
 
       - name: Record the private collector outcome
         if: always()

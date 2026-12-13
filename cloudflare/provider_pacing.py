@@ -7,6 +7,7 @@ import re
 from urllib.parse import urlsplit
 
 from cloudflare.collector_client import CollectorClient
+from cloudflare.itf_request_audit import install_itf_http_audit
 
 _client = None
 
@@ -42,6 +43,7 @@ def provider_for_url(url: str) -> str | None:
 
 def install_request_pacing() -> None:
     """Cover actual HTTP sends, including redirect/retry attempts across subprocesses."""
+    install_itf_http_audit()
     if os.environ.get("WTARG_CLOUDFLARE_PACING") != "1":
         return
     import requests

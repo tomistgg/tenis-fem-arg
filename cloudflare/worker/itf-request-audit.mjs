@@ -1,0 +1,111 @@
+import { payloadBytes, requireWtargStorage, storageCharge } from "./wtarg-storage.mjs";
+
+const JOB = "itf_drawsheet_source";
+const HOUR = 60 * 60 * 1000;
+export const ITF_ATTEMPTS = "wtarg:itf_drawsheet_attempts";
+export const ITF_LOG_RETENTION = 35 * 24 * HOUR;
+const madrid = new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Madrid",
+    year: "numeric", month: "2-digit", day: "2-digit" });
+const queryFields = new Set(["circuitcode", "datefrom", "dateto", "days", "eventclassificationcode", "matchtypecode",
+    "page", "playerid", "skip", "take", "tournamentid", "tournamentkey", "tourtype", "weeknumber"]);
+const nativeFields = new Set(["timestamp", "source", "transport", "method", "host", "path", "operation", "parameters",
+    "http_status", "outcome", "retry_after"]);
+const nativeOutcomes = new Set(["http_success", "http_403", "http_429", "html_blocks", "redirects", "incomplete",
+    "timeouts", "network_errors", "other_http_errors"]);
+const retryAfterValue = /^(?:[0-9]{1,8}|[A-Za-z0-9,: ]{12,48} GMT)$/;
+export const attemptHour = stamp => `${madrid.format(new Date(stamp))}:${stamp.slice(0, 13)}`;
+
+export function attemptStatements(db, attempts, token) {
+    const hours = new Map();
+    for (const attempt of attempts) {
+        const hour = attemptHour(attempt.timestamp);
+        if (!hours.has(hour)) hours.set(hour, []);
+        hours.get(hour).push(attempt);
+    }
+    return [...hours].map(([hour, entries]) => {
+        const timestamp = entries.at(-1).timestamp;
+        const expires = (Math.floor(Date.parse(timestamp) / HOUR) + 1) * HOUR + ITF_LOG_RETENTION;
+        const guard = token ? "WHERE EXISTS(SELECT 1 FROM wta_refresh_state WHERE kind=? AND scope='global' AND lease_token=?)"
+            : "WHERE 1";
+        return db.prepare(`INSERT INTO wta_snapshots(kind,scope,payload_json,fetched_at,expires_at)
+            SELECT ?,?,?,?,? ${guard}
+            ON CONFLICT(kind,scope) DO UPDATE SET fetched_at=max(fetched_at,excluded.fetched_at),payload_json=(
+                SELECT json_group_array(json(value)) FROM (
+                    SELECT value FROM json_each(wta_snapshots.payload_json)
+                    UNION ALL SELECT value FROM json_each(excluded.payload_json)
+                )
+            )`).bind(ITF_ATTEMPTS, hour, JSON.stringify(entries), timestamp, expires, ...(token ? [JOB, token] : []));
+    });
+}
+
+function validNativeRecord(record, now) {
+    if (!record || Object.keys(record).some(key => !nativeFields.has(key)) || record.source !== "github" ||
+        !["http", "browser"].includes(record.transport) || !/^[A-Z]{3,12}$/.test(record.method) ||
+        !/^(?:[a-z\d-]+\.)*(?:itftennis\.com|world\.tennis)$/.test(record.host) ||
+        typeof record.path !== "string" || !record.path.startsWith("/") || record.path.length > 512 ||
+        /[?#\u0000-\u001f]/.test(record.path) || typeof record.operation !== "string" || record.operation.length > 120 ||
+        !nativeOutcomes.has(record.outcome) || !record.parameters || Array.isArray(record.parameters) ||
+        typeof record.parameters !== "object" || Object.entries(record.parameters).some(([key, value]) =>
+            !queryFields.has(key.toLowerCase()) || typeof value !== "string" || !/^[A-Za-z0-9._:-]{1,120}$/.test(value)) ||
+        (record.http_status !== null && (!Number.isInteger(record.http_status) || record.http_status < 100 ||
+            record.http_status > 599)) || (record.retry_after !== undefined && !retryAfterValue.test(record.retry_after))) {
+        return false;
+    }
+    const time = Date.parse(record.timestamp);
+    return Number.isFinite(time) && time >= now - ITF_LOG_RETENTION && time <= now + 300000 &&
+        new Date(time).toISOString() === record.timestamp;
+}
+
+export async function saveNativeItfAudit(db, env, body, now) {
+    const { runId, attempt, batch, records } = body;
+    if (typeof runId !== "string" || !/^[1-9]\d{0,19}$/.test(runId) || !Number.isInteger(attempt) || attempt < 1 ||
+        attempt > 999 || !Number.isInteger(batch) || batch < 0 || batch >= 256 || !Array.isArray(records) ||
+        !records.length || records.length > 128 || records.some(record => !validNativeRecord(record, now))) {
+        throw Object.assign(new Error("Invalid ITF request audit batch."), { status: 400 });
+    }
+    const kind = "wtarg:itf_native_request_attempts", scope = `${runId}:${attempt}:${batch}`;
+    const payload = JSON.stringify(records);
+    const existing = () => db.prepare("SELECT payload_json FROM wta_snapshots WHERE kind=? AND scope=?")
+        .bind(kind, scope).first("payload_json");
+    let saved = await existing();
+    if (saved === null) {
+        await requireWtargStorage(db, env, storageCharge(payloadBytes(payload)));
+        const inserted = await db.prepare(`INSERT INTO wta_snapshots(kind,scope,payload_json,fetched_at,expires_at)
+            VALUES(?,?,?,?,?) ON CONFLICT(kind,scope) DO NOTHING RETURNING payload_json`)
+            .bind(kind, scope, payload, new Date(now).toISOString(), now + ITF_LOG_RETENTION).first("payload_json");
+        saved = inserted ?? await existing();
+    }
+    if (saved !== payload) throw Object.assign(new Error("The ITF audit batch differs from its stored copy."), { status: 409 });
+    return { count: records.length };
+}
+
+export function auditItfFetch(attempts, fetcher = fetch, clock = Date.now) {
+    return async (url, options) => {
+        const target = new URL(url);
+        const record = { timestamp: new Date(clock()).toISOString(), source: "worker", transport: "http",
+            method: options?.method || "GET", host: target.hostname, path: target.pathname,
+            operation: target.pathname.split("/").at(-1), http_status: null,
+            parameters: Object.fromEntries([...target.searchParams].filter(([key, value]) =>
+                queryFields.has(key.toLowerCase()) && /^[A-Za-z0-9._:-]{1,120}$/.test(value))) };
+        try {
+            const response = await fetcher(url, { ...options, redirect: "manual" });
+            const status = record.http_status = response.status;
+            const redirected = status >= 300 && status < 400;
+            record.outcome = [403, 429].includes(status) ? `http_${status}` : redirected ? "redirects" :
+                !response.ok ? "other_http_errors" : (response.headers.get("content-type") || "").includes("text/html")
+                    ? "html_blocks" : "http_success";
+            const retryAfter = response.headers.get("retry-after") || "";
+            if (retryAfterValue.test(retryAfter)) record.retry_after = retryAfter;
+            if (redirected && options?.redirect === "error") {
+                await response.body?.cancel();
+                throw new TypeError("ITF redirected the request.");
+            }
+            return response;
+        } catch (error) {
+            record.outcome ||= error?.name === "TimeoutError" ? "timeouts" : "network_errors";
+            throw error;
+        } finally {
+            attempts.push(record);
+        }
+    };
+}

@@ -113,6 +113,10 @@ test("an ITF tournament can reach the draw picker before the native collector kn
     let current = now;
     await scheduledItfDrawSource(env, { now, clock: () => current, fetcher, wait: async delay => { current += delay; } });
     assert.deepEqual(calls, ["GetEventFilters", "GetDrawsheet"]);
+    const audit = await env.ENTRY_LISTS_DB.prepare(
+        "SELECT payload_json FROM wta_snapshots WHERE kind='wtarg:itf_drawsheet_attempts'").first("payload_json");
+    assert.deepEqual(JSON.parse(audit).map(record => [record.operation, record.outcome]),
+        [["GetEventFilters", "http_success"], ["GetDrawsheet", "valid_draws"]]);
     assert.equal((await read("itf-draws", env)).tournaments[0].key, "w-itf-arg-2026-004");
     assert.equal((await read("draw-results/itf/w-itf-arg-2026-004/MDS", env)).draw.players.length, 2);
 });
