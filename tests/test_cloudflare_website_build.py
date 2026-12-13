@@ -1,6 +1,7 @@
 """Website code builds restore accepted inputs and refuse incompatible or moving releases."""
 
 import copy
+import json
 from pathlib import Path
 
 import pytest
@@ -35,12 +36,17 @@ class Client:
         self.public_after = None
         self.public_reads = 0
         self.calls = []
+        self.entry_snapshot = {"saved_at": STAMP, "models": [
+            {"week": "2027-01-04", "name": "WTA Auckland", "main": [{"id": "123", "name": "Example"}]},
+        ]}
 
     def call(self, method, path, payload=None, *, fenced=True, public=False):
         self.calls.append((method, path, public))
         assert method == "GET", "A website build must never acquire a lease or mutate remote state"
         assert payload is None
         if public:
+            if path == "/entry-lists":
+                return {"snapshot": copy.deepcopy(self.entry_snapshot)}
             assert path == "/wtarg/v1/manifest"
             self.public_reads += 1
             result = self.public_after if self.public_reads > 1 and self.public_after else self.manifest
@@ -96,6 +102,7 @@ def test_website_build_restores_exact_accepted_bytes_using_get_requests_only(inp
     assert {path.name: path.read_bytes() for path in inputs["source_dir"].iterdir()} == inputs["originals"]
     assert all(method == "GET" for method, _, _ in inputs["client"].calls)
     assert inputs["client"].public_reads >= 2
+    assert json.loads((output / "data/wta-entry-lists.json").read_bytes()) == inputs["client"].entry_snapshot
     assert not (output / "data/settings.json").exists()
 
 

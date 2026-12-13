@@ -106,6 +106,15 @@ def prepare(output: Path | None = None, client=None, *, renderer=None) -> dict:
         raise ValueError("The accepted checkpoint changed during the build; retry with the new release.")
     if digest(encoded(before)) != source["sourceVersion"]:
         raise ValueError("The restored website sources differ from their complete accepted checkpoint.")
+    entry_snapshot = client.call("GET", "/entry-lists", public=True).get("snapshot")
+    if entry_snapshot is not None:
+        if (not isinstance(entry_snapshot, dict) or not isinstance(entry_snapshot.get("saved_at"), str)
+                or not isinstance(entry_snapshot.get("models"), list)):
+            raise ValueError("The public WTA entry-list snapshot is invalid.")
+        _instant(entry_snapshot.get("saved_at"))
+        entry_backup = staged / "data/wta-entry-lists.json"
+        entry_backup.parent.mkdir(parents=True, exist_ok=True)
+        entry_backup.write_bytes(encoded(entry_snapshot))
     if os.environ.get("WTARG_POINTS_ENABLED") == "1":
         from cloudflare.ranking_assets import read_points_assets
         from points_archive import install_points_archive

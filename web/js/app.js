@@ -2500,8 +2500,10 @@
             }
 
             function applySharedWtaEntries(snapshot) {
-                const age = Date.now() - Date.parse(snapshot.saved_at);
-                if (snapshot.saved_at === _sharedEntriesSavedAt || !(age >= 0 && age < 2 * 3600000) ||
+                const today = new Date(`${madridToday.format(new Date())}T00:00:00Z`);
+                const nextWeek = +today + (7 - (today.getUTCDay() + 6) % 7) * 86400000;
+                const version = `${snapshot.saved_at}|${nextWeek}`;
+                if (version === _sharedEntriesSavedAt || !(Date.parse(snapshot.saved_at) <= Date.now()) ||
                     !Array.isArray(snapshot.models)) return false;
                 const menu = document.querySelector('#view-entrylists .entry-menu');
                 if (!menu) return false;
@@ -2515,7 +2517,7 @@
                     const sourceKey = `https://www.wtatennis.com${model?.player_list_path || ''}`;
                     const id = entryWtaEdition(sourceKey);
                     const week = Date.parse(model?.week + 'T00:00:00Z');
-                    if (!id || !Number.isFinite(week) || typeof model.name !== 'string' || typeof model.level !== 'string' ||
+                    if (!id || !(week >= nextWeek) || typeof model.name !== 'string' || typeof model.level !== 'string' ||
                         !Array.isArray(model.main) || !Array.isArray(model.qualifying)) continue;
                     const key = keys.get(id) || sourceKey;
                     if (manualEntryLists.has(key)) continue;
@@ -2565,7 +2567,7 @@
                 }
                 _sharedEntryPlayers = next;
                 _sharedWithdrawals = withdrawals;
-                _sharedEntriesSavedAt = snapshot.saved_at;
+                _sharedEntriesSavedAt = version;
                 if (!menu.querySelector('.entry-menu-item.active')) menu.querySelector('.entry-menu-item')?.classList.add('active');
                 return true;
             }
