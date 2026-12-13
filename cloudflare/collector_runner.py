@@ -811,7 +811,7 @@ def collect(*, client: CollectorClient | None = None, pipeline=run_pipeline, ass
             with suppress(CollectorError):
                 upload_pending(client, PENDING)
             try:
-                details = failure_details(summary, client.lease_token)
+                details = failure_details(summary, claim.get("leaseToken"))
                 finished = client.call("POST", "/finish", {"state": summary["status"],
                                                             "error": "Collector update was not published.",
                                                             "details": details})

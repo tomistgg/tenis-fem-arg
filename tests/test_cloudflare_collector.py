@@ -690,7 +690,7 @@ def test_nonpromotable_run_keeps_saved_release_and_does_not_invent_pending_rollb
             self.calls = []
 
         def claim(self):
-            return {"jobId": self.job_id, "baseSourceVersion": source["sourceVersion"]}
+            return {"jobId": self.job_id, "leaseToken": self.lease_token, "baseSourceVersion": source["sourceVersion"]}
 
         def heartbeat(self, *args):
             return {}
@@ -712,7 +712,7 @@ def test_nonpromotable_run_keeps_saved_release_and_does_not_invent_pending_rollb
 
     def failed_pipeline(work, *args, **kwargs):
         (work / "collector.log").write_text(
-            "older logs " + "x" * 9000 + "\nValueError: malformed singles draw auth-token-test-fixture\n",
+            "older logs " + "x" * 9000 + "\nValueError: malformed singles draw auth-token-test-fixture lease\n",
             encoding="utf-8",
         )
         return {"status": "partial", "finished_at": STAMP, "issues": [], "promotion": {"deploy_site_promoted": False}}
@@ -726,7 +726,7 @@ def test_nonpromotable_run_keeps_saved_release_and_does_not_invent_pending_rollb
     assert ("/source" in client.calls) == capacity_ready
     if capacity_ready:
         assert client.diagnostics["phase"] == "collect and validate provider data"
-        assert client.diagnostics["collector_log_tail"] == "ValueError: malformed singles draw [redacted]\n"
+        assert client.diagnostics["collector_log_tail"] == "ValueError: malformed singles draw [redacted] [redacted]\n"
         assert "malformed singles draw" not in runner.SUMMARY.read_text(encoding="utf-8")
         assert "malformed singles draw" not in runner.EMAIL.read_text(encoding="utf-8")
     else:
