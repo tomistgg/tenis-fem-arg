@@ -125,20 +125,20 @@ def _instant(value: str) -> datetime:
 
 def _latest_artifact(session, repository: str, run_id: int, run_attempt: int,
                      branch: str, headers: dict, now: datetime):
-    candidates, seen, total = [], set(), None
+    candidates, seen = [], set()
+    url = f"https://api.github.com/repos/{repository}/actions/artifacts"
     for page in range(1, MAX_ARTIFACTS // 100 + 1):
-        url = f"https://api.github.com/repos/{repository}/actions/artifacts"
         with session.get(url, params={"per_page": 100, "page": page}, headers=headers,
                          timeout=(10, 30), stream=True, allow_redirects=False) as response:
             if response.status_code != 200:
                 raise RecoveryError(f"GitHub artifact listing failed (HTTP {response.status_code}).")
+            has_next = "next" in response.links
             payload = _json(_bytes(response, 2 * 1024 * 1024))
         count = payload.get("total_count") if isinstance(payload, dict) else None
         items = payload.get("artifacts") if isinstance(payload, dict) else None
         if (type(count) is not int or not 0 <= count <= MAX_ARTIFACTS or not isinstance(items, list)
-                or len(items) != min(100, max(0, count - (page - 1) * 100)) or total not in (None, count)):
+                or len(items) > 100 or (has_next and not items) or (not has_next and count > page * 100)):
             raise RecoveryError("The GitHub artifact listing is incomplete or exceeds its recovery budget.")
-        total = count
         for artifact in items:
             if (not isinstance(artifact, dict) or type(artifact.get("id")) is not int or artifact["id"] <= 0
                     or artifact["id"] in seen):
@@ -165,7 +165,10 @@ def _latest_artifact(session, repository: str, run_id: int, run_attempt: int,
                 continue
             created = _instant(artifact.get("created_at"))
             candidates.append((created, artifact["id"], artifact))
-        if len(seen) == total:
+        if not has_next:
+            # GitHub's total can exceed the visible artifacts. A count mismatch requires a real checkpoint.
+            if not candidates and len(seen) != count:
+                raise RecoveryError("The GitHub artifact listing ended without a verifiable recovery checkpoint.")
             return max(candidates, default=(None, None, None), key=lambda row: row[:2])[2]
     raise RecoveryError("The GitHub artifact listing did not complete within its recovery budget.")
 
