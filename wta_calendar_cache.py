@@ -18,6 +18,7 @@ from utils import (
     dumps_wta_full_calendar_cache,
     expand_tstrength_cache,
     expand_wta_calendar_cache,
+    get_cache_file_meta,
     get_cache_timestamp,
     save_json_file,
     set_cache_file_meta,
@@ -330,3 +331,24 @@ def get_shared_wta_calendar(
         requested_to,
         exclude_levels=exclude_levels,
     )
+
+
+def refresh_wta_calendar_for_publication() -> None:
+    from data_quality import load_quality_policy
+
+    max_age_days = load_quality_policy().cache_freshness[os.path.basename(WTA_CALENDAR_CACHE_FILE)]
+    # Leave a day for later scheduled runs to retry before the publication limit.
+    refresh_after = timedelta(days=max_age_days - 1)
+    metadata = get_cache_file_meta(WTA_CALENDAR_CACHE_FILE)
+    try:
+        age = utc_now() - parse_utc_timestamp(metadata.get("fetchedAt"))
+    except ValueError:
+        pass
+    else:
+        if timedelta(0) <= age < refresh_after:
+            return
+    get_shared_wta_calendar(force_refresh=True)
+
+
+if __name__ == "__main__":
+    refresh_wta_calendar_for_publication()

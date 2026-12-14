@@ -19,6 +19,7 @@ from selenium import webdriver
 from selenium.common.exceptions import WebDriverException
 from selenium.webdriver.chrome.options import Options
 from selenium.webdriver.chrome.service import Service
+from urllib3.exceptions import HTTPError
 from webdriver_manager.chrome import ChromeDriverManager
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -31,6 +32,8 @@ from config import ITF_CALENDAR_CACHE_FILE
 from http_client import get_with_retry
 from itf import ITF_BASE_URL, ITF_CALENDAR_PAGE_URL, _is_cancelled_itf_calendar_item, get_itf_level
 from itf_drawsheet_cache import get_cached_drawsheet, save_drawsheet
+from lazy_browser import LazyBrowserSession
+from run_state import report_run_issue
 from runtime_logging import get_logger
 from runtime_paths import DATA_DIR as RUNTIME_DATA_DIR
 from time_utils import madrid_today
@@ -431,6 +434,7 @@ def itf_find_description(category, actual_main, actual_qual, descriptions):
 
 
 ITF_EVENT_FILTERS_CACHE_FILE = os.path.join(DATA_DIR, "itf_event_filters_cache.json")
+ITF_BROWSER_ERRORS = (WebDriverException, HTTPError, OSError)
 
 
 def _load_itf_calendar_cache(from_date, to_date):
@@ -494,38 +498,46 @@ def _make_itf_driver():
         "user-agent=Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
         "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/114.0.0.0 Safari/537.36"
     )
-    service = Service(ChromeDriverManager().install())
-    return audit_itf_browser(webdriver.Chrome(service=service, options=chrome_options))
+    if chrome_binary := os.getenv("CHROME_BINARY"):
+        chrome_options.binary_location = chrome_binary
+    service = Service(os.getenv("CHROMEDRIVER") or ChromeDriverManager().install())
+    driver = webdriver.Chrome(service=service, options=chrome_options)
+    if hasattr(driver.command_executor, "client_config"):
+        driver.command_executor.client_config.timeout = 45
+    driver.set_page_load_timeout(30)
+    return audit_itf_browser(driver)
+
+
+def _read_itf_ids(driver, tournaments):
+    for tournament in tournaments:
+        key = tournament["tournamentKey"]
+        url = f"{ITF_BASE_URL}/tennis/api/TournamentApi/GetEventFilters?tournamentKey={key}"
+        try:
+            driver.get(url)
+            time.sleep(1)
+            raw = driver.find_element("tag name", "body").text.strip()
+            tournament["tournamentId"] = _normalize_itf_tournament_id(json.loads(raw).get("tournamentId"))
+        except (*ITF_BROWSER_ERRORS, AttributeError, KeyError, TypeError, ValueError) as exc:
+            tournament["tournamentId"] = None
+            report_run_issue("draw-sizes", "refresh draw sizes", exc, context={"tournament_key": key})
 
 
 def _fill_ids_via_selenium(tournaments):
     """Fill missing tournamentId fields in-place using a short-lived Selenium session."""
-    driver = _make_itf_driver()
+    driver = LazyBrowserSession(_make_itf_driver)
     try:
         driver.get(ITF_CALENDAR_PAGE_URL)
         time.sleep(5)
-        for t in tournaments:
-            url = (
-                f"{ITF_BASE_URL}/tennis/api/TournamentApi/GetEventFilters?tournamentKey={t['tournamentKey']}"
-            )
-            driver.get(url)
-            time.sleep(1)
-            try:
-                raw = driver.find_element("tag name", "body").text.strip()
-                t["tournamentId"] = _normalize_itf_tournament_id(
-                    json.loads(raw).get("tournamentId")
-                )
-            except (WebDriverException, json.JSONDecodeError, AttributeError, KeyError, TypeError, ValueError):
-                t["tournamentId"] = None
-    except (WebDriverException, json.JSONDecodeError, AttributeError, KeyError, TypeError, ValueError) as e:
-        logger.warning(f"  [!] Selenium ID fetch error: {e}")
+        _read_itf_ids(driver, tournaments)
+    except ITF_BROWSER_ERRORS as exc:
+        report_run_issue("draw-sizes", "refresh draw sizes", exc)
     finally:
         driver.quit()
 
 
 def _fetch_itf_via_selenium(from_date, to_date):
     """Full Selenium fallback: GetCalendar + GetEventFilters. Returns tournament list or None."""
-    driver = _make_itf_driver()
+    driver = LazyBrowserSession(_make_itf_driver)
     try:
         driver.get(ITF_CALENDAR_PAGE_URL)
         time.sleep(5)
@@ -565,23 +577,10 @@ def _fetch_itf_via_selenium(from_date, to_date):
                 }
             )
 
-        for t in tournaments:
-            url = (
-                f"{ITF_BASE_URL}/tennis/api/TournamentApi/GetEventFilters?tournamentKey={t['tournamentKey']}"
-            )
-            driver.get(url)
-            time.sleep(1)
-            try:
-                raw = driver.find_element("tag name", "body").text.strip()
-                t["tournamentId"] = _normalize_itf_tournament_id(
-                    json.loads(raw).get("tournamentId")
-                )
-            except (WebDriverException, json.JSONDecodeError, AttributeError, KeyError, TypeError, ValueError):
-                t["tournamentId"] = None
-
+        _read_itf_ids(driver, tournaments)
         return tournaments
-    except (WebDriverException, json.JSONDecodeError, AttributeError, KeyError, TypeError, ValueError) as e:
-        logger.warning(f"  Error in Selenium ITF fetch: {e}")
+    except (*ITF_BROWSER_ERRORS, AttributeError, KeyError, TypeError, ValueError) as exc:
+        report_run_issue("draw-sizes", "refresh draw sizes", exc)
         return None
     finally:
         driver.quit()
@@ -772,7 +771,6 @@ def main():
     pruned = before_prune - len(existing)
     if pruned:
         logger.info(f"Pruned {pruned} entries older than {cutoff}")
-        save_results(existing)
 
     from_date, to_date = get_draw_lookup_range(today)
     logger.info(f"Fetching tournaments from {from_date} to {to_date}")

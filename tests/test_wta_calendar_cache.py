@@ -4,6 +4,7 @@ from pathlib import Path
 
 import pytest
 
+import utils
 import wta
 import wta_calendar_cache
 from pipeline_errors import DataValidationError
@@ -151,6 +152,47 @@ def test_native_collector_reuses_covered_cloudflare_calendar_with_original_times
     assert expand_wta_calendar_cache(saved)["items"] == expected
     assert saved["fetchedAt"] == cloudflare["fetched_at"]
     assert saved["lastAttemptAt"] == "2026-08-19T16:00:00Z"
+
+
+@pytest.mark.parametrize(("fetched_at", "should_refresh"), [
+    ("2026-08-13T16:01:00Z", False),
+    ("2026-08-13T16:00:00Z", True),
+    ("2026-08-11T16:00:00Z", True),
+    (None, True),
+])
+def test_scheduled_publication_refreshes_calendar_before_the_age_limit(
+    monkeypatch, tmp_path, fetched_at, should_refresh,
+):
+    cache_file = _isolate_cache(monkeypatch, tmp_path)
+    monkeypatch.setattr(utils, "_CACHE_STATE_FILE", tmp_path / "cache_state.json")
+    monkeypatch.setattr(utils, "_CACHE_STATE_CACHE", None)
+    monkeypatch.setattr(wta_calendar_cache, "set_cache_file_meta", utils.set_cache_file_meta)
+    utils.set_cache_file_meta(cache_file, fetchedAt=fetched_at)
+    original = [_tournament(1, "2026-09-07")]
+    cache_file.write_text(json.dumps({
+        "from": "2026-07-22", "to": "2027-12-31", "fetchedAt": fetched_at or "2026-08-19T13:00:00Z",
+        "items": original,
+    }), encoding="utf-8")
+    replacement = {
+        "schema_version": 2, "from": "2026-01-01", "to": "2027-12-31",
+        "fetched_at": "2026-08-19T13:00:00Z", "items": [_tournament(2, "2026-09-07")],
+    }
+    calls = []
+
+    def shared_snapshot(resource):
+        calls.append(resource)
+        return replacement
+
+    monkeypatch.setattr(wta_calendar_cache, "shared_wta_snapshot", shared_snapshot)
+    monkeypatch.setattr(wta_calendar_cache, "_fetch_calendar_once", lambda *_args: pytest.fail("WTA was fetched again"))
+
+    wta_calendar_cache.refresh_wta_calendar_for_publication()
+
+    expected_timestamp = replacement["fetched_at"] if should_refresh else fetched_at
+    assert calls == (["calendar"] if should_refresh else [])
+    assert utils.get_cache_file_meta(cache_file)["fetchedAt"] == expected_timestamp
+    saved = expand_wta_calendar_cache(json.loads(cache_file.read_text(encoding="utf-8")))
+    assert saved["items"] == (replacement["items"] if should_refresh else original)
 
 
 def test_match_recovery_uses_the_accepted_calendar_without_refreshing_it(monkeypatch, tmp_path):

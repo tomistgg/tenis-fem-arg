@@ -45,6 +45,7 @@ PENDING = ROOT / ".run_state/cloudflare-wtn-pending.json"
 EMAIL = ROOT / ".run_snapshot/cloudflare_email_report.md"
 WORK_ROOT = ROOT / "cloudflare/.local/collector-runs"
 INDEPENDENT_COLLECTION_WARNINGS = (
+    ("draw-sizes", "refresh draw sizes"),
     ("itf-wtn", "refresh active singles draw WTNs"),
     ("main-draw-wtn", "calculate main-draw GMs"),
     ("bjkc-series", "HTTP GET"),
