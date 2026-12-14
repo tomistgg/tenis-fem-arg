@@ -172,7 +172,7 @@ def test_draw_advances_the_correct_player_when_two_players_share_a_surname():
             countryFlag: String, formatDrawName: String, escapeHtml: String,
             entryWtnToNumber: () => null, _drawWtnVisible: false});
         vm.runInContext(source, context);
-        const [beforeSecondRound, afterSecondRound] = vm.runInContext(`
+        const [beforeSecondRound, afterSecondRound, issueCount] = vm.runInContext(`
             drawConnectors = () => {};
             const bracket = {dataset: {}};
             const data = {draw_size: 4, players: [
@@ -184,12 +184,13 @@ def test_draw_advances_the_correct_player_when_two_players_share_a_surname():
                 {round: 1, match_num: 0, winner_name: 'A. Rodriguez', score: '64 61'},
                 {round: 1, match_num: 1, winner_name: 'V. Rodriguez', score: '64 16 75'},
             ]};
-            renderBracket(data, bracket);
+            const openingIssues = renderBracket(data, bracket);
             const before = bracket.innerHTML;
             data.matches.push({round: 2, match_num: 0, winner_name: 'V. Rodriguez', score: '61 61'});
-            renderBracket(data, bracket);
-            [before, bracket.innerHTML];
+            const finalIssues = renderBracket(data, bracket);
+            [before, bracket.innerHTML, openingIssues.length + finalIssues.length];
         `, context);
+        assert.equal(issueCount, 0);
         const row = /class="draw-player( winner)?"><span class="country">([A-Z]+)<\/span>(.*?)<\/div>/g;
         const players = html => [...html.matchAll(row)].map(([, winner, country, html]) => [
             Boolean(winner), country, html.match(/<span class="name">([^<]+)<\/span>/)[1],
@@ -208,6 +209,63 @@ def test_draw_advances_the_correct_player_when_two_players_share_a_surname():
             [false, 'USA', 'RODRIGUEZ, Ava'],
             [true, 'MEX', 'RODRIGUEZ, Victoria'],
         ]);
+    """
+    result = subprocess.run([shutil.which("node"), "-e", script], input=source, text=True, capture_output=True)
+    assert result.returncode == 0, result.stderr
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="Node.js unavailable")
+def test_draw_rejects_duplicate_players_and_contradictory_advancement():
+    source = (PROJECT_ROOT / "web/js/tabs/draws.js").read_text(encoding="utf-8")
+    script = r"""
+        const assert = require('node:assert/strict');
+        const vm = require('node:vm');
+        const source = require('node:fs').readFileSync(0, 'utf8');
+        const context = vm.createContext({document: {getElementById: () => null}, setInterval() {},
+            countryFlag: String, escapeHtml: String, entryWtnToNumber: () => null, _drawWtnVisible: false});
+        vm.runInContext(source + "\ndrawConnectors = () => {}; currentDrawTKey = 'w-itf-arg-2026-001';", context);
+        const players = ['ALFA, Ava', 'BETA, Bea', 'GAMMA, Gia', 'DELTA, Dina'].map((name, index) => ({
+            name, pos: index + 1, itf_id: String(index + 1),
+        }));
+        const result = (round, match_num, winner_pos, score = '64 62') => ({
+            round, match_num, winner_pos, winner_name: players[winner_pos - 1].name, score,
+        });
+        function render(data, live = []) {
+            Object.assign(context, {data, live, bracket: {dataset: {}}});
+            return vm.runInContext('({issues: renderBracket(data, bracket, live), html: bracket.innerHTML})', context);
+        }
+        const round = (html, index) => html.split('<div class="draw-round" ').slice(1)[index];
+        const duplicate = render({draw_size: 4, players: [
+            players[0], players[1], {...players[0], pos: 3, name: 'ALFA, Ava Marie'}, players[3],
+        ]});
+        assert.equal(duplicate.issues[0].reason, 'Player entered more than once');
+        assert.doesNotMatch(duplicate.html, /ALFA, Ava/);
+
+        const ladder = render({draw_size: 8, players, matches: [
+            result(1, 0, 1), {...result(1, 1, 3, '44 44'), winner_pos: undefined}, result(3, 0, 2),
+        ]});
+        assert.ok(ladder.issues.some(issue => issue.reason === 'Invalid or unfinished score'));
+        assert.ok(ladder.issues.some(issue => issue.reason === 'Winner does not match an eligible player'));
+        assert.match(round(ladder.html, 1), /ALFA, Ava/);
+        assert.doesNotMatch(round(ladder.html, 1), /BETA, Bea|GAMMA, Gia/);
+        assert.doesNotMatch(round(ladder.html, 2), /class="draw-player winner"/);
+
+        const conflicting = render({draw_size: 4, players, matches: [result(1, 1, 3), result(1, 1, 4)]}, [
+            {round: 1, slot: 0, winner: '1', loser: '2', score: '64 62'},
+            {round: 1, slot: 0, winner: '2', loser: '1', score: '64 62'},
+        ]);
+        const conflicts = conflicting.issues.filter(issue => issue.reason === 'Conflicting results for one match');
+        assert.equal(conflicts.length, 2);
+        assert.doesNotMatch(round(conflicting.html, 1), /ALFA, Ava|BETA, Bea|GAMMA, Gia|DELTA, Dina/);
+
+        const valid = render({draw_size: 4, players: [players[0], players[2], players[3]], byes: [2],
+            matches: [result(1, 1, 3, 'W/O')]});
+        assert.equal(valid.issues.length, 0);
+        assert.match(round(valid.html, 1), /ALFA, Ava.*GAMMA, Gia/);
+
+        const retirement = render({draw_size: 4, players, matches: [result(1, 0, 1, '61 00')]});
+        assert.equal(retirement.issues.length, 0);
+        assert.match(round(retirement.html, 1), /ALFA, Ava/);
     """
     result = subprocess.run([shutil.which("node"), "-e", script], input=source, text=True, capture_output=True)
     assert result.returncode == 0, result.stderr

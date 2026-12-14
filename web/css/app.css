@@ -294,6 +294,7 @@
             .draw-type-btn:last-child { border-left: none; }
             .draw-bracket-wrapper { overflow-x: auto; overflow-y: auto; max-height: calc(100vh - 110px); padding-bottom: 12px; }
             .draw-bracket { display: flex; gap: 0; padding: 6px; min-width: max-content; position: relative; }
+            .draw-integrity-notice { margin: 0 6px 6px; font-size: 12px; }
             .draw-round { display: flex; flex-direction: column; min-width: 175px; padding: 0 10px; transition: min-width 0.2s, padding 0.2s, opacity 0.2s; }
             #view-draws .draw-bracket.draw-wtn .draw-round { min-width: 215px; }
             #view-draws .draw-bracket[data-draw-type="MDD"] .draw-round { min-width: 210px; }
