@@ -19,6 +19,7 @@ import shutil
 import subprocess
 import time
 from datetime import datetime, timedelta
+from pathlib import Path
 
 import pandas as pd
 from selenium import webdriver
@@ -273,12 +274,21 @@ def _run_hourly_preflight(*, scheduled_itf=False, match_history_only=False):
         environment = _subprocess_env()
         if match_history_only and label == "WTA loader":
             environment["WTARG_WTA_MATCH_CALENDAR_SAVED"] = "1"
-        subprocess.run(
-            [sys.executable, script_path],
-            check=True,
-            env=environment,
-            timeout=timeout_seconds,
-        )
+        draw_sizes = label == "draw sizes updater"
+        existing_temps = set(Path(DATA_DIR).glob(".*.tmp")) if draw_sizes else set()
+        try:
+            subprocess.run(
+                [sys.executable, script_path],
+                check=True,
+                env=environment,
+                timeout=min(timeout_seconds, 300) if draw_sizes else timeout_seconds,
+            )
+        except subprocess.TimeoutExpired as exc:
+            if not draw_sizes:
+                raise
+            for path in set(Path(DATA_DIR).glob(".*.tmp")) - existing_temps:
+                path.unlink(missing_ok=True)
+            report_run_issue("draw-sizes", "refresh draw sizes", exc)
     if (not match_history_only and run_madrid_date().month in {4, 11}
             and os.getenv("WTARG_BJKC_SOURCE_ENABLED") != "true"):
         subprocess.run(
@@ -2360,6 +2370,8 @@ def _collect_scheduled_itf_draws(driver):
 
 
 def _run_scheduled_itf_job(job):
+    # Keep cache-state writes in the refresh process before the ITF job loads its own copy.
+    subprocess.run([sys.executable, "-m", "wta_calendar_cache"], check=True, env=_subprocess_env())
     if job == "history":
         _run_hourly_preflight(match_history_only=True)
         return

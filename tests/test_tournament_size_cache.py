@@ -1,5 +1,8 @@
 import json
 from datetime import date
+from types import SimpleNamespace
+
+from selenium.common.exceptions import TimeoutException
 
 from populate_data import tournament_sizes_update
 
@@ -206,6 +209,47 @@ def test_new_itf_tournament_is_fetched_while_saved_neighbor_is_skipped(monkeypat
     ]
     assert [entry["tournamentName"] for entry in result] == ["W35 Buenos Aires"]
     assert result[0]["tournamentId"] == new_key
+
+
+def test_itf_id_timeout_skips_one_tournament_and_keeps_collecting(monkeypatch):
+    slow_key = "w-itf-bra-2026-001"
+    ready_key = "w-itf-arg-2026-002"
+    monkeypatch.setattr(tournament_sizes_update, "_load_itf_calendar_cache", lambda *_args: [
+        _itf_calendar_item("W35 Sao Paulo", slow_key),
+        _itf_calendar_item("W35 Buenos Aires", ready_key),
+    ])
+    monkeypatch.setattr(tournament_sizes_update, "_load_itf_id_cache", dict)
+    monkeypatch.setattr(tournament_sizes_update.time, "sleep", lambda *_args: None)
+    closed = []
+    issues = []
+    draw_calls = []
+
+    def navigate(url):
+        if url.endswith(slow_key):
+            raise TimeoutException("page timed out")
+
+    driver = SimpleNamespace(
+        get=navigate,
+        find_element=lambda *_args: SimpleNamespace(text='{"tournamentId": 1100209999}'),
+        quit=lambda: closed.append(True),
+    )
+    monkeypatch.setattr(tournament_sizes_update, "_make_itf_driver", lambda: driver)
+    monkeypatch.setattr(
+        tournament_sizes_update, "report_run_issue", lambda *_args, **kwargs: issues.append(kwargs["context"]),
+    )
+
+    def fetch_drawsheet(number, code):
+        draw_calls.append((number, code))
+        return _published_draw(code)
+
+    monkeypatch.setattr(tournament_sizes_update, "itf_fetch_drawsheet", fetch_drawsheet)
+
+    result = tournament_sizes_update.fetch_itf_updates("2026-08-10", "2026-08-30", [])
+
+    assert draw_calls == [("1100209999", "M"), ("1100209999", "Q")]
+    assert [entry["tournamentId"] for entry in result] == [ready_key]
+    assert issues == [{"tournament_key": slow_key}]
+    assert closed == [True]
 
 
 def test_valid_size_replaces_unresolved_row_and_zero_size_is_not_added():

@@ -1,7 +1,8 @@
 """A stale saved checkpoint cannot silently skip the native loaders' lookback windows."""
 
-from datetime import datetime
+from datetime import date, datetime
 from pathlib import Path
+from subprocess import TimeoutExpired
 
 import pytest
 
@@ -38,12 +39,53 @@ def test_catchup_runs_both_match_loaders_without_full_collection(monkeypatch):
     calls = []
 
     def run(command, *, env, **kwargs):
-        calls.append((Path(command[1]).name, env["WTARG_ITF_MATCH_HISTORY_START"],
-                      env.get("WTARG_WTA_MATCH_CALENDAR_SAVED")))
+        target = command[2] if command[1] == "-m" else Path(command[1]).name
+        calls.append((target, env["WTARG_ITF_MATCH_HISTORY_START"], env.get("WTARG_WTA_MATCH_CALENDAR_SAVED")))
 
     monkeypatch.setattr(main.subprocess, "run", run)
     main._run_scheduled_itf_job("history")
-    assert calls == [("itf_load_new.py", "2026-11-30", None), ("wta_load_new.py", "2026-11-30", "1")]
+    assert calls == [
+        ("wta_calendar_cache", "2026-11-30", None),
+        ("itf_load_new.py", "2026-11-30", None),
+        ("wta_load_new.py", "2026-11-30", "1"),
+    ]
+
+
+def test_draw_size_preflight_timeout_leaves_the_other_steps_running(monkeypatch, tmp_path):
+    monkeypatch.delenv("WTARG_DRAW_SIZES_FROM_CLOUDFLARE", raising=False)
+    monkeypatch.setenv("WTARG_PREFLIGHT_TIMEOUT_SECONDS", "1500")
+    monkeypatch.setattr(main, "DATA_DIR", str(tmp_path))
+    monkeypatch.setattr(main, "run_madrid_date", lambda: date(2026, 12, 14))
+    monkeypatch.setattr(main, "HOURLY_PREFLIGHT_SCRIPTS", (
+        ("draw sizes updater", "tournament_sizes_update.py"), ("another updater", "other_update.py"),
+    ))
+    calls = []
+    issues = []
+    saved = tmp_path / "tournament_draw_sizes.json"
+    saved.write_text("[]", encoding="utf-8")
+    unfinished = tmp_path / ".tournament_draw_sizes.json.interrupted.tmp"
+    unrelated = tmp_path / ".existing.tmp"
+    unrelated.touch()
+
+    def run(command, *, timeout, **_kwargs):
+        calls.append((command[1], timeout))
+        if command[1] == "tournament_sizes_update.py":
+            unfinished.write_text("[", encoding="utf-8")
+            raise TimeoutExpired(command, timeout)
+
+    monkeypatch.setattr(main.subprocess, "run", run)
+    monkeypatch.setattr(main, "report_run_issue", lambda *args: issues.append(args))
+
+    main._run_hourly_preflight(scheduled_itf=True)
+
+    assert calls == [("tournament_sizes_update.py", 300), ("other_update.py", 1500)]
+    assert len(issues) == 1
+    component, operation, error = issues[0]
+    assert (component, operation) == ("draw-sizes", "refresh draw sizes")
+    assert isinstance(error, TimeoutExpired)
+    assert saved.read_text(encoding="utf-8") == "[]"
+    assert unrelated.exists()
+    assert not unfinished.exists()
 
 
 @pytest.mark.parametrize("now,since", [
@@ -83,6 +125,7 @@ def test_independent_collection_warnings_do_not_hold_back_completed_match_histor
     clock(monkeypatch, "2026-12-07T10:00:00+00:00")
     source = {"matchHistorySince": "2026-12-03T07:37:29Z"}
     warnings = [
+        {"component": "draw-sizes", "operation": "refresh draw sizes", "severity": "degraded"},
         {"component": "itf-wtn", "operation": "refresh active singles draw WTNs", "severity": "degraded"},
         {"component": "main-draw-wtn", "operation": "calculate main-draw GMs", "severity": "degraded"},
         {"component": "bjkc-tie", "operation": "HTTP GET", "severity": "degraded"},

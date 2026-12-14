@@ -210,7 +210,7 @@ def _read_json(path: Path) -> Any:
         raise _quality_error("parse JSON", f"invalid JSON: {path.name}", path=str(path), cause=str(exc)) from exc
 
 
-def _load_policy(path: Path) -> QualityPolicyModel:
+def load_quality_policy(path: Path = DEFAULT_POLICY_PATH) -> QualityPolicyModel:
     payload = _read_json(path)
     try:
         return QualityPolicyModel.model_validate(payload)
@@ -623,7 +623,7 @@ def run_data_quality_gate(
     resolved_baseline = Path(baseline_dir).resolve() if baseline_dir is not None else None
     if not resolved_data.is_dir():
         raise _quality_error("start gate", "data directory does not exist", path=str(resolved_data))
-    policy = _load_policy(Path(policy_path).resolve())
+    policy = load_quality_policy(Path(policy_path).resolve())
 
     pydantic_counts = _validate_pydantic_json(resolved_data)
     table_counts: dict[str, int] = {}
