@@ -161,6 +161,58 @@ def test_entry_rank_uses_acceptance_list_rank_even_with_profile_wtn():
     assert result.returncode == 0, result.stderr
 
 
+@pytest.mark.skipif(shutil.which("node") is None, reason="Node.js unavailable")
+def test_draw_advances_the_correct_player_when_two_players_share_a_surname():
+    source = (PROJECT_ROOT / "web/js/tabs/draws.js").read_text(encoding="utf-8")
+    script = r"""
+        const assert = require('node:assert/strict');
+        const vm = require('node:vm');
+        const source = require('node:fs').readFileSync(0, 'utf8');
+        const context = vm.createContext({document: {getElementById: () => null}, setInterval() {},
+            countryFlag: String, formatDrawName: String, escapeHtml: String,
+            entryWtnToNumber: () => null, _drawWtnVisible: false});
+        vm.runInContext(source, context);
+        const [beforeSecondRound, afterSecondRound] = vm.runInContext(`
+            drawConnectors = () => {};
+            const bracket = {dataset: {}};
+            const data = {draw_size: 4, players: [
+                {pos: 1, name: 'RODRIGUEZ, Ava', country: 'USA'},
+                {pos: 2, name: 'GARCIA ROJAS, Valentina', country: 'COL'},
+                {pos: 3, name: 'LIZARAZO, Yuliana', country: 'COL'},
+                {pos: 4, name: 'RODRIGUEZ, Victoria', country: 'MEX'},
+            ], matches: [
+                {round: 1, match_num: 0, winner_name: 'A. Rodriguez', score: '64 61'},
+                {round: 1, match_num: 1, winner_name: 'V. Rodriguez', score: '64 16 75'},
+            ]};
+            renderBracket(data, bracket);
+            const before = bracket.innerHTML;
+            data.matches.push({round: 2, match_num: 0, winner_name: 'V. Rodriguez', score: '61 61'});
+            renderBracket(data, bracket);
+            [before, bracket.innerHTML];
+        `, context);
+        const row = /class="draw-player( winner)?"><span class="country">([A-Z]+)<\/span>(.*?)<\/div>/g;
+        const players = html => [...html.matchAll(row)].map(([, winner, country, html]) => [
+            Boolean(winner), country, html.match(/<span class="name">([^<]+)<\/span>/)[1],
+        ]);
+        const rounds = html => html.split('<div class="draw-round" ').slice(1).map(players);
+        const [first, second] = rounds(beforeSecondRound);
+        assert.deepEqual(first.filter(([winner]) => winner), [
+            [true, 'USA', 'RODRIGUEZ, Ava'],
+            [true, 'MEX', 'RODRIGUEZ, Victoria'],
+        ]);
+        assert.deepEqual(second, [
+            [false, 'USA', 'RODRIGUEZ, Ava'],
+            [false, 'MEX', 'RODRIGUEZ, Victoria'],
+        ]);
+        assert.deepEqual(rounds(afterSecondRound)[1], [
+            [false, 'USA', 'RODRIGUEZ, Ava'],
+            [true, 'MEX', 'RODRIGUEZ, Victoria'],
+        ]);
+    """
+    result = subprocess.run([shutil.which("node"), "-e", script], input=source, text=True, capture_output=True)
+    assert result.returncode == 0, result.stderr
+
+
 def test_deploy_builder_copies_static_assets_then_renders_site(tmp_path, monkeypatch):
     base_dir = tmp_path / "project"
     output_dir = base_dir / ".site"

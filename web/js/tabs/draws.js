@@ -389,16 +389,20 @@
                         team.every((name, index) => isMatchWinner(name, winners[index]));
                 }
                 const truncated = winnerName.trim().endsWith('...');
-                const pNorm = playerName.replace(/\.\.\.$/, '').trim().toUpperCase();
-                const wNorm = winnerName.replace(/\.\.\.$/, '').trim().toUpperCase();
+                const normalize = name => name.trim().replace(/\.\.\.$/, '').normalize('NFD')
+                    .replace(/\p{M}/gu, '').toUpperCase();
+                const pNorm = normalize(playerName);
+                const wNorm = normalize(winnerName);
                 if (pNorm === wNorm) return true;
                 // playerName is "LASTNAME, First" format; winnerName is "F. Lastname" format
                 const commaIdx = pNorm.indexOf(',');
                 if (commaIdx > 0) {
                     const playerLast = pNorm.substring(0, commaIdx).trim();
-                    const wm = wNorm.match(/^(?:[A-Z]+\.\s+)+(.+)$/);
+                    const playerInitial = pNorm.slice(commaIdx + 1).match(/\p{L}/u)?.[0];
+                    const wm = wNorm.match(/^(\p{L})\p{L}*\.(?:\s*\p{L}+\.)*\s+(.+)$/u);
                     if (wm) {
-                        const winnerLast = wm[1].trim();
+                        if (playerInitial && playerInitial !== wm[1]) return false;
+                        const winnerLast = wm[2].trim();
                         if (playerLast === winnerLast) return true;
                         // Handle truncated names like "Jimenez Kasints..." vs "JIMENEZ KASINTSEVA"
                         if (truncated && winnerLast.length >= 5 && playerLast.startsWith(winnerLast)) return true;
@@ -408,12 +412,9 @@
             }
 
             function getWinnerPlayer(match, players) {
-                if (!match || !match.winner_name) return null;
                 if (Number.isInteger(match.winner_pos)) return players.find(player => player.pos === match.winner_pos) || null;
-                for (const p of players) {
-                    if (isMatchWinner(p.name, match.winner_name)) return p;
-                }
-                return null;
+                const matches = players.filter(player => isMatchWinner(player.name, match.winner_name));
+                return matches.length === 1 ? matches[0] : null;
             }
 
             function renderPlayer(player, isBye, isQualifier, isWinner, isTop, scoreData, matchConcluded, showWalkover) {
@@ -473,20 +474,14 @@
                 return '<div class="' + cls + '">' + flagHtml + seedEntry + nameHtml + wtnHtml + (setsHtml ? '<span class="sets">' + setsHtml + '</span>' : '') + '</div>';
             }
 
-            function renderMatch(p1, p2, isBye1, isBye2, isQ1, isQ2, match, players) {
-                const scoreText = (match && match.score) ? String(match.score).trim() : '';
-                // Only treat a match as concluded if we have a non-empty score.
-                // WTA PDFs often show "advanced" names in later rounds before matches are played (e.g., seeds with byes),
-                // and parsing those as winners breaks early-round pairings (Miami WTA 1000 case).
-                const matchConcluded = !!(match && match.winner_name && scoreText);
-                const scoreData = matchConcluded ? parseScore(scoreText) : null;
-                const winnerPlayer = matchConcluded ? getWinnerPlayer(match, players) : null;
-                const showWalkover = !!(matchConcluded && scoreData && scoreData.walkover);
-                const isWinner = player => winnerPlayer && player && (Number.isInteger(match.winner_pos)
-                    ? player.pos === match.winner_pos : isMatchWinner(player.name, match.winner_name));
+            function renderMatch(p1, p2, isBye1, isBye2, isQ1, isQ2, score, winner) {
+                const matchConcluded = !!winner;
+                const scoreData = matchConcluded ? parseScore(score) : null;
+                const showWalkover = !!scoreData?.walkover;
+                const isWinner = player => winner && player && player.pos === winner.pos;
                 return '<div class="draw-match">' +
-                    renderPlayer(p1, isBye1, isQ1, isWinner(p1), true, matchConcluded ? scoreData : null, matchConcluded, showWalkover) +
-                    renderPlayer(p2, isBye2, isQ2, isWinner(p2), false, matchConcluded ? scoreData : null, matchConcluded, showWalkover) +
+                    renderPlayer(p1, isBye1, isQ1, isWinner(p1), true, scoreData, matchConcluded, showWalkover) +
+                    renderPlayer(p2, isBye2, isQ2, isWinner(p2), false, scoreData, matchConcluded, showWalkover) +
                     '</div>';
             }
 
@@ -500,6 +495,7 @@
                 const playersByPos = new Map(players.map(p => [p.pos, p]));
                 const playerPosSet = new Set(players.map(p => p.pos));
                 const matchMap = new Map(matches.map(m => [`${m.round}:${m.match_num}`, m]));
+                const winners = new Map();
                 const liveItf = currentDrawTKey.startsWith('w-itf-');
                 const liveBySlot = new Map(liveResults.map(result => [
                     liveItf ? `${result.round}:${result.slot}` : result.node, result,
@@ -507,13 +503,9 @@
                 container.dataset.drawType = currentDrawType;
                 const isQualifying = (data.draw_type || '').toUpperCase().includes('QUAL') || currentDrawType === 'QS';
 
-                function getMatch(roundNum, matchNum) {
-                    return matchMap.get(`${roundNum}:${matchNum}`) || null;
-                }
-
                 function matchWithLiveResult(roundNum, slot, p1, p2) {
-                    const saved = getMatch(roundNum, slot);
                     const key = `${roundNum}:${slot}`;
+                    const saved = matchMap.get(key);
                     const latest = liveBySlot.get(liveItf ? key : 2 ** (numRounds - roundNum) + slot);
                     if (saved?.winner_name && saved.score || !p1 || !p2 || !latest?.score) return saved;
                     const nameKey = name => String(name || '').normalize('NFD').replace(/\p{M}/gu, '')
@@ -525,9 +517,26 @@
                     const actual = identity(p1) === winner && identity(p2) === loser ? p1 :
                         identity(p2) === winner && identity(p1) === loser ? p2 : null;
                     if (!actual) return saved;
-                    const match = { winner_name: actual.name, winner_pos: actual.pos, score: latest.score };
-                    matchMap.set(key, match);
-                    return match;
+                    return { winner_name: actual.name, winner_pos: actual.pos, score: latest.score };
+                }
+
+                function renderBracketMatch(round, slot, p1, p2, isBye1, isBye2, isQ1 = false, isQ2 = false) {
+                    const match = matchWithLiveResult(round, slot, p1, p2);
+                    const score = String(match?.score || '').trim();
+                    let winner = null;
+                    // WTA PDFs can list projected winners for matches that have no score yet.
+                    if (match?.winner_name && score) {
+                        const half = 2 ** (round - 1);
+                        const candidates = [p1, p2].flatMap((player, side) => {
+                            if (player) return [player];
+                            const start = (slot * 2 + side) * half;
+                            return players.filter(({pos}) => pos > start && pos <= start + half);
+                        });
+                        winner = getWinnerPlayer(match, candidates);
+                        winners.set(`${round}:${slot}`, winner);
+                    }
+                    return '<div class="draw-match-wrapper">' +
+                        renderMatch(p1, p2, isBye1, isBye2, isQ1, isQ2, score, winner) + '</div>';
                 }
 
                 function formatRoundLabel(label, roundIdx) {
@@ -547,14 +556,8 @@
                 }
 
                 function getAdvancer(roundNum, matchNum) {
-                    if (roundNum <= 0) return null;
-                    const match = getMatch(roundNum, matchNum);
-                    const scoreText = (match && match.score) ? String(match.score).trim() : '';
-                    if (match && match.winner_name && scoreText) {
-                        const winner = getWinnerPlayer(match, players);
-                        if (winner) return winner;
-                        return null;
-                    }
+                    const key = `${roundNum}:${matchNum}`;
+                    if (winners.has(key)) return winners.get(key);
                     if (roundNum === 1) {
                         const pos1 = matchNum * 2 + 1;
                         const pos2 = matchNum * 2 + 2;
@@ -594,15 +597,13 @@
                             const isBye2 = byes.has(pos2) || (treatEmptyFirstRoundQualAsBye && !p2);
                             const isQ1 = !p1 && !isBye1;
                             const isQ2 = !p2 && !isBye2;
-                            const match = matchWithLiveResult(1, m, p1, p2);
-                            html += '<div class="draw-match-wrapper">' + renderMatch(p1, p2, isBye1, isBye2, isQ1, isQ2, match, players) + '</div>';
+                            html += renderBracketMatch(1, m, p1, p2, isBye1, isBye2, isQ1, isQ2);
                         }
                     } else {
                         const numMatches = Math.floor(drawSize / Math.pow(2, r + 1));
                         for (let m = 0; m < numMatches; m++) {
                             const p1 = getAdvancer(r, m * 2);
                             const p2 = getAdvancer(r, m * 2 + 1);
-                            const match = matchWithLiveResult(r + 1, m, p1, p2);
                             const groupStart = m * Math.pow(2, r + 1) + 1;
                             const halfSize = Math.pow(2, r);
                             const topStart = groupStart;
@@ -613,7 +614,7 @@
                             const botHasPlayer = hasPlayerInRange(botStart, botEnd);
                             const isBye1 = !p1 && !!p2 && !topHasPlayer;
                             const isBye2 = !p2 && !!p1 && !botHasPlayer;
-                            html += '<div class="draw-match-wrapper">' + renderMatch(p1, p2, isBye1, isBye2, false, false, match, players) + '</div>';
+                            html += renderBracketMatch(r + 1, m, p1, p2, isBye1, isBye2);
                         }
                     }
                     html += '</div>';
