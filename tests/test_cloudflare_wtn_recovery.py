@@ -22,11 +22,12 @@ OBSERVATION = {"name": "Fixture Player", "wtn": "12.34", "source": "profile",
                "retrieved_at": "2026-11-12", "observed_on": "2026-11-12"}
 
 
-class Response:
+class Response(requests.Response):
     def __init__(self, status=200, value=None, *, body=None, headers=None):
+        super().__init__()
         self.status_code = status
         self.body = json.dumps(value).encode("utf-8") if body is None else body
-        self.headers = headers or {}
+        self.headers.update(headers or {})
 
     def __enter__(self):
         return self
@@ -114,17 +115,21 @@ def test_authoritative_pending_checkpoint_does_not_depend_on_unrelated_summary_d
     assert recovery.archive_observations(output.getvalue()) == {PID: OBSERVATION}
 
 
-def test_latest_artifact_is_selected_across_pages_without_assuming_api_order():
+@pytest.mark.parametrize("count, last_page_size", [(101, 1), (109, 8)])
+def test_latest_artifact_is_selected_across_pages_without_assuming_api_order(count, last_page_size):
     page_one = [artifact()]
     page_one.extend({"id": index, "name": "unrelated"} for index in range(20, 119))
     latest = artifact(200, 200, created_at="2026-11-14T10:00:00Z")
-    body = archive(pending={})
+    last_page = [latest]
+    last_page.extend({"id": index, "name": "unrelated"} for index in range(201, 200 + last_page_size))
+    body = archive()
     latest.update(size_in_bytes=len(body))
-    session = Session([Response(value={"total_count": 101, "artifacts": page_one}),
-                       Response(value={"total_count": 101, "artifacts": [latest]}),
+    next_link = {"Link": f'<https://api.github.com/repos/{REPOSITORY}/actions/artifacts?page=2>; rel="next"'}
+    session = Session([Response(value={"total_count": count, "artifacts": page_one}, headers=next_link),
+                       Response(value={"total_count": count, "artifacts": last_page}),
                        Response(302, headers={"Location": "https://storage.example.test/archive"}),
                        Response(body=body)])
-    assert call(session)["pending_wtn_observations"] == {}
+    assert call(session)["pending_wtn_observations"] == {PID: OBSERVATION}
     assert session.calls[1][1]["params"]["page"] == 2
     assert session.calls[2][0].endswith("/artifacts/200/zip")
 
@@ -155,7 +160,8 @@ def test_rerun_recovers_the_prior_attempt_of_the_same_workflow_run():
 
 @pytest.mark.parametrize("payload", [
     {"total_count": 1001, "artifacts": []},
-    {"total_count": 2, "artifacts": [artifact()]},
+    {"total_count": 101, "artifacts": [artifact()]},
+    {"total_count": 2, "artifacts": [{"id": 10, "name": "unrelated"}]},
     {"total_count": 2, "artifacts": [artifact(), artifact()]},
 ])
 def test_incomplete_repeated_or_oversized_lists_fail_before_archive_download(payload):
