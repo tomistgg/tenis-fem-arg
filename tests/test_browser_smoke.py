@@ -203,6 +203,31 @@ def test_generated_site_loads_rankings_bundle_offline(offline_generated_site):
         ''')
         assert delayed.get_attribute('title') == 'Grass court'
 
+        published_entry = driver.execute_async_script('''
+            const done = arguments[arguments.length - 1];
+            (async () => {
+                const original = window.readLiveDrawCatalogue;
+                const draw = {key: 'https://www.wtatennis.com/tournaments/90111/another-slug/2080/player-list',
+                    types: ['QS']};
+                const listed = id => Boolean(document.querySelector(`.entry-menu-item[data-key*="/${id}/"]`));
+                window.readLiveDrawCatalogue = async () => [draw];
+                try {
+                    await restoreEntryListUrlState(new URLSearchParams());
+                    const qualifying = listed(90111);
+                    draw.types = ['QS', 'MDS'];
+                    await restoreEntryListUrlState(new URLSearchParams());
+                    const main = listed(90111);
+                    const snapshot = await window.readSharedWtaSnapshot('entries');
+                    snapshot.saved_at = new Date(Date.now() - 1500).toISOString();
+                    applySharedWtaEntries(snapshot);
+                    return {qualifying, main, stale: listed(90111), other: listed(90112)};
+                } finally {
+                    window.readLiveDrawCatalogue = original;
+                }
+            })().then(done).catch(error => done({error: String(error)}));
+        ''')
+        assert published_entry == {"qualifying": True, "main": False, "stale": False, "other": True}
+
         driver.execute_script("switchTab('calendar')")
         changes_toggle = wait.until(
             expected_conditions.visibility_of_element_located((By.ID, "calendar-changes-toggle"))

@@ -302,7 +302,7 @@
 
                 let shown = renderSelection(false);
                 if (!shown) setEntryListState('loading');
-                await Promise.allSettled([['entries', applySharedWtaEntries], ['itfEntries', applySharedItfEntries]]
+                const refreshLists = [['entries', applySharedWtaEntries], ['itfEntries', applySharedItfEntries]]
                     .map(async ([resource, apply]) => {
                         const live = window.readSharedWtaSnapshot?.(resource);
                         const applied = resource === 'entries' ? _sharedEntriesSavedAt : _itfEntriesVersion;
@@ -316,7 +316,14 @@
                             if (shown) updateEntryList();
                             else shown = renderSelection(false);
                         }
-                    }));
+                    });
+                const refreshDraws = window.readLiveDrawCatalogue?.('wta')?.then(async draws => {
+                    await window.__WTARG_APP_READY__;
+                    if (!stillViewing() || !hidePublishedWtaEntries(draws)) return;
+                    if (shown) updateEntryList();
+                    else shown = renderSelection(false);
+                });
+                await Promise.allSettled([...refreshLists, refreshDraws]);
                 if (!stillViewing()) return;
                 if (!shown && !renderSelection(true)) setEntryListState('empty');
                 void fillEntryMenuSurfaces();
@@ -2408,6 +2415,7 @@
             let _sharedEntriesSavedAt = '';
             let _liveItfEntries = new Map();
             let _itfEntriesVersion = '';
+            const publishedWtaMainDraws = new Set();
             const madridToday = new Intl.DateTimeFormat('en-CA', {
                 timeZone: 'Europe/Madrid', year: 'numeric', month: '2-digit', day: '2-digit',
             });
@@ -2428,6 +2436,24 @@
             function entryWtaEdition(key) {
                 return /^https:\/\/www\.wtatennis\.com\/tournaments\/(\d+)\/[a-z\d-]+\/(\d{4})\/player-list$/i.exec(key)
                     ?.slice(1).join(':');
+            }
+
+            function hidePublishedWtaEntries(draws) {
+                if (!draws?.length) return false;
+                for (const draw of draws) {
+                    const edition = entryWtaEdition(draw.key);
+                    if (edition && draw.types.includes('MDS')) publishedWtaMainDraws.add(edition);
+                }
+                const menu = document.querySelector('#view-entrylists .entry-menu');
+                const hidden = [...menu.querySelectorAll('.entry-menu-item')]
+                    .filter(item => publishedWtaMainDraws.has(entryWtaEdition(item.dataset.key)));
+                if (!hidden.length) return false;
+                for (const item of hidden) item.remove();
+                for (const heading of menu.querySelectorAll('.entry-menu-week')) {
+                    if (!heading.nextElementSibling?.classList.contains('entry-menu-item')) heading.remove();
+                }
+                if (!menu.querySelector('.entry-menu-item.active')) menu.querySelector('.entry-menu-item')?.classList.add('active');
+                return true;
             }
 
             function setEntryMenuSurface(item, value) {
@@ -2476,6 +2502,7 @@
                 const menu = document.querySelector('#view-entrylists .entry-menu');
                 const visible = new Map([...menu.querySelectorAll('.entry-menu-item')].map(item => [item.dataset.key, item]));
                 for (const [key, list] of manualEntryLists) {
+                    if (publishedWtaMainDraws.has(entryWtaEdition(key))) continue;
                     const item = visible.get(key) || addLiveEntryMenuItem(menu, key, new Date(list.week + 'T00:00:00Z'),
                         list, 'manualEntryList');
                     setEntryMenuSurface(item, list.surface);
@@ -2532,7 +2559,8 @@
                     const sourceKey = `https://www.wtatennis.com${model?.player_list_path || ''}`;
                     const id = entryWtaEdition(sourceKey);
                     const week = Date.parse(model?.week + 'T00:00:00Z');
-                    if (!id || !(week >= nextWeek) || typeof model.name !== 'string' || typeof model.level !== 'string' ||
+                    if (!id || publishedWtaMainDraws.has(id) || !(week >= nextWeek) ||
+                        typeof model.name !== 'string' || typeof model.level !== 'string' ||
                         !Array.isArray(model.main) || !Array.isArray(model.qualifying)) continue;
                     const key = keys.get(id) || sourceKey;
                     if (manualEntryLists.has(key)) continue;
@@ -2634,13 +2662,17 @@
                 if (_urlStateApplying || !['entrylists', 'rankings'].includes(tab) ||
                     Date.now() - _sharedViewCheckedAt < 300000) return;
                 _sharedViewCheckedAt = Date.now();
-                const [snapshot, other] = await Promise.all((tab === 'entrylists' ? ['entries', 'itfEntries'] : ['rankings', 'rankingWeeks'])
-                    .map(resource => window.readSharedWtaSnapshot?.(resource)));
+                const resources = tab === 'entrylists' ? ['entries', 'itfEntries'] : ['rankings', 'rankingWeeks'];
+                const [snapshot, other, draws] = await Promise.all([
+                    ...resources.map(resource => window.readSharedWtaSnapshot?.(resource)),
+                    tab === 'entrylists' ? window.readLiveDrawCatalogue?.('wta') : null,
+                ]);
                 if (_currentTabName !== tab) return;
                 if (tab === 'entrylists') {
+                    const drawsChanged = hidePublishedWtaEntries(draws);
                     const wtaChanged = snapshot && applySharedWtaEntries(snapshot);
                     const itfChanged = other && applySharedItfEntries(other);
-                    if (wtaChanged || itfChanged) updateEntryList();
+                    if (drawsChanged || wtaChanged || itfChanged) updateEntryList();
                     await fillEntryMenuSurfaces();
                 } else {
                     const selected = collectRankingsUrlState().date;
