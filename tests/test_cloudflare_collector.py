@@ -117,6 +117,26 @@ def test_client_keeps_secret_out_of_public_reads_and_fences_private_mutations():
         client.call("GET", "/source", public=True)
 
 
+def test_pacing_recovers_from_one_timeout_and_waits_for_an_explicit_grant():
+    responses = iter([requests.ReadTimeout(), Response({"waitMs": 12000}), Response({"granted": True})])
+    calls, waits = [], []
+
+    def requester(method, url, **kwargs):
+        calls.append((method, url, json.loads(kwargs["data"])))
+        response = next(responses)
+        if isinstance(response, requests.ReadTimeout):
+            raise response
+        return response
+
+    client = CollectorClient("https://example.workers.dev", "s" * 40, requester=requester)
+    client.job_id, client.lease_token = "job", "private-lease"
+    client.pace("itf", "browser", sleeper=waits.append)
+    assert waits == [1, 12]
+    assert calls == [("POST", "https://example.workers.dev/wtarg/internal/v1/pace", {
+        "provider": "itf", "kind": "browser", "jobId": "job", "leaseToken": "private-lease",
+    })] * 3
+
+
 def test_heartbeat_failure_prevents_continued_provider_work():
     class Client:
         calls = 0

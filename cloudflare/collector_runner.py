@@ -751,7 +751,14 @@ def collect(*, client: CollectorClient | None = None, pipeline=run_pipeline, ass
         for index, operations in enumerate(batches):
             phase = f"save normalized batch {index + 1} of {len(batches)}"
             heartbeat.update(f"Saving normalized changes ({index + 1}/{plan['batches']})")
-            response = client.call("POST", "/delta", {"batchId": index, "operations": operations})
+            try:
+                response = client.call("POST", "/delta", {"batchId": index, "operations": operations})
+            except CollectorError:
+                summary["failed_tournament_source_changes"] = [
+                    {"key": operation["key"], "expected_existing": operation["before"] is not None}
+                    for operation in operations if operation["table"] == "wtarg_tournament_sources"
+                ]
+                raise
             hashes.append(response["operationsHash"])
         phase = "stage and upload the release"
         client.call("POST", "/stage", {"manifest": manifest, "sourceManifest": updated_source,

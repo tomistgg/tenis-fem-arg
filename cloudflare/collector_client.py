@@ -68,6 +68,10 @@ class LeaseLost(CollectorError):
     """A collector may no longer fetch providers or publish data."""
 
 
+class CollectorTransportError(CollectorError):
+    """A request did not return a usable response from Cloudflare."""
+
+
 class CollectorClient:
     def __init__(self, origin: str, token: str, *, requester=None):
         parsed = urlsplit(origin)
@@ -152,10 +156,10 @@ class CollectorClient:
                     raise CollectorError(message, status)
                 return result
         except requests.Timeout:
-            raise CollectorError(f"Collector {operation} timed out.") from None
+            raise CollectorTransportError(f"Collector {operation} timed out.") from None
         except requests.RequestException:
             # Never include HTTP headers or request bodies in diagnostics.
-            raise CollectorError(f"Collector {operation} could not reach Cloudflare.") from None
+            raise CollectorTransportError(f"Collector {operation} could not reach Cloudflare.") from None
 
     def claim(self, *, website_only: bool = False, itf_only: bool = False):
         body = {key: True for key, enabled in (("websiteOnly", website_only), ("itfOnly", itf_only)) if enabled}
@@ -176,8 +180,14 @@ class CollectorClient:
         return self.call("POST", "/heartbeat", {"state": state, "progress": progress[:160]})
 
     def pace(self, provider: str, kind: str = "api", *, sleeper=time.sleep):
+        request = {"provider": provider, "kind": kind}
         for _ in range(120):
-            result = self.call("POST", "/pace", {"provider": provider, "kind": kind})
+            try:
+                result = self.call("POST", "/pace", request)
+            except CollectorTransportError:
+                # The Worker may have granted the lost request. Ask for a new grant before fetching the provider.
+                sleeper(1)
+                result = self.call("POST", "/pace", request)
             if result.get("granted") is True:
                 return
             wait = result.get("waitMs")
