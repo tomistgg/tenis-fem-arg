@@ -265,12 +265,16 @@
                     }) };
                 }
                 const bracket = document.getElementById('draw-bracket');
+                const notice = document.getElementById('draw-integrity-notice');
                 bracket.classList.toggle('draw-wtn', _drawWtnVisible && ['MDS', 'QS'].includes(currentDrawType));
                 if (!data || !data.players || data.players.length === 0) {
+                    if (notice) notice.hidden = true;
                     bracket.innerHTML = '<div class="draw-no-draws">No draw available</div>';
                     return;
                 }
-                renderBracket(data, bracket, snapshot?.matches);
+                const issues = renderBracket(data, bracket, snapshot?.matches);
+                if (notice) notice.hidden = !issues.length;
+                if (issues.length) console.warn('Draw integrity check', key, issues);
             }
 
             async function refreshLiveDraw() {
@@ -412,9 +416,23 @@
             }
 
             function getWinnerPlayer(match, players) {
-                if (Number.isInteger(match.winner_pos)) return players.find(player => player.pos === match.winner_pos) || null;
                 const matches = players.filter(player => isMatchWinner(player.name, match.winner_name));
+                if (Number.isInteger(match.winner_pos)) {
+                    const byPosition = players.find(player => player.pos === match.winner_pos);
+                    return byPosition && (matches.length !== 1 || matches[0] === byPosition) ? byPosition : null;
+                }
                 return matches.length === 1 ? matches[0] : null;
+            }
+
+            function drawPlayerKeys(player) {
+                const members = Array.isArray(player.members) && player.members.length ? player.members :
+                    player.name?.includes(' / ') ? player.name.split(' / ').map(name => ({name})) : [player];
+                return members.flatMap(({itf_id, wta_id, id, name, country}) => {
+                    const playerId = itf_id || wta_id || id;
+                    if (playerId) return ['id:' + playerId];
+                    const fullName = name?.normalize('NFD').replace(/\p{M}/gu, '').trim().toUpperCase();
+                    return fullName ? ['name:' + (country || '') + ':' + fullName.replace(/\s+/g, ' ')] : [];
+                });
             }
 
             function renderPlayer(player, isBye, isQualifier, isWinner, isTop, scoreData, matchConcluded, showWalkover) {
@@ -474,9 +492,8 @@
                 return '<div class="' + cls + '">' + flagHtml + seedEntry + nameHtml + wtnHtml + (setsHtml ? '<span class="sets">' + setsHtml + '</span>' : '') + '</div>';
             }
 
-            function renderMatch(p1, p2, isBye1, isBye2, isQ1, isQ2, score, winner) {
+            function renderMatch(p1, p2, isBye1, isBye2, isQ1, isQ2, scoreData, winner) {
                 const matchConcluded = !!winner;
-                const scoreData = matchConcluded ? parseScore(score) : null;
                 const showWalkover = !!scoreData?.walkover;
                 const isWinner = player => winner && player && player.pos === winner.pos;
                 return '<div class="draw-match">' +
@@ -486,57 +503,150 @@
             }
 
             function renderBracket(data, container, liveResults = []) {
-                const players = data.players || [];
+                const roster = data.players || [];
                 const matches = data.matches || [];
-                const byes = new Set(data.byes || []);
-                const drawSize = data.draw_size || players.length;
+                const byePositions = data.byes || [];
+                const drawSize = data.draw_size || roster.length;
                 const pdfRoundLabels = data.round_labels || [];
                 const numRounds = data.num_rounds || Math.ceil(Math.log2(drawSize));
-                const playersByPos = new Map(players.map(p => [p.pos, p]));
-                const playerPosSet = new Set(players.map(p => p.pos));
-                const matchMap = new Map(matches.map(m => [`${m.round}:${m.match_num}`, m]));
+                if (![roster, matches, byePositions, pdfRoundLabels].every(Array.isArray) ||
+                    !Number.isInteger(drawSize) || drawSize < 2 || drawSize > 512 || drawSize % 2 ||
+                    !Number.isInteger(numRounds) || numRounds < 1 || numRounds > Math.ceil(Math.log2(drawSize))) {
+                    container.innerHTML = '';
+                    return [{reason: 'Invalid draw layout'}];
+                }
+                const byes = new Set(byePositions);
+                const issues = [];
+                const playersByPos = new Map();
+                const playerPositions = new Map();
+                const invalidPositions = new Set();
+                const validPosition = pos => Number.isInteger(pos) && pos >= 1 && pos <= drawSize;
+                for (const player of roster) {
+                    const pos = player?.pos;
+                    if (!validPosition(pos)) {
+                        issues.push({reason: 'Invalid draw position', pos});
+                        continue;
+                    }
+                    if (playersByPos.has(pos)) {
+                        issues.push({reason: 'Multiple entries at one draw position', pos});
+                        invalidPositions.add(pos);
+                    }
+                    playersByPos.set(pos, player);
+                    for (const key of drawPlayerKeys(player)) {
+                        if (playerPositions.has(key)) {
+                            const other = playerPositions.get(key);
+                            issues.push({reason: 'Player entered more than once', positions: [other, pos], name: player.name});
+                            invalidPositions.add(other);
+                            invalidPositions.add(pos);
+                        } else playerPositions.set(key, pos);
+                    }
+                }
+                for (const pos of byes) {
+                    if (!validPosition(pos) || playersByPos.has(pos)) {
+                        issues.push({reason: 'Invalid bye position', pos});
+                        byes.delete(pos);
+                    }
+                }
+                for (const pos of invalidPositions) playersByPos.delete(pos);
+                const players = [...playersByPos.values()];
+                const matchMap = new Map();
+                for (const match of matches) {
+                    const score = String(match?.score || '').trim();
+                    if (!score) continue;
+                    const {round, match_num: slot} = match;
+                    if (!Number.isInteger(round) || round < 1 || round > numRounds ||
+                        !Number.isInteger(slot) || slot < 0 || slot >= Math.floor(drawSize / 2 ** round)) {
+                        issues.push({reason: 'Result outside the bracket', round, slot});
+                        continue;
+                    }
+                    const key = `${round}:${slot}`;
+                    indexResult(matchMap, key, {...match, score});
+                }
                 const winners = new Map();
+                const eliminated = new Set();
+                const roundPositions = new Set();
                 const liveItf = currentDrawTKey.startsWith('w-itf-');
-                const liveBySlot = new Map(liveResults.map(result => [
-                    liveItf ? `${result.round}:${result.slot}` : result.node, result,
-                ]));
+                const liveBySlot = new Map();
+                for (const result of liveResults) {
+                    const key = liveItf ? `${result.round}:${result.slot}` : result.node;
+                    indexResult(liveBySlot, key, result);
+                }
                 container.dataset.drawType = currentDrawType;
                 const isQualifying = (data.draw_type || '').toUpperCase().includes('QUAL') || currentDrawType === 'QS';
+
+                function indexResult(index, key, result) {
+                    if (!index.has(key)) {
+                        index.set(key, result);
+                        return;
+                    }
+                    const previous = index.get(key);
+                    if (previous && ['winner_name', 'winner_pos', 'winner', 'loser', 'score']
+                        .some(field => previous[field] !== result[field])) {
+                        issues.push({reason: 'Conflicting results for one match', match: key});
+                        index.set(key, null);
+                    }
+                }
 
                 function matchWithLiveResult(roundNum, slot, p1, p2) {
                     const key = `${roundNum}:${slot}`;
                     const saved = matchMap.get(key);
                     const latest = liveBySlot.get(liveItf ? key : 2 ** (numRounds - roundNum) + slot);
-                    if (saved?.winner_name && saved.score || !p1 || !p2 || !latest?.score) return saved;
+                    if (saved?.winner_name || Number.isInteger(saved?.winner_pos) || saved === null ||
+                        !p1 || !p2 || !latest?.score) return saved;
                     const nameKey = name => String(name || '').normalize('NFD').replace(/\p{M}/gu, '')
                         .toLowerCase().replace(/[^a-z0-9]/g, '');
                     const identity = player => liveItf ? String(player.itf_id || '') : nameKey(player.name);
                     const winner = liveItf ? latest.winner : nameKey(latest.winner);
                     const loser = liveItf ? latest.loser : nameKey(latest.loser);
-                    if (!winner || !loser || winner === loser) return saved;
                     const actual = identity(p1) === winner && identity(p2) === loser ? p1 :
                         identity(p2) === winner && identity(p1) === loser ? p2 : null;
-                    if (!actual) return saved;
+                    if (!winner || !loser || winner === loser || !actual) {
+                        issues.push({reason: 'Live result does not match the two players', round: roundNum, slot});
+                        return saved;
+                    }
                     return { winner_name: actual.name, winner_pos: actual.pos, score: latest.score };
                 }
 
                 function renderBracketMatch(round, slot, p1, p2, isBye1, isBye2, isQ1 = false, isQ2 = false) {
+                    [p1, p2] = [p1, p2].map((player, side) => {
+                        if (round > 1) {
+                            const previous = winners.get(`${round - 1}:${slot * 2 + side}`);
+                            if (previous && player?.pos !== previous.pos) {
+                                issues.push({reason: 'Winner missing from the next match', round, slot, name: previous.name});
+                                player = previous;
+                            }
+                        }
+                        if (!player) return null;
+                        if (roundPositions.has(player.pos) || eliminated.has(player.pos)) {
+                            issues.push({reason: 'Duplicate or eliminated player in a round', round, slot, name: player.name});
+                            return null;
+                        }
+                        roundPositions.add(player.pos);
+                        return player;
+                    });
                     const match = matchWithLiveResult(round, slot, p1, p2);
                     const score = String(match?.score || '').trim();
                     let winner = null;
-                    // WTA PDFs can list projected winners for matches that have no score yet.
-                    if (match?.winner_name && score) {
+                    const scoreData = score ? parseScore(score) : null;
+                    // Verified live brackets can omit the retirement marker. Legacy names also require a usable score.
+                    if (scoreData && (Number.isInteger(match.winner_pos) ||
+                        scoreData.sets.length || scoreData.walkover || scoreData.retired)) {
                         const half = 2 ** (round - 1);
                         const candidates = [p1, p2].flatMap((player, side) => {
                             if (player) return [player];
                             const start = (slot * 2 + side) * half;
-                            return players.filter(({pos}) => pos > start && pos <= start + half);
+                            return players.filter(({pos}) => pos > start && pos <= start + half && !eliminated.has(pos));
                         });
                         winner = getWinnerPlayer(match, candidates);
                         winners.set(`${round}:${slot}`, winner);
-                    }
+                        if (winner) {
+                            for (const player of [p1, p2]) {
+                                if (player && player.pos !== winner.pos) eliminated.add(player.pos);
+                            }
+                        } else issues.push({reason: 'Winner does not match an eligible player', round, slot, name: match.winner_name});
+                    } else if (score) issues.push({reason: 'Invalid or unfinished score', round, slot});
                     return '<div class="draw-match-wrapper">' +
-                        renderMatch(p1, p2, isBye1, isBye2, isQ1, isQ2, score, winner) + '</div>';
+                        renderMatch(p1, p2, isBye1, isBye2, isQ1, isQ2, winner ? scoreData : null, winner) + '</div>';
                 }
 
                 function formatRoundLabel(label, roundIdx) {
@@ -574,13 +684,14 @@
 
                 function hasPlayerInRange(startPos, endPos) {
                     for (let pos = startPos; pos <= endPos; pos++) {
-                        if (playerPosSet.has(pos)) return true;
+                        if (playersByPos.has(pos) || invalidPositions.has(pos)) return true;
                     }
                     return false;
                 }
 
                 let html = '';
                 for (let r = 0; r < numRounds; r++) {
+                    roundPositions.clear();
                     const rawLabel = r < pdfRoundLabels.length ? pdfRoundLabels[r] : 'R' + (r + 1);
                     const label = formatRoundLabel(rawLabel, r);
                     html += '<div class="draw-round" data-round="' + r + '"><div class="draw-round-header" role="button" tabindex="0" data-round="' + r + '" title="Show from this round">' + escapeHtml(label) + '</div>';
@@ -593,10 +704,12 @@
                             const pos2 = m * 2 + 2;
                             const p1 = playersByPos.get(pos1) || null;
                             const p2 = playersByPos.get(pos2) || null;
-                            const isBye1 = byes.has(pos1) || (treatEmptyFirstRoundQualAsBye && !p1);
-                            const isBye2 = byes.has(pos2) || (treatEmptyFirstRoundQualAsBye && !p2);
-                            const isQ1 = !p1 && !isBye1;
-                            const isQ2 = !p2 && !isBye2;
+                            const empty1 = !p1 && !invalidPositions.has(pos1);
+                            const empty2 = !p2 && !invalidPositions.has(pos2);
+                            const isBye1 = byes.has(pos1) || (treatEmptyFirstRoundQualAsBye && empty1);
+                            const isBye2 = byes.has(pos2) || (treatEmptyFirstRoundQualAsBye && empty2);
+                            const isQ1 = empty1 && !isBye1;
+                            const isQ2 = empty2 && !isBye2;
                             html += renderBracketMatch(1, m, p1, p2, isBye1, isBye2, isQ1, isQ2);
                         }
                     } else {
@@ -622,6 +735,7 @@
 
                 container.innerHTML = html;
                 drawConnectors(container);
+                return issues;
             }
 
             function getOffsetRelativeTo(el, ancestor) {
