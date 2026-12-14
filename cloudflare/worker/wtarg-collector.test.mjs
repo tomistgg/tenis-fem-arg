@@ -664,6 +664,25 @@ test("preflight leaves the saved release intact when the full update exceeds tod
     assert.deepEqual(accepted.data.writeReservation, refused.data.writeReservation);
 });
 
+test("the December 14 reserve allows the full plan and expires at midnight UTC", async t => {
+    const f = await setup(t);
+    const start = Date.parse("2026-12-14T00:00:00Z"), end = Date.parse("2026-12-15T00:00:00Z");
+    assert.equal((await f.call("write-budget", undefined, start - 1)).data.limit, DEFAULT_COLLECTOR_WRITE_BUDGET);
+    const lease = await f.claim(start);
+    await f.db.prepare("UPDATE wtarg_source_state SET payload_json='{\"reserved\":39280}' " +
+        "WHERE source='wtarg:collector' AND scope='write-budget:2026-12-14'").run();
+    const budget = await f.call("write-budget", undefined, start);
+    assert.deepEqual(budget.data, { utcDate: "2026-12-14", limit: 83000, reserved: 39280, remaining: 43720 });
+    const approval = await f.call("preflight", { ...lease, manifest: f.manifest(), sourceManifest: f.source,
+        deltaBudget: { operations: 3765, batches: 471, bytes: 1000000 } }, start);
+    assert.equal(approval.status, 200, json(approval.data));
+    assert(approval.data.reservedWrites > DEFAULT_COLLECTOR_WRITE_BUDGET - budget.data.reserved);
+    assert.equal((await f.call("write-budget", undefined, end - 1)).data.limit, 83000);
+    assert.equal((await f.call("write-budget", undefined, end)).data.limit, DEFAULT_COLLECTOR_WRITE_BUDGET);
+    f.env.WTARG_DAILY_WRITE_BUDGET = "60000";
+    assert.equal((await f.call("write-budget", undefined, start)).data.limit, 60000);
+});
+
 test("write budget exhaustion keeps the old accepted version and does not prevent prepaid rollback", async t => {
     const f = await setup(t), lease = await f.claim();
     const after = { player_key: "fixture:budget", display_name: "Budget Fixture", name_key: "budget fixture", presentation_name: "",

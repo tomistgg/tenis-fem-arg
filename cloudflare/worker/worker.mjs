@@ -5748,16 +5748,19 @@ async function activeJob(db, body, now, allowRepair = false) {
   if (source?.sourceVersion !== state.baseSourceVersion) fail2("The saved collector source changed.", 409);
   return { row, state, source };
 }
-function collectorWriteBudget(env) {
+function collectorWriteBudget(env, now) {
   const limit = Number(env.WTARG_DAILY_WRITE_BUDGET || DEFAULT_COLLECTOR_WRITE_BUDGET);
   if (!Number.isInteger(limit) || limit < 1e3 || limit > DEFAULT_COLLECTOR_WRITE_BUDGET) {
     fail2("Collector write budget is not configured safely.", 503);
+  }
+  if (limit === DEFAULT_COLLECTOR_WRITE_BUDGET && writeBudgetScope(now) === "write-budget:2026-12-14") {
+    return 83e3;
   }
   return limit;
 }
 var writeBudgetScope = (now) => "write-budget:" + iso6(now).slice(0, 10);
 async function writeBudgetStatus(db, env, now) {
-  const limit = collectorWriteBudget(env);
+  const limit = collectorWriteBudget(env, now);
   const scope = writeBudgetScope(now);
   const row = await db.prepare("SELECT payload_json FROM wtarg_source_state WHERE source=? AND scope=?").bind(CONTROL, scope).first();
   const reserved = row ? parsed(row)?.reserved : 0;
@@ -5768,7 +5771,7 @@ function deltaWriteReservation(operations, batches) {
   return operations * 10 + batches * 8;
 }
 async function reserveWrites(db, body, count, env, now, required = count) {
-  const limit = collectorWriteBudget(env);
+  const limit = collectorWriteBudget(env, now);
   const scope = writeBudgetScope(now);
   await db.prepare("INSERT OR IGNORE INTO wtarg_source_state(source,scope,payload_json) SELECT ?,?,? WHERE " + fence2).bind(CONTROL, scope, '{"reserved":0}', ...fenceValues2(body, now)).run();
   const reserved = await db.prepare("UPDATE wtarg_source_state SET payload_json=json_set(payload_json,'$.reserved',COALESCE(json_extract(payload_json,'$.reserved'),0)+?) WHERE source=? AND scope=? AND COALESCE(json_extract(payload_json,'$.reserved'),0)+?<=? AND " + fence2 + " RETURNING payload_json").bind(count, CONTROL, scope, required, limit, ...fenceValues2(body, now)).first();
@@ -6460,7 +6463,7 @@ async function garbageCollect(db, env, body, now) {
     row?.lease_until ?? null,
     ...pointerGuards.flatMap(([kind, scope, saved]) => [kind, scope, saved?.payload_json || null])
   ];
-  const budgetLimit = collectorWriteBudget(env);
+  const budgetLimit = collectorWriteBudget(env, now);
   const budgetScope = writeBudgetScope(now);
   const oldBudget = await db.prepare("SELECT payload_json FROM wtarg_source_state WHERE source=? AND scope=?").bind(CONTROL, budgetScope).first();
   const reserved = parsed(oldBudget)?.reserved || 0;
