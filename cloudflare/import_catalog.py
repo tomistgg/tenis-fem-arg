@@ -12,6 +12,7 @@ from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
 
 from canonical_data import PlayerIdentityIndex, canonical_tournament
+from cloudflare.tournament_keys import WTA_TOURNAMENT_KEY_ALIASES
 from tournament_snapshot import expand_tournament_snapshot
 from utils import (
     expand_calendar_snapshot,
@@ -249,8 +250,9 @@ class ImportCatalog:
         name = text(metadata.get("name") or metadata.get("tournamentName") or metadata.get("title") or
                     (metadata.get("tournamentGroup") or {}).get("name"))
         explicit = self._aliases.get(raw_key) or self._aliases.get(base) or set()
-        if raw_key in self._events:
-            explicit = {raw_key}
+        published_key = WTA_TOURNAMENT_KEY_ALIASES.get(raw_key, raw_key)
+        if published_key in self._events:
+            explicit = {published_key}
         candidates = self._by_provider.get((source, identifier, year), set()) if identifier and year else set()
         key = next(iter(explicit)) if len(explicit) == 1 else None
         if key is None and len(candidates) == 1:
@@ -260,6 +262,7 @@ class ImportCatalog:
             candidate = canonical_tournament(
                 {"tournamentId": identifier, "date": f"{year}-01-01", "tournamentName": name}, source,
             ).tournament_key
+            candidate = WTA_TOURNAMENT_KEY_ALIASES.get(candidate, candidate)
         if key is None and candidate in candidates:
             key = candidate
         if key is None:

@@ -21,6 +21,7 @@ from canonical_data import (
     canonical_tournament,
     normalized_name,
 )
+from cloudflare.tournament_keys import WTA_TOURNAMENT_KEY_ALIASES
 from time_utils import utc_now
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -178,13 +179,14 @@ def populate_core(db: sqlite3.Connection, identities: PlayerIdentityIndex, raw_p
         with (directory / filename).open(encoding="utf-8-sig", newline="") as handle:
             for row in csv.DictReader(handle):
                 match = canonical_match(row, source, identities)
-                if match.tournament_key not in tournaments:
+                tournament_key = WTA_TOURNAMENT_KEY_ALIASES.get(match.tournament_key, match.tournament_key)
+                if tournament_key not in tournaments:
                     event = canonical_tournament(row, source)
-                    insert(db, "wtarg_tournaments", {"tournament_key": event.tournament_key, "source": source,
+                    insert(db, "wtarg_tournaments", {"tournament_key": tournament_key, "source": source,
                            "source_id": event.source_id or None, "season": event.season or None, "name": event.name,
                            "category": row.get("tournamentCategory", ""), "surface": row.get("surface", ""),
                            "country": row.get("tournamentCountry", ""), "updated_at": stamp})
-                    tournaments.add(match.tournament_key)
+                    tournaments.add(tournament_key)
                 draw = row.get("draw", "").upper()
                 doubles = draw in {"D", "MDD", "QD", "QDD"} or any(
                     " / " in row.get(side + "Name", "") for side in ("winner", "loser")
@@ -194,7 +196,7 @@ def populate_core(db: sqlite3.Connection, identities: PlayerIdentityIndex, raw_p
                 else:
                     draw_code = "QS" if draw.startswith("Q") else "MDS"
                 insert(db, "wtarg_matches", {"source": source, "source_match_key": match.source_match_key,
-                       "tournament_key": match.tournament_key, "played_on": match.date or None,
+                       "tournament_key": tournament_key, "played_on": match.date or None,
                        "draw_code": draw_code, "discipline": "D" if doubles else "S",
                        "round_name": row.get("roundName", ""), "winner_side": 0,
                        "score_text": row.get("result", ""), "payload_json": json_text(row), "updated_at": stamp})

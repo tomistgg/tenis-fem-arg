@@ -9,6 +9,7 @@ from unittest.mock import patch
 
 from canonical_data import MATCH_SOURCES, RANKING_FILENAMES, PlayerIdentityIndex
 from cloudflare import assess_import
+from cloudflare.import_catalog import ImportCatalog
 
 ROOT = Path(__file__).resolve().parents[1]
 STAMP = datetime(2026, 11, 13, 12, tzinfo=UTC)
@@ -144,6 +145,37 @@ class AssessmentTests(unittest.TestCase):
             csv.writer(handle).writerow(["2026-11-09", "5", "3", "20", "Alice old ID", "ARG", ""])
         with self.assertRaisesRegex(ValueError, "Repeated ranking identity"):
             self.run_assessment()
+
+    def test_published_wta_key_is_preserved_in_matches_and_catalog(self):
+        path = self.data / "wta_matches_arg.csv"
+        with path.open(encoding="utf-8", newline="") as handle:
+            reader = csv.DictReader(handle)
+            fields, match = reader.fieldnames, next(reader)
+        match.update(tournamentId="1118", tournamentName="Quito Open - Quito")
+        with path.open("w", encoding="utf-8", newline="") as handle:
+            writer = csv.DictWriter(handle, fieldnames=fields)
+            writer.writeheader()
+            writer.writerow(match)
+
+        published = "wta:1118:2026:quito-open-quito-ecu"
+        identities = PlayerIdentityIndex(self.players)
+        with sqlite3.connect(":memory:") as db:
+            db.row_factory = sqlite3.Row
+            db.execute("PRAGMA foreign_keys = ON")
+            db.executescript(self.schema.read_text(encoding="utf-8"))
+            assess_import.populate_core(db, identities, self.players, self.data, STAMP.isoformat())
+            stored_match = db.execute("SELECT tournament_key FROM wtarg_matches WHERE source='wta'").fetchone()
+            self.assertEqual(stored_match["tournament_key"], published)
+            stored_event = db.execute("SELECT * FROM wtarg_tournaments WHERE tournament_key=?", (published,)).fetchone()
+
+        url = "https://www.wtatennis.com/tournaments/1118/quito-125/2026/player-list"
+        for existing in ([], [stored_event]):
+            with self.subTest(has_matches=bool(existing)):
+                catalog = ImportCatalog(identities, STAMP.isoformat(), existing)
+                self.assertEqual(catalog.event_key(url, {"name": match["tournamentName"]}), published)
+                source = catalog.tables["wtarg_tournament_sources"][0]
+                self.assertEqual(source["tournament_key"], published)
+                self.assertEqual(source["source_event_key"], url)
 
     def test_qualifying_doubles_preserve_their_draw_code(self):
         path = self.data / "bjkc_matches_arg.csv"
