@@ -107,7 +107,10 @@
             match.teams.forEach((players, index) => {
                 if (index) matchup.append(node('span', 'versus', 'vs'));
                 const team = node('div', 'team');
-                team.append(...players.map(renderPlayer));
+                players.forEach(player => {
+                    if (player.alternative) team.append(node('span', 'versus', translate('OR')));
+                    team.append(renderPlayer(player));
+                });
                 matchup.append(team);
             });
             body.append(matchup);
