@@ -271,6 +271,52 @@ def test_draw_rejects_duplicate_players_and_contradictory_advancement():
     assert result.returncode == 0, result.stderr
 
 
+@pytest.mark.skipif(shutil.which("node") is None, reason="Node.js unavailable")
+def test_live_wta_draw_uses_saved_tournament_and_player_name_conventions():
+    source = (PROJECT_ROOT / "web/js/tabs/draws.js").read_text(encoding="utf-8")
+    script = r"""
+        const assert = require('node:assert/strict');
+        const vm = require('node:vm');
+        const source = require('node:fs').readFileSync(0, 'utf8');
+        const key = 'https://www.wtatennis.com/tournaments/1072/limoges-125/2026/player-list';
+        const ids = {101: 'Lucie Nguyen Tan', 102: 'Marie Hodžić', 103: 'Elsa Jacquemot'};
+        const window = {WTARG_DATA: {schedule: {events: {[key]: {name: 'WTA 125 Limoges'}}}}};
+        const context = vm.createContext({document: {getElementById: () => null}, window, setInterval() {},
+            countryFlag: String, escapeHtml: String, entryWtnToNumber: () => null, _drawWtnVisible: false,
+            getDisplayNameForIdentity: (_, id) => ids[id] || '', key});
+        vm.runInContext(source + "\ndrawConnectors = () => {}; currentDrawTKey = key;", context);
+        const label = vm.runInContext("wtaDrawTournamentName({key, name:'WTA 125 LIMOGES'})", context);
+        assert.equal(label, 'WTA 125 Limoges');
+        window.WTARG_DATA.schedule.events = {};
+        const fallback = vm.runInContext("wtaDrawTournamentName({key, name:'WTA 125 LIMOGES'})", context);
+        assert.equal(fallback, 'WTA 125 Limoges');
+
+        const draw = {draw_size: 4, round_labels: ['Round 1', 'Round 2'], players: [
+            {pos: 1, name: 'Nguyen Tan, L.', wta_id: '101'},
+            {pos: 2, name: 'Hodzic, M.', wta_id: '102'},
+            {pos: 3, name: 'Jacquemot, C.', wta_id: '103'},
+            {pos: 4, name: 'Unknown, B.', wta_id: '104'},
+        ], matches: [{round: 1, match_num: 0, winner_pos: 1, winner_name: 'Nguyen Tan, L.', score: '64 62'}]};
+        Object.assign(context, {draw, bracket: {dataset: {}}});
+        const {html, issues} = vm.runInContext(
+            "currentDrawType='QS'; ({issues:renderBracket(draw, bracket), html:bracket.innerHTML});", context);
+        assert.equal(issues.length, 0);
+        assert.match(html, />1st Round</);
+        assert.match(html, />2nd Round</);
+        assert.match(html, /NGUYEN TAN, Lucie/);
+        assert.match(html, /HODZIC, Marie/);
+        assert.match(html, /JACQUEMOT, C\./);
+        assert.match(html, /UNKNOWN, B\./);
+        assert.equal(draw.players[0].name, 'Nguyen Tan, L.');
+        assert.match(vm.runInContext(
+            "currentDrawType='MDS'; renderBracket(draw, bracket); bracket.innerHTML;", context), />Round of 4</);
+        const team = vm.runInContext("formatDrawName('Jacquemot', '103')", context);
+        assert.equal(team, 'JACQUEMOT, Elsa');
+    """
+    result = subprocess.run([shutil.which("node"), "-e", script], input=source, text=True, capture_output=True)
+    assert result.returncode == 0, result.stderr
+
+
 def test_deploy_builder_copies_static_assets_then_renders_site(tmp_path, monkeypatch):
     base_dir = tmp_path / "project"
     output_dir = base_dir / ".site"
