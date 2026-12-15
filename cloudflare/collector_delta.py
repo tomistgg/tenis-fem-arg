@@ -286,6 +286,12 @@ def _row_write_cost(db: sqlite3.Connection, table: str) -> int:
     return 5 + len(db.execute(f'PRAGMA index_list("{table}")').fetchall())
 
 
+def new_tournament_source_keys(before_path: Path, after_path: Path) -> list[tuple[str, str]]:
+    query = "SELECT source,source_event_key FROM wtarg_tournament_sources"
+    with closing(_readonly(before_path)) as before, closing(_readonly(after_path)) as after:
+        return sorted(set(after.execute(query)) - set(before.execute(query)))
+
+
 def write_delta_plan(before_path: Path, after_path: Path, target: Path, *, max_writes: int = 60000,
                      checkpoint_entry_baselines: bool = False) -> dict:
     """The planning ceiling includes indexes and journal overhead; actual billing is still measured separately."""

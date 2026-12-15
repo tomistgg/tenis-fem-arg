@@ -100,6 +100,9 @@ export function getWtargCollectorRoute(pathname) {
     if (pathname === "/wtarg/v1/status") return { operation: "status", method: "GET", public: true };
     if (pathname === "/wtarg/internal/v1/write-budget") return { operation: "write-budget", method: "GET", public: false };
     if (pathname === "/wtarg/internal/v1/itf-request-audit") return { operation: "itf-request-audit", method: "POST", public: false };
+    if (pathname === "/wtarg/internal/v1/tournament-source-baselines") {
+        return { operation: "tournament-source-baselines", method: "POST", public: false };
+    }
     const draw = /^\/wtarg\/internal\/v1\/itf-drawsheet\/(\d{1,15}_[MQ]_[012])$/.exec(pathname);
     if (draw) return { operation: "itf-drawsheet", key: draw[1], method: "GET", public: false };
     const match = /^\/wtarg\/internal\/v1\/(claim|heartbeat|preflight|storage|stage|part|delta|rollback|commit|finish|pace|wtn|wtn-page|gc|source(?:\/blobs\/([a-f0-9]{64}))?)$/.exec(pathname);
@@ -179,6 +182,25 @@ async function activeJob(db, body, now, allowRepair = false) {
     const source = await currentSource(db);
     if (source?.sourceVersion !== state.baseSourceVersion) fail("The saved collector source changed.", 409);
     return { row, state, source };
+}
+
+async function tournamentSourceBaselines(db, body, now) {
+    await activeJob(db, body, now);
+    const { keys } = body;
+    if (!Array.isArray(keys) || keys.length < 1 || keys.length > 32 || keys.some(key =>
+        !Array.isArray(key) || key.length !== 2 || key.some(value => typeof value !== "string" || !value))) {
+        fail("Invalid tournament source keys.");
+    }
+    const filter = "FROM wtarg_tournament_sources WHERE (source,source_event_key) IN " +
+        "(SELECT json_extract(value,'$[0]'),json_extract(value,'$[1]') FROM json_each(?))";
+    const [{ results: rows }, { results: tournaments }] = await db.batch([
+        db.prepare("SELECT * " + filter).bind(json(keys)),
+        db.prepare("SELECT * FROM wtarg_tournaments WHERE tournament_key IN (SELECT tournament_key " + filter + ")")
+            .bind(json(keys)),
+    ]);
+    const result = { rows, tournaments };
+    if (payloadBytes(result) > BODY_LIMIT) fail("Tournament source baselines exceed the bounded response size.", 413);
+    return result;
 }
 
 function collectorWriteBudget(env, now) {
@@ -944,6 +966,7 @@ export async function wtargCollectorResponse(request, env, headers = {}, now = D
         if (route.operation === "itf-drawsheet") return reply(await readItfDrawSource(db, env, route.key, now));
         if (route.operation === "source" && request.method === "GET") return reply(await privateSource(db, env, route, request));
         const body = await readBody(request);
+    if (route.operation === "tournament-source-baselines") return reply(await tournamentSourceBaselines(db, body, now));
         if (route.operation === "itf-request-audit") return reply(await saveNativeItfAudit(db, env, body, now));
         if (route.operation === "claim") return reply(await claim(db, env, body, now));
         if (route.operation === "heartbeat") return reply(await heartbeat(db, body, now));

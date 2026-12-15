@@ -117,6 +117,25 @@ async function setup(t) {
     return { mf, db, env, save, call, claim, cleanup, preflight, stage, upload, source, texts, manifest, raw, gzip, part };
 }
 
+test("tournament source baselines read only the requested aliases under the active collector lease", async t => {
+    const f = await setup(t), lease = await f.claim();
+    const tournament = "wta:808:2025:wta-finals-riyadh";
+    await f.db.prepare("INSERT INTO wtarg_tournaments(tournament_key,source,name,updated_at) " +
+        "VALUES(?,'wta','WTA Finals Riyadh',?)").bind(tournament, new Date(now).toISOString()).run();
+    await f.db.prepare("INSERT INTO wtarg_tournament_sources(source,source_event_key,tournament_key,payload_json) " +
+        "VALUES('wta','wta:808:2025',?,'{\"records\":[]}'),('wta','other-alias',?,'{}')").bind(tournament, tournament).run();
+    const operation = "tournament-source-baselines";
+    const body = { ...lease, keys: [["wta", "wta:808:2025"], ["itf", "other-alias"]] };
+    assert.equal((await f.call(operation, body, now, { headers: { Authorization: "" } })).status, 401);
+    assert.equal((await f.call(operation, body, now + 180001)).status, 409);
+    assert.equal((await f.call(operation, { ...body, keys: Array(33).fill(body.keys[0]) })).status, 400);
+    const result = await f.call(operation, body);
+    assert.equal(result.status, 200);
+    assert.deepEqual(result.data.rows, [{ source: "wta", source_event_key: "wta:808:2025", tournament_key: tournament,
+        event_id: null, source_url: null, payload_json: '{"records":[]}', updated_at: null }]);
+    assert.deepEqual(result.data.tournaments.map(row => row.tournament_key), [tournament]);
+});
+
 test("a collector cannot discard the accepted ITF entry summary metadata", async t => {
     const f = await setup(t);
     await f.save("wtarg:source_manifest", f.source.sourceVersion, {

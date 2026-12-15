@@ -19,6 +19,7 @@ from cloudflare.collector_client import CollectorClient, CollectorError, Heartbe
 from cloudflare.collector_delta import (
     DeltaBudgetExceeded,
     migrate_legacy_entry_keys,
+    new_tournament_source_keys,
     normalized_model,
     runtime_ranking_archives,
     stabilize_entry_keys,
@@ -35,7 +36,7 @@ from cloudflare.source_checkpoint import (
     unpack_sources,
     validate_manifest,
 )
-from cloudflare.tournament_history import reconcile_tournament_history
+from cloudflare.tournament_history import reconcile_tournament_history, restore_tournament_source_baselines
 from cloudflare.wtn_recovery import load_pending, merge_observations, observation_date, save_pending, upload_pending
 from run_state import _atomic_json, run_madrid_date
 from time_utils import MADRID, itf_match_window, parse_utc_timestamp, utc_now
@@ -57,6 +58,30 @@ INDEPENDENT_COLLECTION_WARNINGS = (
 
 def timestamp() -> str:
     return utc_now().isoformat()
+
+
+def read_tournament_source_baselines(client: CollectorClient, before: Path, after: Path) -> list[tuple[dict, dict]]:
+    # Permanent aliases can outlive the source checkpoint and later reappear.
+    keys = new_tournament_source_keys(before, after)
+    baselines = {}
+    for offset in range(0, len(keys), 32):
+        requested = keys[offset:offset + 32]
+        result = client.call("POST", "/tournament-source-baselines", {"keys": requested})
+        rows, tournaments = result.get("rows"), result.get("tournaments")
+        if (not isinstance(rows, list) or not isinstance(tournaments, list)
+                or any(not isinstance(row, dict) or not isinstance(row.get("tournament_key"), str)
+                       for row in tournaments)):
+            raise CollectorError("The Worker returned invalid tournament source baselines.")
+        owners = {row["tournament_key"]: row for row in tournaments}
+        for row in rows:
+            if not isinstance(row, dict) or not isinstance(row.get("tournament_key"), str):
+                raise CollectorError("The Worker returned an invalid tournament source row.")
+            key = row.get("source"), row.get("source_event_key")
+            owner = owners.get(row.get("tournament_key"))
+            if key not in requested or key in baselines or owner is None:
+                raise CollectorError("The Worker returned an unexpected tournament source row.")
+            baselines[key] = (row, owner)
+    return list(baselines.values())
 
 
 def match_history_window(source: dict) -> dict:
@@ -696,6 +721,9 @@ def collect(*, client: CollectorClient | None = None, pipeline=run_pipeline, ass
         after_model = normalized_model(work / "data", work / "models/after", normalized_at,
                                        calendar_positions=calendar_positions, catalog_row_keys=catalog_row_keys)
         updated_source["canonicalKeyOverrides"] = reconcile_canonical_keys(before_model, after_model, prior_keys)
+        retained = read_tournament_source_baselines(client, before_model, after_model)
+        if retained:
+            prior_history = restore_tournament_source_baselines(before_model, after_model, retained, prior_history)
         history = reconcile_tournament_history(after_model, prior_history, before_model=before_model)
         if any(history.values()):
             updated_source["tournamentHistory"] = history

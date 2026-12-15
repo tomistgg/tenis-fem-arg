@@ -270,6 +270,46 @@ def test_normalized_delta_sends_full_default_rows_and_retains_permanent_deletion
     assert list(delta.delta_operations(before, after)) == []
 
 
+def test_reappearing_tournament_source_keeps_the_retained_row_for_rollback(tmp_path):
+    before, after = tmp_path / "before.sqlite", tmp_path / "after.sqlite"
+    model(before)
+    shutil.copy2(before, after)
+    source_key, stable = "wta:808:2025", "wta:808:2025:wta-finals-riyadh"
+    renamed = "wta:808:2025:wta-finals-riyadh-presented-by-pif"
+    with closing(sqlite3.connect(after)) as db, db:
+        db.row_factory = sqlite3.Row
+        db.execute("INSERT INTO wtarg_tournaments(tournament_key,source,source_id,season,name,start_date,updated_at) "
+                   "VALUES(?,'wta','808',2025,'WTA Finals Riyadh presented by PIF','2025-11-01',?)", (renamed, STAMP))
+        db.execute("INSERT INTO wtarg_tournament_sources(source,source_event_key,tournament_key) VALUES('wta',?,?)",
+                   (source_key, renamed))
+        following = {**dict(db.execute("SELECT * FROM wtarg_tournament_sources").fetchone()), "tournament_key": stable}
+        tournament = dict(db.execute("SELECT * FROM wtarg_tournaments").fetchone())
+    retained = {**following, "payload_json": '{"records":[{"name":"WTA Finals"}]}', "updated_at": STAMP}
+    old_tournament = {**tournament, "tournament_key": stable, "name": "WTA Finals Riyadh", "start_date": "2025-10-27"}
+
+    class Client:
+        def call(self, method, path, body):
+            assert (method, path, body) == ("POST", "/tournament-source-baselines", {"keys": [("wta", source_key)]})
+            return {"rows": [retained], "tournaments": [old_tournament]}
+
+    baselines = runner.read_tournament_source_baselines(Client(), before, after)
+    with pytest.raises(ValueError, match="conflicts with its planned edition"):
+        runner.restore_tournament_source_baselines(
+            before, after, [(retained, {**old_tournament, "start_date": "2025-10-20"})], None,
+        )
+    history = runner.restore_tournament_source_baselines(before, after, baselines, None)
+    assert history["keys"] == {"wta:808:2025:2025-11-01": stable}
+    runner.reconcile_tournament_history(after, history, before_model=before)
+    target = tmp_path / "plan.json"
+    delta.write_delta_plan(before, after, target)
+    operations = [item for batch in json.loads(target.read_text(encoding="utf-8")) for item in batch]
+    changed_tournament, source = operations
+    assert changed_tournament["before"] == old_tournament
+    assert changed_tournament["after"]["tournament_key"] == stable
+    assert source["before"] == retained
+    assert source["after"] == following
+
+
 def test_rejected_plan_counts_changes_across_tables_after_crossing_the_limit(tmp_path):
     before, after = tmp_path / "before.sqlite", tmp_path / "after.sqlite"
     model(before)
