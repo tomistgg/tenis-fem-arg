@@ -216,15 +216,28 @@
                 return ['QS', 'MDS', 'MDD'].filter(type => saved.has(type));
             }
 
+            function drawOrderOfPlayUrl(key) {
+                const edition = wtaTournamentEdition(key);
+                if (edition) {
+                    const [id, season] = edition.split(':');
+                    return `https://wtafiles.wtatennis.com/pdf/draws/${season}/${id}/OP.pdf`;
+                }
+                const path = window.WTARG_DATA?.itfTournamentLinks?.[key];
+                if (typeof path !== 'string') return '';
+                const match = /^\/en\/tournament\/[a-z\d][^\s/\\?#]*\/[a-z]{3}\/\d{4}\/(w-itf-[a-z]{3}-\d{4}-\d{1,6})\/?$/i.exec(path);
+                if (match?.[1].toLowerCase() !== key) return '';
+                return `https://www.world.tennis${path.replace(/\/$/, '')}/order-of-play/`;
+            }
+
             function onDrawTournamentChange(tKey) {
                 currentDrawTKey = tKey;
                 const select = document.getElementById('draws-tournament-select');
                 if (select && select.value !== tKey) select.value = tKey;
                 syncDrawTournamentPicker();
                 const orderOfPlay = document.getElementById('draw-order-of-play');
-                const [id, season] = (wtaTournamentEdition(tKey) || '').split(':');
-                orderOfPlay.hidden = !id;
-                if (id) orderOfPlay.href = `https://wtafiles.wtatennis.com/pdf/draws/${season}/${id}/OP.pdf`;
+                const url = drawOrderOfPlayUrl(tKey);
+                orderOfPlay.hidden = !url;
+                if (url) orderOfPlay.href = url;
                 else orderOfPlay.removeAttribute('href');
                 const types = drawTypesFor(tKey);
                 if (types.length > 0 && !types.includes(currentDrawType)) {
