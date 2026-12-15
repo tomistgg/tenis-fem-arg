@@ -270,6 +270,37 @@ def test_normalized_delta_sends_full_default_rows_and_retains_permanent_deletion
     assert list(delta.delta_operations(before, after)) == []
 
 
+def test_reappearing_tournament_source_keeps_the_retained_row_for_rollback(tmp_path):
+    before, after = tmp_path / "before.sqlite", tmp_path / "after.sqlite"
+    model(before)
+    shutil.copy2(before, after)
+    source_key, tournament_key = "wta:808:2025", "wta:808:2025:wta-finals-riyadh"
+    with closing(sqlite3.connect(after)) as db, db:
+        db.row_factory = sqlite3.Row
+        db.execute("INSERT INTO wtarg_tournaments(tournament_key,source,name,updated_at) "
+                   "VALUES(?,'wta','WTA Finals Riyadh',?)", (tournament_key, STAMP))
+        db.execute("INSERT INTO wtarg_tournament_sources(source,source_event_key,tournament_key) VALUES('wta',?,?)",
+                   (source_key, tournament_key))
+        following = dict(db.execute("SELECT * FROM wtarg_tournament_sources").fetchone())
+    retained = {**following, "payload_json": '{"records":[{"name":"WTA Finals"}]}', "updated_at": STAMP}
+
+    class Client:
+        def call(self, method, path, body):
+            assert (method, path, body) == ("POST", "/tournament-source-baselines", {"keys": [("wta", source_key)]})
+            return {"rows": [retained]}
+
+    baselines = runner.read_tournament_source_baselines(Client(), before, after)
+    target = tmp_path / "plan.json"
+    delta.write_delta_plan(before, after, target, tournament_source_baselines=baselines)
+    operations = [item for batch in json.loads(target.read_text(encoding="utf-8")) for item in batch]
+    source, = [item for item in operations if item["table"] == "wtarg_tournament_sources"]
+    assert source["before"] == retained
+    assert source["after"] == following
+    retained["tournament_key"] = "wta:808:2025:another-edition"
+    with pytest.raises(ValueError, match="conflicts with its planned edition"):
+        delta.write_delta_plan(before, after, tmp_path / "conflict.json", tournament_source_baselines=baselines)
+
+
 def test_rejected_plan_counts_changes_across_tables_after_crossing_the_limit(tmp_path):
     before, after = tmp_path / "before.sqlite", tmp_path / "after.sqlite"
     model(before)

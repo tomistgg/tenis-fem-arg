@@ -19,6 +19,7 @@ from cloudflare.collector_client import CollectorClient, CollectorError, Heartbe
 from cloudflare.collector_delta import (
     DeltaBudgetExceeded,
     migrate_legacy_entry_keys,
+    new_tournament_source_keys,
     normalized_model,
     runtime_ranking_archives,
     stabilize_entry_keys,
@@ -57,6 +58,26 @@ INDEPENDENT_COLLECTION_WARNINGS = (
 
 def timestamp() -> str:
     return utc_now().isoformat()
+
+
+def read_tournament_source_baselines(client: CollectorClient, before: Path, after: Path) -> dict:
+    # Permanent aliases can outlive the source checkpoint and later reappear.
+    keys = new_tournament_source_keys(before, after)
+    baselines = {}
+    for offset in range(0, len(keys), 32):
+        requested = keys[offset:offset + 32]
+        result = client.call("POST", "/tournament-source-baselines", {"keys": requested})
+        rows = result.get("rows")
+        if not isinstance(rows, list):
+            raise CollectorError("The Worker returned invalid tournament source baselines.")
+        for row in rows:
+            if not isinstance(row, dict):
+                raise CollectorError("The Worker returned an invalid tournament source row.")
+            key = row.get("source"), row.get("source_event_key")
+            if key not in requested or key in baselines:
+                raise CollectorError("The Worker returned an unexpected tournament source row.")
+            baselines[key] = row
+    return baselines
 
 
 def match_history_window(source: dict) -> dict:
@@ -707,9 +728,10 @@ def collect(*, client: CollectorClient | None = None, pipeline=run_pipeline, ass
         updated_source["rankingCheckpointWeeks"] = runtime_ranking_archives(
             before_model, after_model, source.get("rankingCheckpointWeeks", {}),
         )
+        baselines = read_tournament_source_baselines(client, before_model, after_model)
         summary["daily_write_budget"] = read_write_budget(client)
         plan = write_delta_plan(before_model, after_model, work / "normalized-deltas.json",
-                                checkpoint_entry_baselines=True)
+                                checkpoint_entry_baselines=True, tournament_source_baselines=baselines)
         migration = None
         budget = summary["daily_write_budget"]
         if full_collection and budget and plan["operationsByTable"].get("wtarg_entries"):
@@ -717,7 +739,8 @@ def collect(*, client: CollectorClient | None = None, pipeline=run_pipeline, ass
             if migrated:
                 migration = (migrated, write_delta_plan(before_model, after_model,
                                                        work / "normalized-deltas-stable-entries.json",
-                                                       checkpoint_entry_baselines=True))
+                                                       checkpoint_entry_baselines=True,
+                                                       tournament_source_baselines=baselines))
         if stable_lists:
             updated_source["stableEntryLists"] = stable_lists
         summary["normalized_delta"] = plan
