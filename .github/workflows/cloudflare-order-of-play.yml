@@ -19,7 +19,7 @@ jobs:
     env:
       WTARG_API_URL: ${{ vars.WTARG_API_URL }}
       WTARG_SHARED_WTA_ORIGIN: ${{ vars.WTARG_API_URL }}
-      WTARG_ITF_REQUEST_LOG_FILE: ${{ runner.temp }}/wtarg-order-of-play-requests.jsonl
+      WTARG_ITF_REQUEST_LOG_FILE: ${{ github.workspace }}/.run_state/order-of-play-requests.jsonl
       WTARG_AUDIT_PURPOSE: order_of_play
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
