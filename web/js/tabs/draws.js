@@ -368,28 +368,20 @@
                 }
             }
 
-            function wtaDrawPlayerName(label, id) {
-                const [family, given = ''] = label.split(/,\s*/, 2);
-                let firstName = given;
-                if (!given || /^(?:\p{L}[.\s-]+)+$/u.test(given)) {
-                    const identity = getDisplayNameForIdentity('wta', id, '');
-                    const names = identity.trim().split(/\s+/);
-                    const familyWords = family.split(/\s+/).length;
-                    const identityFamily = names.slice(-familyWords).join(' ');
-                    const identityGiven = names.slice(0, -familyWords).join(' ');
-                    const fold = name => name.normalize('NFD').replace(/\p{M}/gu, '').toUpperCase();
-                    if (identityGiven && fold(identityFamily) === fold(family) &&
-                        (!given || fold(given)[0] === fold(identityGiven)[0])) {
-                        firstName = identityGiven;
-                    }
+            function formatDrawName(player) {
+                if (!player.name) return '';
+                if (player.name.includes(' / ')) {
+                    return player.name.split(' / ').map(name => formatDrawName({name})).join(' / ');
                 }
-                return firstName ? family.toUpperCase() + ', ' + firstName : family.toUpperCase();
-            }
-
-            function formatDrawName(rawName, wtaId) {
-                if (!rawName) return '';
-                let name = rawName.replace(/\.\.\.$/, '').trim();
-                if (wtaId) name = wtaDrawPlayerName(name, wtaId);
+                const wta = currentDrawTKey.startsWith('https://www.wtatennis.com/');
+                const source = wta ? 'wta' : 'itf';
+                const id = (wta ? player.wta_id : player.itf_id) || player.id;
+                let name = player.name.replace(/\.\.\.$/, '').trim();
+                const [family, given] = name.split(/,\s*/, 2);
+                const canonical = findDisplayNameForIdentity(source, id, name) ||
+                    (given && findDisplayNameForIdentity(source, '', `${given} ${family}`));
+                if (canonical) return canonical;
+                if (wta && id) name = given ? `${family.toUpperCase()}, ${given}` : family.toUpperCase();
                 // Shorten names > 25 chars: "LASTNAME1 LASTNAME2, First" -> "LASTNAME1 L., First"
                 if (name.length > 25) {
                     const ci = name.indexOf(',');
@@ -527,7 +519,7 @@
                     seedEntry = '<span class="seed-entry">' + seText + '</span>';
                 }
                 let name = '';
-                if (player) name = player.name ? formatDrawName(player.name, player.wta_id) : (player.entry || '');
+                if (player && !isTeam) name = player.name ? formatDrawName(player) : (player.entry || '');
                 else if (isBye) name = 'BYE';
                 else if (isQualifier) name = 'Qualifier';
                 const uiLabel = !player && (isBye || isQualifier) ? ' data-ui-label' : '';
@@ -535,8 +527,7 @@
                     ? '<span class="name team-names">' + player.members.map(member =>
                         '<span class="team-member"><span class="country">' + countryFlag(member.country, false) +
                         '</span><span class="team-member-name">' +
-                        escapeHtml(formatDrawName(member.name,
-                            currentDrawTKey.startsWith('https://www.wtatennis.com/') ? member.id : member.wta_id)) +
+                        escapeHtml(formatDrawName(member)) +
                         '</span></span>').join('') + '</span>'
                     : '<span class="name"' + uiLabel + '>' + escapeHtml(name) + '</span>';
                 const wtn = player && entryWtnToNumber(player.wtn);

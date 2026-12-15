@@ -1746,12 +1746,17 @@
                 }
             })();
 
-            function getDisplayNameForIdentity(source, playerId, rawName) {
+            function findDisplayNameForIdentity(source, playerId, rawName) {
                 const sourceKey = (source || '').toString().trim().toLowerCase();
                 const id = (playerId || '').toString().trim();
                 const byId = _displayNameBySourceId[sourceKey];
-                if (byId && id && byId[id]) return byId[id];
-                return getDisplayName((rawName || '').toString().toUpperCase());
+                if (byId && id && Object.hasOwn(byId, id)) return byId[id];
+                const key = (rawName || '').toString().trim().toUpperCase();
+                return _ambiguousNameKeys.has(key) ? '' : _displayNameCache[key] || '';
+            }
+
+            function getDisplayNameForIdentity(source, playerId, rawName) {
+                return findDisplayNameForIdentity(source, playerId, rawName) || getDisplayName(rawName);
             }
 
             function historyIdentitySource(row) {
@@ -1775,7 +1780,6 @@
                     }
                     return word.charAt(0).toUpperCase() + word.slice(1).toLowerCase();
                 }).join(' ');
-                _displayNameCache[normalizedKey] = result;
                 return result;
             }
 

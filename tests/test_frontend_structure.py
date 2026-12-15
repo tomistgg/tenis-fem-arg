@@ -169,7 +169,7 @@ def test_draw_advances_the_correct_player_when_two_players_share_a_surname():
         const vm = require('node:vm');
         const source = require('node:fs').readFileSync(0, 'utf8');
         const context = vm.createContext({document: {getElementById: () => null}, setInterval() {},
-            countryFlag: String, formatDrawName: String, escapeHtml: String,
+            countryFlag: String, findDisplayNameForIdentity: () => '', escapeHtml: String,
             entryWtnToNumber: () => null, _drawWtnVisible: false});
         vm.runInContext(source, context);
         const [beforeSecondRound, afterSecondRound, issueCount] = vm.runInContext(`
@@ -222,7 +222,8 @@ def test_draw_rejects_duplicate_players_and_contradictory_advancement():
         const vm = require('node:vm');
         const source = require('node:fs').readFileSync(0, 'utf8');
         const context = vm.createContext({document: {getElementById: () => null}, setInterval() {},
-            countryFlag: String, escapeHtml: String, entryWtnToNumber: () => null, _drawWtnVisible: false});
+            countryFlag: String, escapeHtml: String, entryWtnToNumber: () => null, _drawWtnVisible: false,
+            findDisplayNameForIdentity: () => ''});
         vm.runInContext(source + "\ndrawConnectors = () => {}; currentDrawTKey = 'w-itf-arg-2026-001';", context);
         const players = ['ALFA, Ava', 'BETA, Bea', 'GAMMA, Gia', 'DELTA, Dina'].map((name, index) => ({
             name, pos: index + 1, itf_id: String(index + 1),
@@ -309,18 +310,21 @@ def test_itf_order_of_play_links_use_the_selected_edition(tmp_path):
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="Node.js unavailable")
-def test_live_wta_draw_uses_saved_tournament_and_player_name_conventions():
+def test_draws_use_canonical_player_names_without_changing_provider_results():
     source = (PROJECT_ROOT / "web/js/tabs/draws.js").read_text(encoding="utf-8")
     script = r"""
         const assert = require('node:assert/strict');
         const vm = require('node:vm');
         const source = require('node:fs').readFileSync(0, 'utf8');
         const key = 'https://www.wtatennis.com/tournaments/1072/limoges-125/2026/player-list';
-        const ids = {101: 'Lucie Nguyen Tan', 102: 'Marie Hodžić', 103: 'Elsa Jacquemot'};
+        const ids = {wta: {101: 'Lucie Nguyen Tan', 102: 'Marie Hodžić', 103: 'Elsa Jacquemot'},
+            itf: {800101: 'Ava Rodriguez', 800102: 'Valentina García Rojas'}};
+        const aliases = {'AVALON WEST': 'Ava West'};
+        const lookup = (source, id, label) => ids[source]?.[id] || aliases[label?.toUpperCase()] || '';
         const window = {WTARG_DATA: {schedule: {events: {[key]: {name: 'WTA 125 Limoges'}}}}};
         const context = vm.createContext({document: {getElementById: () => null}, window, setInterval() {},
             countryFlag: String, escapeHtml: String, entryWtnToNumber: () => null, _drawWtnVisible: false,
-            getDisplayNameForIdentity: (_, id) => ids[id] || '', key});
+            findDisplayNameForIdentity: lookup, key});
         vm.runInContext(source + "\ndrawConnectors = () => {}; currentDrawTKey = key;", context);
         const label = vm.runInContext("wtaDrawTournamentName({key, name:'WTA 125 LIMOGES'})", context);
         assert.equal(label, 'WTA 125 Limoges');
@@ -340,15 +344,27 @@ def test_live_wta_draw_uses_saved_tournament_and_player_name_conventions():
         assert.equal(issues.length, 0);
         assert.match(html, />1st Round</);
         assert.match(html, />2nd Round</);
-        assert.match(html, /NGUYEN TAN, Lucie/);
-        assert.match(html, /HODZIC, Marie/);
-        assert.match(html, /JACQUEMOT, C\./);
+        assert.match(html, /Lucie Nguyen Tan/);
+        assert.match(html, /Marie Hodžić/);
+        assert.match(html, /Elsa Jacquemot/);
         assert.match(html, /UNKNOWN, B\./);
         assert.equal(draw.players[0].name, 'Nguyen Tan, L.');
+        assert.equal(draw.matches[0].winner_name, 'Nguyen Tan, L.');
         assert.match(vm.runInContext(
             "currentDrawType='MDS'; renderBracket(draw, bracket); bracket.innerHTML;", context), />Round of 4</);
-        const team = vm.runInContext("formatDrawName('Jacquemot', '103')", context);
-        assert.equal(team, 'JACQUEMOT, Elsa');
+        const wtaTeam = vm.runInContext(`renderPlayer({members: [
+            {name: 'Jacquemot', id: '103'}, {name: 'Nguyen Tan, L.', id: '101'},
+        ]}, false, false, false, true)`, context);
+        assert.match(wtaTeam, /Elsa Jacquemot.*Lucie Nguyen Tan/);
+        const itfTeam = vm.runInContext(`
+            currentDrawTKey = 'w-itf-per-2026-003';
+            renderPlayer({members: [
+                {name: 'RODRIGUEZ, Ava', itf_id: '800101'}, {name: 'GARCIA ROJAS, Valentina', id: '800102'},
+            ]}, false, false, false, true);`, context);
+        assert.match(itfTeam, /Ava Rodriguez.*Valentina García Rojas/);
+        assert.equal(vm.runInContext("formatDrawName({name: 'WEST, Avalon'})", context), 'Ava West');
+        const legacyTeam = vm.runInContext("formatDrawName({name: 'WEST, Avalon / OTHER, Bea'})", context);
+        assert.equal(legacyTeam, 'Ava West / OTHER, Bea');
     """
     result = subprocess.run([shutil.which("node"), "-e", script], input=source, text=True, capture_output=True)
     assert result.returncode == 0, result.stderr
