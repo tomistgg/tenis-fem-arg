@@ -3927,7 +3927,7 @@ async function scheduledWtaDrawSource(env, { now = Date.now(), fetcher = fetch }
         ON CONFLICT(kind,scope) DO UPDATE SET fetched_at=excluded.fetched_at WHERE fetched_at<? RETURNING payload_json`).bind(KIND2, key, JSON.stringify(initial), fetchedAt, expires, new Date(slot).toISOString()).first("payload_json");
   if (!row) return;
   const response = await fetcher(`https://www.wtatennis.com${path}/draws/`, {
-    redirect: "error",
+    redirect: "manual",
     headers: { Accept: "text/html" },
     signal: AbortSignal.timeout(15e3),
     cache: "no-store"

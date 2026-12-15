@@ -206,7 +206,7 @@ export async function scheduledWtaDrawSource(env, { now = Date.now(), fetcher = 
         .bind(KIND, key, JSON.stringify(initial), fetchedAt, expires, new Date(slot).toISOString()).first("payload_json");
     if (!row) return;
     const response = await fetcher(`https://www.wtatennis.com${path}/draws/`, {
-        redirect: "error", headers: { Accept: "text/html" }, signal: AbortSignal.timeout(15000), cache: "no-store",
+        redirect: "manual", headers: { Accept: "text/html" }, signal: AbortSignal.timeout(15000), cache: "no-store",
     });
     if (!response.ok) {
         console.warn(`WTA bracket ${key}: draw page returned HTTP ${response.status}.`);
