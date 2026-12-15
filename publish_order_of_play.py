@@ -21,8 +21,10 @@ from selenium.webdriver.chrome.service import Service
 from selenium.webdriver.support.ui import WebDriverWait
 
 from canonical_data import PlayerIdentityIndex, load_player_rows, normalized_name
+from cloudflare.shared_wta import shared_wta_snapshot
 from config import player_name_only
 from html_generator import IOC_TO_ISO2
+from ranking_publication import ranking_is_valid
 from time_utils import now_in
 
 ROOT = Path(__file__).resolve().parent
@@ -86,12 +88,60 @@ def ranking_index(pdf):
     return ranks
 
 
+def saved_singles_snapshot(site, inputs):
+    path = None
+    if inputs:
+        path = inputs / "singles-ranking.json"
+    elif site:
+        path = site / "data/live/data/rankings.json"
+    snapshots = [] if inputs else [shared_wta_snapshot("rankings")]
+    if path:
+        try:
+            envelope = read_json(path, {})
+            if isinstance(envelope, dict):
+                snapshots.append(envelope.get("snapshot"))
+        except (OSError, ValueError):
+            pass
+    today = now_in(ZoneInfo("Europe/Madrid")).date()
+    accepted = {}
+    for snapshot in snapshots:
+        if not isinstance(snapshot, dict):
+            continue
+        try:
+            week = date.fromisoformat(snapshot["date"])
+        except (KeyError, TypeError, ValueError):
+            continue
+        rows = snapshot.get("rows")
+        if (week > today or week.weekday() != 0 or not isinstance(rows, list) or not all(
+            isinstance(row, dict) and compact(row.get("id")).isdecimal()
+            and isinstance(row.get("name"), str) and row["name"].strip()
+            and type(row.get("rank")) is int and row["rank"] > 0 for row in rows
+        ) or not ranking_is_valid(rows)):
+            continue
+        accepted.setdefault(week, rows)
+    if accepted:
+        week = max(accepted)
+        print(f"Using saved WTA singles ranking for {week.isoformat()}")
+        return accepted[week]
+    return []
+
+
 class PlayerNames:
-    def __init__(self, aliases, session, inputs):
+    def __init__(self, aliases, session, inputs, *, site=None):
         self.index = PlayerIdentityIndex(load_player_rows(aliases))
         self.ranks = {}
+        self.singles_by_id = {}
         self.session = session
         self.inputs = inputs
+        self.site = site
+
+    def load_singles(self):
+        lookup = defaultdict(set)
+        for row in saved_singles_snapshot(self.site, self.inputs):
+            rank = row["rank"], compact(row.get("country")).upper()
+            self.singles_by_id[compact(row["id"])] = rank
+            lookup[name_key(row["name"])].add(rank)
+        self.ranks["Singles"] = lookup
 
     def player(self, name, country, tag, event, itf_id=""):
         record = self.index.resolve("itf", player_id=itf_id) if itf_id else None
@@ -110,16 +160,23 @@ class PlayerNames:
             record = None
         discipline = "Doubles" if event == "WD" else "Singles"
         if discipline not in self.ranks:
-            filename = f"{discipline}_Numeric.pdf"
-            if self.inputs:
-                pdf = (self.inputs / f"{discipline.lower()}-ranking.pdf").read_bytes()
+            if discipline == "Singles":
+                self.load_singles()
             else:
-                pdf = get_pdf(self.session, f"{WTA}/pdf/rankings/{filename}")
-            self.ranks[discipline] = ranking_index(pdf)
-        candidates = [name, *(record.names() if record else ())]
+                pdf = ((self.inputs / "doubles-ranking.pdf").read_bytes() if self.inputs
+                       else get_pdf(self.session, f"{WTA}/pdf/rankings/Doubles_Numeric.pdf"))
+                self.ranks[discipline] = ranking_index(pdf)
+        if discipline == "Singles" and not self.ranks[discipline]:
+            raise ValueError("No complete saved WTA singles ranking is available")
+        wta_ids = record.source_ids("wta") if record and discipline == "Singles" else ()
+        if wta_ids:
+            ranked = [self.singles_by_id[player_id] for player_id in wta_ids if player_id in self.singles_by_id]
+        else:
+            candidates = [name, *(record.names() if record else ())]
+            ranked = [item for candidate in candidates
+                      for item in self.ranks[discipline].get(name_key(player_name_only(candidate)), ())]
         ranks = {
-            rank for candidate in candidates
-            for rank, nation in self.ranks[discipline].get(name_key(player_name_only(candidate)), ())
+            rank for rank, nation in ranked
             if not nation or nation in (country, record.country if record else country)
         }
         player = {"name": player_name_only(record.presentation_name) if record else name}
@@ -404,7 +461,7 @@ def main():
         parser.error("--site or --inputs is required")
     with ExitStack() as stack:
         session = stack.enter_context(requests.Session())
-        identities = PlayerNames(ROOT / "data/player_aliases_wta_itf.json", session, options.inputs)
+        identities = PlayerNames(ROOT / "data/player_aliases_wta_itf.json", session, options.inputs, site=options.site)
         if options.inputs:
             output = ROOT / "web/order-of-play.json"
             data = {}

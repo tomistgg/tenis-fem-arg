@@ -111,6 +111,7 @@ jobs:
         env:
           CHROME_BINARY: ${{ steps.schedule-browser.outputs.chrome-path }}
           CHROMEDRIVER: ${{ steps.schedule-browser.outputs.chromedriver-path }}
+          WTARG_SHARED_WTA_ORIGIN: ${{ vars.WTARG_API_URL }}
         run: python -B publish_order_of_play.py --site .site --github-output "$GITHUB_OUTPUT"
 
       - name: Refuse an artifact from a superseded revision
