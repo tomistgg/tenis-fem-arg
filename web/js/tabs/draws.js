@@ -291,15 +291,12 @@
                     }) };
                 }
                 const bracket = document.getElementById('draw-bracket');
-                const notice = document.getElementById('draw-integrity-notice');
                 bracket.classList.toggle('draw-wtn', _drawWtnVisible && ['MDS', 'QS'].includes(currentDrawType));
                 if (!data || !data.players || data.players.length === 0) {
-                    if (notice) notice.hidden = true;
                     bracket.innerHTML = '<div class="draw-no-draws">No draw available</div>';
                     return;
                 }
                 const issues = renderBracket(data, bracket, snapshot?.matches);
-                if (notice) notice.hidden = !issues.length;
                 if (issues.length) console.warn('Draw integrity check', key, issues);
             }
 
