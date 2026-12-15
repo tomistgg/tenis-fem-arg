@@ -705,14 +705,19 @@ test("the December 14 reserve allows the full plan and expires at midnight UTC",
 test("the December 15 reserve fits the website release and resets at midnight UTC", async t => {
     const f = await setup(t);
     const start = Date.parse("2026-12-15T00:00:00Z"), end = Date.parse("2026-12-16T00:00:00Z");
-    const lease = (await f.call("claim", { websiteOnly: true }, start)).data;
-    await f.db.prepare("UPDATE wtarg_source_state SET payload_json='{\"reserved\":79992}' " +
-        "WHERE source='wtarg:collector' AND scope='write-budget:2026-12-15'").run();
+    const result = await f.call("claim", { websiteOnly: true }, start);
+    assert.equal(result.status, 200);
+    const lease = result.data;
+    assert.ok(lease.jobId);
+    await f.cleanup(start);
+    await f.db.prepare("INSERT INTO wtarg_source_state(source,scope,payload_json) VALUES('wtarg:collector',?,?) " +
+        "ON CONFLICT(source,scope) DO UPDATE SET payload_json=excluded.payload_json")
+        .bind("write-budget:2026-12-15", json({ reserved: 79992 })).run();
     assert.deepEqual((await f.call("write-budget", undefined, start)).data,
         { utcDate: "2026-12-15", limit: 80064, reserved: 79992, remaining: 72 });
-    const approval = await f.call("preflight", { ...lease, manifest: f.manifest(), sourceManifest: f.source,
-        deltaBudget: { operations: 0, batches: 0, bytes: 0 } }, start);
-    assert.equal(approval.status, 200, json(approval.data));
+    const release = await f.stage(lease, [], f.texts, f.source, start);
+    await f.upload(lease, f.texts, start);
+    assert.equal((await f.call("commit", { ...lease, outcome: "success" }, start)).data.releaseId, release.releaseId);
     assert.equal((await f.call("write-budget", undefined, end)).data.limit, DEFAULT_COLLECTOR_WRITE_BUDGET);
     f.env.WTARG_DAILY_WRITE_BUDGET = "60000";
     assert.equal((await f.call("write-budget", undefined, start)).data.limit, 60000);
