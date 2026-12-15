@@ -1,4 +1,4 @@
-"""Refresh the static Order of Play asset from official tournament schedules."""
+"""Refresh Order of Play from official schedules and publish the saved catalogue."""
 
 from __future__ import annotations
 
@@ -21,6 +21,8 @@ from selenium.webdriver.chrome.service import Service
 from selenium.webdriver.support.ui import WebDriverWait
 
 from canonical_data import PlayerIdentityIndex, load_player_rows, normalized_name
+from cloudflare.collector_client import CollectorClient
+from cloudflare.itf_request_audit import BrowserAudit, install_itf_http_audit
 from cloudflare.shared_wta import shared_wta_snapshot
 from config import player_name_only
 from html_generator import IOC_TO_ISO2
@@ -28,7 +30,7 @@ from ranking_publication import ranking_is_valid
 from time_utils import now_in
 
 ROOT = Path(__file__).resolve().parent
-ASSET = Path("assets/order-of-play.json")
+SITE = "https://wtarg.com"
 ITF = "https://www.world.tennis"
 WTA = "https://wtafiles.wtatennis.com"
 WTA_KEY = re.compile(r"https://www\.wtatennis\.com/tournaments/(\d+)/[\w-]+/(\d{4})/player-list")
@@ -376,17 +378,20 @@ def browser(exit_stack):
     driver.set_page_load_timeout(30)
     driver.set_script_timeout(20)
     driver.execute_cdp_cmd("Network.enable", {})
-    return driver
+    audit = BrowserAudit(driver)
+    exit_stack.callback(audit.finish)
+    return audit
 
 
-def live_itf(driver, url, today):
-    driver.get_log("performance")
+def live_itf(audit, url, today):
+    driver = audit.driver
+    audit.drain()
     driver.get(url)
     payloads = {}
     pending = {}
 
     def loaded(active):
-        for item in active.get_log("performance"):
+        for item in audit.drain():
             message = json.loads(item["message"])["message"]
             if message["method"] != "Network.responseReceived":
                 continue
@@ -423,22 +428,77 @@ def read_json(path, default):
     return json.loads(path.read_text(encoding="utf-8-sig")) if path.is_file() else default
 
 
-def site_tournaments(site, previous):
-    data = read_json(site / "data/read-bootstrap.json", {}).get("data", {})
-    paths = data.get("itfTournamentLinks", {})
+def public_site_json(session, path):
+    response = session.get(f"{SITE}/{path}", timeout=15)
+    response.raise_for_status()
+    return response.json()
+
+
+def current_tournaments(client, session, saved):
+    paths = None
+    targets = {}
     for kind in ("wta", "itf"):
-        feed = read_json(site / f"data/live/wtarg/v1/{kind}-draws.json", {})
+        feed = client.call("GET", f"/wtarg/v1/{kind}-draws", public=True)
         for edition in (feed.get("snapshot") or {}).get("tournaments", []):
             key = edition["key"]
-            path = paths.get(key, "")
-            itf = ITF_PATH.fullmatch(path)
-            if not WTA_KEY.fullmatch(key) and (not itf or itf[1] != key):
-                continue
-            validated = tournament_spec(
+            path = ""
+            if kind == "itf":
+                previous = urlsplit(saved.get(key, {}).get("source", "")).path.removesuffix("/order-of-play/")
+                match = ITF_PATH.fullmatch(previous)
+                if match and match[1] == key:
+                    path = previous
+                else:
+                    if paths is None:
+                        paths = public_site_json(session, "data/read-bootstrap.json")["data"]["itfTournamentLinks"]
+                    path = paths.get(key, "")
+                    match = ITF_PATH.fullmatch(path)
+                    if not match or match[1] != key:
+                        print(f"::warning::{key}: official ITF schedule path unavailable")
+                        continue
+            targets[key] = tournament_spec(
                 key, edition["name"], edition["country"], path, edition["start_date"], edition["end_date"],
             )
-            previous.setdefault(key, validated)
-    return previous
+    return targets
+
+
+def publish_cloudflare(stack, session, identities):
+    client = CollectorClient.from_environment()
+    publication = client.call("GET", "/order-of-play", fenced=False)
+    saved = publication["snapshot"]
+    if saved is None:
+        saved = public_site_json(session, "assets/order-of-play.json")
+    targets = current_tournaments(client, session, saved)
+    oldest = (now_in(ZoneInfo("Europe/Madrid")).date() - timedelta(days=14)).isoformat()
+    data = {key: event for key, event in saved.items() if event["end"] >= oldest}
+    audit = None
+    for key, tournament in targets.items():
+        now = now_in(ZoneInfo(tournament["timeZone"]))
+        today = now.date().isoformat()
+        if not tournament["start"] <= today <= tournament["end"] or not 7 <= now.hour <= 23:
+            continue
+        try:
+            if WTA_KEY.fullmatch(key):
+                url = tournament["source"]
+                days = [wta_day(get_pdf(session, url), url, identities)]
+            else:
+                if audit is None:
+                    audit = browser(stack)
+                days = match_days(tournament, live_itf(audit, tournament["source"], today), identities)
+        except (KeyError, ValueError, requests.RequestException, WebDriverException) as error:
+            print(f"::warning::{key}: {type(error).__name__}; keeping the last published schedule")
+            continue
+        event_days = {day["date"]: day for day in data.get(key, {}).get("days", [])}
+        event_days.update((day["date"], day) for day in days if day["courts"])
+        tournament["days"] = [day for day in sorted(event_days.values(), key=lambda day: day["date"])
+                              if tournament["start"] <= day["date"] <= tournament["end"]]
+        if tournament["days"]:
+            data[key] = tournament
+        print(f"{key}: checked {len(days)} official schedule days")
+    if data and data != publication["snapshot"]:
+        result = client.call("POST", "/order-of-play", {"snapshot": data, "version": publication["version"]},
+                             fenced=False)
+        print(f"Order of Play saved to Cloudflare: {result['changed']}")
+    print(f"{len(data)} tournaments in the Cloudflare Order of Play catalogue")
 
 
 def write_schedule(path, data):
@@ -453,15 +513,13 @@ def write_schedule(path, data):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--site", type=Path)
     parser.add_argument("--inputs", type=Path)
-    parser.add_argument("--github-output", type=Path)
     options = parser.parse_args()
-    if not options.site and not options.inputs:
-        parser.error("--site or --inputs is required")
+    if not options.inputs:
+        install_itf_http_audit()
     with ExitStack() as stack:
         session = stack.enter_context(requests.Session())
-        identities = PlayerNames(ROOT / "data/player_aliases_wta_itf.json", session, options.inputs, site=options.site)
+        identities = PlayerNames(ROOT / "data/player_aliases_wta_itf.json", session, options.inputs)
         if options.inputs:
             output = ROOT / "web/order-of-play.json"
             data = {}
@@ -475,39 +533,10 @@ def main():
                     raise ValueError(f"No published days for {name}")
                 tournament["days"] = sorted(days, key=lambda day: day["date"])
                 data[key] = tournament
+            write_schedule(output, data)
+            print(f"{len(data)} tournaments in {output}")
         else:
-            output = options.site / ASSET
-            data = site_tournaments(options.site, read_json(output, {}))
-            driver = None
-            for key, tournament in data.items():
-                now = now_in(ZoneInfo(tournament["timeZone"]))
-                today = now.date().isoformat()
-                if not tournament["start"] <= today <= tournament["end"] or not 7 <= now.hour <= 23:
-                    continue
-                try:
-                    if WTA_KEY.fullmatch(key):
-                        url = wta_pdf(key)
-                        days = [wta_day(get_pdf(session, url), url, identities)]
-                    else:
-                        source = urlsplit(tournament["source"])
-                        match = ITF_PATH.fullmatch(source.path.removesuffix("/order-of-play/"))
-                        if source.netloc != "www.world.tennis" or not match or match[1] != key:
-                            raise ValueError("Unrecognized official ITF tournament path")
-                        if driver is None:
-                            driver = browser(stack)
-                        days = match_days(tournament, live_itf(driver, tournament["source"], today), identities)
-                except (KeyError, ValueError, requests.RequestException, WebDriverException) as error:
-                    print(f"::warning::{key}: {type(error).__name__}; keeping the last published schedule")
-                    continue
-                saved = {day["date"]: day for day in tournament["days"]}
-                saved.update((day["date"], day) for day in days if day["courts"])
-                tournament["days"] = sorted(saved.values(), key=lambda day: day["date"])
-                print(f"{key}: checked {len(days)} official schedule days")
-        changed = write_schedule(output, data)
-        if options.github_output:
-            with options.github_output.open("a", encoding="utf-8") as target:
-                print(f"changed={str(changed).lower()}", file=target)
-        print(f"{len(data)} tournaments in {output}")
+            publish_cloudflare(stack, session, identities)
 
 
 if __name__ == "__main__":

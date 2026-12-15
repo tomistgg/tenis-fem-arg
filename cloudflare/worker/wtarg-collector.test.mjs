@@ -237,7 +237,7 @@ test("the private ITF audit accepts native batches without a lease and stores re
     const f = await setup(t);
     const record = { timestamp: new Date(now).toISOString(), source: "github", transport: "http", method: "GET",
         host: "www.world.tennis", path: "/tennis/api/TournamentApi/GetCalendar", operation: "GetCalendar",
-        parameters: { page: "1" }, http_status: 429, outcome: "http_429", retry_after: "120" };
+        parameters: { page: "1" }, http_status: 429, outcome: "http_429", retry_after: "120", reason: "rate_limited" };
     const body = { runId: "123", attempt: 1, batch: 0, records: [record] };
     assert.equal((await f.call("itf-request-audit", body, now, { headers: { Authorization: "Bearer wrong" } })).status, 401);
     assert.equal((await f.call("itf-request-audit", { ...body, records: [
@@ -254,6 +254,21 @@ test("the private ITF audit accepts native batches without a lease and stores re
     const { results } = await f.db.prepare("SELECT scope,payload_json FROM wta_snapshots WHERE kind=?")
         .bind("wtarg:itf_native_request_attempts").all();
     assert.deepEqual(results, [{ scope: "123:1:0", payload_json: json([record]) }]);
+});
+
+test("Order of Play accepts only authenticated changes and serves the saved catalogue", async t => {
+    const f = await setup(t);
+    const snapshot = JSON.parse(await readFile(new URL("../../web/order-of-play.json", import.meta.url), "utf8"));
+    const body = { snapshot, version: null };
+    assert.equal((await f.call("order-of-play", body, now, { headers: { Authorization: "Bearer wrong" } })).status, 401);
+    assert.deepEqual((await f.call("order-of-play", body)).data, { changed: true });
+    assert.deepEqual((await f.call("order-of-play", body, now + 1000)).data, { changed: false });
+    const read = await wtargDataResponse(new Request("https://example.test/wtarg/v1/order-of-play"), f.env);
+    assert.deepEqual(await read.json(), { snapshot, version: new Date(now).toISOString() });
+    const key = Object.keys(snapshot)[0];
+    snapshot[key].name += " updated";
+    assert.equal((await f.call("order-of-play", body, now + 1000)).status, 409);
+    assert.equal((await f.call("order-of-play", { ...body, version: new Date(now).toISOString() }, now + 1000)).status, 200);
 });
 
 test("scheduled claims adopt a legacy queue and enforce a two-hour provider-start interval", async t => {

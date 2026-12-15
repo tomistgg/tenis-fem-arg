@@ -1,6 +1,6 @@
 import { payloadBytes, requireWtargStorage, storageCharge } from "./wtarg-storage.mjs";
 import { itfDrawRoster } from "./itf-draw-roster.mjs";
-import { attemptHour, attemptStatements, auditItfFetch, ITF_ATTEMPTS, ITF_LOG_RETENTION } from "./itf-request-audit.mjs";
+import { attemptHour, attemptStatements, auditItfFetch, itfBlockReason, ITF_ATTEMPTS, ITF_LOG_RETENTION } from "./itf-request-audit.mjs";
 import { changedHistory, itfHistoryEvents } from "./wtarg-live-history.mjs";
 
 const KIND = "wtarg:itf_drawsheet";
@@ -113,7 +113,8 @@ async function fetchDrawsheet(job, fetcher) {
     for (const chunk of chunks) { raw.set(chunk, offset); offset += chunk.length; }
     try {
         const text = new TextDecoder("utf-8", { fatal: true }).decode(raw).trim();
-        if (text.startsWith("<")) return { blocked: true, outcome: "html_blocks", httpStatus };
+        if (text.startsWith("<")) return { blocked: true, outcome: "html_blocks", httpStatus,
+            reason: itfBlockReason(httpStatus, response.headers, text.slice(0, 8192)) };
         const data = parseDrawsheet(text);
         return { data, outcome: data ? "valid_draws" : "unpublished_draws", httpStatus };
     } catch {
@@ -407,7 +408,8 @@ async function collectDrawsheet(db, env, queue, fetcher, now, attempts) {
         throw error;
     } finally {
         attempts.push({ ...request[0], timestamp: iso(now), event_id: job.id, draw: job.code, week: job.week,
-            outcome: result.outcome, http_status: result.httpStatus ?? request[0]?.http_status ?? null, counts });
+            outcome: result.outcome, http_status: result.httpStatus ?? request[0]?.http_status ?? null,
+            ...(result.reason && { reason: result.reason }), counts });
     }
 }
 

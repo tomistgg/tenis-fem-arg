@@ -9,9 +9,11 @@ const madrid = new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Madrid",
 const queryFields = new Set(["circuitcode", "datefrom", "dateto", "days", "eventclassificationcode", "matchtypecode",
     "page", "playerid", "skip", "take", "tournamentid", "tournamentkey", "tourtype", "weeknumber"]);
 const nativeFields = new Set(["timestamp", "source", "transport", "method", "host", "path", "operation", "parameters",
-    "http_status", "outcome", "retry_after"]);
+    "http_status", "outcome", "retry_after", "reason", "purpose"]);
 const nativeOutcomes = new Set(["http_success", "http_403", "http_429", "html_blocks", "redirects", "incomplete",
     "timeouts", "network_errors", "other_http_errors"]);
+const blockReasons = new Set(["rate_limited", "browser_challenge", "access_denied", "forbidden", "unexpected_html"]);
+const wtaScheduleAsset = /^\/pdf\/(?:draws\/\d{4}\/\d{1,10}\/OP|rankings\/Doubles_Numeric)\.pdf$/;
 const retryAfterValue = /^(?:[0-9]{1,8}|[A-Za-z0-9,: ]{12,48} GMT)$/;
 export const attemptHour = stamp => `${madrid.format(new Date(stamp))}:${stamp.slice(0, 13)}`;
 
@@ -41,7 +43,11 @@ export function attemptStatements(db, attempts, token) {
 function validNativeRecord(record, now) {
     if (!record || Object.keys(record).some(key => !nativeFields.has(key)) || record.source !== "github" ||
         !["http", "browser"].includes(record.transport) || !/^[A-Z]{3,12}$/.test(record.method) ||
-        !/^(?:[a-z\d-]+\.)*(?:itftennis\.com|world\.tennis)$/.test(record.host) ||
+        (!/^(?:[a-z\d-]+\.)*(?:itftennis\.com|world\.tennis)$/.test(record.host) &&
+            !(record.purpose === "order_of_play" && record.host === "wtafiles.wtatennis.com" &&
+                wtaScheduleAsset.test(record.path))) ||
+        (record.purpose !== undefined && record.purpose !== "order_of_play") ||
+        (record.reason !== undefined && !blockReasons.has(record.reason)) ||
         typeof record.path !== "string" || !record.path.startsWith("/") || record.path.length > 512 ||
         /[?#\u0000-\u001f]/.test(record.path) || typeof record.operation !== "string" || record.operation.length > 120 ||
         !nativeOutcomes.has(record.outcome) || !record.parameters || Array.isArray(record.parameters) ||
@@ -79,6 +85,36 @@ export async function saveNativeItfAudit(db, env, body, now) {
     return { count: records.length };
 }
 
+export function itfBlockReason(status, headers, html = "") {
+    if (status === 429 || /too many requests|rate limit exceeded|you are being rate limited/i.test(html)) {
+        return "rate_limited";
+    }
+    if (headers.get("cf-mitigated")?.toLowerCase() === "challenge" || /\/cdn-cgi\/challenge-platform\//i.test(html)) {
+        return "browser_challenge";
+    }
+    if (/access denied|request (?:was )?blocked/i.test(html)) return "access_denied";
+    if (status === 403) return "forbidden";
+    return "unexpected_html";
+}
+
+async function htmlSample(response) {
+    const reader = response.clone().body?.getReader();
+    if (!reader) return "";
+    const decoder = new TextDecoder();
+    let sample = "", remaining = 8192;
+    try {
+        while (remaining > 0) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            sample += decoder.decode(value.subarray(0, remaining), { stream: true });
+            remaining -= value.length;
+        }
+        return sample + decoder.decode();
+    } finally {
+        void reader.cancel().catch(() => {});
+    }
+}
+
 export function auditItfFetch(attempts, fetcher = fetch, clock = Date.now) {
     return async (url, options) => {
         const target = new URL(url);
@@ -91,9 +127,15 @@ export function auditItfFetch(attempts, fetcher = fetch, clock = Date.now) {
             const response = await fetcher(url, { ...options, redirect: "manual" });
             const status = record.http_status = response.status;
             const redirected = status >= 300 && status < 400;
+            const html = (response.headers.get("content-type") || "").includes("text/html");
             record.outcome = [403, 429].includes(status) ? `http_${status}` : redirected ? "redirects" :
-                !response.ok ? "other_http_errors" : (response.headers.get("content-type") || "").includes("text/html")
+                !response.ok ? "other_http_errors" : html || response.headers.get("cf-mitigated") === "challenge"
                     ? "html_blocks" : "http_success";
+            if (record.outcome === "html_blocks" || [403, 429].includes(status) || html && status >= 500) {
+                const sample = html && status !== 429 ? await htmlSample(response).catch(() => "") : "";
+                const reason = itfBlockReason(status, response.headers, sample);
+                if (reason !== "unexpected_html" || record.outcome === "html_blocks") record.reason = reason;
+            }
             const retryAfter = response.headers.get("retry-after") || "";
             if (retryAfterValue.test(retryAfter)) record.retry_after = retryAfter;
             if (redirected && options?.redirect === "error") {

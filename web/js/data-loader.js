@@ -218,6 +218,12 @@
         return savedOnly ? saved : pending;
     };
 
+    global.readLiveOrderOfPlay = async function readLiveOrderOfPlay() {
+        const config = meta('wtarg-api');
+        if (!config) return null;
+        return readPublicSnapshot(config, '/wtarg/v1/order-of-play', 2 * 1024 * 1024, value => record(value));
+    };
+
     global.readLiveDrawResults = async function readLiveDrawResults(tournament, type, hasLiveWtaDraw = false) {
         const config = meta('wtarg-api');
         if (!config) return null;
