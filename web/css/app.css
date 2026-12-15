@@ -291,7 +291,23 @@
             .draws-type-btns { display: flex; gap: 0; }
             .draws-toolbar-spacer { flex: 1; }
             .draw-type-btn { padding: 4px 10px; border: 1px solid #cbd5e1; border-radius: 0; background: white; font-family: inherit; font-size: 10px; font-weight: 600; color: #64748b; cursor: pointer; }
-            .draw-type-btn:last-child { border-left: none; }
+            .draw-type-btn + .draw-type-btn { border-left: none; }
+            .draw-order-of-play:not([hidden]) {
+                display: inline-flex;
+                align-items: center;
+                justify-content: center;
+                margin-left: 24px;
+                padding: 5px 10px;
+                border: 1px solid var(--c-border);
+                border-radius: 6px;
+                background: var(--c-surface);
+                color: var(--c-text-primary);
+                font-size: 10px;
+                font-weight: 600;
+                text-decoration: none;
+                white-space: nowrap;
+            }
+            .draw-order-of-play:hover { background: var(--c-surface-alt); }
             .draw-bracket-wrapper { overflow-x: auto; overflow-y: auto; max-height: calc(100vh - 110px); padding-bottom: 12px; }
             .draw-bracket { display: flex; gap: 0; padding: 6px; min-width: max-content; position: relative; }
             .draw-integrity-notice { margin: 0 6px 6px; font-size: 12px; }
@@ -2684,7 +2700,15 @@
                 /* Draws mobile */
                 .draws-tournament-toggle { width: 100%; padding: 5px 7px; font-size: 10px; }
                 .draws-toolbar > span[style*="font-size"] { display: none !important; }
-                .draw-type-btn { padding: 2px 7px; font-size: 8px; }
+                .draw-type-btn,
+                .draw-order-of-play:not([hidden]) {
+                    box-sizing: border-box;
+                    width: 36px;
+                    height: 30px;
+                    padding: 0;
+                    font-size: 10px;
+                }
+                .draw-order-of-play:not([hidden]) { margin-left: 0; }
                 .draw-filter-reset { font-size: 8px; padding: 2px 7px; }
                 .draw-bracket-wrapper { max-height: calc(100vh - 85px); }
                 .draw-bracket { padding: 3px; }
@@ -3695,14 +3719,18 @@
                 .draws-toolbar {
                     padding: 6px 4px;
                     gap: 6px;
-                    flex-wrap: nowrap;
                     justify-content: flex-start;
                 }
                 .draws-tournament-picker {
-                    flex: 1 1 150px;
+                    flex: 1 1 120px;
                     width: auto;
                     max-width: 220px;
                     min-width: 0;
+                }
+                .draws-tournament-current { min-width: 0; }
+                .draws-tournament-current .draws-tournament-name {
+                    overflow: hidden;
+                    text-overflow: ellipsis;
                 }
                 .draws-type-btns { flex: 0 0 auto; margin-left: auto; }
                 .draws-toolbar-spacer { display: none; }
