@@ -23,6 +23,7 @@ from selenium.webdriver.support.ui import WebDriverWait
 from canonical_data import PlayerIdentityIndex, load_player_rows, normalized_name
 from config import player_name_only
 from html_generator import IOC_TO_ISO2
+from time_utils import now_in
 
 ROOT = Path(__file__).resolve().parent
 ASSET = Path("assets/order-of-play.json")
@@ -397,7 +398,7 @@ def main():
             data = site_tournaments(options.site, read_json(output, {}))
             driver = None
             for key, tournament in data.items():
-                now = datetime.now(ZoneInfo(tournament["timeZone"]))
+                now = now_in(ZoneInfo(tournament["timeZone"]))
                 today = now.date().isoformat()
                 if not tournament["start"] <= today <= tournament["end"] or not 7 <= now.hour <= 23:
                     continue
