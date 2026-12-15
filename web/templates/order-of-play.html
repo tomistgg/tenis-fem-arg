@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  __WTARG_CSP_META__
+  <title>Order of Play · WTARG</title>
+  <link rel="icon" href="../assets/favicon-32.png">
+  <link rel="stylesheet" href="../assets/order-of-play.css">
+  <script defer src="../assets/translations.js"></script>
+  <script defer src="../assets/js/order-of-play.js"></script>
+</head>
+<body>
+  <aside class="sidebar">
+    <a class="brand" href="../" aria-label="WTARG">
+      <img src="../assets/wtarg-app-icon.png" alt="">
+    </a>
+    <button class="schedule-language" type="button">ES</button>
+    <nav class="site-nav" aria-label="WTARG">
+      <a class="draws-link" href="../draws/">
+        <img src="../assets/tournament.png" alt=""> <span data-label="Draws">Draws</span>
+      </a>
+      <a href="#order-of-play" aria-current="page">
+        <img src="../assets/calendar.png" alt=""> <span data-label="Order of Play">Order of Play</span>
+      </a>
+    </nav>
+  </aside>
+  <header class="mobile-bar">
+    <a class="brand" href="../" aria-label="WTARG">
+      <img src="../assets/wtarg-app-icon.png" alt="">
+    </a>
+    <span aria-hidden="true" data-label="Order of Play">Order of Play</span>
+    <button class="schedule-language" type="button">ES</button>
+  </header>
+  <main id="order-of-play">
+    <div class="content">
+      <header class="page-heading">
+        <h1 data-label="Order of Play">Order of Play</h1>
+        <p class="schedule-info">
+          <img class="tournament-flag" alt="" hidden> <span id="tournament-name"></span>
+          <span id="schedule-day" hidden>
+            <span aria-hidden="true">•</span> <time id="schedule-date"></time>
+          </span>
+        </p>
+        <a class="source-link" target="_blank" rel="noopener" hidden>
+          <span id="source-name">PDF</span> <span aria-hidden="true">↗</span>
+        </a>
+        <select id="date-picker" hidden></select>
+      </header>
+      <nav class="court-pager">
+        <button type="button" class="court-previous">‹</button>
+        <span class="court-pager-name" aria-live="polite" aria-atomic="true"></span>
+        <button type="button" class="court-next">›</button>
+      </nav>
+      <p class="schedule-status" role="status" hidden></p>
+      <div class="courts"></div>
+    </div>
+  </main>
+</body>
+</html>

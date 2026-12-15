@@ -64,7 +64,10 @@ _FRONTEND_SOURCE_ROOT = Path(__file__).resolve().parent / "web"
 _FRONTEND_TOKEN_RE = re.compile(r"@@WTARG_([A-Z0-9_]+)@@")
 _FRONTEND_ASSETS = {
     "css/app.css": "assets/app.css",
+    "css/order-of-play.css": "assets/order-of-play.css",
     "js/app.js": "assets/js/app.js",
+    "js/order-of-play.js": "assets/js/order-of-play.js",
+    "order-of-play.json": "assets/order-of-play.json",
     "js/data-loader.js": "assets/js/data-loader.js",
     "js/refresh.js": "assets/js/refresh.js",
     "js/router.js": "assets/js/router.js",
@@ -108,10 +111,12 @@ def _bundle_integrities(data_dir):
             for path in paths if path.is_file()}
 
 
-def _version_frontend_urls(html, site_root, application_version, baseline_version):
+def _version_frontend_urls(html, site_root, application_version, baseline_version, *, relative_prefix=""):
     """Pin code/cache versions and let SRI reject data from a different static deployment."""
     tag_pattern = re.compile(r'<(?:script|link)\b[^>]*>', re.IGNORECASE)
-    url_pattern = re.compile(r'\b(src|data-src|href)="((?:assets|data)/[^"?#]+\.(?:js|css))(?:\?[^"#]*)?"')
+    url_pattern = re.compile(
+        r'\b(src|data-src|href)="' + re.escape(relative_prefix) + r'((?:assets|data)/[^"?#]+\.(?:js|css))(?:\?[^"#]*)?"'
+    )
 
     def version_tag(match):
         tag = match.group(0)
@@ -121,7 +126,7 @@ def _version_frontend_urls(html, site_root, application_version, baseline_versio
         attribute, filename = url.group(1, 2)
         data = filename == "assets/js/generated-data.js" or filename.startswith("data/")
         version = baseline_version if data else application_version
-        tag = tag[:url.start()] + f'{attribute}="{filename}?v={version}"' + tag[url.end():]
+        tag = tag[:url.start()] + f'{attribute}="{relative_prefix}{filename}?v={version}"' + tag[url.end():]
         path = Path(site_root) / filename
         if not path.is_file():
             path = Path(__file__).parent / filename
@@ -2446,6 +2451,15 @@ def write_frontend_site(site_root, frontend_data, frontend_context):
         launcher_template, trusted_html=launcher_template
     ).rstrip() + "\n"
     write_text_if_changed(os.path.join(site_root, "index.html"), launcher_template, encoding="utf-8-sig")
+
+    schedule_template = _read_frontend_source("templates/order-of-play.html")
+    schedule_html = _version_frontend_urls(
+        schedule_template, site_root, application_version, baseline_version, relative_prefix="../"
+    )
+    schedule_html = _apply_content_security_policy(schedule_html, trusted_html=schedule_template)
+    schedule_path = Path(site_root) / "order-of-play" / "index.html"
+    schedule_path.parent.mkdir(exist_ok=True)
+    write_text_if_changed(str(schedule_path), schedule_html, encoding="utf-8")
 
     # SPA fallback: GitHub Pages serves this for any unknown path.
     not_found_template = """<!DOCTYPE html>

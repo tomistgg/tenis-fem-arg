@@ -2,6 +2,8 @@ name: Publish Cloudflare-backed Website
 
 on:
   workflow_dispatch:
+  schedule:
+    - cron: "19 0,3,6,9,12,15,18,21 * * *"
 
 permissions:
   contents: read
@@ -17,6 +19,9 @@ jobs:
     timeout-minutes: 30
     permissions:
       contents: read
+      actions: read
+    outputs:
+      publish: ${{ github.event_name == 'workflow_dispatch' || steps.schedule.outputs.changed == 'true' }}
     steps:
       - name: Checkout exact source revision
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -38,6 +43,7 @@ jobs:
           python -m pip check
 
       - name: Restore accepted checkpoint and build offline
+        if: github.event_name == 'workflow_dispatch'
         env:
           WTARG_API_URL: ${{ vars.WTARG_API_URL }}
           WTARG_COLLECTOR_TOKEN: ${{ secrets.WTARG_COLLECTOR_TOKEN }}
@@ -48,6 +54,7 @@ jobs:
           --output .site
 
       - name: Record accepted website versions
+        if: github.event_name == 'workflow_dispatch'
         run: |
           {
             echo 'Accepted website build metadata:'
@@ -56,7 +63,53 @@ jobs:
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
 
+      - name: Find the last successful website artifact for this revision
+        if: github.event_name == 'schedule'
+        id: previous
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          runs=$(gh api --method GET "repos/$GITHUB_REPOSITORY/actions/workflows/cloudflare-website.yml/runs" \
+            -f status=success -f head_sha="$GITHUB_SHA" -F per_page=20 \
+            --jq '.workflow_runs[] | [.id, .run_attempt] | @tsv')
+          while IFS=$'\t' read -r run attempt; do
+            test -n "$run" || continue
+            name="wtarg-website-$run-$attempt"
+            artifact=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/artifacts" \
+              --jq ".artifacts[] | select(.name == \"$name\" and .expired == false) | .id")
+            if test -n "$artifact"; then
+              printf 'run=%s\nname=%s\n' "$run" "$name" >> "$GITHUB_OUTPUT"
+              break
+            fi
+          done <<< "$runs"
+
+      - name: Restore the published website without consulting Cloudflare
+        if: github.event_name == 'schedule' && steps.previous.outputs.run != ''
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: ${{ steps.previous.outputs.name }}
+          path: .site
+          run-id: ${{ steps.previous.outputs.run }}
+          github-token: ${{ github.token }}
+
+      - name: Install Chrome for the official ITF schedules
+        if: github.event_name == 'schedule' && steps.previous.outputs.run != ''
+        id: schedule-browser
+        uses: browser-actions/setup-chrome@2e1d749697dd1612b833dba4a722266286fbefcd # v2.1.2
+        with:
+          chrome-version: stable
+          install-chromedriver: true
+
+      - name: Refresh the static Order of Play
+        if: github.event_name == 'schedule' && steps.previous.outputs.run != ''
+        id: schedule
+        env:
+          CHROME_BINARY: ${{ steps.schedule-browser.outputs.chrome-path }}
+          CHROMEDRIVER: ${{ steps.schedule-browser.outputs.chromedriver-path }}
+        run: python -B publish_order_of_play.py --site .site --github-output "$GITHUB_OUTPUT"
+
       - name: Refuse an artifact from a superseded revision
+        if: github.event_name == 'workflow_dispatch' || steps.schedule.outputs.changed == 'true'
         env:
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: |
@@ -65,17 +118,18 @@ jobs:
           test "$head_sha" = "$GITHUB_SHA"
 
       - name: Hand off the public site artifact
+        if: github.event_name == 'workflow_dispatch' || steps.schedule.outputs.changed == 'true'
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: wtarg-website-${{ github.run_id }}-${{ github.run_attempt }}
           path: .site
           include-hidden-files: true
           if-no-files-found: error
-          retention-days: 1
+          retention-days: 14
 
   deploy:
     needs: build
-    if: vars.WTARG_CLOUDFLARE_ENABLED == 'true' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    if: needs.build.outputs.publish == 'true' && vars.WTARG_CLOUDFLARE_ENABLED == 'true' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
