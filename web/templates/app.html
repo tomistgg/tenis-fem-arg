@@ -694,26 +694,20 @@
                                 <span class="desktop-only">Order of Play</span>
                                 <span class="mobile-only" translate="no">OP</span>
                             </button>
-                            <span class="draws-toolbar-spacer"></span>
                             <button class="draw-filter-reset" id="draw-filter-reset" onclick="resetDrawFilter()">Show Full Draw</button>
                         </div>
                         <div class="draw-bracket-wrapper" id="draw-bracket-wrapper">
                             <div class="draw-bracket" id="draw-bracket"></div>
                         </div>
-                        <section id="draw-order-of-play-view" aria-labelledby="draw-order-of-play-heading" hidden>
+                        <section id="draw-order-of-play-view" aria-label="Order of Play" hidden>
                             <div class="order-of-play-content">
                                 <header class="order-of-play-heading">
-                                    <h2 id="draw-order-of-play-heading">Order of Play</h2>
-                                    <p class="schedule-info">
-                                        <img class="tournament-flag" alt="" hidden> <span id="tournament-name" translate="no"></span>
-                                        <span id="schedule-day" hidden>
-                                            <span aria-hidden="true">•</span> <time id="schedule-date" translate="no"></time>
-                                        </span>
-                                    </p>
+                                    <time id="schedule-date" class="schedule-date" translate="no" hidden></time>
+                                    <select id="date-picker" class="schedule-date" aria-label="Schedule date"
+                                            translate="no" hidden></select>
                                     <a class="source-link" target="_blank" rel="noopener" hidden>
                                         <span id="source-name">PDF</span> <span aria-hidden="true">↗</span>
                                     </a>
-                                    <select id="date-picker" aria-label="Schedule date" translate="no" hidden></select>
                                 </header>
                                 <nav class="court-pager" aria-label="Switch courts">
                                     <button type="button" class="court-previous" aria-label="Previous court">‹</button>

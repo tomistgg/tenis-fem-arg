@@ -4,6 +4,7 @@
     const page = view.querySelector('.order-of-play-content');
     const deck = view.querySelector('.courts');
     const picker = document.getElementById('date-picker');
+    const scheduleDate = document.getElementById('schedule-date');
     const source = view.querySelector('.source-link');
     const status = view.querySelector('.schedule-status');
     const courtName = view.querySelector('.court-pager-name');
@@ -19,7 +20,6 @@
     };
     let catalogue = null;
     let currentKey = '';
-    let fallbackName = '';
     let fallbackSource = '';
     let tournament = null;
     let date = '';
@@ -86,8 +86,23 @@
         return line;
     }
 
+    function renderTeam(players) {
+        let team = node('div', 'team');
+        const alternatives = players.some(player => player.alternative) ? node('div', 'team-alternatives') : null;
+        alternatives?.append(team);
+        for (const player of players) {
+            if (player.alternative) {
+                team = node('div', 'team');
+                alternatives.append(node('span', 'versus', translate('OR')), team);
+            }
+            team.append(renderPlayer(player));
+        }
+        return alternatives || team;
+    }
+
     function renderMatch(match) {
         const item = node('li', 'match');
+        item.dataset.event = match.event;
         const heading = node('header', 'match-heading');
         const summary = node('p');
         const prefix = timing[match.timing];
@@ -106,12 +121,7 @@
             const matchup = node('div', 'matchup');
             match.teams.forEach((players, index) => {
                 if (index) matchup.append(node('span', 'versus', 'vs'));
-                const team = node('div', 'team');
-                players.forEach(player => {
-                    if (player.alternative) team.append(node('span', 'versus', translate('OR')));
-                    team.append(renderPlayer(player));
-                });
-                matchup.append(team);
+                matchup.append(renderTeam(players));
             });
             body.append(matchup);
         } else {
@@ -134,15 +144,6 @@
         picker.setAttribute('aria-label', translate('Schedule date'));
 
         const day = tournament?.days.find(item => item.date === date);
-        document.getElementById('tournament-name').textContent = tournament?.name || fallbackName;
-        const icon = view.querySelector('.tournament-flag');
-        const image = flag(tournament?.flag);
-        if (image) icon.src = image.src;
-        icon.hidden = !image;
-        document.getElementById('schedule-day').hidden = !day;
-        const time = document.getElementById('schedule-date');
-        time.textContent = day ? formatDate(day.date) : '';
-        if (day) time.dateTime = day.date;
         const url = officialUrl(day?.pdf) || officialUrl(tournament?.source) || officialUrl(fallbackSource);
         source.hidden = !url;
         if (url) {
@@ -155,6 +156,11 @@
         picker.replaceChildren(...(tournament?.days || []).map(item => new Option(formatDate(item.date), item.date)));
         picker.hidden = picker.options.length < 2;
         picker.value = date;
+        scheduleDate.hidden = !day || !picker.hidden;
+        if (day) {
+            scheduleDate.dateTime = day.date;
+            scheduleDate.textContent = formatDate(day.date);
+        }
         status.hidden = Boolean(day?.courts.length);
         status.textContent = translate(error || 'No order of play has been published for this tournament.');
         courts = (day?.courts || []).map((court, index) => {
@@ -210,8 +216,7 @@
         }
     };
 
-    window.showDrawOrderOfPlay = async function (key, name, url) {
-        fallbackName = name || '';
+    window.showDrawOrderOfPlay = async function (key, url) {
         fallbackSource = url || '';
         if (key !== currentKey) {
             currentKey = key;
