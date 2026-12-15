@@ -77,9 +77,9 @@ async function setup(t) {
             { method, headers, ...(body === undefined ? {} : { body: typeof body === "string" ? body : json(body) }) }), env, {}, time);
         return { status: response.status, data: await response.json(), headers: response.headers };
     };
-    const cleanup = async (time = now) => {
+    const cleanup = async (time = now, websiteOnly = false) => {
         for (let pass = 0; pass < 100; pass++) {
-            const response = await call("gc", { limit: 20 }, time);
+            const response = await call("gc", { limit: 20, websiteOnly }, time);
             assert.equal(response.status, 200, json(response.data));
             if (!response.data.continuation) return response.data;
         }
@@ -697,30 +697,45 @@ test("the December 14 reserve allows the full plan and expires at midnight UTC",
     assert.equal(approval.status, 200, json(approval.data));
     assert(approval.data.reservedWrites > DEFAULT_COLLECTOR_WRITE_BUDGET - budget.data.reserved);
     assert.equal((await f.call("write-budget", undefined, end - 1)).data.limit, 83000);
-    assert.equal((await f.call("write-budget", undefined, end)).data.limit, 80064);
+    assert.equal((await f.call("write-budget", undefined, end)).data.limit, DEFAULT_COLLECTOR_WRITE_BUDGET);
     f.env.WTARG_DAILY_WRITE_BUDGET = "60000";
     assert.equal((await f.call("write-budget", undefined, start)).data.limit, 60000);
 });
 
-test("the December 15 reserve fits the website release and resets at midnight UTC", async t => {
+test("the December 15 reserve is only available to website publications that day", async t => {
     const f = await setup(t);
     const start = Date.parse("2026-12-15T00:00:00Z"), end = Date.parse("2026-12-16T00:00:00Z");
+    const scheduled = await f.claim(start);
+    const seedBudget = (day, reserved) => f.db.prepare(
+        "INSERT INTO wtarg_source_state(source,scope,payload_json) VALUES('wtarg:collector',?,?) " +
+        "ON CONFLICT(source,scope) DO UPDATE SET payload_json=excluded.payload_json",
+    ).bind(`write-budget:${day}`, json({ reserved })).run();
+    const plan = { manifest: f.manifest(), sourceManifest: f.source, deltaBudget: { operations: 0, batches: 0, bytes: 0 } };
+    await seedBudget("2026-12-15", 80064);
+    assert.equal((await f.call("preflight", { ...scheduled, ...plan, websiteOnly: true }, start)).status, 429);
+    assert.equal((await f.call("gc", { limit: 20, websiteOnly: true }, start)).status, 429);
+    await f.call("finish", { ...scheduled, state: "failed" }, start);
+
+    await f.cleanup(start, true);
     const result = await f.call("claim", { websiteOnly: true }, start);
     assert.equal(result.status, 200);
     const lease = result.data;
     assert.ok(lease.jobId);
-    await f.cleanup(start);
-    await f.db.prepare("INSERT INTO wtarg_source_state(source,scope,payload_json) VALUES('wtarg:collector',?,?) " +
-        "ON CONFLICT(source,scope) DO UPDATE SET payload_json=excluded.payload_json")
-        .bind("write-budget:2026-12-15", json({ reserved: 79992 })).run();
+    await f.cleanup(start, true);
     assert.deepEqual((await f.call("write-budget", undefined, start)).data,
-        { utcDate: "2026-12-15", limit: 80064, reserved: 79992, remaining: 72 });
+        { utcDate: "2026-12-15", limit: 80000, reserved: 80088, remaining: 0 });
+    f.env.WTARG_DAILY_WRITE_BUDGET = "60000";
+    assert.equal((await f.call("preflight", { ...lease, ...plan }, start)).status, 429);
+    delete f.env.WTARG_DAILY_WRITE_BUDGET;
     const release = await f.stage(lease, [], f.texts, f.source, start);
     await f.upload(lease, f.texts, start);
     assert.equal((await f.call("commit", { ...lease, outcome: "success" }, start)).data.releaseId, release.releaseId);
-    assert.equal((await f.call("write-budget", undefined, end)).data.limit, DEFAULT_COLLECTOR_WRITE_BUDGET);
-    f.env.WTARG_DAILY_WRITE_BUDGET = "60000";
-    assert.equal((await f.call("write-budget", undefined, start)).data.limit, 60000);
+    await f.cleanup(start, true);
+    const tomorrow = (await f.call("claim", { websiteOnly: true }, end)).data;
+    assert.ok(tomorrow.jobId);
+    await f.cleanup(end);
+    await seedBudget("2026-12-16", 80000);
+    assert.equal((await f.call("preflight", { ...tomorrow, ...plan }, end)).status, 429);
 });
 
 test("write budget exhaustion keeps the old accepted version and does not prevent prepaid rollback", async t => {

@@ -5766,7 +5766,7 @@ async function tournamentSourceBaselines(db, body, now) {
   if (payloadBytes(result) > BODY_LIMIT) fail2("Tournament source baselines exceed the bounded response size.", 413);
   return result;
 }
-function collectorWriteBudget(env, now) {
+function collectorWriteBudget(env, now, websiteOnly = false) {
   const limit = Number(env.WTARG_DAILY_WRITE_BUDGET || DEFAULT_COLLECTOR_WRITE_BUDGET);
   if (!Number.isInteger(limit) || limit < 1e3 || limit > DEFAULT_COLLECTOR_WRITE_BUDGET) {
     fail2("Collector write budget is not configured safely.", 503);
@@ -5774,8 +5774,8 @@ function collectorWriteBudget(env, now) {
   if (limit === DEFAULT_COLLECTOR_WRITE_BUDGET && writeBudgetScope(now) === "write-budget:2026-12-14") {
     return 83e3;
   }
-  if (limit === DEFAULT_COLLECTOR_WRITE_BUDGET && writeBudgetScope(now) === "write-budget:2026-12-15") {
-    return 80064;
+  if (limit === DEFAULT_COLLECTOR_WRITE_BUDGET && websiteOnly && writeBudgetScope(now) === "write-budget:2026-12-15") {
+    return 80640;
   }
   return limit;
 }
@@ -5791,8 +5791,8 @@ async function writeBudgetStatus(db, env, now) {
 function deltaWriteReservation(operations, batches) {
   return operations * 10 + batches * 8;
 }
-async function reserveWrites(db, body, count, env, now, required = count) {
-  const limit = collectorWriteBudget(env, now);
+async function reserveWrites(db, body, count, env, now, { required = count, websiteOnly = false } = {}) {
+  const limit = collectorWriteBudget(env, now, websiteOnly);
   const scope = writeBudgetScope(now);
   await db.prepare("INSERT OR IGNORE INTO wtarg_source_state(source,scope,payload_json) SELECT ?,?,? WHERE " + fence2).bind(CONTROL, scope, '{"reserved":0}', ...fenceValues2(body, now)).run();
   const reserved = await db.prepare("UPDATE wtarg_source_state SET payload_json=json_set(payload_json,'$.reserved',COALESCE(json_extract(payload_json,'$.reserved'),0)+?) WHERE source=? AND scope=? AND COALESCE(json_extract(payload_json,'$.reserved'),0)+?<=? AND " + fence2 + " RETURNING payload_json").bind(count, CONTROL, scope, required, limit, ...fenceValues2(body, now)).first();
@@ -6019,7 +6019,7 @@ async function preflight(db, env, body, now) {
   let capacity;
   try {
     capacity = await requireWtargStorage(db, env, projection.projectedGrowthBytes);
-    await reserveWrites(db, body, 4, env, now, projection.reservedWrites);
+    await reserveWrites(db, body, 4, env, now, { required: projection.reservedWrites, websiteOnly: state.websiteOnly });
   } catch (error) {
     if (error.status === 429 || error.status === 507) error.writeReservation = projection.writeReservation;
     throw error;
@@ -6050,7 +6050,7 @@ async function stage(db, env, body, now) {
     fail2("The staged normalized plan differs from its applied journal.", 409);
   }
   await requireWtargStorage(db, env, storageCharge(payloadBytes(value), 2));
-  await reserveWrites(db, body, 4, env, now);
+  await reserveWrites(db, body, 4, env, now, { websiteOnly: state.websiteOnly });
   await immutablePut(db, "wtarg:collector_stage", body.jobId, value, body, now);
   return { staged: true };
 }
@@ -6060,7 +6060,7 @@ async function savedStage(db, body) {
   return value;
 }
 async function uploadPart(db, env, body, now) {
-  await activeJob(db, body, now);
+  const { state } = await activeJob(db, body, now);
   const stage2 = await savedStage(db, body), resource = stage2.manifest.resources[body.resource];
   if (resource?.storage !== "d1" || resource.d1ReleaseId || !Number.isInteger(body.index) || !resource.parts[body.index] || typeof body.text !== "string") fail2("Unknown D1 resource part.");
   const expected = resource.parts[body.index];
@@ -6074,7 +6074,7 @@ async function uploadPart(db, env, body, now) {
   if (meta && meta.payload_json !== json2(expected)) fail2("Immutable resource receipt already differs.", 409);
   if (existing && meta) return { saved: true, unchanged: true };
   await requireWtargStorage(db, env, storageCharge((existing ? 0 : textBytes) + (meta ? 0 : payloadBytes(expected)), Number(!existing) + Number(!meta)));
-  await reserveWrites(db, body, 4, env, now);
+  await reserveWrites(db, body, 4, env, now, { websiteOnly: state.websiteOnly });
   const statements = [];
   if (!existing) statements.push(put(db, "wtarg:read_part", scope, { text: body.text }, body, now));
   if (!meta) statements.push(put(db, "wtarg:read_part_meta", scope, expected, body, now));
@@ -6093,7 +6093,7 @@ function decodeBase64(value) {
   return Uint8Array.from(raw, (character) => character.charCodeAt(0));
 }
 async function uploadBlob(db, env, body, blobId, now) {
-  await activeJob(db, body, now);
+  const { state } = await activeJob(db, body, now);
   const value = decodeBase64(body.base64);
   if (body.sha256 !== blobId || body.bytes !== value.byteLength || value.byteLength > 262144 || await hash3(value) !== blobId) fail2("Source blob checksum or size is invalid.");
   const stage2 = await savedStage(db, body);
@@ -6101,7 +6101,7 @@ async function uploadBlob(db, env, body, blobId, now) {
   const stored = { sha256: blobId, bytes: value.byteLength, base64: body.base64 };
   if (!await snapshot2(db, "wtarg:source_blob", blobId)) {
     await requireWtargStorage(db, env, storageCharge(payloadBytes(stored)));
-    await reserveWrites(db, body, 2, env, now);
+    await reserveWrites(db, body, 2, env, now, { websiteOnly: state.websiteOnly });
   }
   await immutablePut(db, "wtarg:source_blob", blobId, stored, body, now);
   return { saved: true };
@@ -6292,7 +6292,7 @@ async function commit(db, env, body, now) {
   const sourceExisting = await snapshot2(db, "wtarg:source_manifest", manifest.releaseId);
   if (sourceExisting && sourceExisting.payload_json !== json2(staged.sourceManifest)) fail2("An accepted source checkpoint cannot be replaced.", 409);
   await requireWtargStorage(db, env, storageCharge(payloadBytes(manifest) + payloadBytes(staged.sourceManifest), 10));
-  await reserveWrites(db, body, 12, env, now);
+  await reserveWrites(db, body, 12, env, now, { websiteOnly: state.websiteOnly });
   const current = { schemaVersion: 1, releaseId: manifest.releaseId };
   const next = {
     ...state,
@@ -6484,7 +6484,8 @@ async function garbageCollect(db, env, body, now) {
     row?.lease_until ?? null,
     ...pointerGuards.flatMap(([kind, scope, saved]) => [kind, scope, saved?.payload_json || null])
   ];
-  const budgetLimit = collectorWriteBudget(env, now);
+  const websiteOnly = body.websiteOnly === true && (!live || state.websiteOnly === true);
+  const budgetLimit = collectorWriteBudget(env, now, websiteOnly);
   const budgetScope = writeBudgetScope(now);
   const oldBudget = await db.prepare("SELECT payload_json FROM wtarg_source_state WHERE source=? AND scope=?").bind(CONTROL, budgetScope).first();
   const reserved = parsed(oldBudget)?.reserved || 0;
@@ -6537,7 +6538,7 @@ async function wtargCollectorResponse(request, env, headers = {}, now = Date.now
     if (route.operation === "part") return reply(await uploadPart(db, env, body, now));
     if (route.operation === "source" && route.blob) return reply(await uploadBlob(db, env, body, route.blob, now));
     if (route.operation === "delta") {
-      await activeJob(db, body, now);
+      const { state } = await activeJob(db, body, now);
       if (!Number.isInteger(body.batchId) || body.batchId < 0 || body.batchId >= 1e4) fail2("Unknown normalized batch.");
       const plan = await updatePlan(db, body);
       if (!Array.isArray(body.operations) || body.operations.length < 1 || body.operations.length > 8 || body.batchId >= plan.deltaBudget.batches) fail2("The normalized batch exceeds its approved storage plan.", 409);
@@ -6550,7 +6551,14 @@ async function wtargCollectorResponse(request, env, headers = {}, now = Date.now
           fail2("Normalized changes exceed the approved operation or byte allowance.", 409);
         }
         await requireWtargStorage(db, env, Math.ceil(operationBytes * 1.5) + body.operations.length * 8192);
-        await reserveWrites(db, body, deltaWriteReservation(body.operations.length, 1), env, now);
+        await reserveWrites(
+          db,
+          body,
+          deltaWriteReservation(body.operations.length, 1),
+          env,
+          now,
+          { websiteOnly: state.websiteOnly }
+        );
       }
       return reply({ ...await applyDelta(db, body, now, plan.deltaBudget), operationsHash: await hash3(JSON.stringify(body.operations)) });
     }

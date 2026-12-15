@@ -352,10 +352,11 @@ def rollback(client: CollectorClient) -> None:
     raise CollectorError("The bounded normalization rollback did not complete.")
 
 
-def cleanup(client: CollectorClient) -> dict:
+def cleanup(client: CollectorClient, *, website_only: bool = False) -> dict:
+    options = {"limit": 50, **({"websiteOnly": True} if website_only else {})}
     deleted = 0
     for page in range(200):
-        result = client.call("POST", "/gc", {"limit": 50}, fenced=False)
+        result = client.call("POST", "/gc", options, fenced=False)
         if (type(result.get("continuation")) is not bool or type(result.get("complete")) is not bool
                 or result["complete"] == result["continuation"] or type(result.get("deleted")) is not int):
             raise CollectorError("The collector cleanup response could not be verified.")
@@ -554,6 +555,7 @@ def collect(*, client: CollectorClient | None = None, pipeline=run_pipeline, ass
     claim = None
     needs_finish = False
     identity_only = identity_patch is not None
+    website_only = identity_only or repair_keys == []
     scoped_itf_job = scheduled_itf_job not in {None, "full"}
     if scheduled_itf_job:
         summary["scheduled_itf_job"] = scheduled_itf_job
@@ -568,8 +570,8 @@ def collect(*, client: CollectorClient | None = None, pipeline=run_pipeline, ass
         revision = source_revision()
         verify_source_head(revision, client.origin)
         phase = "claim collection and check storage"
-        summary["cleanup_before"] = cleanup(client)
-        claim_options = {"website_only": True} if identity_only or repair_keys == [] else {}
+        summary["cleanup_before"] = cleanup(client, website_only=website_only)
+        claim_options = {"website_only": True} if website_only else {}
         if scoped_itf_job:
             claim_options["itf_only"] = True
         claim = client.claim(**claim_options)
@@ -584,13 +586,13 @@ def collect(*, client: CollectorClient | None = None, pipeline=run_pipeline, ass
         summary.update(claimed=True, job_id=claim["jobId"])
         needs_finish = True
         heartbeat = Heartbeat(client).start()
-        summary["cleanup_claimed"] = cleanup(client)
+        summary["cleanup_claimed"] = cleanup(client, website_only=website_only)
         if claim.get("repairing"):
             phase = "restore interrupted database changes"
             rollback(client)
             needs_finish = False
             heartbeat.close()
-            summary["cleanup_after"] = cleanup(client)
+            summary["cleanup_after"] = cleanup(client, website_only=website_only)
             summary.update(status="skipped", skipped=True, notification_needed=False,
                            repair_completed=True)
             return summary
@@ -820,7 +822,7 @@ def collect(*, client: CollectorClient | None = None, pipeline=run_pipeline, ass
         needs_finish = False
         heartbeat.close()
         try:
-            summary["cleanup_after"] = cleanup(client)
+            summary["cleanup_after"] = cleanup(client, website_only=website_only)
         except CollectorError:
             summary["cleanup_warning"] = "The accepted update is saved, but bounded cleanup needs another attempt."
             summary.update(status="degraded", notification_needed=True)
@@ -859,7 +861,7 @@ def collect(*, client: CollectorClient | None = None, pipeline=run_pipeline, ass
             if heartbeat:
                 heartbeat.close()
             try:
-                summary["cleanup_after"] = cleanup(client)
+                summary["cleanup_after"] = cleanup(client, website_only=website_only)
             except CollectorError:
                 summary["cleanup_warning"] = "Temporary collector data could not be fully cleaned; saved data was kept."
         return summary
