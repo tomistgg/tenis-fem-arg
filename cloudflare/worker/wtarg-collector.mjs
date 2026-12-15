@@ -211,6 +211,9 @@ function collectorWriteBudget(env, now) {
     if (limit === DEFAULT_COLLECTOR_WRITE_BUDGET && writeBudgetScope(now) === "write-budget:2026-12-14") {
         return 83000;
     }
+    if (limit === DEFAULT_COLLECTOR_WRITE_BUDGET && writeBudgetScope(now) === "write-budget:2026-12-15") {
+        return 80064;
+    }
     return limit;
 }
 
