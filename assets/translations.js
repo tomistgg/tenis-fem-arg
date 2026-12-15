@@ -220,6 +220,7 @@ window.WTARG_TRANSLATIONS = {
         "No draw available": "No hay cuadro disponible",
         "Some draw details could not be verified.": "No se pudieron verificar algunos datos del cuadro.",
         "Show Full Draw": "Mostrar cuadro completo",
+        "Order of Play": "Orden de Juego",
         "Click a round header to filter": "Hacé clic en una ronda para filtrar",
         "Show from this round": "Mostrar desde esta ronda",
         "Final": "Final",

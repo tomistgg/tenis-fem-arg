@@ -221,6 +221,11 @@
                 const select = document.getElementById('draws-tournament-select');
                 if (select && select.value !== tKey) select.value = tKey;
                 syncDrawTournamentPicker();
+                const orderOfPlay = document.getElementById('draw-order-of-play');
+                const [id, season] = (wtaTournamentEdition(tKey) || '').split(':');
+                orderOfPlay.hidden = !id;
+                if (id) orderOfPlay.href = `https://wtafiles.wtatennis.com/pdf/draws/${season}/${id}/OP.pdf`;
+                else orderOfPlay.removeAttribute('href');
                 const types = drawTypesFor(tKey);
                 if (types.length > 0 && !types.includes(currentDrawType)) {
                     currentDrawType = types[0];
@@ -242,11 +247,21 @@
                 const container = document.getElementById('draws-type-btns');
                 container.innerHTML = '';
                 const labels = {'MDS': 'Main Draw', 'QS': 'Qualifying', 'MDD': 'Doubles'};
+                const shortLabels = {'MDS': 'MD', 'QS': 'Q', 'MDD': 'DB'};
                 types.forEach(t => {
                     const btn = document.createElement('button');
+                    btn.type = 'button';
                     btn.className = 'draw-type-btn' + (t === currentDrawType ? ' active' : '');
                     btn.dataset.type = t;
-                    btn.textContent = labels[t] || t;
+                    btn.setAttribute('aria-label', labels[t]);
+                    const full = document.createElement('span');
+                    full.className = 'desktop-only';
+                    full.textContent = labels[t];
+                    const short = document.createElement('span');
+                    short.className = 'mobile-only';
+                    short.translate = false;
+                    short.textContent = shortLabels[t];
+                    btn.append(full, short);
                     btn.onclick = () => selectDrawType(t);
                     container.appendChild(btn);
                 });

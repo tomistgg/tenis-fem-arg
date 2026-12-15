@@ -2433,7 +2433,7 @@
                     window.WTARG_DATA.tournaments?.[key] || tournamentData[key];
             }
 
-            function entryWtaEdition(key) {
+            function wtaTournamentEdition(key) {
                 return /^https:\/\/www\.wtatennis\.com\/tournaments\/(\d+)\/[a-z\d-]+\/(\d{4})\/player-list$/i.exec(key)
                     ?.slice(1).join(':');
             }
@@ -2441,12 +2441,12 @@
             function hidePublishedWtaEntries(draws) {
                 if (!draws?.length) return false;
                 for (const draw of draws) {
-                    const edition = entryWtaEdition(draw.key);
+                    const edition = wtaTournamentEdition(draw.key);
                     if (edition && draw.types.includes('MDS')) publishedWtaMainDraws.add(edition);
                 }
                 const menu = document.querySelector('#view-entrylists .entry-menu');
                 const hidden = [...menu.querySelectorAll('.entry-menu-item')]
-                    .filter(item => publishedWtaMainDraws.has(entryWtaEdition(item.dataset.key)));
+                    .filter(item => publishedWtaMainDraws.has(wtaTournamentEdition(item.dataset.key)));
                 if (!hidden.length) return false;
                 for (const item of hidden) item.remove();
                 for (const heading of menu.querySelectorAll('.entry-menu-week')) {
@@ -2473,7 +2473,7 @@
                 for (const marker of document.querySelectorAll('#view-entrylists .entry-menu-dot[data-surface=""]')) {
                     const item = marker.closest('.entry-menu-item');
                     const key = item.dataset.key.replace(/#qual$/, '');
-                    const edition = entryWtaEdition(key);
+                    const edition = wtaTournamentEdition(key);
                     const calendarKey = edition ? `wta:${edition}` : `itf:${key}`;
                     if (Object.hasOwn(saved, calendarKey)) setEntryMenuSurface(item, saved[calendarKey]);
                     else if (edition || key.startsWith('w-itf-')) pending.set(marker, calendarKey);
@@ -2502,7 +2502,7 @@
                 const menu = document.querySelector('#view-entrylists .entry-menu');
                 const visible = new Map([...menu.querySelectorAll('.entry-menu-item')].map(item => [item.dataset.key, item]));
                 for (const [key, list] of manualEntryLists) {
-                    if (publishedWtaMainDraws.has(entryWtaEdition(key))) continue;
+                    if (publishedWtaMainDraws.has(wtaTournamentEdition(key))) continue;
                     const item = visible.get(key) || addLiveEntryMenuItem(menu, key, new Date(list.week + 'T00:00:00Z'),
                         list, 'manualEntryList');
                     setEntryMenuSurface(item, list.surface);
@@ -2550,14 +2550,15 @@
                 const menu = document.querySelector('#view-entrylists .entry-menu');
                 if (!menu) return false;
                 const saved = window.WTARG_DATA.tournaments || tournamentData;
-                const keys = new Map(Object.keys(saved).filter(key => entryWtaEdition(key)).map(key => [entryWtaEdition(key), key]));
+                const keys = new Map(Object.keys(saved).filter(key => wtaTournamentEdition(key))
+                    .map(key => [wtaTournamentEdition(key), key]));
                 const singlesWtn = window.WTARG_DATA.wtaSinglesWtn || {};
                 const visible = new Map([...menu.querySelectorAll('.entry-menu-item')].map(item => [item.dataset.key, item]));
                 const next = new Map();
                 const withdrawals = new Map();
                 for (const model of snapshot.models) {
                     const sourceKey = `https://www.wtatennis.com${model?.player_list_path || ''}`;
-                    const id = entryWtaEdition(sourceKey);
+                    const id = wtaTournamentEdition(sourceKey);
                     const week = Date.parse(model?.week + 'T00:00:00Z');
                     if (!id || publishedWtaMainDraws.has(id) || !(week >= nextWeek) ||
                         typeof model.name !== 'string' || typeof model.level !== 'string' ||
