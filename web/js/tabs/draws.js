@@ -236,9 +236,15 @@
                 syncDrawTournamentPicker();
                 const orderOfPlay = document.getElementById('draw-order-of-play');
                 const url = drawOrderOfPlayUrl(tKey);
-                orderOfPlay.hidden = !url;
-                if (url) orderOfPlay.href = url;
-                else orderOfPlay.removeAttribute('href');
+                orderOfPlay.hidden = !tKey;
+                if (tKey) {
+                    const params = new URLSearchParams({
+                        t: tKey,
+                        name: select?.selectedOptions?.[0]?.textContent.trim() || '',
+                    });
+                    if (url) params.set('source', url);
+                    orderOfPlay.href = 'order-of-play/?' + params;
+                } else orderOfPlay.removeAttribute('href');
                 const types = drawTypesFor(tKey);
                 if (types.length > 0 && !types.includes(currentDrawType)) {
                     currentDrawType = types[0];

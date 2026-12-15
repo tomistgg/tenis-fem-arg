@@ -74,7 +74,7 @@ def test_website_is_the_only_workflow_that_publishes_to_github_pages():
         "github.ref == format('refs/heads/{0}', github.event.repository.default_branch)"
     )
     assert website["jobs"]["build"]["if"] == cloudflare_gate
-    assert website["jobs"]["deploy"]["if"] == cloudflare_gate
+    assert website["jobs"]["deploy"]["if"] == "needs.build.outputs.publish == 'true' && " + cloudflare_gate
     assert website["jobs"]["deploy"]["needs"] == "build"
 
 
