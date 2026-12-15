@@ -297,9 +297,7 @@
                 document.getElementById('draw-bracket-wrapper').hidden = schedule;
                 document.getElementById('draw-order-of-play-view').hidden = !schedule;
                 if (schedule) {
-                    const select = document.getElementById('draws-tournament-select');
-                    const name = select?.selectedOptions?.[0]?.textContent.trim() || drawsTournamentInfo[currentDrawTKey]?.name;
-                    void window.showDrawOrderOfPlay(currentDrawTKey, name, drawOrderOfPlayUrl(currentDrawTKey));
+                    void window.showDrawOrderOfPlay(currentDrawTKey, drawOrderOfPlayUrl(currentDrawTKey));
                     return;
                 }
                 renderSelectedDraw();
