@@ -2,6 +2,11 @@ name: Publish Cloudflare-backed Website
 
 on:
   workflow_dispatch:
+    inputs:
+      refresh_order_of_play_only:
+        description: Refresh the published Order of Play without rebuilding the website
+        type: boolean
+        default: false
   schedule:
     - cron: "19 0,3,6,9,12,15,18,21 * * *"
 
@@ -21,7 +26,7 @@ jobs:
       contents: read
       actions: read
     outputs:
-      publish: ${{ github.event_name == 'workflow_dispatch' || steps.schedule.outputs.changed == 'true' }}
+      publish: ${{ (github.event_name == 'workflow_dispatch' && !inputs.refresh_order_of_play_only) || steps.schedule.outputs.changed == 'true' }}
     steps:
       - name: Checkout exact source revision
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -43,7 +48,7 @@ jobs:
           python -m pip check
 
       - name: Restore accepted checkpoint and build offline
-        if: github.event_name == 'workflow_dispatch'
+        if: github.event_name == 'workflow_dispatch' && !inputs.refresh_order_of_play_only
         env:
           WTARG_API_URL: ${{ vars.WTARG_API_URL }}
           WTARG_COLLECTOR_TOKEN: ${{ secrets.WTARG_COLLECTOR_TOKEN }}
@@ -54,7 +59,7 @@ jobs:
           --output .site
 
       - name: Record accepted website versions
-        if: github.event_name == 'workflow_dispatch'
+        if: github.event_name == 'workflow_dispatch' && !inputs.refresh_order_of_play_only
         run: |
           {
             echo 'Accepted website build metadata:'
@@ -64,7 +69,7 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Find the last successful website artifact for this revision
-        if: github.event_name == 'schedule'
+        if: github.event_name == 'schedule' || inputs.refresh_order_of_play_only
         id: previous
         env:
           GH_TOKEN: ${{ github.token }}
@@ -84,7 +89,7 @@ jobs:
           done <<< "$runs"
 
       - name: Restore the published website without consulting Cloudflare
-        if: github.event_name == 'schedule' && steps.previous.outputs.run != ''
+        if: steps.previous.outputs.run != ''
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
         with:
           name: ${{ steps.previous.outputs.name }}
@@ -93,7 +98,7 @@ jobs:
           github-token: ${{ github.token }}
 
       - name: Install Chrome for the official ITF schedules
-        if: github.event_name == 'schedule' && steps.previous.outputs.run != ''
+        if: steps.previous.outputs.run != ''
         id: schedule-browser
         uses: browser-actions/setup-chrome@2e1d749697dd1612b833dba4a722266286fbefcd # v2.1.2
         with:
@@ -101,7 +106,7 @@ jobs:
           install-chromedriver: true
 
       - name: Refresh the static Order of Play
-        if: github.event_name == 'schedule' && steps.previous.outputs.run != ''
+        if: steps.previous.outputs.run != ''
         id: schedule
         env:
           CHROME_BINARY: ${{ steps.schedule-browser.outputs.chrome-path }}
@@ -109,7 +114,7 @@ jobs:
         run: python -B publish_order_of_play.py --site .site --github-output "$GITHUB_OUTPUT"
 
       - name: Refuse an artifact from a superseded revision
-        if: github.event_name == 'workflow_dispatch' || steps.schedule.outputs.changed == 'true'
+        if: (github.event_name == 'workflow_dispatch' && !inputs.refresh_order_of_play_only) || steps.schedule.outputs.changed == 'true'
         env:
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: |
@@ -118,7 +123,7 @@ jobs:
           test "$head_sha" = "$GITHUB_SHA"
 
       - name: Hand off the public site artifact
-        if: github.event_name == 'workflow_dispatch' || steps.schedule.outputs.changed == 'true'
+        if: (github.event_name == 'workflow_dispatch' && !inputs.refresh_order_of_play_only) || steps.schedule.outputs.changed == 'true'
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: wtarg-website-${{ github.run_id }}-${{ github.run_attempt }}

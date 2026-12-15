@@ -419,6 +419,7 @@ def main():
                 saved = {day["date"]: day for day in tournament["days"]}
                 saved.update((day["date"], day) for day in days if day["courts"])
                 tournament["days"] = sorted(saved.values(), key=lambda day: day["date"])
+                print(f"{key}: checked {len(days)} official schedule days")
         changed = write_schedule(output, data)
         if options.github_output:
             with options.github_output.open("a", encoding="utf-8") as target:
