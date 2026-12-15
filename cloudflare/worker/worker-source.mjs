@@ -279,8 +279,8 @@ export default {
             await scheduledSharedRefresh(env);
             await scheduledEntryRefresh(env);
         })());
-        ctx.waitUntil(scheduledWtaDrawSource(env).catch(() => {
-            console.warn("The WTA bracket source could not advance its scheduled job.");
+        ctx.waitUntil(scheduledWtaDrawSource(env).catch(error => {
+            console.warn("The WTA bracket source could not advance its scheduled job.", error.message);
         }));
         ctx.waitUntil(scheduledBjkcSource(env).catch(() => {
             console.warn("The BJK Cup source could not advance its seasonal job.");

@@ -198,7 +198,10 @@
                 } else {
                     const types = drawTypesFor(currentDrawTKey);
                     if (currentDrawType !== 'OP' && !types.includes(currentDrawType)) onDrawTournamentChange(currentDrawTKey);
-                    else updateDrawTypeButtons(types);
+                    else {
+                        updateDrawTypeButtons(types);
+                        void refreshLiveDraw();
+                    }
                 }
             }
 
@@ -336,13 +339,15 @@
                 const key = tournament + '|' + type;
                 if (!window.readLiveDrawResults || !drawsData[key]?.players?.length &&
                     !(liveItfEvents.get(tournament) || liveWtaEvents.get(tournament))?.types.includes(type)) return;
-                const state = liveDraws.get(key) || {};
-                if (Date.now() - (state.checked || 0) < 60000) return;
-                state.checked = Date.now();
+                const wta = liveWtaEvents.has(tournament);
+                const previous = liveDraws.get(key);
+                const sameSource = previous?.wta === wta;
+                if (sameSource && Date.now() - previous.checked < 60000) return;
+                const state = { ...previous, wta, checked: Date.now() };
                 liveDraws.set(key, state);
-                const snapshot = await window.readLiveDrawResults(tournament, type, liveWtaEvents.has(tournament));
-                if (!snapshot || !snapshot.matches.length && !snapshot.draw?.players?.length ||
-                    snapshot.fetched_at === state.snapshot?.fetched_at) return;
+                const snapshot = await window.readLiveDrawResults(tournament, type, wta);
+                if (liveDraws.get(key) !== state || !snapshot || !snapshot.matches.length && !snapshot.draw?.players?.length ||
+                    sameSource && snapshot.fetched_at === previous.snapshot?.fetched_at) return;
                 state.snapshot = snapshot;
                 if (_currentTabName !== 'draws' || tournament !== currentDrawTKey || type !== currentDrawType) return;
                 const round = currentDrawFilterRound;
