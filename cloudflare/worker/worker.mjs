@@ -3929,10 +3929,18 @@ async function scheduledWtaDrawSource(env, { now = Date.now(), fetcher = fetch }
   const response = await fetcher(`https://www.wtatennis.com${path}/draws/`, {
     redirect: "error",
     headers: { Accept: "text/html" },
-    signal: AbortSignal.timeout(15e3)
+    signal: AbortSignal.timeout(15e3),
+    cache: "no-store"
   });
+  if (!response.ok) {
+    console.warn(`WTA bracket ${key}: draw page returned HTTP ${response.status}.`);
+    return;
+  }
   const draws = await parseWtaBrackets(response, { id, year });
-  if (!Object.keys(draws).length) return;
+  if (!Object.keys(draws).length) {
+    console.warn(`WTA bracket ${key}: draw page contained no valid bracket.`);
+    return;
+  }
   const saved = JSON.parse(row);
   for (const [type, draw] of Object.entries(draws)) {
     if (draw.matches.length >= (saved.draws[type]?.matches.length || 0)) saved.draws[type] = draw;
@@ -4077,7 +4085,7 @@ async function readItfIndex(db, env, start, end, now, schedule) {
   if (schedule) return { rosters };
   return { tournaments: [...tournaments.values()].sort((a, b) => a.start_date.localeCompare(b.start_date) || a.name.localeCompare(b.name) || a.key.localeCompare(b.key)) };
 }
-async function readWtaResults(db, route, start, end, now) {
+async function readWtaResults(db, route, start, end, now, useIds = false) {
   const row = await db.prepare("SELECT payload_json, fetched_at FROM wta_snapshots WHERE kind = 'wta_singles_archive' AND scope = ?").bind(route.key).first();
   if (!row) return null;
   const { tournament: tournament2, matches } = JSON.parse(row.payload_json);
@@ -4092,12 +4100,44 @@ async function readWtaResults(db, route, start, end, now) {
       const sets = result.sets.map((set) => formatSet(set.winner, set.loser, set.tiebreak)).filter(Boolean);
       if (!sets.length) continue;
       const score = [...sets, ...result.status ? [result.status.replace(".", "")] : []].join(" ");
-      const name = (player) => `${player.last_name}, ${player.first_name}`;
-      results.push({ node: Number(node[1]), winner: name(result.winner), loser: name(result.loser), score });
+      const identity = (player) => useIds ? player.id : `${player.last_name}, ${player.first_name}`;
+      results.push({ node: Number(node[1]), winner: identity(result.winner), loser: identity(result.loser), score });
     } catch {
     }
   }
   return { fetched_at: row.fetched_at, matches: results };
+}
+function addWtaSinglesScores(draw, results) {
+  const roster2 = new Map(draw.players.map((player) => [player.pos, player]));
+  let players = Array.from({ length: draw.draw_size }, (_, index) => roster2.get(index + 1));
+  for (const pos of draw.byes) players[pos - 1] = null;
+  const saved = new Map(draw.matches.map((match) => [2 ** (draw.num_rounds - match.round) + match.match_num, match]));
+  const archived = /* @__PURE__ */ new Map();
+  for (const result of results) {
+    archived.set(result.node, archived.has(result.node) ? null : result);
+  }
+  const matches = [];
+  for (let round = 1; round <= draw.num_rounds; round++) {
+    const advancing = [];
+    for (let slot = 0; slot < players.length / 2; slot++) {
+      const a = players[slot * 2], b = players[slot * 2 + 1];
+      const node = players.length / 2 + slot;
+      const result = archived.get(node);
+      let match = saved.get(node);
+      const winner = result && a && b && (a.wta_id === result.winner && b.wta_id === result.loser ? a : b.wta_id === result.winner && a.wta_id === result.loser ? b : null);
+      if (winner) {
+        if (!match) {
+          match = { round, match_num: slot, winner_pos: winner.pos, winner_name: winner.name, score: result.score };
+        } else if (match.winner_pos === winner.pos && ["RET", "DEF"].some((status) => result.score === `${match.score} ${status}`)) {
+          match = { ...match, score: result.score };
+        }
+      }
+      if (match) matches.push(match);
+      advancing.push(match ? roster2.get(match.winner_pos) : a === null ? b : b === null ? a : void 0);
+    }
+    players = advancing;
+  }
+  return { ...draw, matches, complete: draw.complete || matches.some((match) => match.round === draw.num_rounds) };
 }
 async function readWtaDraw(db, env, route, start, end, now) {
   if (wtaDrawSourceEnabled(env) && (route.index || route.type)) {
@@ -4121,7 +4161,15 @@ async function readWtaDraw(db, env, route, start, end, now) {
     })) };
     const event = brackets[0];
     const draw = event?.draws[route.type];
-    if (draw) return { fetched_at: event.saved_at, start_date: event.start_date, draw, matches: [] };
+    if (draw) {
+      const archive = route.type === "MDS" ? await readWtaResults(db, route, start, end, now, true).catch(() => null) : null;
+      return {
+        fetched_at: archive?.fetched_at > event.saved_at ? archive.fetched_at : event.saved_at,
+        start_date: event.start_date,
+        draw: archive ? addWtaSinglesScores(draw, archive.matches) : draw,
+        matches: []
+      };
+    }
   }
   return route.index || route.type && route.type !== "MDS" ? null : readWtaResults(db, route, start, end, now);
 }
@@ -6948,8 +6996,8 @@ var worker_source_default = {
       await scheduledSharedRefresh(env);
       await scheduledEntryRefresh(env);
     })());
-    ctx.waitUntil(scheduledWtaDrawSource(env).catch(() => {
-      console.warn("The WTA bracket source could not advance its scheduled job.");
+    ctx.waitUntil(scheduledWtaDrawSource(env).catch((error) => {
+      console.warn("The WTA bracket source could not advance its scheduled job.", error.message);
     }));
     ctx.waitUntil(scheduledBjkcSource(env).catch(() => {
       console.warn("The BJK Cup source could not advance its seasonal job.");

@@ -177,6 +177,38 @@ test("the official WTA draw page supplies new qualifying and main brackets witho
     assert.equal(resized.snapshot.rosters.find(draw => draw.type === 'MDS').draw_size, 2);
 });
 
+test("the live WTA singles bracket uses archived scores only for the two players in each match", async t => {
+    t.mock.method(Date, "now", () => Date.parse("2026-11-09T18:00:00Z"));
+    const savedAt = "2026-11-08T12:00:00Z", archiveAt = "2026-11-09T17:00:00Z";
+    const players = ["A. Dos", "B. Uno", "C. Tres", "D. Cuatro"].map((name, index) => ({
+        pos: index + 1, name, wta_id: String(20 + index),
+    }));
+    const bracket = { start_date: tournament.startDate, end_date: tournament.endDate, saved_at: savedAt,
+        draws: { MDS: { players, byes: [], draw_size: 4, num_rounds: 2, complete: false,
+            matches: [{ round: 1, match_num: 0, winner_pos: 1, winner_name: players[0].name, score: "60 00" }] } } };
+    const match = (id, a, b, winner = "2") => ({ MatchID: id, MatchState: "F", DrawLevelType: "M", DrawMatchType: "S",
+        RoundID: id === "LS001" ? "F" : "S", LastUpdated: archiveAt, Winner: winner,
+        PlayerIDA: String(a), PlayerIDB: String(b), PlayerNameLastA: "Full A", PlayerNameLastB: "Full B",
+        ScoreSet1A: 6, ScoreSet1B: winner === "4" ? 0 : 4,
+        ...(winner === "4" ? { ScoreSet2A: 0, ScoreSet2B: 0 } : {}) });
+    const matches = [match("LS001", 20, 23), match("LS002", 20, 21, "4"), match("LS003", 22, 23)];
+    const db = { prepare() { return { bind(key) {
+        if (key === "wtarg:wta_bracket") return { all: async () => ({ results: [{ payload_json: JSON.stringify(bracket) }] }) };
+        assert.equal(key, "10:2026");
+        return { first: async () => ({ fetched_at: archiveAt, payload_json: JSON.stringify({ tournament, matches }) }) };
+    } }; } };
+    const request = () => read("draw-results/wta/10/2026/MDS", { ENTRY_LISTS_DB: db, WTARG_WTA_DRAW_SOURCE_ENABLED: "true" });
+    const snapshot = await request();
+    assert.equal(snapshot.fetched_at, archiveAt);
+    assert.deepEqual(snapshot.draw.matches.map(({ winner_pos, score }) => [winner_pos, score]), [[1, "60 00 RET"], [3, "64"]]);
+    assert.equal(snapshot.draw.complete, false);
+
+    matches[0].PlayerIDB = "22";
+    const complete = await request();
+    assert.deepEqual(complete.draw.matches.at(-1), { round: 2, match_num: 0, winner_pos: 1, winner_name: "A. Dos", score: "64" });
+    assert.equal(complete.draw.complete, true);
+});
+
 test("the BJK Cup job waits for April or November and publishes verified ties once per Madrid day", async t => {
     const { env } = await setup(t);
     env.WTARG_BJKC_SOURCE_ENABLED = "true";
