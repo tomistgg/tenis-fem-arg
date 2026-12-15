@@ -272,6 +272,43 @@ def test_draw_rejects_duplicate_players_and_contradictory_advancement():
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="Node.js unavailable")
+def test_itf_order_of_play_links_use_the_selected_edition(tmp_path):
+    from html_generator import _itf_tournament_links
+
+    lima = "w-itf-per-2026-003"
+    mogi = "w-itf-bra-2026-018"
+    lima_path = f"/en/tournament/w35-lima/per/2026/{lima}/"
+    mogi_path = f"/en/tournament/w15-mogi-das-cruzes/bra/2026/{mogi}/"
+    (tmp_path / "itf_calendar_cache.json").write_text(json.dumps({"items": [
+        {"tournamentKey": lima.upper(), "tournamentLink": lima_path},
+        {"tournamentKey": mogi.upper(), "tournamentLink": mogi_path},
+    ]}), encoding="utf-8")
+    links = _itf_tournament_links(tmp_path)
+    script = r"""
+        const assert = require('node:assert/strict');
+        const vm = require('node:vm');
+        const {source, links, lima, mogi} = JSON.parse(require('node:fs').readFileSync(0, 'utf8'));
+        const ctx = vm.createContext({document: {getElementById: () => null}, setInterval() {}, lima, mogi,
+            window: {WTARG_DATA: {itfTournamentLinks: links}},
+            wtaTournamentEdition: key => key === 'limoges' ? '1072:2026' : undefined});
+        vm.runInContext(source, ctx);
+        const url = key => vm.runInContext(`drawOrderOfPlayUrl(${JSON.stringify(key)})`, ctx);
+        assert.equal(url(lima), 'https://www.world.tennis' + links[lima] + 'order-of-play/');
+        assert.equal(url(mogi), 'https://www.world.tennis' + links[mogi] + 'order-of-play/');
+        assert.equal(url('limoges'), 'https://wtafiles.wtatennis.com/pdf/draws/2026/1072/OP.pdf');
+        links[lima] = links[mogi];
+        assert.equal(url(lima), '');
+        links[lima] = '//example.com' + links[mogi];
+        assert.equal(url(lima), '');
+        assert.equal(url(''), '');
+    """
+    source = (PROJECT_ROOT / "web/js/tabs/draws.js").read_text(encoding="utf-8")
+    data = json.dumps({"source": source, "links": links, "lima": lima, "mogi": mogi})
+    result = subprocess.run([shutil.which("node"), "-e", script], input=data, text=True, capture_output=True)
+    assert result.returncode == 0, result.stderr
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="Node.js unavailable")
 def test_live_wta_draw_uses_saved_tournament_and_player_name_conventions():
     source = (PROJECT_ROOT / "web/js/tabs/draws.js").read_text(encoding="utf-8")
     script = r"""

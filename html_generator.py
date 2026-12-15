@@ -135,6 +135,20 @@ def _version_frontend_urls(html, site_root, application_version, baseline_versio
     return tag_pattern.sub(version_tag, html)
 
 
+def _itf_tournament_links(data_dir):
+    source = Path(data_dir) / "itf_calendar_cache.json"
+    if not source.is_file():
+        return {}
+    calendar = json.loads(source.read_text(encoding="utf-8-sig"))
+    return {
+        event["tournamentKey"].lower(): event["tournamentLink"]
+        for event in calendar.get("items", [])
+        if isinstance(event, dict)
+        and isinstance(event.get("tournamentKey"), str)
+        and isinstance(event.get("tournamentLink"), str)
+    }
+
+
 def _read_api_base():
     value = os.environ.get("WTARG_READ_API", "").strip().rstrip("/")
     if not value:
@@ -2374,6 +2388,7 @@ def generate_html(
         "gsCutoffs": gs_data,
         "draws": draws_js_data,
         "drawsTournamentInfo": draws_tournament_info,
+        "itfTournamentLinks": _itf_tournament_links(source_data_dir),
         "bjkcPlayers": sorted(_all_bjkc_players),
         "rankingsLatestDate": _latest_date,
         "rankingsDatesIndex": _date_index,
