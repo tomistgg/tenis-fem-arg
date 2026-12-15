@@ -1,6 +1,8 @@
 import json
+from datetime import datetime
 from pathlib import Path
 
+import publish_order_of_play
 from publish_order_of_play import PlayerNames, itf_day, match_time, wta_side
 
 
@@ -52,6 +54,41 @@ def test_abbreviated_player_details_require_a_unique_identity(tmp_path):
     assert names.player("G. Minnen", "", "", "WS") == {"name": "Greet Minnen", "flag": "be", "rank": 186}
     assert names.player("G. Feistel", "POL", "", "WS") == {"name": "Gina Feistel", "flag": "pl", "rank": 283}
     assert names.player("G. Feistel", "", "", "WS") == {"name": "G. Feistel"}
+
+
+def test_singles_use_saved_ranking_ids_and_keep_doubles_separate(tmp_path, monkeypatch):
+    aliases = tmp_path / "aliases.json"
+    aliases.write_text(json.dumps([
+        {"display_name": "Canonical Player", "country": "ARG", "wta_id": "321000", "itf_id": "800123456"},
+    ]), encoding="utf-8")
+    rows = [{"id": str(300000 + rank), "rank": rank, "name": f"Player {rank}",
+             "country": "ARG", "points": 1, "dob": "2000-01-01"} for rank in range(1, 1001)]
+    rows[25].update(id="321000", name="Different Official Spelling")
+    live = {"date": "2026-12-14", "rows": rows}
+    bundled = {"date": "2026-12-07", "rows": [row.copy() for row in rows]}
+    bundled["rows"][25]["rank"] = 50
+    snapshot_path = tmp_path / "data/live/data/rankings.json"
+    snapshot_path.parent.mkdir(parents=True)
+    snapshot_path.write_text(json.dumps({"snapshot": bundled}), encoding="utf-8")
+    reads = []
+
+    def saved_feed(resource):
+        reads.append(resource)
+        return live
+
+    monkeypatch.setattr(publish_order_of_play, "now_in", lambda zone: datetime(2026, 12, 15, tzinfo=zone))
+    monkeypatch.setattr(publish_order_of_play, "shared_wta_snapshot", saved_feed)
+    monkeypatch.setattr(publish_order_of_play, "get_pdf", lambda _session, url: reads.append(url))
+    monkeypatch.setattr(publish_order_of_play, "ranking_index", lambda _pdf: {"canonical player": {(7, "ARG")}})
+    names = PlayerNames(aliases, session=None, inputs=None, site=tmp_path)
+    assert names.player("Canonical Player", "ARG", "", "WS")["rank"] == 26
+    assert names.player("Alternate Name", "ARG", "", "WSQ", itf_id="800123456")["rank"] == 26
+    assert names.player("Canonical Player", "ARG", "", "WD")["rank"] == 7
+    assert reads == ["rankings", f"{publish_order_of_play.WTA}/pdf/rankings/Doubles_Numeric.pdf"]
+
+    live["rows"] = rows[:1]
+    fallback = PlayerNames(aliases, session=None, inputs=None, site=tmp_path)
+    assert fallback.player("Canonical Player", "ARG", "", "WS")["rank"] == 50
 
 
 def test_first_published_schedules_cover_the_four_current_draws():
