@@ -34,6 +34,7 @@
         <link rel="stylesheet" href="assets/app.css?v=20261108-race-column-order">
         <link rel="stylesheet" href="assets/planner.css?v=20261019-compact-breakdown">
         <link rel="stylesheet" href="assets/language.css?v=20261002-focus-contrast">
+        <link rel="stylesheet" href="assets/order-of-play.css">
         <link rel="preload" as="script" href="assets/js/app.js">
         <script defer src="assets/js/generated-data.js"></script>
         <script defer src="assets/js/data-loader.js"></script>
@@ -687,18 +688,42 @@
                                 </select>
                             </div>
                             <div class="draws-type-btns" id="draws-type-btns"></div>
-                            <span style="font-size:9px;color:#94a3b8;">Click a round header to filter</span>
-                            <a class="draw-order-of-play" id="draw-order-of-play" hidden target="_blank" rel="noopener"
-                               aria-label="Order of Play">
+                            <span id="draw-round-hint" style="font-size:9px;color:#94a3b8;">Click a round header to filter</span>
+                            <button type="button" class="draw-order-of-play" id="draw-order-of-play" hidden
+                                    aria-label="Order of Play" aria-pressed="false" aria-controls="draw-order-of-play-view">
                                 <span class="desktop-only">Order of Play</span>
                                 <span class="mobile-only" translate="no">OP</span>
-                            </a>
+                            </button>
                             <span class="draws-toolbar-spacer"></span>
                             <button class="draw-filter-reset" id="draw-filter-reset" onclick="resetDrawFilter()">Show Full Draw</button>
                         </div>
                         <div class="draw-bracket-wrapper" id="draw-bracket-wrapper">
                             <div class="draw-bracket" id="draw-bracket"></div>
                         </div>
+                        <section id="draw-order-of-play-view" aria-labelledby="draw-order-of-play-heading" hidden>
+                            <div class="order-of-play-content">
+                                <header class="order-of-play-heading">
+                                    <h2 id="draw-order-of-play-heading">Order of Play</h2>
+                                    <p class="schedule-info">
+                                        <img class="tournament-flag" alt="" hidden> <span id="tournament-name" translate="no"></span>
+                                        <span id="schedule-day" hidden>
+                                            <span aria-hidden="true">•</span> <time id="schedule-date" translate="no"></time>
+                                        </span>
+                                    </p>
+                                    <a class="source-link" target="_blank" rel="noopener" hidden>
+                                        <span id="source-name">PDF</span> <span aria-hidden="true">↗</span>
+                                    </a>
+                                    <select id="date-picker" aria-label="Schedule date" translate="no" hidden></select>
+                                </header>
+                                <nav class="court-pager" aria-label="Switch courts">
+                                    <button type="button" class="court-previous" aria-label="Previous court">‹</button>
+                                    <span class="court-pager-name" aria-live="polite" aria-atomic="true"></span>
+                                    <button type="button" class="court-next" aria-label="Next court">›</button>
+                                </nav>
+                                <p class="schedule-status" role="status" hidden></p>
+                                <div class="courts"></div>
+                            </div>
+                        </section>
                     </div>
                 </div>
 
@@ -711,6 +736,7 @@
         <script type="application/wtarg-script" data-src="assets/js/tabs/roadtogs.js?v=20261019-breakdown"></script>
         <script type="application/wtarg-script" data-src="assets/js/tabs/planner-points.js?v=20261019-breakdown-rounds"></script>
         <script type="application/wtarg-script" data-src="assets/js/tabs/planner.js?v=20261019-breakdown-badges"></script>
+        <script type="application/wtarg-script" data-src="assets/js/order-of-play.js"></script>
         <script type="application/wtarg-script" data-src="assets/js/tabs/draws.js?v=20261110-lucky-loser-slot"></script>
         <script type="application/wtarg-script" data-src="assets/js/tabs/schedule.js"></script>
         <script type="application/wtarg-script" data-src="assets/js/tabs/calendar.js"></script>

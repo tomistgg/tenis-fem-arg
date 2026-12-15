@@ -66,6 +66,8 @@ def test_all_site_routes_and_filter_visits_are_accepted_by_analytics_receiver():
                 ['/entrylists/?t=curitiba&prio=1&view=withdrawals&wtn',
                     't=curitiba&prio=1&view=withdrawals&wtn=1'],
                 ['/draws/?t=curitiba&type=QS&round=2&wtn', 't=curitiba&type=qs&round=2&wtn=1'],
+                ['/draws/?t=w-itf-per-2026-003&type=OP', 't=w-itf-per-2026-003&type=op'],
+                ['/draws/?t=1072-limoges-125-2026&type=OP', 't=1072-limoges-125-2026&type=op'],
                 ['/calendar/?level=w35&changes=0', 'level=w35&changes=0'],
                 ['/tstrength/?mode=wtn&year=2026', 'mode=wtn&year=2026'],
                 ['/roadtogs/?player=solana-sierra', 'solana-sierra'],
@@ -80,6 +82,15 @@ def test_all_site_routes_and_filter_visits_are_accepted_by_analytics_receiver():
                 await flush();
                 assert.equal(page.events[0].content_id, expected, path);
             }
+            const draw = browser('/draws/?t=w-itf-per-2026-003&type=MDS');
+            await flush();
+            draw.context.history.replaceState(null, '', '/draws/?t=w-itf-per-2026-003&type=OP');
+            draw.context.trackVisit();
+            await flush();
+            assert.deepEqual(draw.events.map(event => [event.page_type, event.content_id]), [
+                ['draws', 't=w-itf-per-2026-003&type=mds'],
+                ['draws', 't=w-itf-per-2026-003&type=op']
+            ]);
             const archivePlayer = {value: 'wta:334280', text: 'Carlota Luj\u00e1n Jecalo'};
             const points = browser('/roadtogs/');
             points.players.push(archivePlayer);
