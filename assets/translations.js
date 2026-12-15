@@ -218,7 +218,6 @@ window.WTARG_TRANSLATIONS = {
         "Order by Strength": "Ordenar por nivel",
         "Order by Date": "Ordenar por fecha",
         "No draw available": "No hay cuadro disponible",
-        "Some draw details could not be verified.": "No se pudieron verificar algunos datos del cuadro.",
         "Show Full Draw": "Mostrar cuadro completo",
         "Order of Play": "Orden de Juego",
         "Click a round header to filter": "Hacé clic en una ronda para filtrar",
