@@ -1,6 +1,7 @@
             // ===== DRAWS =====
             let currentDrawTKey = '';
             let currentDrawType = 'MDS';
+            let previousBracketType = 'MDS';
             const liveDraws = new Map();
             let liveItfEvents = new Map();
             let liveWtaEvents = new Map();
@@ -103,6 +104,7 @@
                         (selected || menu.querySelector('.draws-tournament-option'))?.focus();
                     }
                 });
+                document.getElementById('draw-order-of-play')?.addEventListener('click', () => selectDrawType('OP'));
                 toggle.addEventListener('keydown', event => {
                     if (event.key !== 'ArrowDown') return;
                     event.preventDefault();
@@ -191,10 +193,11 @@
                     group.appendChild(option);
                 }
                 picker._rebuildDrawOptions();
-                if (!currentDrawTKey || select.value !== currentDrawTKey) onDrawTournamentChange(select.value);
-                else {
+                if (!currentDrawTKey || (select.value !== currentDrawTKey && currentDrawType !== 'OP')) {
+                    onDrawTournamentChange(select.value);
+                } else {
                     const types = drawTypesFor(currentDrawTKey);
-                    if (!types.includes(currentDrawType)) onDrawTournamentChange(currentDrawTKey);
+                    if (currentDrawType !== 'OP' && !types.includes(currentDrawType)) onDrawTournamentChange(currentDrawTKey);
                     else updateDrawTypeButtons(types);
                 }
             }
@@ -234,19 +237,8 @@
                 const select = document.getElementById('draws-tournament-select');
                 if (select && select.value !== tKey) select.value = tKey;
                 syncDrawTournamentPicker();
-                const orderOfPlay = document.getElementById('draw-order-of-play');
-                const url = drawOrderOfPlayUrl(tKey);
-                orderOfPlay.hidden = !tKey;
-                if (tKey) {
-                    const params = new URLSearchParams({
-                        t: tKey,
-                        name: select?.selectedOptions?.[0]?.textContent.trim() || '',
-                    });
-                    if (url) params.set('source', url);
-                    orderOfPlay.href = 'order-of-play/?' + params;
-                } else orderOfPlay.removeAttribute('href');
                 const types = drawTypesFor(tKey);
-                if (types.length > 0 && !types.includes(currentDrawType)) {
+                if (currentDrawType !== 'OP' && types.length > 0 && !types.includes(currentDrawType)) {
                     currentDrawType = types[0];
                 }
                 updateDrawTypeButtons(types);
@@ -255,6 +247,14 @@
             }
 
             function selectDrawType(dtype) {
+                if (dtype === 'OP') {
+                    if (currentDrawType === 'OP') {
+                        const types = drawTypesFor(currentDrawTKey);
+                        dtype = types.includes(previousBracketType) ? previousBracketType : types[0] || 'MDS';
+                    } else {
+                        previousBracketType = currentDrawType;
+                    }
+                }
                 currentDrawType = dtype;
                 const btns = document.querySelectorAll('.draw-type-btn');
                 btns.forEach(b => b.classList.toggle('active', b.dataset.type === dtype));
@@ -289,6 +289,19 @@
             function loadDraw() {
                 currentDrawFilterRound = 0;
                 document.getElementById('draw-filter-reset').classList.remove('visible');
+                const schedule = currentDrawType === 'OP';
+                const button = document.getElementById('draw-order-of-play');
+                button.hidden = !currentDrawTKey;
+                button.setAttribute('aria-pressed', String(schedule));
+                document.getElementById('draw-round-hint').hidden = schedule;
+                document.getElementById('draw-bracket-wrapper').hidden = schedule;
+                document.getElementById('draw-order-of-play-view').hidden = !schedule;
+                if (schedule) {
+                    const select = document.getElementById('draws-tournament-select');
+                    const name = select?.selectedOptions?.[0]?.textContent.trim() || drawsTournamentInfo[currentDrawTKey]?.name;
+                    void window.showDrawOrderOfPlay(currentDrawTKey, name, drawOrderOfPlayUrl(currentDrawTKey));
+                    return;
+                }
                 renderSelectedDraw();
                 void refreshLiveDraw();
             }
@@ -320,7 +333,7 @@
             }
 
             async function refreshLiveDraw() {
-                if (_currentTabName !== 'draws' || document.visibilityState === 'hidden') return;
+                if (_currentTabName !== 'draws' || currentDrawType === 'OP' || document.visibilityState === 'hidden') return;
                 const tournament = currentDrawTKey, type = currentDrawType;
                 const key = tournament + '|' + type;
                 if (!window.readLiveDrawResults || !drawsData[key]?.players?.length &&
@@ -345,6 +358,7 @@
             function updateDraw() {
                 initDrawTournamentPicker();
                 void refreshLiveItfCatalogue();
+                if (readUrlParams().get('type')?.toUpperCase() === 'OP') return;
                 const sel = document.getElementById('draws-tournament-select');
                 if (!sel) return;
                 if (!currentDrawTKey && sel.value) {

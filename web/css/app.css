@@ -302,12 +302,15 @@
                 border-radius: 6px;
                 background: var(--c-surface);
                 color: var(--c-text-primary);
+                font-family: inherit;
                 font-size: 10px;
                 font-weight: 600;
                 text-decoration: none;
                 white-space: nowrap;
+                cursor: pointer;
             }
             .draw-order-of-play:hover { background: var(--c-surface-alt); }
+            .draw-order-of-play[aria-pressed="true"] { background: var(--c-chrome-bg); color: #fff; }
             .draw-bracket-wrapper { overflow-x: auto; overflow-y: auto; max-height: calc(100vh - 110px); padding-bottom: 12px; }
             .draw-bracket { display: flex; gap: 0; padding: 6px; min-width: max-content; position: relative; }
             .draw-round { display: flex; flex-direction: column; min-width: 175px; padding: 0 10px; transition: min-width 0.2s, padding 0.2s, opacity 0.2s; }

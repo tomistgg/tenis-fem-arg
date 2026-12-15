@@ -111,12 +111,10 @@ def _bundle_integrities(data_dir):
             for path in paths if path.is_file()}
 
 
-def _version_frontend_urls(html, site_root, application_version, baseline_version, *, relative_prefix=""):
+def _version_frontend_urls(html, site_root, application_version, baseline_version):
     """Pin code/cache versions and let SRI reject data from a different static deployment."""
     tag_pattern = re.compile(r'<(?:script|link)\b[^>]*>', re.IGNORECASE)
-    url_pattern = re.compile(
-        r'\b(src|data-src|href)="' + re.escape(relative_prefix) + r'((?:assets|data)/[^"?#]+\.(?:js|css))(?:\?[^"#]*)?"'
-    )
+    url_pattern = re.compile(r'\b(src|data-src|href)="((?:assets|data)/[^"?#]+\.(?:js|css))(?:\?[^"#]*)?"')
 
     def version_tag(match):
         tag = match.group(0)
@@ -126,7 +124,7 @@ def _version_frontend_urls(html, site_root, application_version, baseline_versio
         attribute, filename = url.group(1, 2)
         data = filename == "assets/js/generated-data.js" or filename.startswith("data/")
         version = baseline_version if data else application_version
-        tag = tag[:url.start()] + f'{attribute}="{relative_prefix}{filename}?v={version}"' + tag[url.end():]
+        tag = tag[:url.start()] + f'{attribute}="{filename}?v={version}"' + tag[url.end():]
         path = Path(site_root) / filename
         if not path.is_file():
             path = Path(__file__).parent / filename
@@ -2453,10 +2451,7 @@ def write_frontend_site(site_root, frontend_data, frontend_context):
     write_text_if_changed(os.path.join(site_root, "index.html"), launcher_template, encoding="utf-8-sig")
 
     schedule_template = _read_frontend_source("templates/order-of-play.html")
-    schedule_html = _version_frontend_urls(
-        schedule_template, site_root, application_version, baseline_version, relative_prefix="../"
-    )
-    schedule_html = _apply_content_security_policy(schedule_html, trusted_html=schedule_template)
+    schedule_html = _apply_content_security_policy(schedule_template, trusted_html=schedule_template)
     schedule_path = Path(site_root) / "order-of-play" / "index.html"
     schedule_path.parent.mkdir(exist_ok=True)
     write_text_if_changed(str(schedule_path), schedule_html, encoding="utf-8")

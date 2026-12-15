@@ -151,7 +151,7 @@
                 let query = params.toString().replace(/%2C/g, ',');
                 const wtnVisible = tab === 'entrylists'
                     ? _entryWtnVisible
-                    : (tab === 'draws' ? _drawWtnVisible : false);
+                    : (tab === 'draws' && state?.type !== 'OP' ? _drawWtnVisible : false);
                 if (wtnVisible) query += (query ? '&' : '') + 'wtn';
                 const querySuffix = query ? ('?' + query) : '';
                 const isLocalFile = location.protocol === 'file:';
@@ -546,7 +546,9 @@
                 const key = currentDrawTKey || (select ? select.value : '');
                 if (key) state.t = entryTournamentStateSlugFromKey(key) || key;
                 if (currentDrawType) state.type = currentDrawType;
-                if (currentDrawFilterRound > 0) state.round = String(currentDrawFilterRound + 1);
+                if (currentDrawType !== 'OP' && currentDrawFilterRound > 0) {
+                    state.round = String(currentDrawFilterRound + 1);
+                }
                 return state;
             }
 
@@ -555,12 +557,21 @@
                 const select = document.getElementById('draws-tournament-select');
                 const tournament = params.get('t');
                 const requestedType = (params.get('type') || '').toUpperCase();
-                let key = findSelectValueBySlug(select, tournament);
-                if (tournament && (!key || requestedType && !drawTypesFor(key).includes(requestedType))) {
-                    const seq = _urlStateRestoreSeq;
+                const resolveKey = () => Array.from(select?.options || []).find(option =>
+                    entryTournamentStateSlugFromKey(option.value) === slugStateValue(tournament))?.value
+                    || findSelectValueBySlug(select, tournament);
+                const seq = _urlStateRestoreSeq;
+                const stale = () => _currentTabName !== 'draws' || seq !== _urlStateRestoreSeq;
+                let key = resolveKey();
+                if (tournament && (!key || requestedType && requestedType !== 'OP' &&
+                    !drawTypesFor(key).includes(requestedType))) {
                     await refreshLiveItfCatalogue();
-                    if (_currentTabName !== 'draws' || seq !== _urlStateRestoreSeq) return;
-                    key = findSelectValueBySlug(select, tournament);
+                    if (stale()) return;
+                    key = resolveKey();
+                }
+                if (!key && tournament && requestedType === 'OP') {
+                    key = await window.resolveSavedOrderOfPlay(tournament) || slugStateValue(tournament);
+                    if (stale()) return;
                 }
                 if (!key && select?.value) key = select.value;
                 if (requestedType) currentDrawType = requestedType;
@@ -569,7 +580,7 @@
                     onDrawTournamentChange(key);
                 }
                 const round = parseInt(params.get('round') || '', 10);
-                if (Number.isInteger(round) && round > 1) filterDrawFromRound(round - 1);
+                if (requestedType !== 'OP' && Number.isInteger(round) && round > 1) filterDrawFromRound(round - 1);
             }
 
             function collectTStrengthUrlState() {
@@ -614,7 +625,7 @@
                     switch (tabName) {
                         case 'upcoming': restoreUpcomingUrlState(params); break;
                         case 'entrylists': await restoreEntryListUrlState(params); break;
-                        case 'draws': restoreDrawsUrlState(params); break;
+                        case 'draws': await restoreDrawsUrlState(params); break;
                         case 'calendar': restoreCalendarUrlState(params); break;
                         case 'rankings': await restoreRankingsUrlState(params); break;
                         case 'roadtogs': await restoreRoadToGSUrlState(params); break;

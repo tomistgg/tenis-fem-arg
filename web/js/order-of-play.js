@@ -1,16 +1,14 @@
 (function () {
     'use strict';
-    const params = new URLSearchParams(location.search);
-    const key = params.get('t') || '';
-    const page = document.querySelector('.content');
-    const deck = document.querySelector('.courts');
+    const view = document.getElementById('draw-order-of-play-view');
+    const page = view.querySelector('.order-of-play-content');
+    const deck = view.querySelector('.courts');
     const picker = document.getElementById('date-picker');
-    const source = document.querySelector('.source-link');
-    const status = document.querySelector('.schedule-status');
-    const pager = document.querySelector('.court-pager');
-    const courtName = document.querySelector('.court-pager-name');
-    const previous = document.querySelector('.court-previous');
-    const next = document.querySelector('.court-next');
+    const source = view.querySelector('.source-link');
+    const status = view.querySelector('.schedule-status');
+    const courtName = view.querySelector('.court-pager-name');
+    const previous = view.querySelector('.court-previous');
+    const next = view.querySelector('.court-next');
     const events = {
         WS: 'Women’s Singles', WD: 'Women’s Doubles', WSQ: 'Women’s Singles Qualifying',
         MS: 'Men’s Singles', MD: 'Men’s Doubles', MSQ: 'Men’s Singles Qualifying',
@@ -19,10 +17,10 @@
         followed: 'Followed by', after: 'AR', before: 'NB', after_before: 'AR NB',
         after_tba: 'AR TBA', tba: 'TBA',
     };
-    let language = document.documentElement.lang;
-    try { language = localStorage.getItem('wtarg-language') || language; } catch (_) {}
-    if (params.get('lang') === 'es' || params.get('lang') === 'en') language = params.get('lang');
-    language = language === 'es' ? 'es' : 'en';
+    let catalogue = null;
+    let currentKey = '';
+    let fallbackName = '';
+    let fallbackSource = '';
     let tournament = null;
     let date = '';
     let courts = [];
@@ -30,7 +28,7 @@
     let error = '';
 
     function translate(value) {
-        return window.WTARG_TRANSLATIONS?.[language]?.[value] || value;
+        return window.WTARG_I18N?.translate(value) || value;
     }
 
     function node(tag, className = '', text) {
@@ -64,7 +62,7 @@
     }
 
     function formatDate(value) {
-        return new Intl.DateTimeFormat(language === 'es' ? 'es-AR' : 'en-GB', {
+        return new Intl.DateTimeFormat(document.documentElement.lang === 'es' ? 'es-AR' : 'en-GB', {
             weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC',
         }).format(new Date(value + 'T12:00:00Z'));
     }
@@ -80,7 +78,9 @@
         if (image) line.append(image);
         const text = node('span', 'player-details');
         if (player.tag) text.append(node('span', 'player-status', '[' + player.tag + ']'), ' ');
-        text.append(node('span', 'player-name', player.name));
+        const name = node('span', 'player-name', player.name);
+        name.translate = false;
+        text.append(name);
         if (player.rank) text.append(' ', node('span', 'player-ranking', '(#' + player.rank + ')'));
         line.append(text);
         return line;
@@ -128,25 +128,11 @@
     }
 
     function render() {
-        document.documentElement.lang = language;
-        document.title = translate('Order of Play') + ' · WTARG';
-        document.querySelectorAll('[data-label]').forEach(label => {
-            label.textContent = translate(label.dataset.label);
-        });
-        const otherLanguage = language === 'es' ? 'English' : 'Español';
-        document.querySelectorAll('.schedule-language').forEach(button => {
-            button.textContent = language === 'es' ? 'EN' : 'ES';
-            button.setAttribute('aria-label', otherLanguage);
-        });
-        document.querySelector('.draws-link').href = '../draws/?' + new URLSearchParams({ t: key });
-        pager.setAttribute('aria-label', translate('Switch courts'));
-        previous.setAttribute('aria-label', translate('Previous court'));
-        next.setAttribute('aria-label', translate('Next court'));
         picker.setAttribute('aria-label', translate('Schedule date'));
 
         const day = tournament?.days.find(item => item.date === date);
-        document.getElementById('tournament-name').textContent = tournament?.name || params.get('name') || '';
-        const icon = document.querySelector('.tournament-flag');
+        document.getElementById('tournament-name').textContent = tournament?.name || fallbackName;
+        const icon = view.querySelector('.tournament-flag');
         const image = flag(tournament?.flag);
         if (image) icon.src = image.src;
         icon.hidden = !image;
@@ -154,7 +140,7 @@
         const time = document.getElementById('schedule-date');
         time.textContent = day ? formatDate(day.date) : '';
         if (day) time.dateTime = day.date;
-        const url = officialUrl(day?.pdf) || officialUrl(tournament?.source) || officialUrl(params.get('source'));
+        const url = officialUrl(day?.pdf) || officialUrl(tournament?.source) || officialUrl(fallbackSource);
         source.hidden = !url;
         if (url) {
             source.href = url.href;
@@ -195,27 +181,59 @@
         render();
         picker.focus();
     });
-    document.querySelectorAll('.schedule-language').forEach(button => button.addEventListener('click', () => {
-        language = language === 'es' ? 'en' : 'es';
-        try { localStorage.setItem('wtarg-language', language); } catch (_) {}
-        params.set('lang', language);
-        history.replaceState(null, '', '?' + params);
-        render();
-    }));
+    window.addEventListener('wtarg-language-change', () => {
+        if (currentKey) render();
+    });
 
-    async function init() {
+    function loadCatalogue() {
+        if (!catalogue) {
+            catalogue = fetch('assets/order-of-play.json').then(response => {
+                if (!response.ok) throw new Error('Schedule asset unavailable');
+                return response.json();
+            }).catch(error => {
+                catalogue = null;
+                throw error;
+            });
+        }
+        return catalogue;
+    }
+
+    window.resolveSavedOrderOfPlay = async function (slug) {
         try {
-            const response = await fetch('../assets/order-of-play.json');
-            if (!response.ok) throw new Error('Schedule asset unavailable');
-            const data = await response.json();
+            const data = await loadCatalogue();
+            return Object.keys(data).find(key => entryTournamentStateSlugFromKey(key) === slug) || '';
+        } catch (_) {
+            return '';
+        }
+    };
+
+    window.showDrawOrderOfPlay = async function (key, name, url) {
+        fallbackName = name || '';
+        fallbackSource = url || '';
+        if (key !== currentKey) {
+            currentKey = key;
+            tournament = null;
+            date = '';
+            selected = 0;
+        }
+        if (tournament) {
+            render();
+            return;
+        }
+        error = 'Loading page...';
+        render();
+        try {
+            const data = await loadCatalogue();
+            if (currentKey !== key) return;
             tournament = Object.hasOwn(data, key) ? data[key] : null;
             const dates = tournament?.days || [];
             const today = new Date().toLocaleDateString('sv-SE', { timeZone: tournament?.timeZone });
             date = (dates.find(day => day.date >= today) || dates.at(-1))?.date || '';
+            error = '';
         } catch (_) {
+            if (currentKey !== key) return;
             error = 'Order of play could not be loaded.';
         }
         render();
-    }
-    void init();
+    };
 })();
