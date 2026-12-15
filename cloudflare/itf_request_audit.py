@@ -30,6 +30,10 @@ OBSERVED_COMMANDS = {
     Command.W3C_EXECUTE_SCRIPT_ASYNC, Command.GET_PAGE_SOURCE, Command.CLICK_ELEMENT, Command.CLOSE,
 }
 CHALLENGE = re.compile(rb"noindex\s*,\s*nofollow", re.IGNORECASE)
+RATE_LIMIT = re.compile(rb"too many requests|rate limit exceeded|you are being rate limited", re.IGNORECASE)
+ACCESS_DENIED = re.compile(rb"access denied|request (?:was )?blocked", re.IGNORECASE)
+WTA_SCHEDULE_ASSETS = re.compile(r"/pdf/(?:draws/\d{4}/\d{1,10}/OP|rankings/Doubles_Numeric)\.pdf")
+HTML_SAMPLE_BYTES = 8192
 logger = logging.getLogger(__name__)
 
 
@@ -41,13 +45,17 @@ def _stamp(seconds=None):
 def _request(url, method, transport, seconds=None):
     target = urlsplit(url)
     host = target.hostname or ""
-    if target.scheme not in {"http", "https"} or (host not in ITF_DOMAINS and not any(
+    order_of_play = os.environ.get("WTARG_AUDIT_PURPOSE") == "order_of_play"
+    wta_asset = order_of_play and host == "wtafiles.wtatennis.com" and WTA_SCHEDULE_ASSETS.fullmatch(target.path)
+    if target.scheme not in {"http", "https"} or not wta_asset and (host not in ITF_DOMAINS and not any(
         host.endswith(f".{domain}") for domain in ITF_DOMAINS
     )):
         return None
     path = target.path[:512] or "/"
     lower = path.lower()
-    if lower.startswith("/tennis/api/"):
+    if wta_asset:
+        operation = "WTA order of play" if lower.endswith("/op.pdf") else "WTA doubles ranking"
+    elif lower.startswith("/tennis/api/"):
         operation = path.rsplit("/", 1)[-1][:120]
     elif re.search(r"/players/[^/]+/\d+/[^/]+/(?:wt/s/overview|jt/s)/?$", lower):
         operation = "WTN profile"
@@ -56,13 +64,25 @@ def _request(url, method, transport, seconds=None):
     else:
         operation = "Other"
     return {"timestamp": _stamp(seconds), "source": "github", "transport": transport, "method": method,
-            "http_status": None, "outcome": "incomplete",
+            "http_status": None, "outcome": "incomplete", **({"purpose": "order_of_play"} if order_of_play else {}),
             "host": target.hostname, "path": path, "operation": operation,
             "parameters": {key: value for key, value in parse_qsl(target.query) if key.lower() in QUERY_FIELDS
                            and re.fullmatch(r"[A-Za-z0-9._:-]{1,120}", value)}}
 
 
-def _response(record, status, mime="", body=b"", retry_after=""):
+def _response(record, status, mime="", body=b"", retry_after="", mitigation=""):
+    body = body[:HTML_SAMPLE_BYTES]
+    html = "text/html" in mime.lower() or body.lstrip().startswith(b"<")
+    expects_data = record["path"].lower().startswith("/tennis/api/") or record["host"] == "wtafiles.wtatennis.com"
+    reason = None
+    if status == 429 or html and RATE_LIMIT.search(body):
+        reason = "rate_limited"
+    elif mitigation.lower() == "challenge" or html and b"/cdn-cgi/challenge-platform/" in body.lower():
+        reason = "browser_challenge"
+    elif html and ACCESS_DENIED.search(body):
+        reason = "access_denied"
+    elif status == 403:
+        reason = "forbidden"
     if not 100 <= status <= 599:
         status, outcome = None, "network_errors"
     elif status in {403, 429}:
@@ -71,13 +91,14 @@ def _response(record, status, mime="", body=b"", retry_after=""):
         outcome = "redirects"
     elif status >= 400:
         outcome = "other_http_errors"
-    elif (record["path"].lower().startswith("/tennis/api/")
-          and ("text/html" in mime.lower() or body.lstrip().startswith(b"<"))) or (
-              len(body) < 5000 and CHALLENGE.search(body)):
+    elif reason or expects_data and html or len(body) < 5000 and CHALLENGE.search(body):
         outcome = "html_blocks"
+        reason = reason or "unexpected_html"
     else:
         outcome = "http_success"
     record.update(http_status=status, outcome=outcome)
+    if reason:
+        record["reason"] = reason
     if re.fullmatch(r"[0-9]{1,8}|[A-Za-z0-9,: ]{12,48} GMT", retry_after):
         record["retry_after"] = retry_after
 
@@ -107,10 +128,10 @@ def install_itf_http_audit():
             mime = response.headers.get("content-type", "")
             status = response.status_code
             record["http_status"] = status
-            inspect_body = not kwargs.get("stream") and 200 <= status < 300 and (
-                "text/html" in mime.lower() or record["path"].lower().startswith("/tennis/api/"))
+            inspect_body = not kwargs.get("stream") and ("text/html" in mime.lower() or 200 <= status < 300 and
+                                                        record["path"].lower().startswith("/tennis/api/"))
             _response(record, status, mime, response.content if inspect_body else b"",
-                      response.headers.get("retry-after", ""))
+                      response.headers.get("retry-after", ""), response.headers.get("cf-mitigated", ""))
             return response
         except (OSError, requests.RequestException) as error:
             record["outcome"] = "timeouts" if isinstance(error, requests.Timeout) else "network_errors"
@@ -149,7 +170,8 @@ class BrowserAudit:
                 except Exception:
                     pass
             headers = {key.lower(): str(value) for key, value in response.get("headers", {}).items()}
-            _response(record, int(response["status"]), mime, body, headers.get("retry-after", ""))
+            _response(record, int(response["status"]), mime, body, headers.get("retry-after", ""),
+                      headers.get("cf-mitigated", ""))
         else:
             record.update(http_status=None, outcome=error or "incomplete")
         _write(record)
@@ -177,8 +199,11 @@ class BrowserAudit:
                     response.get(field) for field in ("fromDiskCache", "fromServiceWorker", "fromPrefetchCache"))
             elif method == "Network.loadingFinished":
                 mime = (item.get("response") or {}).get("mimeType", "")
-                inspect = item.get("resource") == "Document" and "text/html" in mime
-                item["inspect_html"] = inspect and params.get("encodedDataLength", 0) <= 8192
+                api = item["record"]["path"].lower().startswith("/tennis/api/")
+                inspect = api or item.get("resource") == "Document"
+                item["inspect_html"] = (
+                    inspect and "text/html" in mime and params.get("encodedDataLength", 0) <= HTML_SAMPLE_BYTES
+                )
                 self._finish(request_id)
             elif method == "Network.loadingFailed":
                 error = params.get("errorText", "")
@@ -189,7 +214,7 @@ class BrowserAudit:
             entries = self.driver.get_log("performance")
         except Exception:
             logger.warning("The private ITF browser request log could not be read.")
-            return
+            return []
         for entry in entries:
             try:
                 event = json.loads(entry["message"])["message"]
@@ -197,6 +222,12 @@ class BrowserAudit:
                     self.event(event["method"], event["params"])
             except (KeyError, TypeError, ValueError):
                 logger.warning("A private ITF browser request event could not be recorded.")
+        return entries
+
+    def finish(self):
+        self.drain()
+        for request_id in list(self.pending):
+            self._finish(request_id)
 
 
 def audit_itf_browser(driver):
@@ -215,9 +246,7 @@ def audit_itf_browser(driver):
                 audit.drain()
 
     def quit_driver():
-        audit.drain()
-        for request_id in list(audit.pending):
-            audit._finish(request_id)
+        audit.finish()
         return original_quit()
 
     driver.execute = execute

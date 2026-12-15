@@ -181,9 +181,15 @@ WHERE json_extract(request, '$.timestamp') >= started_at
 ORDER BY json_extract(request, '$.timestamp');
 ```
 
-Count `http_403`, `http_429` and `html_blocks` as observed blocks. Report timeouts, redirects and incomplete
-observations separately. An interrupted or failed upload can leave a gap. The publisher reports upload failures
-in its GitHub run. The audit keeps only request metadata and allowed query fields.
+Use `reason` to distinguish explicit rate limits, browser challenges, access-denied responses, and unexpected HTML.
+HTTP 429 and explicit rate-limit messages provide rate-limit evidence. Unexpected HTML leaves the cause unknown.
+Report timeouts, redirects and incomplete observations separately. An interrupted or failed upload can leave a
+gap. The audit retains classifications and allowed request metadata. It discards response body samples.
+
+The Order of Play workflow uses the same audit with `purpose: "order_of_play"` for its official ITF and WTA
+requests. It checks every two hours during the existing tournament-local refresh window and uses only the ITF
+tournaments in WTARG's saved Draws feed. It saves the schedule catalogue to `wtarg:order_of_play` only when
+its content changes. Draws reads it at `/wtarg/v1/order-of-play`, with the bundled schedule as a fallback.
 
 ### Collector failure diagnostics
 

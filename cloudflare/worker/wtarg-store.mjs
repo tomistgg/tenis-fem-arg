@@ -5,6 +5,7 @@ import { bjkcSourceResponse } from "./bjkc-source.mjs";
 import { liveHistoryResponse } from "./wtarg-live-history.mjs";
 import { rankingStrengthResponse } from "./tournament-strength-store.mjs";
 import { wtnScoreResponse } from "./wtn-scores.mjs";
+import { readOrderOfPlay } from "./order-of-play-store.mjs";
 
 const ID = /^[a-f0-9]{64}$/;
 const RESOURCE = /^(?:bootstrap|identities|history|rankings-latest|rankings-\d{4})$/;
@@ -17,6 +18,7 @@ const digest = async text => Array.from(new Uint8Array(await crypto.subtle.diges
     .map(value => value.toString(16).padStart(2, "0")).join("");
 
 export function getWtargRoute(pathname) {
+    if (pathname === "/wtarg/v1/order-of-play") return { orderOfPlay: true };
     if (["/wtarg/v1/itf-calendar", "/wtarg/v1/itf-entries"].includes(pathname)) return { itfCalendarEntries: true };
     if (pathname === "/wtarg/v1/itf-profiles") return { itfProfiles: true };
     if (pathname === "/wtarg/v1/bjkc-results") return { bjkc: true };
@@ -136,14 +138,17 @@ export async function wtargDataResponse(request, env, headers = {}, ctx) {
     try {
         if (route.liveDraw) return await liveDrawResponse(request, env, headers, route.liveDraw, ctx);
         if (route.itfCalendarEntries) return await itfCalendarEntriesResponse(request, env, headers);
-        if (route.itfProfiles || route.bjkc || route.rankingStrength || route.wtnScores) {
+        if (route.itfProfiles || route.bjkc || route.rankingStrength || route.wtnScores || route.orderOfPlay) {
             const cache = globalThis.caches?.default;
             const { origin, pathname } = new URL(request.url);
             const key = new Request(origin + pathname);
             const cached = await cache?.match(key).catch(() => undefined);
             if (cached) return new Response(cached.body, { headers: { ...headers, "Content-Type": "application/json" } });
             let response;
-            if (route.wtnScores) response = await wtnScoreResponse(env, route.wtnScores, headers);
+            if (route.orderOfPlay) {
+                const schedule = await readOrderOfPlay(env.ENTRY_LISTS_DB);
+                response = json(schedule, schedule.snapshot ? 200 : 404);
+            } else if (route.wtnScores) response = await wtnScoreResponse(env, route.wtnScores, headers);
             else if (route.rankingStrength) response = await rankingStrengthResponse(env.ENTRY_LISTS_DB, route.rankingStrength, headers);
             else response = await (route.itfProfiles ? itfProfileResponse : bjkcSourceResponse)(env, headers);
             if (response.ok && cache && ctx) ctx.waitUntil(cache.put(key, new Response(response.clone().body, {

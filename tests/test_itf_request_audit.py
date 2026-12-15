@@ -4,7 +4,14 @@ import pytest
 import requests
 
 from cloudflare.collector_client import CollectorError
-from cloudflare.itf_request_audit import LOG_PATH, BrowserAudit, install_itf_http_audit, upload_itf_audit
+from cloudflare.itf_request_audit import (
+    LOG_PATH,
+    BrowserAudit,
+    _request,
+    _response,
+    install_itf_http_audit,
+    upload_itf_audit,
+)
 
 
 def _read(path):
@@ -40,7 +47,21 @@ def test_native_http_audit_keeps_actual_attempts_and_strips_credentials(tmp_path
     assert [row["outcome"] for row in audit] == ["redirects", "html_blocks", "http_429", "timeouts"]
     assert all(row["parameters"] == {"tournamentId": "123"} and row["source"] == "github" for row in audit)
     assert audit[2]["retry_after"] == "120"
+    assert [row.get("reason") for row in audit] == [None, "unexpected_html", "rate_limited", None]
     assert "private" not in path.read_text(encoding="utf-8")
+
+
+def test_order_of_play_audit_distinguishes_rate_limits_challenges_and_empty_data(monkeypatch):
+    monkeypatch.setenv("WTARG_AUDIT_PURPOSE", "order_of_play")
+    record = _request("https://wtafiles.wtatennis.com/pdf/draws/2026/1072/OP.pdf", "GET", "http")
+    assert record["purpose"] == "order_of_play"
+    _response(record, 200, "text/html", b"<html>Too many requests</html>")
+    assert (record["outcome"], record["reason"]) == ("html_blocks", "rate_limited")
+    record = _request("https://www.world.tennis/tennis/api/TournamentApi/GetOrderOfPlay", "GET", "browser")
+    _response(record, 200, "application/json", b"[]")
+    assert record["outcome"] == "http_success" and "reason" not in record
+    _response(record, 403, "text/html", mitigation="challenge")
+    assert (record["outcome"], record["reason"]) == ("http_403", "browser_challenge")
 
 
 def test_browser_audit_records_redirect_and_wtn_challenge_but_excludes_cached_assets(tmp_path, monkeypatch):

@@ -136,7 +136,7 @@ async function rankingPublicPart(env, reference, resource, index) {
 async function rankingArchiveWeek(env, week) {
   if (!day(week)) return null;
   const db = env.ENTRY_LISTS_DB;
-  const record = await db.prepare(`SELECT week.content_hash,week.row_count,
+  const record2 = await db.prepare(`SELECT week.content_hash,week.row_count,
         json_extract(manifest.payload_json,'$.rankingAssets') AS assets
         FROM wtarg_ranking_weeks week
         JOIN wta_snapshots current ON current.kind='wtarg:read_current' AND current.scope='global'
@@ -145,11 +145,11 @@ async function rankingArchiveWeek(env, week) {
         JOIN wta_snapshots accepted ON accepted.kind='wtarg:read_accepted' AND accepted.scope=manifest.scope
         WHERE week.series='wta_singles' AND week.week_date=? AND
             week.archive_path='ranking-assets:wta_singles:' || week.week_date || ':' || week.content_hash`).bind(week).first();
-  if (!record?.assets || !checksum(record.content_hash)) return null;
-  const raw = await assetBytes(env, JSON.parse(record.assets), `/history/${week}-${record.content_hash}.json`, 3e5);
-  if (await hash(raw) !== record.content_hash) fail("Ranking week checksum differs.");
+  if (!record2?.assets || !checksum(record2.content_hash)) return null;
+  const raw = await assetBytes(env, JSON.parse(record2.assets), `/history/${week}-${record2.content_hash}.json`, 3e5);
+  if (await hash(raw) !== record2.content_hash) fail("Ranking week checksum differs.");
   const value = parse(raw);
-  if (value?.week_date !== week || value.series !== "wta_singles" || value.schema_version !== 1 || !Array.isArray(value.rows) || value.rows.length !== record.row_count) fail("Invalid ranking archive week.");
+  if (value?.week_date !== week || value.series !== "wta_singles" || value.schema_version !== 1 || !Array.isArray(value.rows) || value.rows.length !== record2.row_count) fail("Invalid ranking archive week.");
   return value.rows.map(([id, rank, points, name, country2, dob]) => ({ id, rank: Number(rank) || null, points: points === "" ? null : Number(points), name, country: country2 || "-", dob }));
 }
 async function validateRankingWeekIndex(db, bundle) {
@@ -191,8 +191,8 @@ async function readPublishedRankingWeek(db, week) {
 async function readRankingWeek(env, week) {
   const published = await readPublishedRankingWeek(env.ENTRY_LISTS_DB, week);
   if (published) return published;
-  const rows = await rankingArchiveWeek(env, week).catch(() => null);
-  return rows?.length ? { date: week, rows } : null;
+  const rows2 = await rankingArchiveWeek(env, week).catch(() => null);
+  return rows2?.length ? { date: week, rows: rows2 } : null;
 }
 async function readSeedingWeek(env, eventWeek, today2) {
   const current = monday(today2);
@@ -798,10 +798,10 @@ function compactRanking(row) {
     rank: Number(row.ranking) > 0 ? Number(row.ranking) : null
   };
 }
-function applyRankings(job, date4, rows) {
-  if (!Array.isArray(rows) || !rows.length) throw new Error("The WTA deadline-week rankings are unavailable.");
-  const ranked = new Map(rows.map((row) => [row.id, row]));
-  if (ranked.size !== rows.length || rows.some((row) => !/^\d+$/.test(row.id) || typeof row.name !== "string" || typeof row.country !== "string" || row.rank !== null && !(Number.isFinite(row.rank) && row.rank > 0))) {
+function applyRankings(job, date4, rows2) {
+  if (!Array.isArray(rows2) || !rows2.length) throw new Error("The WTA deadline-week rankings are unavailable.");
+  const ranked = new Map(rows2.map((row) => [row.id, row]));
+  if (ranked.size !== rows2.length || rows2.some((row) => !/^\d+$/.test(row.id) || typeof row.name !== "string" || typeof row.country !== "string" || row.rank !== null && !(Number.isFinite(row.rank) && row.rank > 0))) {
     throw new Error("WTA returned invalid cached rankings.");
   }
   for (const model of job.models) {
@@ -818,9 +818,9 @@ function applyRankings(job, date4, rows) {
 async function applyProjectedSeeds(job, io) {
   if (!job.models.some((model) => model.main.length || model.qualifying.length)) return;
   const week = monday(job.today);
-  const rows = await io.loadRankings(week) || await io.loadRankings(addDays(week, -7));
-  if (!rows) return;
-  const ranks = new Map(rows.map((row) => [row.id, row.rank]));
+  const rows2 = await io.loadRankings(week) || await io.loadRankings(addDays(week, -7));
+  if (!rows2) return;
+  const ranks = new Map(rows2.map((row) => [row.id, row.rank]));
   for (const { main, qualifying, level } of job.models) {
     const grandSlam = level === "Grand Slam";
     const limit = grandSlam || main.length > 70 ? 32 : main.length >= 40 ? 16 : main.length >= 18 ? 8 : 4;
@@ -936,8 +936,8 @@ async function advanceEntryJob(job, io) {
         page
       });
       requests++;
-      const rows = Array.isArray(data) ? data : data?.content;
-      if (!Array.isArray(rows) || !page && !rows.length || rows.length > 100) {
+      const rows2 = Array.isArray(data) ? data : data?.content;
+      if (!Array.isArray(rows2) || !page && !rows2.length || rows2.length > 100) {
         throw new Error("The WTA deadline-week rankings are unavailable.");
       }
       if (data?.pageInfo) {
@@ -946,7 +946,7 @@ async function advanceEntryJob(job, io) {
         job.ranking_total = total;
       }
       const found = new Set(job.ranking_rows.map((row) => row.id));
-      for (const row of rows) {
+      for (const row of rows2) {
         if (row?.rankedAt && String(row.rankedAt).slice(0, 10) !== date4) {
           throw new Error("WTA returned a different ranking week.");
         }
@@ -956,10 +956,10 @@ async function advanceEntryJob(job, io) {
         job.ranking_rows.push(player);
       }
       const count = job.ranking_rows.length;
-      if (job.ranking_total !== null && (count > job.ranking_total || rows.length < 100 && count !== job.ranking_total)) throw new Error("The WTA rankings response is incomplete.");
+      if (job.ranking_total !== null && (count > job.ranking_total || rows2.length < 100 && count !== job.ranking_total)) throw new Error("The WTA rankings response is incomplete.");
       job.ranking_page++;
       job.progress = `Loading deadline-week rankings (${job.ranking_index + 1}/${job.ranking_dates.length}, page ${job.ranking_page})\u2026`;
-      if (rows.length < 100 || count === job.ranking_total) {
+      if (rows2.length < 100 || count === job.ranking_total) {
         await io.saveRankings(date4, job.ranking_rows);
         applyRankings(job, date4, job.ranking_rows);
         job.ranking_index++;
@@ -1011,7 +1011,7 @@ function withEntryHistory(models, previous, detectedAt) {
       if (before.length) {
         const previousIds = new Set(before.map((player) => player.id));
         const currentIds = new Set(current.map((player) => player.id));
-        const record = (player, action) => changes.push({
+        const record2 = (player, action) => changes.push({
           id: `${at}:${draw}:${action}:${player.id}`,
           at,
           date: date4,
@@ -1024,8 +1024,8 @@ function withEntryHistory(models, previous, detectedAt) {
           pos: player.pos,
           confirmed: model.verified?.[draw] === true
         });
-        for (const player of before) if (!currentIds.has(player.id)) record(player, "removed");
-        for (const player of current) if (!previousIds.has(player.id)) record(player, "added");
+        for (const player of before) if (!currentIds.has(player.id)) record2(player, "removed");
+        for (const player of current) if (!previousIds.has(player.id)) record2(player, "added");
       }
       baselines[draw] = baseline(current);
     }
@@ -1118,13 +1118,13 @@ function validatePage(data, query) {
 }
 function validateResponse(data, details) {
   if (details.kind === "calendar") {
-    const rows = validatePage(data, details.query);
-    if (rows.some((row) => !validTournament(row, false))) {
+    const rows2 = validatePage(data, details.query);
+    if (rows2.some((row) => !validTournament(row, false))) {
       throw new Error("Invalid WTA tournament identity.");
     }
   } else if (details.kind === "rankings") {
-    const rows = Array.isArray(data) ? data : validatePage(data, details.query);
-    if (!Number(details.query.get("page")) && !rows.length || rows.length > Number(details.query.get("pageSize")) || rows.some((row) => !object2(row) || !numericId(row.player?.id))) {
+    const rows2 = Array.isArray(data) ? data : validatePage(data, details.query);
+    if (!Number(details.query.get("page")) && !rows2.length || rows2.length > Number(details.query.get("pageSize")) || rows2.some((row) => !object2(row) || !numericId(row.player?.id))) {
       throw new Error("Invalid WTA ranking response.");
     }
   } else {
@@ -1142,14 +1142,14 @@ function validTournament(row, requireEnd = true) {
   const start = row.startDate.slice(0, 10), end = typeof row.endDate === "string" ? row.endDate.slice(0, 10) : "";
   return date(start) && (!requireEnd && row.endDate == null || date(end) && start <= end);
 }
-function compactRankings(rows) {
+function compactRankings(rows2) {
   const seen = /* @__PURE__ */ new Set();
-  if (!Array.isArray(rows) || !rows.length || rows.some((row) => {
+  if (!Array.isArray(rows2) || !rows2.length || rows2.some((row) => {
     if (!object2(row) || typeof row.id !== "string" || !numericId(row.id) || seen.has(row.id) || typeof row.name !== "string" || typeof row.country !== "string" || row.rank !== null && !(Number.isSafeInteger(row.rank) && row.rank > 0)) return true;
     seen.add(row.id);
     return false;
   })) throw new Error("Invalid completed singles ranking cache.");
-  return rows;
+  return rows2;
 }
 async function responseJSON(response) {
   if (Number(response.headers.get("Content-Length")) > MAX_RESPONSE_BYTES) throw new Error("WTA response exceeds the collection limit.");
@@ -1272,12 +1272,12 @@ function createSharedIO(db, { now = Date.now, fetch: upstream = globalThis.fetch
         return null;
       }
     },
-    async saveRankings(at, rows) {
+    async saveRankings(at, rows2) {
       if (!date(at)) throw new Error("Invalid singles ranking date.");
-      compactRankings(rows);
+      compactRankings(rows2);
       const ttl = at < monday2(now()) ? HISTORICAL_TTL : SOURCE_TTL;
-      if (await cache("rankings", "singles:" + at, rows, ttl) === null && at < monday2(now())) {
-        const json3 = JSON.stringify(rows);
+      if (await cache("rankings", "singles:" + at, rows2, ttl) === null && at < monday2(now())) {
+        const json3 = JSON.stringify(rows2);
         if (bytes(json3) <= MAX_CACHE_BYTES) {
           try {
             await db.prepare("INSERT INTO entry_ranking_cache VALUES (?, ?, ?) ON CONFLICT(ranking_date) DO UPDATE SET rows_json = excluded.rows_json, expires_at = excluded.expires_at").bind(at, json3, now() + ttl).run();
@@ -1320,8 +1320,8 @@ async function readState(db) {
 async function includeLegacyHistory(db, state) {
   const snapshot3 = state.snapshot;
   if (!snapshot3?.models.length) return state;
-  const rows = await db.prepare("SELECT tournament_id, week, rows_json FROM entry_legacy_history WHERE (tournament_id, week) IN (SELECT json_extract(value, '$.id'), json_extract(value, '$.week') FROM json_each(?))").bind(JSON.stringify(snapshot3.models.map(({ id, week }) => ({ id, week })))).all();
-  const legacy = new Map(rows.results.map((row) => [row.tournament_id + ":" + row.week, JSON.parse(row.rows_json)]));
+  const rows2 = await db.prepare("SELECT tournament_id, week, rows_json FROM entry_legacy_history WHERE (tournament_id, week) IN (SELECT json_extract(value, '$.id'), json_extract(value, '$.week') FROM json_each(?))").bind(JSON.stringify(snapshot3.models.map(({ id, week }) => ({ id, week })))).all();
+  const legacy = new Map(rows2.results.map((row) => [row.tournament_id + ":" + row.week, JSON.parse(row.rows_json)]));
   return { ...state, snapshot: { ...snapshot3, models: snapshot3.models.map((model) => withLegacyHistory(model, legacy.get(model.id + ":" + model.week) || [], snapshot3.saved_at)) } };
 }
 async function saveEntrySnapshot(db, snapshot3, token) {
@@ -1408,7 +1408,7 @@ function collectionIO(env) {
     },
     fetchHTML: (path) => wtaText(path),
     loadRankings: (date4) => shared.loadRankings(date4),
-    saveRankings: (date4, rows) => shared.saveRankings(date4, rows)
+    saveRankings: (date4, rows2) => shared.saveRankings(date4, rows2)
   };
 }
 function retainPreviousMain(models, previous) {
@@ -1618,8 +1618,8 @@ function mergePlayerForm(playerId3, history, draws, now = Date.now()) {
     const key = [event, match.qpm_flag, match.round_name, match.tourn_round, match.player_1, match.player_2].join(":");
     matches.set(key, { time, order, result: Number(match.winner) === side ? "win" : "loss" });
   }
-  for (const { tournament: tournament2, matches: rows } of draws) {
-    for (const match of rows) {
+  for (const { tournament: tournament2, matches: rows2 } of draws) {
+    for (const match of rows2) {
       const side = String(match.PlayerIDA) === playerId3 ? "A" : String(match.PlayerIDB) === playerId3 ? "B" : "";
       const code = String(match.Winner || ""), time = completedAt(match);
       if (!side || match.DrawMatchType !== "S" || match.MatchState !== "F" || !["2", "3", "4", "5"].includes(code) || !match.MatchID || !Number.isFinite(time) || time < cutoff.getTime() || time > now) continue;
@@ -1670,29 +1670,29 @@ function mergeCalendar(existing, source) {
     "tournamentKey",
     "tournamentId"
   ])];
-  const rows = /* @__PURE__ */ new Map();
+  const rows2 = /* @__PURE__ */ new Map();
   for (const batch of Object.values(existing?.weeks || {})) {
     for (const row of batch) {
       if (!Array.isArray(row) || row.length !== existing.fields.length) throw new Error("The saved calendar has an invalid row.");
       const item = Object.fromEntries(existing.fields.map((field, index) => [field, row[index]]));
-      rows.set(item.calendarKey, item);
+      rows2.set(item.calendarKey, item);
     }
   }
   const active = new Set(source.items.filter((t) => !String(t.tournamentGroup.metadata?.cancelledSeasons || "").includes(String(t.year))).map((t) => `wta:${t.tournamentGroup.id}:${t.year}`));
-  for (const [key, row] of rows) {
+  for (const [key, row] of rows2) {
     const mainKey = String(key).replace(/\|qualifying$/, "");
-    if (String(key).startsWith("wta:") && String(row.startDate).slice(0, 10) >= source.from && String(row.startDate).slice(0, 10) <= source.to && !active.has(mainKey)) rows.delete(key);
+    if (String(key).startsWith("wta:") && String(row.startDate).slice(0, 10) >= source.from && String(row.startDate).slice(0, 10) <= source.to && !active.has(mainKey)) rows2.delete(key);
   }
   for (const tournament2 of source.items) {
     if (tournament2.level === "ITF") continue;
     const group = tournament2.tournamentGroup, key = `wta:${group.id}:${tournament2.year}`;
     if (String(group.metadata?.cancelledSeasons || "").includes(String(tournament2.year))) {
-      rows.delete(key);
-      rows.delete(key + "|qualifying");
+      rows2.delete(key);
+      rows2.delete(key + "|qualifying");
       continue;
     }
-    rows.set(key, {
-      ...rows.get(key),
+    rows2.set(key, {
+      ...rows2.get(key),
       column: tournament2.level === "WTA 125" ? "wta_125" : tournament2.level.includes("Grand Slam") ? "gs" : "wta_tour",
       name: tournament2.title || group.name,
       level: tournament2.level,
@@ -1708,7 +1708,7 @@ function mergeCalendar(existing, source) {
     });
   }
   const weeks = {};
-  for (const row of [...rows.values()].sort((a, b) => String(a.startDate).localeCompare(String(b.startDate)) || String(a.calendarKey).localeCompare(String(b.calendarKey)))) {
+  for (const row of [...rows2.values()].sort((a, b) => String(a.startDate).localeCompare(String(b.startDate)) || String(a.calendarKey).localeCompare(String(b.calendarKey)))) {
     const week = String(row.startDate).slice(0, 10);
     (weeks[week] ||= []).push(fields.map((field) => row[field] ?? ""));
   }
@@ -1744,7 +1744,7 @@ var WTARG_RECOVERY_RESERVE = 32 * 1024 * 1024;
 var encoder = new TextEncoder();
 var failure = (message, status = 507) => Object.assign(new Error(message), { status });
 var payloadBytes = (value) => encoder.encode(typeof value === "string" ? value : JSON.stringify(value)).length;
-var storageCharge = (bytes3, rows = 1) => Math.ceil(bytes3 * 1.25) + rows * 8192;
+var storageCharge = (bytes3, rows2 = 1) => Math.ceil(bytes3 * 1.25) + rows2 * 8192;
 async function wtargStorage(db, env) {
   const limitBytes = Number(env.WTARG_STORAGE_LIMIT_BYTES || DEFAULT_WTARG_STORAGE_LIMIT);
   if (!Number.isSafeInteger(limitBytes) || limitBytes < 1e6 || limitBytes > MAX_WTARG_STORAGE_LIMIT) {
@@ -1879,7 +1879,7 @@ function wtaHistoryEvents(events2) {
       ...Number.isInteger(mainDrawSize) && mainDrawSize >= 8 && mainDrawSize <= 128 ? { _mainDrawSize: mainDrawSize } : {},
       ...qualifyingSize > 8 && qualifyingSize <= 64 ? { _qualifyingDrawSize: qualifyingSize } : {}
     };
-    const rows = [];
+    const rows2 = [];
     for (const match of matches) {
       const code = text(match.Winner);
       if (match.DrawMatchType !== "S" || match.MatchState !== "F" || !/^[2-7]$/.test(code) || !["M", "Q"].includes(match.DrawLevelType) || country(match.PlayerCountryA) !== "ARG" && country(match.PlayerCountryB) !== "ARG") continue;
@@ -1900,9 +1900,9 @@ function wtaHistoryEvents(events2) {
         round: draw === "Q" && qualifying.includes(round) ? `QR${qualifying.indexOf(round) + 1}` : Object.hasOwn(mainRounds, round) ? mainRounds[round] : round,
         status: score === "W/O" ? "Walkover" : score.endsWith("ret.") ? "Retired" : score.endsWith("def.") ? "Default" : ""
       }, player(side), player(side === "A" ? "B" : "A"));
-      if (row) rows.push(row);
+      if (row) rows2.push(row);
     }
-    return rows.length ? [{ scope, rows }] : [];
+    return rows2.length ? [{ scope, rows: rows2 }] : [];
   });
 }
 function itfHistoryEvents(job, data, now) {
@@ -1921,7 +1921,7 @@ function itfHistoryEvents(job, data, now) {
   };
   const groups = data.koGroups;
   const qualifying = job.code === "Q" ? [...new Map(groups.flatMap((group) => group.rounds).filter((round) => round.roundDesc).sort((a, b) => (a.roundNumber ?? 9999) - (b.roundNumber ?? 9999)).map((round) => [round.roundDesc, round])).keys()] : [];
-  const rows = [];
+  const rows2 = [];
   const date4 = nyDate.format(new Date(now));
   for (const group of groups) for (const round of group.rounds) for (const match of round.matches) {
     const code = match.resultStatusCode;
@@ -1958,18 +1958,18 @@ function itfHistoryEvents(job, data, now) {
       status,
       round: qRound >= 0 ? `QR${qRound + 1}` : text(round.roundDesc, 32)
     }, player(winner), opponent);
-    if (row) rows.push(row);
+    if (row) rows2.push(row);
   }
-  if (!rows.length) return [];
+  if (!rows2.length) return [];
   const rosters = groups.map((group) => itfDrawRoster(group.rounds));
   if (rosters.every((roster2) => roster2 && roster2.players.length + roster2.byes.length === roster2.draw_size)) {
     const size = new Set(rosters.flatMap((roster2) => roster2.players.map((player) => player.itf_id))).size;
     if (size >= 8 && size <= 128) {
       const field = job.code === "Q" ? "_qualifyingDrawSize" : "_mainDrawSize";
-      for (const row of rows) row[field] = size;
+      for (const row of rows2) row[field] = size;
     }
   }
-  return [{ scope, rows }];
+  return [{ scope, rows: rows2 }];
 }
 async function rankNewMatches(db, candidates) {
   const byWeek = /* @__PURE__ */ new Map();
@@ -1997,17 +1997,17 @@ async function rankNewMatches(db, candidates) {
 async function changedHistory(db, events2) {
   if (!events2.length) return [];
   const byScope = /* @__PURE__ */ new Map();
-  for (const { scope, rows } of events2) {
+  for (const { scope, rows: rows2 } of events2) {
     if (!byScope.has(scope)) byScope.set(scope, /* @__PURE__ */ new Map());
-    for (const row of rows) byScope.get(scope).set(row._matchId, row);
+    for (const row of rows2) byScope.get(scope).set(row._matchId, row);
   }
   const { results } = await db.prepare("SELECT scope,payload_json FROM wta_snapshots WHERE kind=? AND scope IN (SELECT value FROM json_each(?))").bind(LIVE_HISTORY, JSON.stringify([...byScope.keys()])).all();
   const saved = new Map(results.map((row) => [row.scope, row.payload_json]));
   const mergedEvents = [], candidates = [];
-  for (const [scope, rows] of byScope) {
+  for (const [scope, rows2] of byScope) {
     const old = saved.get(scope);
     const merged = new Map((old ? JSON.parse(old) : []).map((row) => [row._matchId, row]));
-    for (const row of rows.values()) {
+    for (const row of rows2.values()) {
       const previous = merged.get(row._matchId);
       const next = { ...previous, ...row };
       if (previous && row.MATCH_TYPE === "ITF") next.DATE = previous.DATE;
@@ -2023,8 +2023,8 @@ async function changedHistory(db, events2) {
   }
   await rankNewMatches(db, candidates);
   const changed = [];
-  for (const { scope, old, rows } of mergedEvents) {
-    const payload = rows.sort((a, b) => a._matchId.localeCompare(b._matchId));
+  for (const { scope, old, rows: rows2 } of mergedEvents) {
+    const payload = rows2.sort((a, b) => a._matchId.localeCompare(b._matchId));
     const serialized = JSON.stringify(payload);
     const bytes3 = payloadBytes(serialized);
     if (serialized !== old && bytes3 <= MAX_EVENT_BYTES) changed.push({
@@ -2256,7 +2256,7 @@ function completeMatches(job) {
   }
   return result;
 }
-function compactHistory(rows) {
+function compactHistory(rows2) {
   const fields = [
     "tourn_nbr",
     "tourn_year",
@@ -2270,10 +2270,10 @@ function compactHistory(rows) {
     "round_name",
     "qpm_flag"
   ];
-  if (!Array.isArray(rows) || rows.some((row) => !row || typeof row !== "object" || Array.isArray(row))) {
+  if (!Array.isArray(rows2) || rows2.some((row) => !row || typeof row !== "object" || Array.isArray(row))) {
     throw new Error("The WTA player history response is incomplete.");
   }
-  return rows.map((row) => Object.fromEntries(fields.filter((field) => Object.hasOwn(row, field)).map((field) => [field, row[field]])));
+  return rows2.map((row) => Object.fromEntries(fields.filter((field) => Object.hasOwn(row, field)).map((field) => [field, row[field]])));
 }
 async function advanceSharedJob(job, io) {
   let requests = 0;
@@ -2333,8 +2333,8 @@ async function advanceSharedJob(job, io) {
         pageSize: 100
       });
       requests++;
-      const rows = Array.isArray(data) ? data : data?.content;
-      if (!Array.isArray(rows) || rows.length > 100 || !job.page && !rows.length) throw new Error("The WTA rankings are unavailable.");
+      const rows2 = Array.isArray(data) ? data : data?.content;
+      if (!Array.isArray(rows2) || rows2.length > 100 || !job.page && !rows2.length) throw new Error("The WTA rankings are unavailable.");
       if (data?.pageInfo) {
         if (Number(data.pageInfo.page) !== job.page || !Number.isInteger(data.pageInfo.numEntries) || data.pageInfo.numEntries < 0 || job.total !== null && data.pageInfo.numEntries !== job.total) {
           throw new Error("The WTA rankings response is incomplete.");
@@ -2342,18 +2342,18 @@ async function advanceSharedJob(job, io) {
         job.total = data.pageInfo.numEntries;
       }
       const found = new Set(job.rankings.map((row) => row.id));
-      for (const row of rows) {
+      for (const row of rows2) {
         const player = rankedPlayer(row, job.ranking_date);
         if (found.has(player.id)) throw new Error("WTA repeated a ranking page.");
         found.add(player.id);
         job.rankings.push(player);
       }
-      if (job.total !== null && (job.rankings.length > job.total || rows.length < 100 && job.rankings.length !== job.total)) {
+      if (job.total !== null && (job.rankings.length > job.total || rows2.length < 100 && job.rankings.length !== job.total)) {
         throw new Error("The WTA rankings response is incomplete.");
       }
       job.page++;
       job.progress = `Loading shared singles rankings (page ${job.page})\u2026`;
-      if (rows.length < 100 || job.rankings.length === job.total) {
+      if (rows2.length < 100 || job.rankings.length === job.total) {
         job.stage = "complete";
         return { job, done: true, result: { ranking_date: job.ranking_date, rankings: job.rankings } };
       }
@@ -2371,8 +2371,8 @@ async function advanceSharedJob(job, io) {
         pageSize: 1e3
       }, { saveSource: false });
       requests++;
-      const rows = compactHistory(data?.matches);
-      if (rows.length > 1e3) throw new Error("The WTA player history response is incomplete.");
+      const rows2 = compactHistory(data?.matches);
+      if (rows2.length > 1e3) throw new Error("The WTA player history response is incomplete.");
       if (data?.pageInfo) {
         const total = data.pageInfo.numEntries;
         if (Number(data.pageInfo.page) !== job.history_page || !Number.isInteger(total) || total < 0 || job.history_total !== null && total !== job.history_total) {
@@ -2380,16 +2380,16 @@ async function advanceSharedJob(job, io) {
         }
         job.history_total = total;
       }
-      job.history_count += rows.length;
-      if (job.history_total !== null && (job.history_count > job.history_total || !rows.length && job.history_count !== job.history_total)) throw new Error("The WTA player history response is incomplete.");
-      const digest2 = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(JSON.stringify(rows)));
+      job.history_count += rows2.length;
+      if (job.history_total !== null && (job.history_count > job.history_total || !rows2.length && job.history_count !== job.history_total)) throw new Error("The WTA player history response is incomplete.");
+      const digest2 = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(JSON.stringify(rows2)));
       const signature2 = [...new Uint8Array(digest2)].map((value) => value.toString(16).padStart(2, "0")).join("");
       if (job.history_pages.includes(signature2)) throw new Error("WTA repeated a player history page.");
       job.history_pages.push(signature2);
-      job.history.push(...rows);
+      job.history.push(...rows2);
       job.history_page++;
       job.progress = `Loading player form (${year}, page ${job.history_page})\u2026`;
-      if (job.history_total === null ? rows.length < 1e3 : job.history_count === job.history_total) {
+      if (job.history_total === null ? rows2.length < 1e3 : job.history_count === job.history_total) {
         job.history_index++;
         job.history_page = 0;
         job.history_pages = [];
@@ -2595,7 +2595,7 @@ var readState2 = (db, route) => db.prepare(
   "SELECT * FROM wta_refresh_state WHERE kind = ? AND scope = ?"
 ).bind(...stateKey(route)).first();
 async function readPlayers(db) {
-  const [metadata, ranking, names, rows, titles] = await Promise.all([
+  const [metadata, ranking, names, rows2, titles] = await Promise.all([
     snapshotRow(db, "players", "metadata"),
     snapshotRow(db, "rankings_public"),
     snapshotRow(db, "player_names"),
@@ -2622,7 +2622,7 @@ async function readPlayers(db) {
     }
     summaries.set(row.champion_id, summary);
   }
-  const players = rows.results.map((row) => {
+  const players = rows2.results.map((row) => {
     const player = JSON.parse(row.profile_json);
     const rank = ranked.get(String(player.id));
     return rank ? {
@@ -3091,7 +3091,9 @@ var nativeFields = /* @__PURE__ */ new Set([
   "parameters",
   "http_status",
   "outcome",
-  "retry_after"
+  "retry_after",
+  "reason",
+  "purpose"
 ]);
 var nativeOutcomes = /* @__PURE__ */ new Set([
   "http_success",
@@ -3104,6 +3106,8 @@ var nativeOutcomes = /* @__PURE__ */ new Set([
   "network_errors",
   "other_http_errors"
 ]);
+var blockReasons = /* @__PURE__ */ new Set(["rate_limited", "browser_challenge", "access_denied", "forbidden", "unexpected_html"]);
+var wtaScheduleAsset = /^\/pdf\/(?:draws\/\d{4}\/\d{1,10}\/OP|rankings\/Doubles_Numeric)\.pdf$/;
 var retryAfterValue = /^(?:[0-9]{1,8}|[A-Za-z0-9,: ]{12,48} GMT)$/;
 var attemptHour = (stamp) => `${madrid3.format(new Date(stamp))}:${stamp.slice(0, 13)}`;
 function attemptStatements(db, attempts, token) {
@@ -3127,16 +3131,16 @@ function attemptStatements(db, attempts, token) {
             )`).bind(ITF_ATTEMPTS, hour, JSON.stringify(entries2), timestamp2, expires, ...token ? [JOB, token] : []);
   });
 }
-function validNativeRecord(record, now) {
-  if (!record || Object.keys(record).some((key) => !nativeFields.has(key)) || record.source !== "github" || !["http", "browser"].includes(record.transport) || !/^[A-Z]{3,12}$/.test(record.method) || !/^(?:[a-z\d-]+\.)*(?:itftennis\.com|world\.tennis)$/.test(record.host) || typeof record.path !== "string" || !record.path.startsWith("/") || record.path.length > 512 || /[?#\u0000-\u001f]/.test(record.path) || typeof record.operation !== "string" || record.operation.length > 120 || !nativeOutcomes.has(record.outcome) || !record.parameters || Array.isArray(record.parameters) || typeof record.parameters !== "object" || Object.entries(record.parameters).some(([key, value]) => !queryFields.has(key.toLowerCase()) || typeof value !== "string" || !/^[A-Za-z0-9._:-]{1,120}$/.test(value)) || record.http_status !== null && (!Number.isInteger(record.http_status) || record.http_status < 100 || record.http_status > 599) || record.retry_after !== void 0 && !retryAfterValue.test(record.retry_after)) {
+function validNativeRecord(record2, now) {
+  if (!record2 || Object.keys(record2).some((key) => !nativeFields.has(key)) || record2.source !== "github" || !["http", "browser"].includes(record2.transport) || !/^[A-Z]{3,12}$/.test(record2.method) || !/^(?:[a-z\d-]+\.)*(?:itftennis\.com|world\.tennis)$/.test(record2.host) && !(record2.purpose === "order_of_play" && record2.host === "wtafiles.wtatennis.com" && wtaScheduleAsset.test(record2.path)) || record2.purpose !== void 0 && record2.purpose !== "order_of_play" || record2.reason !== void 0 && !blockReasons.has(record2.reason) || typeof record2.path !== "string" || !record2.path.startsWith("/") || record2.path.length > 512 || /[?#\u0000-\u001f]/.test(record2.path) || typeof record2.operation !== "string" || record2.operation.length > 120 || !nativeOutcomes.has(record2.outcome) || !record2.parameters || Array.isArray(record2.parameters) || typeof record2.parameters !== "object" || Object.entries(record2.parameters).some(([key, value]) => !queryFields.has(key.toLowerCase()) || typeof value !== "string" || !/^[A-Za-z0-9._:-]{1,120}$/.test(value)) || record2.http_status !== null && (!Number.isInteger(record2.http_status) || record2.http_status < 100 || record2.http_status > 599) || record2.retry_after !== void 0 && !retryAfterValue.test(record2.retry_after)) {
     return false;
   }
-  const time = Date.parse(record.timestamp);
-  return Number.isFinite(time) && time >= now - ITF_LOG_RETENTION && time <= now + 3e5 && new Date(time).toISOString() === record.timestamp;
+  const time = Date.parse(record2.timestamp);
+  return Number.isFinite(time) && time >= now - ITF_LOG_RETENTION && time <= now + 3e5 && new Date(time).toISOString() === record2.timestamp;
 }
 async function saveNativeItfAudit(db, env, body, now) {
   const { runId, attempt, batch, records } = body;
-  if (typeof runId !== "string" || !/^[1-9]\d{0,19}$/.test(runId) || !Number.isInteger(attempt) || attempt < 1 || attempt > 999 || !Number.isInteger(batch) || batch < 0 || batch >= 256 || !Array.isArray(records) || !records.length || records.length > 128 || records.some((record) => !validNativeRecord(record, now))) {
+  if (typeof runId !== "string" || !/^[1-9]\d{0,19}$/.test(runId) || !Number.isInteger(attempt) || attempt < 1 || attempt > 999 || !Number.isInteger(batch) || batch < 0 || batch >= 256 || !Array.isArray(records) || !records.length || records.length > 128 || records.some((record2) => !validNativeRecord(record2, now))) {
     throw Object.assign(new Error("Invalid ITF request audit batch."), { status: 400 });
   }
   const kind = "wtarg:itf_native_request_attempts", scope = `${runId}:${attempt}:${batch}`;
@@ -3152,10 +3156,39 @@ async function saveNativeItfAudit(db, env, body, now) {
   if (saved !== payload) throw Object.assign(new Error("The ITF audit batch differs from its stored copy."), { status: 409 });
   return { count: records.length };
 }
+function itfBlockReason(status, headers, html = "") {
+  if (status === 429 || /too many requests|rate limit exceeded|you are being rate limited/i.test(html)) {
+    return "rate_limited";
+  }
+  if (headers.get("cf-mitigated")?.toLowerCase() === "challenge" || /\/cdn-cgi\/challenge-platform\//i.test(html)) {
+    return "browser_challenge";
+  }
+  if (/access denied|request (?:was )?blocked/i.test(html)) return "access_denied";
+  if (status === 403) return "forbidden";
+  return "unexpected_html";
+}
+async function htmlSample(response) {
+  const reader = response.clone().body?.getReader();
+  if (!reader) return "";
+  const decoder2 = new TextDecoder();
+  let sample = "", remaining = 8192;
+  try {
+    while (remaining > 0) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      sample += decoder2.decode(value.subarray(0, remaining), { stream: true });
+      remaining -= value.length;
+    }
+    return sample + decoder2.decode();
+  } finally {
+    void reader.cancel().catch(() => {
+    });
+  }
+}
 function auditItfFetch(attempts, fetcher = fetch, clock = Date.now) {
   return async (url, options) => {
     const target = new URL(url);
-    const record = {
+    const record2 = {
       timestamp: new Date(clock()).toISOString(),
       source: "worker",
       transport: "http",
@@ -3168,21 +3201,27 @@ function auditItfFetch(attempts, fetcher = fetch, clock = Date.now) {
     };
     try {
       const response = await fetcher(url, { ...options, redirect: "manual" });
-      const status = record.http_status = response.status;
+      const status = record2.http_status = response.status;
       const redirected = status >= 300 && status < 400;
-      record.outcome = [403, 429].includes(status) ? `http_${status}` : redirected ? "redirects" : !response.ok ? "other_http_errors" : (response.headers.get("content-type") || "").includes("text/html") ? "html_blocks" : "http_success";
+      const html = (response.headers.get("content-type") || "").includes("text/html");
+      record2.outcome = [403, 429].includes(status) ? `http_${status}` : redirected ? "redirects" : !response.ok ? "other_http_errors" : html || response.headers.get("cf-mitigated") === "challenge" ? "html_blocks" : "http_success";
+      if (record2.outcome === "html_blocks" || [403, 429].includes(status) || html && status >= 500) {
+        const sample = html && status !== 429 ? await htmlSample(response).catch(() => "") : "";
+        const reason = itfBlockReason(status, response.headers, sample);
+        if (reason !== "unexpected_html" || record2.outcome === "html_blocks") record2.reason = reason;
+      }
       const retryAfter = response.headers.get("retry-after") || "";
-      if (retryAfterValue.test(retryAfter)) record.retry_after = retryAfter;
+      if (retryAfterValue.test(retryAfter)) record2.retry_after = retryAfter;
       if (redirected && options?.redirect === "error") {
         await response.body?.cancel();
         throw new TypeError("ITF redirected the request.");
       }
       return response;
     } catch (error) {
-      record.outcome ||= error?.name === "TimeoutError" ? "timeouts" : "network_errors";
+      record2.outcome ||= error?.name === "TimeoutError" ? "timeouts" : "network_errors";
       throw error;
     } finally {
-      attempts.push(record);
+      attempts.push(record2);
     }
   };
 }
@@ -3308,7 +3347,12 @@ async function fetchDrawsheet(job, fetcher) {
   }
   try {
     const text4 = new TextDecoder("utf-8", { fatal: true }).decode(raw).trim();
-    if (text4.startsWith("<")) return { blocked: true, outcome: "html_blocks", httpStatus };
+    if (text4.startsWith("<")) return {
+      blocked: true,
+      outcome: "html_blocks",
+      httpStatus,
+      reason: itfBlockReason(httpStatus, response.headers, text4.slice(0, 8192))
+    };
     const data = parseDrawsheet(text4);
     return { data, outcome: data ? "valid_draws" : "unpublished_draws", httpStatus };
   } catch {
@@ -3616,6 +3660,7 @@ async function collectDrawsheet(db, env, queue, fetcher, now, attempts) {
       week: job.week,
       outcome: result.outcome,
       http_status: result.httpStatus ?? request[0]?.http_status ?? null,
+      ...result.reason && { reason: result.reason },
       counts
     });
   }
@@ -4576,10 +4621,10 @@ function argentinaTies(data) {
   for (const block of data.data) for (const event of block.events || []) for (const draw of event.draws || []) {
     const content = typeof draw.content === "string" ? JSON.parse(draw.content || "null") : draw.content;
     if (!content) continue;
-    const rows = Array.isArray(content) ? content.flatMap((round) => round.ties || []) : content.recent;
-    if (!Array.isArray(rows)) continue;
+    const rows2 = Array.isArray(content) ? content.flatMap((round) => round.ties || []) : content.recent;
+    if (!Array.isArray(rows2)) continue;
     recognized = true;
-    for (const tie of rows) {
+    for (const tie of rows2) {
       if (!arg(tie.homeNation) && !arg(tie.awayNation)) continue;
       if (!uuid.test(tie.id)) throw new Error("Invalid Argentine BJK Cup tie ID.");
       const opponent = arg(tie.homeNation) ? tie.awayNation : tie.homeNation;
@@ -4785,11 +4830,11 @@ function calculateTournamentStrength({
     const expected = new Set(officialRoster.map(strengthNameKey));
     if (expected.size !== players.length || players.some((name) => !expected.has(strengthNameKey(name)))) return result;
   }
-  const rows = rankingWeeks[rankingWeek];
-  if (!rows?.length) return { ...result, status: "ranking-unavailable" };
+  const rows2 = rankingWeeks[rankingWeek];
+  if (!rows2?.length) return { ...result, status: "ranking-unavailable" };
   const ranks = /* @__PURE__ */ new Map(), ids = /* @__PURE__ */ new Map(), wtn = /* @__PURE__ */ new Map();
   const shortName = (key) => key.split(" ").slice(0, 2).join(" ");
-  for (const { name, rank, id } of rows) {
+  for (const { name, rank, id } of rows2) {
     const key = strengthNameKey(name);
     if (id) ids.set(String(id), rank);
     ranks.set(key, rank);
@@ -4823,10 +4868,10 @@ function calculateTournamentStrength({
 }
 function verifiedResultRoster(edition2, draw, matches, bracket) {
   const finals = edition2.level === "WTA Finals" || edition2.level === "Finals";
-  const rows = matches.filter((match) => match.DrawMatchType === "S" && match.DrawLevelType === (draw === "Q" ? "Q" : "M") && match.PlayerNameLastA && match.PlayerNameLastB);
-  if (draw === "MD" && rows.filter((row) => row.RoundID === "F" && row.MatchState === "F").length !== 1) return null;
+  const rows2 = matches.filter((match) => match.DrawMatchType === "S" && match.DrawLevelType === (draw === "Q" ? "Q" : "M") && match.PlayerNameLastA && match.PlayerNameLastB);
+  if (draw === "MD" && rows2.filter((row) => row.RoundID === "F" && row.MatchState === "F").length !== 1) return null;
   const players = /* @__PURE__ */ new Map();
-  for (const row of rows) {
+  for (const row of rows2) {
     for (const side of ["A", "B"]) {
       const name = `${row[`PlayerNameFirst${side}`] || ""} ${row[`PlayerNameLast${side}`]}`.trim();
       const id = String(row[`PlayerID${side}`] || "");
@@ -4843,12 +4888,12 @@ function verifiedResultRoster(edition2, draw, matches, bracket) {
     }));
     if (!roster2.has("") && !roster2.has("0") && roster2.size === bracket.players.length && [...players.keys()].every((id) => roster2.has(id))) return [...roster2.values()];
   }
-  if (!rows.length || rows.some((row) => row.MatchState !== "F" && !/\d\s*-\s*\d/.test(row.ScoreString || "")) || new Set(rows.map((row) => row.MatchID).filter(Boolean)).size !== rows.length) return null;
+  if (!rows2.length || rows2.some((row) => row.MatchState !== "F" && !/\d\s*-\s*\d/.test(row.ScoreString || "")) || new Set(rows2.map((row) => row.MatchID).filter(Boolean)).size !== rows2.length) return null;
   const names = [...players.values()].map(({ name }) => ({ name }));
-  if (finals) return count >= 8 && count <= 10 && rows.length >= 15 ? names : null;
+  if (finals) return count >= 8 && count <= 10 && rows2.length >= 15 ? names : null;
   const drawSize = Number(edition2.drawSize);
   if (edition2.level === "Grand Slam" && count !== 128) return null;
-  if (draw === "MD" && (count < 20 || (drawSize ? count < drawSize : rows.length !== count - 1))) return null;
+  if (draw === "MD" && (count < 20 || (drawSize ? count < drawSize : rows2.length !== count - 1))) return null;
   return names;
 }
 function calculateWtnTournamentScore(values, unfilledPositions) {
@@ -4994,10 +5039,10 @@ async function scheduledRankingStrength(env, {
   return saved.meta.changes === 1;
 }
 async function rankingStrengthResponse(db, year, headers) {
-  const rows = await db.prepare(`SELECT json_group_array(json(payload_json)) AS rows FROM (
+  const rows2 = await db.prepare(`SELECT json_group_array(json(payload_json)) AS rows FROM (
         SELECT payload_json FROM wta_snapshots WHERE kind=? AND scope>=? AND scope<? ORDER BY scope
     )`).bind(KIND5, `${year}:`, `${year};`).first("rows");
-  return new Response(`{"snapshot":{"rows":${rows || "[]"}}}`, {
+  return new Response(`{"snapshot":{"rows":${rows2 || "[]"}}}`, {
     headers: { ...headers, "Content-Type": "application/json" }
   });
 }
@@ -5114,6 +5159,45 @@ async function wtnScoreResponse(env, year, headers) {
   return Response.json({ snapshot: { rows: results.map((row) => JSON.parse(row.payload_json)) } }, { headers });
 }
 
+// order-of-play-store.mjs
+var KIND7 = "wtarg:order_of_play";
+var SCOPE = "global";
+var DATE2 = /^\d{4}-\d{2}-\d{2}$/;
+var ITF_KEY = /^w-itf-[a-z]{3}-\d{4}-\d{1,6}$/;
+var WTA_KEY = /^https:\/\/www\.wtatennis\.com\/tournaments\/(\d{1,10})\/[\w-]+\/(\d{4})\/player-list$/;
+var ITF_SOURCE = /^https:\/\/www\.world\.tennis\/en\/tournament\/[\w-]+\/[a-z]{3}\/\d{4}\/(w-itf-[\w-]+)\/order-of-play\/$/;
+var ITF_PDF = /^https:\/\/www\.world\.tennis\/en\/tournament\/order-of-play\/print\/\?tournamentid=\d+&orderOfPlayDayId=\d+$/;
+var record = (value) => value && typeof value === "object" && !Array.isArray(value);
+var fail2 = (message, status) => Object.assign(new Error(message), { status });
+var rows = (db) => db.prepare("SELECT payload_json,fetched_at FROM wta_snapshots WHERE kind=? AND scope=?").bind(KIND7, SCOPE);
+function validSchedule(key, event) {
+  if (!record(event) || typeof event.name !== "string" || !event.name.trim() || typeof event.timeZone !== "string" || !DATE2.test(event.start) || !DATE2.test(event.end) || event.start > event.end || !Array.isArray(event.days)) return false;
+  const wta = WTA_KEY.exec(key);
+  if (wta ? event.source !== `https://wtafiles.wtatennis.com/pdf/draws/${wta[2]}/${wta[1]}/OP.pdf` : !ITF_KEY.test(key) || ITF_SOURCE.exec(event.source)?.[1] !== key) return false;
+  return event.days.every((day6) => record(day6) && DATE2.test(day6.date) && day6.date >= event.start && day6.date <= event.end && (wta ? day6.pdf === event.source : ITF_PDF.test(day6.pdf)) && Array.isArray(day6.courts) && day6.courts.length && day6.courts.every((court) => record(court) && typeof court.name === "string" && Array.isArray(court.matches) && court.matches.every((match) => record(match) && (/^M(?:D|SQ?)$/.test(match.event) ? match.teams === void 0 : Array.isArray(match.teams)))));
+}
+async function readOrderOfPlay(db) {
+  const row = await rows(db).first();
+  return { snapshot: row ? JSON.parse(row.payload_json) : null, version: row?.fetched_at || null };
+}
+async function saveOrderOfPlay(db, env, { snapshot: snapshot3, version }, now) {
+  const entries2 = record(snapshot3) && Object.entries(snapshot3);
+  if (!entries2?.length || entries2.length > 200 || !entries2.every(([key, event]) => validSchedule(key, event))) {
+    throw fail2("Invalid Order of Play catalogue.", 400);
+  }
+  const payload = JSON.stringify(snapshot3);
+  if (payloadBytes(payload) > 1024 * 1024) throw fail2("Order of Play catalogue is too large.", 413);
+  const current = await rows(db).first();
+  if (current?.payload_json === payload) return { changed: false };
+  if ((current?.fetched_at || null) !== version) throw fail2("Order of Play changed during collection.", 409);
+  await requireWtargStorage(db, env, storageCharge(payloadBytes(payload)));
+  const result = await db.prepare(`INSERT INTO wta_snapshots(kind,scope,payload_json,fetched_at) VALUES(?,?,?,?)
+        ON CONFLICT(kind,scope) DO UPDATE SET payload_json=excluded.payload_json,fetched_at=excluded.fetched_at
+        WHERE wta_snapshots.fetched_at=?`).bind(KIND7, SCOPE, payload, new Date(now).toISOString(), version).run();
+  if (result.meta?.changes !== 1) throw fail2("Order of Play changed during collection.", 409);
+  return { changed: true };
+}
+
 // wtarg-store.mjs
 var ID = /^[a-f0-9]{64}$/;
 var RESOURCE = /^(?:bootstrap|identities|history|rankings-latest|rankings-\d{4})$/;
@@ -5123,6 +5207,7 @@ var encoder3 = new TextEncoder();
 var object3 = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
 var digest = async (text4) => Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", encoder3.encode(text4)))).map((value) => value.toString(16).padStart(2, "0")).join("");
 function getWtargRoute(pathname) {
+  if (pathname === "/wtarg/v1/order-of-play") return { orderOfPlay: true };
   if (["/wtarg/v1/itf-calendar", "/wtarg/v1/itf-entries"].includes(pathname)) return { itfCalendarEntries: true };
   if (pathname === "/wtarg/v1/itf-profiles") return { itfProfiles: true };
   if (pathname === "/wtarg/v1/bjkc-results") return { bjkc: true };
@@ -5213,14 +5298,17 @@ async function wtargDataResponse(request, env, headers = {}, ctx) {
   try {
     if (route.liveDraw) return await liveDrawResponse(request, env, headers, route.liveDraw, ctx);
     if (route.itfCalendarEntries) return await itfCalendarEntriesResponse(request, env, headers);
-    if (route.itfProfiles || route.bjkc || route.rankingStrength || route.wtnScores) {
+    if (route.itfProfiles || route.bjkc || route.rankingStrength || route.wtnScores || route.orderOfPlay) {
       const cache = globalThis.caches?.default;
       const { origin, pathname } = new URL(request.url);
       const key = new Request(origin + pathname);
       const cached = await cache?.match(key).catch(() => void 0);
       if (cached) return new Response(cached.body, { headers: { ...headers, "Content-Type": "application/json" } });
       let response;
-      if (route.wtnScores) response = await wtnScoreResponse(env, route.wtnScores, headers);
+      if (route.orderOfPlay) {
+        const schedule = await readOrderOfPlay(env.ENTRY_LISTS_DB);
+        response = json3(schedule, schedule.snapshot ? 200 : 404);
+      } else if (route.wtnScores) response = await wtnScoreResponse(env, route.wtnScores, headers);
       else if (route.rankingStrength) response = await rankingStrengthResponse(env.ENTRY_LISTS_DB, route.rankingStrength, headers);
       else response = await (route.itfProfiles ? itfProfileResponse : bjkcSourceResponse)(env, headers);
       if (response.ok && cache && ctx) ctx.waitUntil(cache.put(key, new Response(response.clone().body, {
@@ -5294,7 +5382,7 @@ var RETIRABLE = /* @__PURE__ */ new Set([
   "wtarg_source_state"
 ]);
 var JOB_KEY = "wtarg:collector:global";
-var KIND7 = "wtarg:delta_journal";
+var KIND8 = "wtarg:delta_journal";
 var MAX_JOURNAL_BYTES = 20 * 1024 * 1024;
 var object4 = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
 var hash2 = async (value) => [...new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value)))].map((byte) => byte.toString(16).padStart(2, "0")).join("");
@@ -5378,11 +5466,11 @@ async function batchStateAfterFailure(db, body, now, totals, checks) {
 }
 async function deltaJournal(db, jobId) {
   if (!/^[A-Za-z0-9-]{1,44}$/.test(jobId || "")) throw failure2("Invalid collector job identity.", 400);
-  const { results } = await db.prepare("SELECT scope,json_extract(payload_json,'$.batchId') AS batchId,json_extract(payload_json,'$.operationsHash') AS operationsHash FROM wta_snapshots WHERE kind=? AND scope>=? AND scope<? ORDER BY scope").bind(KIND7, jobId + ":", jobId + ";").all();
+  const { results } = await db.prepare("SELECT scope,json_extract(payload_json,'$.batchId') AS batchId,json_extract(payload_json,'$.operationsHash') AS operationsHash FROM wta_snapshots WHERE kind=? AND scope>=? AND scope<? ORDER BY scope").bind(KIND8, jobId + ":", jobId + ";").all();
   return results;
 }
 async function lastJournal(db, jobId) {
-  const row = await db.prepare("SELECT scope,payload_json FROM wta_snapshots WHERE kind=? AND scope>=? AND scope<? ORDER BY scope DESC LIMIT 1").bind(KIND7, jobId + ":", jobId + ";").first();
+  const row = await db.prepare("SELECT scope,payload_json FROM wta_snapshots WHERE kind=? AND scope>=? AND scope<? ORDER BY scope DESC LIMIT 1").bind(KIND8, jobId + ":", jobId + ";").first();
   return row ? { scope: row.scope, ...JSON.parse(row.payload_json) } : null;
 }
 async function totalsRow(db, jobId) {
@@ -5406,7 +5494,7 @@ async function applyDelta(db, body, now = Date.now(), approvedBudget = null) {
   if (!Number.isInteger(body.batchId) || body.batchId < 0 || body.batchId > 9999 || !Array.isArray(body.operations) || body.operations.length < 1 || body.operations.length > 8 || new TextEncoder().encode(json(body.operations)).length > 9e5) throw failure2("Invalid canonical batch.", 400);
   const operationsHash = await hash2(json(body.operations));
   const scope = journalScope(body.jobId, body.batchId);
-  const saved = await db.prepare("SELECT payload_json FROM wta_snapshots WHERE kind=? AND scope=?").bind(KIND7, scope).first();
+  const saved = await db.prepare("SELECT payload_json FROM wta_snapshots WHERE kind=? AND scope=?").bind(KIND8, scope).first();
   if (saved) {
     if (JSON.parse(saved.payload_json).operationsHash !== operationsHash) throw failure2("Canonical batch content changed.");
     return { applied: false, batchId: body.batchId };
@@ -5446,7 +5534,7 @@ async function applyDelta(db, body, now = Date.now(), approvedBudget = null) {
     const schema = schemas.get(operation.table);
     statements.push(mutation(db, operation.table, schema, operation.after, operation.key));
   }
-  statements.push(db.prepare("INSERT INTO wta_snapshots(kind,scope,payload_json,fetched_at,expires_at) VALUES(?,?,?,?,NULL)").bind(KIND7, scope, payload, new Date(now).toISOString()));
+  statements.push(db.prepare("INSERT INTO wta_snapshots(kind,scope,payload_json,fetched_at,expires_at) VALUES(?,?,?,?,NULL)").bind(KIND8, scope, payload, new Date(now).toISOString()));
   statements.push(writeTotals(db, body.jobId, {
     batches: totals.batches + 1,
     bytes: totals.bytes + payloadBytes2,
@@ -5493,7 +5581,7 @@ async function rollbackDelta(db, body, now = Date.now()) {
   }
   const checks = rowChecks(last.operations, schemas, "after");
   const statements = [guardBatch(db, body, now, last.scope, totals, checks), ...mutations];
-  statements.push(db.prepare("DELETE FROM wta_snapshots WHERE kind=? AND scope=?").bind(KIND7, last.scope));
+  statements.push(db.prepare("DELETE FROM wta_snapshots WHERE kind=? AND scope=?").bind(KIND8, last.scope));
   statements.push(writeTotals(db, body.jobId, {
     batches: totals.batches - 1,
     bytes: totals.bytes - payloadBytes2,
@@ -5598,14 +5686,14 @@ var PROTECTED = /* @__PURE__ */ new Set([
   "captains.csv",
   "national_team_order.csv"
 ]);
-function fail2(message, status = 400) {
+function fail3(message, status = 400) {
   const error = new Error(message);
   error.status = status;
   throw error;
 }
 function json2(value) {
   const text4 = JSON.stringify(value);
-  if (bytes2(text4) > 19e5) fail2("Collector payload exceeds its storage limit.");
+  if (bytes2(text4) > 19e5) fail3("Collector payload exceeds its storage limit.");
   return text4;
 }
 var snapshot2 = (db, kind, scope = "global") => db.prepare("SELECT payload_json FROM wta_snapshots WHERE kind=? AND scope=?").bind(kind, scope).first();
@@ -5633,18 +5721,19 @@ async function immutablePut(db, kind, scope, value, body, now) {
   const existing = await snapshot2(db, kind, scope);
   const text4 = json2(value);
   if (existing) {
-    if (existing.payload_json !== text4) fail2("Immutable collector content already has different bytes.", 409);
+    if (existing.payload_json !== text4) fail3("Immutable collector content already has different bytes.", 409);
     return false;
   }
   await db.prepare("INSERT INTO wta_snapshots(kind,scope,payload_json,fetched_at,expires_at) SELECT ?,?,?,?,NULL WHERE " + fence2 + " ON CONFLICT(kind,scope) DO NOTHING").bind(kind, scope, text4, iso6(now), ...fenceValues2(body, now)).run();
   const saved = await snapshot2(db, kind, scope);
-  if (!saved || saved.payload_json !== text4) fail2("The collector lease changed while saving content.", 409);
+  if (!saved || saved.payload_json !== text4) fail3("The collector lease changed while saving content.", 409);
   return true;
 }
 function getWtargCollectorRoute(pathname) {
   if (pathname === "/wtarg/v1/status") return { operation: "status", method: "GET", public: true };
   if (pathname === "/wtarg/internal/v1/write-budget") return { operation: "write-budget", method: "GET", public: false };
   if (pathname === "/wtarg/internal/v1/itf-request-audit") return { operation: "itf-request-audit", method: "POST", public: false };
+  if (pathname === "/wtarg/internal/v1/order-of-play") return { operation: "order-of-play", method: "GET, POST", public: false };
   if (pathname === "/wtarg/internal/v1/tournament-source-baselines") {
     return { operation: "tournament-source-baselines", method: "POST", public: false };
   }
@@ -5660,10 +5749,10 @@ function getWtargCollectorRoute(pathname) {
   };
 }
 async function readBody(request) {
-  if (!request.headers.get("Content-Type")?.toLowerCase().startsWith("application/json")) fail2("Expected a JSON collector request.", 415);
-  if (Number(request.headers.get("Content-Length")) > BODY_LIMIT) fail2("Collector request is too large.", 413);
+  if (!request.headers.get("Content-Type")?.toLowerCase().startsWith("application/json")) fail3("Expected a JSON collector request.", 415);
+  if (Number(request.headers.get("Content-Length")) > BODY_LIMIT) fail3("Collector request is too large.", 413);
   const reader = request.body?.getReader();
-  if (!reader) fail2("A collector JSON body is required.");
+  if (!reader) fail3("A collector JSON body is required.");
   const chunks = [];
   let size = 0;
   while (true) {
@@ -5672,7 +5761,7 @@ async function readBody(request) {
     size += value.byteLength;
     if (size > BODY_LIMIT) {
       await reader.cancel();
-      fail2("Collector request is too large.", 413);
+      fail3("Collector request is too large.", 413);
     }
     chunks.push(value);
   }
@@ -5684,18 +5773,18 @@ async function readBody(request) {
   }
   try {
     const body = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(raw));
-    if (!object5(body)) fail2("Expected a collector object.");
+    if (!object5(body)) fail3("Expected a collector object.");
     return body;
   } catch {
-    fail2("Invalid collector JSON.");
+    fail3("Invalid collector JSON.");
   }
 }
 async function authorized(request, env) {
-  if (request.headers.has("Origin")) fail2("Collector credentials are not accepted from a browser origin.", 403);
-  if (typeof env.WTARG_COLLECTOR_TOKEN !== "string" || env.WTARG_COLLECTOR_TOKEN.length < 32) fail2("Collector access is not configured.", 503);
+  if (request.headers.has("Origin")) fail3("Collector credentials are not accepted from a browser origin.", 403);
+  if (typeof env.WTARG_COLLECTOR_TOKEN !== "string" || env.WTARG_COLLECTOR_TOKEN.length < 32) fail3("Collector access is not configured.", 503);
   const bearer = request.headers.get("Authorization") || "";
   if (!bearer.startsWith("Bearer ") || await hash3(bearer.slice(7)) !== await hash3(env.WTARG_COLLECTOR_TOKEN)) {
-    fail2("Collector authentication failed.", 401);
+    fail3("Collector authentication failed.", 401);
   }
 }
 async function currentSource(db) {
@@ -5743,33 +5832,33 @@ async function initialize(db) {
   ]);
 }
 async function activeJob(db, body, now, allowRepair = false) {
-  if (!JOB_ID.test(body.jobId || "") || !JOB_ID.test(body.leaseToken || "")) fail2("Invalid collector job identity.");
+  if (!JOB_ID.test(body.jobId || "") || !JOB_ID.test(body.leaseToken || "")) fail3("Invalid collector job identity.");
   const row = await jobRow(db), state = parsed(row);
-  if (!row || state?.jobId !== body.jobId || row.lease_token !== body.leaseToken || row.lease_until <= now || row.job_expires_at <= now || row.status !== "running") fail2("Collector lease expired or changed.", 409);
-  if (!allowRepair && state.phase === "repairing") fail2("The previous normalized update must be restored before collecting.", 409);
+  if (!row || state?.jobId !== body.jobId || row.lease_token !== body.leaseToken || row.lease_until <= now || row.job_expires_at <= now || row.status !== "running") fail3("Collector lease expired or changed.", 409);
+  if (!allowRepair && state.phase === "repairing") fail3("The previous normalized update must be restored before collecting.", 409);
   const source = await currentSource(db);
-  if (source?.sourceVersion !== state.baseSourceVersion) fail2("The saved collector source changed.", 409);
+  if (source?.sourceVersion !== state.baseSourceVersion) fail3("The saved collector source changed.", 409);
   return { row, state, source };
 }
 async function tournamentSourceBaselines(db, body, now) {
   await activeJob(db, body, now);
   const { keys } = body;
   if (!Array.isArray(keys) || keys.length < 1 || keys.length > 32 || keys.some((key) => !Array.isArray(key) || key.length !== 2 || key.some((value) => typeof value !== "string" || !value))) {
-    fail2("Invalid tournament source keys.");
+    fail3("Invalid tournament source keys.");
   }
   const filter = "FROM wtarg_tournament_sources WHERE (source,source_event_key) IN (SELECT json_extract(value,'$[0]'),json_extract(value,'$[1]') FROM json_each(?))";
-  const [{ results: rows }, { results: tournaments }] = await db.batch([
+  const [{ results: rows2 }, { results: tournaments }] = await db.batch([
     db.prepare("SELECT * " + filter).bind(json2(keys)),
     db.prepare("SELECT * FROM wtarg_tournaments WHERE tournament_key IN (SELECT tournament_key " + filter + ")").bind(json2(keys))
   ]);
-  const result = { rows, tournaments };
-  if (payloadBytes(result) > BODY_LIMIT) fail2("Tournament source baselines exceed the bounded response size.", 413);
+  const result = { rows: rows2, tournaments };
+  if (payloadBytes(result) > BODY_LIMIT) fail3("Tournament source baselines exceed the bounded response size.", 413);
   return result;
 }
 function collectorWriteBudget(env, now, websiteOnly = false) {
   const limit = Number(env.WTARG_DAILY_WRITE_BUDGET || DEFAULT_COLLECTOR_WRITE_BUDGET);
   if (!Number.isInteger(limit) || limit < 1e3 || limit > DEFAULT_COLLECTOR_WRITE_BUDGET) {
-    fail2("Collector write budget is not configured safely.", 503);
+    fail3("Collector write budget is not configured safely.", 503);
   }
   if (limit === DEFAULT_COLLECTOR_WRITE_BUDGET && writeBudgetScope(now) === "write-budget:2026-12-14") {
     return 83e3;
@@ -5785,7 +5874,7 @@ async function writeBudgetStatus(db, env, now) {
   const scope = writeBudgetScope(now);
   const row = await db.prepare("SELECT payload_json FROM wtarg_source_state WHERE source=? AND scope=?").bind(CONTROL, scope).first();
   const reserved = row ? parsed(row)?.reserved : 0;
-  if (!Number.isSafeInteger(reserved) || reserved < 0) fail2("Collector write reserve could not be verified.", 503);
+  if (!Number.isSafeInteger(reserved) || reserved < 0) fail3("Collector write reserve could not be verified.", 503);
   return { utcDate: iso6(now).slice(0, 10), limit, reserved, remaining: Math.max(0, limit - reserved) };
 }
 function deltaWriteReservation(operations, batches) {
@@ -5796,11 +5885,11 @@ async function reserveWrites(db, body, count, env, now, { required = count, webs
   const scope = writeBudgetScope(now);
   await db.prepare("INSERT OR IGNORE INTO wtarg_source_state(source,scope,payload_json) SELECT ?,?,? WHERE " + fence2).bind(CONTROL, scope, '{"reserved":0}', ...fenceValues2(body, now)).run();
   const reserved = await db.prepare("UPDATE wtarg_source_state SET payload_json=json_set(payload_json,'$.reserved',COALESCE(json_extract(payload_json,'$.reserved'),0)+?) WHERE source=? AND scope=? AND COALESCE(json_extract(payload_json,'$.reserved'),0)+?<=? AND " + fence2 + " RETURNING payload_json").bind(count, CONTROL, scope, required, limit, ...fenceValues2(body, now)).first();
-  if (!reserved) fail2("The collector's daily write reserve is exhausted; saved data was kept.", 429);
+  if (!reserved) fail3("The collector's daily write reserve is exhausted; saved data was kept.", 429);
 }
 async function claim(db, env, body, now) {
-  if (!(await statusState(db, env, now)).enabled) fail2("An approved source checkpoint and enabled collector are required.", 409);
-  if ([body.websiteOnly, body.itfOnly].some((value) => value !== void 0 && typeof value !== "boolean") || body.websiteOnly && body.itfOnly) fail2("Invalid collection purpose.");
+  if (!(await statusState(db, env, now)).enabled) fail3("An approved source checkpoint and enabled collector are required.", 409);
+  if ([body.websiteOnly, body.itfOnly].some((value) => value !== void 0 && typeof value !== "boolean") || body.websiteOnly && body.itfOnly) fail3("Invalid collection purpose.");
   await initialize(db);
   const [row, gate, source, current, sourcePointer] = await Promise.all([
     jobRow(db),
@@ -5868,14 +5957,14 @@ async function validateSource(manifest) {
   if (!object5(manifest) || manifest.schemaVersion !== 1 || !HASH2.test(manifest.sourceVersion) || !files || !/^[a-f0-9]{40}$/.test(manifest.sourceRevision || "") || !Array.isArray(manifest.files) || manifest.files.length !== files.size || manifest.normalizedAt !== void 0 && !timestamp(manifest.normalizedAt) || manifest.capturedAt !== void 0 && !timestamp(manifest.capturedAt) || manifest.matchHistorySince !== void 0 && (!historyTimestamp(manifest.matchHistorySince) || !historyTimestamp(manifest.capturedAt) || historyInstant(manifest.matchHistorySince) > historyInstant(manifest.capturedAt)) || manifest.gitIdentityHash !== void 0 && !HASH2.test(manifest.gitIdentityHash) || manifest.tournamentHistory !== void 0 && !validTournamentHistory(manifest.tournamentHistory) || manifest.rankingAssets !== void 0 && !validRankingAssetRef(manifest.rankingAssets) || manifest.calendarPositions !== void 0 && (!object5(manifest.calendarPositions) || Object.keys(manifest.calendarPositions).length > 1e4 || Object.entries(manifest.calendarPositions).some(
     ([key, index]) => !/^(?:wta:[0-9]{1,15}:[0-9]{4}|w-itf-[a-z]{3}-[0-9]{4}-[0-9]{3})(?::[0-9]{1,4})?$/.test(key) || !Number.isSafeInteger(index) || index < 0 || index >= 1e4
   )) || manifest.stableEntryLists !== void 0 && (!Array.isArray(manifest.stableEntryLists) || manifest.stableEntryLists.length > 1e4 || new Set(manifest.stableEntryLists).size !== manifest.stableEntryLists.length || manifest.stableEntryLists.some((key) => typeof key !== "string" || !/^[^\x00-\x1f]{1,300}$/u.test(key))) || manifest.summarizedItfEntryLists !== void 0 && (!Array.isArray(manifest.summarizedItfEntryLists) || manifest.summarizedItfEntryLists.length > 1e4 || new Set(manifest.summarizedItfEntryLists).size !== manifest.summarizedItfEntryLists.length || manifest.summarizedItfEntryLists.some((key) => typeof key !== "string" || !/^w-itf-[a-z]{3}-[0-9]{4}-[0-9]{1,6}$/i.test(key))) || manifest.identityPatchRevision !== void 0 && (!/^[a-f0-9]{40}$/.test(manifest.identityPatchRevision) || manifest.identityPatchRevision !== manifest.sourceRevision) || manifest.canonicalKeyOverrides !== void 0 && (!object5(manifest.canonicalKeyOverrides) || Object.keys(manifest.canonicalKeyOverrides).length > 1e4 || Object.entries(manifest.canonicalKeyOverrides).some(([key, value]) => !key.length || key.length > 200 || /[\x00-\x1f]/.test(key) || typeof value !== "string" || !value.length || value.length > 200 || /[\x00-\x1f]/.test(value))) || manifest.rankingCheckpointWeeks !== void 0 && (!object5(manifest.rankingCheckpointWeeks) || Object.keys(manifest.rankingCheckpointWeeks).length > 1e4 || Object.entries(manifest.rankingCheckpointWeeks).some(([key, value]) => !day5(key) || !HASH2.test(value)))) {
-    fail2("Invalid collector source manifest.");
+    fail3("Invalid collector source manifest.");
   }
   const overrides = new Map(Object.entries(manifest.canonicalKeyOverrides || {})), complete = /* @__PURE__ */ new Set();
   for (const start of overrides.keys()) {
     let current = start;
     const visited = /* @__PURE__ */ new Set();
     while (overrides.has(current) && !complete.has(current)) {
-      if (visited.has(current)) fail2("Canonical key override metadata contains a cycle.");
+      if (visited.has(current)) fail3("Canonical key override metadata contains a cycle.");
       visited.add(current);
       current = overrides.get(current);
     }
@@ -5884,66 +5973,66 @@ async function validateSource(manifest) {
   const seen = /* @__PURE__ */ new Set();
   let raw = 0, compressed = 0;
   for (const file of manifest.files) {
-    if (!object5(file) || !files.has(file.name) || seen.has(file.name) || !HASH2.test(file.rawSha256) || !HASH2.test(file.gzipSha256) || file.storage !== void 0 && !["d1", "ranking-assets"].includes(file.storage) || file.storage === "ranking-assets" && !RANKING_SOURCE_FILES.has(file.name) || !Number.isInteger(file.rawBytes) || file.rawBytes < 1 || file.rawBytes > 128 * 1024 * 1024 || !Number.isInteger(file.gzipBytes) || file.gzipBytes < 20 || file.gzipBytes > 96 * 1024 * 1024 || !Array.isArray(file.parts) || !file.parts.length || file.parts.length > 1024 || file.parts.some((part) => !object5(part) || !HASH2.test(part.sha256) || !Number.isInteger(part.bytes) || part.bytes < 1 || part.bytes > 196608) || file.parts.reduce((sum, part) => sum + part.bytes, 0) !== file.gzipBytes) fail2("Invalid source file descriptor.");
+    if (!object5(file) || !files.has(file.name) || seen.has(file.name) || !HASH2.test(file.rawSha256) || !HASH2.test(file.gzipSha256) || file.storage !== void 0 && !["d1", "ranking-assets"].includes(file.storage) || file.storage === "ranking-assets" && !RANKING_SOURCE_FILES.has(file.name) || !Number.isInteger(file.rawBytes) || file.rawBytes < 1 || file.rawBytes > 128 * 1024 * 1024 || !Number.isInteger(file.gzipBytes) || file.gzipBytes < 20 || file.gzipBytes > 96 * 1024 * 1024 || !Array.isArray(file.parts) || !file.parts.length || file.parts.length > 1024 || file.parts.some((part) => !object5(part) || !HASH2.test(part.sha256) || !Number.isInteger(part.bytes) || part.bytes < 1 || part.bytes > 196608) || file.parts.reduce((sum, part) => sum + part.bytes, 0) !== file.gzipBytes) fail3("Invalid source file descriptor.");
     seen.add(file.name);
     raw += file.rawBytes;
     compressed += file.gzipBytes;
   }
   const external = manifest.files.filter((file) => file.storage === "ranking-assets");
-  if (external.length && (external.length !== RANKING_SOURCE_FILES.size || !validRankingAssetRef(manifest.rankingAssets)) || !external.length && manifest.rankingAssets !== void 0) fail2("Ranking recovery files need a complete immutable asset reference.");
+  if (external.length && (external.length !== RANKING_SOURCE_FILES.size || !validRankingAssetRef(manifest.rankingAssets)) || !external.length && manifest.rankingAssets !== void 0) fail3("Ranking recovery files need a complete immutable asset reference.");
   const fingerprints = [...manifest.files].sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0).map((file) => ({ name: file.name, bytes: file.rawBytes, sha256: file.rawSha256 }));
-  if (raw !== manifest.totalRawBytes || compressed !== manifest.totalGzipBytes || raw > 256 * 1024 * 1024 || compressed > 96 * 1024 * 1024 || await hash3(JSON.stringify(fingerprints)) !== manifest.sourceVersion) fail2("Source manifest totals or identity do not match.");
+  if (raw !== manifest.totalRawBytes || compressed !== manifest.totalGzipBytes || raw > 256 * 1024 * 1024 || compressed > 96 * 1024 * 1024 || await hash3(JSON.stringify(fingerprints)) !== manifest.sourceVersion) fail3("Source manifest totals or identity do not match.");
   return manifest;
 }
 async function validateReleasePlan(db, env, body, source, state) {
   if (!validWtargManifest(body.manifest, body.manifest?.releaseId) || Object.values(body.manifest.resources).reduce((total, resource) => total + resource.parts.length, 0) > 2048) {
-    fail2("Invalid or oversized public release.");
+    fail3("Invalid or oversized public release.");
   }
   if (!["bootstrap", "identities", "history", "rankings-latest"].every((name) => body.manifest.resources[name])) {
-    fail2("The public release is missing an existing website section.");
+    fail3("The public release is missing an existing website section.");
   }
   const sourceManifest = await validateSource(body.sourceManifest);
-  if (body.manifest.sourceVersion !== sourceManifest.sourceVersion) fail2("Public release and source checkpoint differ.");
+  if (body.manifest.sourceVersion !== sourceManifest.sourceVersion) fail3("Public release and source checkpoint differ.");
   if (source.summarizedItfEntryLists !== void 0 && sourceManifest.summarizedItfEntryLists === void 0) {
-    fail2("ITF entry summaries must remain in the accepted checkpoint.", 409);
+    fail3("ITF entry summaries must remain in the accepted checkpoint.", 409);
   }
   if (source.calendarPositions !== void 0 && json2(source.calendarPositions) !== json2(sourceManifest.calendarPositions)) {
-    fail2("Calendar positions must remain in the accepted checkpoint.", 409);
+    fail3("Calendar positions must remain in the accepted checkpoint.", 409);
   }
   if ((sourceManifest.inventoryVersion ?? 1) < (source.inventoryVersion ?? 1)) {
-    fail2("Retired source files cannot be reintroduced by a collector update.", 409);
+    fail3("Retired source files cannot be reintroduced by a collector update.", 409);
   }
   if (sourceManifest.identityPatchRevision && env.WTARG_AUTHORED_REVISION !== sourceManifest.identityPatchRevision) {
-    fail2("A reviewed identity correction requires approval of its exact Git revision.", 409);
+    fail3("A reviewed identity correction requires approval of its exact Git revision.", 409);
   }
   const oldFiles = new Map(source.files.map((file) => [file.name, file.rawSha256]));
   const nextFiles = new Map(sourceManifest.files.map((file) => [file.name, file.rawSha256]));
   const changedAuthored = [...PROTECTED].some((name) => oldFiles.get(name) !== nextFiles.get(name));
   if (changedAuthored && env.WTARG_AUTHORED_REVISION !== sourceManifest.sourceRevision) {
-    fail2("Authored configuration changed; approve its Git revision before publishing collector data.", 409);
+    fail3("Authored configuration changed; approve its Git revision before publishing collector data.", 409);
   }
   const base = state.baseReleaseId && await acceptedWtargManifest(db, state.baseReleaseId);
   try {
     await validateRankingAssets(env, body.manifest, sourceManifest);
   } catch {
-    fail2("Ranking assets could not be verified against the release plan.", 409);
+    fail3("Ranking assets could not be verified against the release plan.", 409);
   }
   try {
     validateWtargResourceBackings(db, body.manifest, base);
   } catch {
-    fail2("Resource references must match the accepted base release.", 409);
+    fail3("Resource references must match the accepted base release.", 409);
   }
   return sourceManifest;
 }
 function deltaBudget(value) {
   if (!object5(value) || Object.keys(value).some((key) => !["operations", "batches", "bytes"].includes(key)) || ![value.operations, value.batches, value.bytes].every(Number.isSafeInteger) || value.operations < 0 || value.operations > 8e4 || value.batches < 0 || value.batches > 1e4 || value.bytes < 0 || value.bytes > 24 * 1024 * 1024 || (value.batches === 0 ? value.operations !== 0 || value.bytes !== 0 : value.operations < value.batches || value.operations > value.batches * 8 || value.bytes < value.operations)) {
-    fail2("Invalid normalized storage budget.");
+    fail3("Invalid normalized storage budget.");
   }
   return value;
 }
 async function updatePlan(db, body) {
   const plan = parsed(await snapshot2(db, "wtarg:collector_preflight", body.jobId));
-  if (!plan) fail2("Approve the bounded storage plan before saving collector data.", 409);
+  if (!plan) fail3("Approve the bounded storage plan before saving collector data.", 409);
   return plan;
 }
 async function storageProjection(db, manifest, sourceManifest, budget) {
@@ -5958,7 +6047,7 @@ async function storageProjection(db, manifest, sourceManifest, budget) {
   const parts = [];
   for (const [name, resource] of Object.entries(manifest.resources)) if (resource.storage === "d1" && !resource.d1ReleaseId) {
     resource.parts.forEach((part, index) => {
-      if (part.storedBytes !== void 0 && part.storedBytes < part.bytes + 11) fail2("Invalid stored resource size.");
+      if (part.storedBytes !== void 0 && part.storedBytes < part.bytes + 11) fail3("Invalid stored resource size.");
       parts.push({ scope: `${manifest.releaseId}:${name}:${index}`, ...part });
     });
   }
@@ -6006,15 +6095,15 @@ async function preflight(db, env, body, now) {
   const old = parsed(await snapshot2(db, "wtarg:collector_preflight", body.jobId));
   if (old) {
     if (json2({ manifest: old.manifest, sourceManifest: old.sourceManifest, deltaBudget: old.deltaBudget }) !== json2(core)) {
-      fail2("The approved collector storage plan cannot be replaced.", 409);
+      fail3("The approved collector storage plan cannot be replaced.", 409);
     }
     return { approved: true, unchanged: true, ...old.projection };
   }
   const cleanup = parsed(await snapshot2(db, "wtarg:collector_gc"));
   if (!cleanup?.complete || cleanup.jobId !== body.jobId || cleanup.leaseHash !== await hash3(body.leaseToken) || cleanup.readReleaseId !== state.baseReleaseId || cleanup.checkpointId !== state.baseCheckpointId) {
-    fail2("Complete a guarded cleanup sweep before preparing collector data.", 409);
+    fail3("Complete a guarded cleanup sweep before preparing collector data.", 409);
   }
-  if ((await deltaSummary(db, body.jobId)).batches) fail2("Recover pending normalized changes before preparing another plan.", 409);
+  if ((await deltaSummary(db, body.jobId)).batches) fail3("Recover pending normalized changes before preparing another plan.", 409);
   const projection = await storageProjection(db, body.manifest, sourceManifest, budget);
   let capacity;
   try {
@@ -6029,10 +6118,10 @@ async function preflight(db, env, body, now) {
 }
 async function stage(db, env, body, now) {
   const { source, state } = await activeJob(db, body, now);
-  if (!Number.isInteger(body.expectedBatches) || body.expectedBatches < 0 || body.expectedBatches > 1e4 || !Array.isArray(body.deltaHashes) || body.deltaHashes.length !== body.expectedBatches || body.deltaHashes.some((value2) => !HASH2.test(value2))) fail2("Invalid normalized batch count.");
+  if (!Number.isInteger(body.expectedBatches) || body.expectedBatches < 0 || body.expectedBatches > 1e4 || !Array.isArray(body.deltaHashes) || body.deltaHashes.length !== body.expectedBatches || body.deltaHashes.some((value2) => !HASH2.test(value2))) fail3("Invalid normalized batch count.");
   const sourceManifest = await validateReleasePlan(db, env, body, source, state);
   const plan = await updatePlan(db, body);
-  if (json2(body.manifest) !== json2(plan.manifest) || json2(sourceManifest) !== json2(plan.sourceManifest) || body.expectedBatches !== plan.deltaBudget.batches) fail2("The staged data differs from its approved storage plan.", 409);
+  if (json2(body.manifest) !== json2(plan.manifest) || json2(sourceManifest) !== json2(plan.sourceManifest) || body.expectedBatches !== plan.deltaBudget.batches) fail3("The staged data differs from its approved storage plan.", 409);
   const value = {
     manifest: body.manifest,
     sourceManifest,
@@ -6041,13 +6130,13 @@ async function stage(db, env, body, now) {
   };
   const existing = await snapshot2(db, "wtarg:collector_stage", body.jobId);
   if (existing) {
-    if (existing.payload_json !== json2(value)) fail2("The staged collector data cannot be replaced.", 409);
+    if (existing.payload_json !== json2(value)) fail3("The staged collector data cannot be replaced.", 409);
     return { staged: true, unchanged: true };
   }
   const journal = await journalState(db, body.jobId);
   const totals = await deltaSummary(db, body.jobId);
   if (journal.entries.length !== body.expectedBatches || journal.entries.some((entry, index) => entry.operationsHash !== body.deltaHashes[index]) || totals.operations !== plan.deltaBudget.operations || totals.operationBytes > plan.deltaBudget.bytes) {
-    fail2("The staged normalized plan differs from its applied journal.", 409);
+    fail3("The staged normalized plan differs from its applied journal.", 409);
   }
   await requireWtargStorage(db, env, storageCharge(payloadBytes(value), 2));
   await reserveWrites(db, body, 4, env, now, { websiteOnly: state.websiteOnly });
@@ -6056,22 +6145,22 @@ async function stage(db, env, body, now) {
 }
 async function savedStage(db, body) {
   const value = parsed(await snapshot2(db, "wtarg:collector_stage", body.jobId));
-  if (!value) fail2("Stage the collector manifests first.", 409);
+  if (!value) fail3("Stage the collector manifests first.", 409);
   return value;
 }
 async function uploadPart(db, env, body, now) {
   const { state } = await activeJob(db, body, now);
   const stage2 = await savedStage(db, body), resource = stage2.manifest.resources[body.resource];
-  if (resource?.storage !== "d1" || resource.d1ReleaseId || !Number.isInteger(body.index) || !resource.parts[body.index] || typeof body.text !== "string") fail2("Unknown D1 resource part.");
+  if (resource?.storage !== "d1" || resource.d1ReleaseId || !Number.isInteger(body.index) || !resource.parts[body.index] || typeof body.text !== "string") fail3("Unknown D1 resource part.");
   const expected = resource.parts[body.index];
-  if (bytes2(body.text) > PART_LIMIT || bytes2(body.text) !== expected.bytes || await hash3(body.text) !== expected.sha256) fail2("Resource part checksum or size is invalid.");
+  if (bytes2(body.text) > PART_LIMIT || bytes2(body.text) !== expected.bytes || await hash3(body.text) !== expected.sha256) fail3("Resource part checksum or size is invalid.");
   const textBytes = payloadBytes({ text: body.text });
-  if (expected.storedBytes !== void 0 && expected.storedBytes !== textBytes) fail2("Stored resource size differs from its approved plan.");
+  if (expected.storedBytes !== void 0 && expected.storedBytes !== textBytes) fail3("Stored resource size differs from its approved plan.");
   const scope = `${stage2.manifest.releaseId}:${body.resource}:${body.index}`;
   const existing = await snapshot2(db, "wtarg:read_part", scope);
-  if (existing && existing.payload_json !== json2({ text: body.text })) fail2("Immutable resource part already differs.", 409);
+  if (existing && existing.payload_json !== json2({ text: body.text })) fail3("Immutable resource part already differs.", 409);
   const meta = await snapshot2(db, "wtarg:read_part_meta", scope);
-  if (meta && meta.payload_json !== json2(expected)) fail2("Immutable resource receipt already differs.", 409);
+  if (meta && meta.payload_json !== json2(expected)) fail3("Immutable resource receipt already differs.", 409);
   if (existing && meta) return { saved: true, unchanged: true };
   await requireWtargStorage(db, env, storageCharge((existing ? 0 : textBytes) + (meta ? 0 : payloadBytes(expected)), Number(!existing) + Number(!meta)));
   await reserveWrites(db, body, 4, env, now, { websiteOnly: state.websiteOnly });
@@ -6082,22 +6171,22 @@ async function uploadPart(db, env, body, now) {
   return { saved: true };
 }
 function decodeBase64(value) {
-  if (typeof value !== "string" || value.length > 35e4 || !/^[A-Za-z0-9+/]*={0,2}$/.test(value)) fail2("Invalid compressed source blob.");
+  if (typeof value !== "string" || value.length > 35e4 || !/^[A-Za-z0-9+/]*={0,2}$/.test(value)) fail3("Invalid compressed source blob.");
   let raw;
   try {
     raw = atob(value);
   } catch {
-    fail2("Invalid compressed source blob.");
+    fail3("Invalid compressed source blob.");
   }
-  if (btoa(raw) !== value) fail2("Source blob must use canonical base64.");
+  if (btoa(raw) !== value) fail3("Source blob must use canonical base64.");
   return Uint8Array.from(raw, (character) => character.charCodeAt(0));
 }
 async function uploadBlob(db, env, body, blobId, now) {
   const { state } = await activeJob(db, body, now);
   const value = decodeBase64(body.base64);
-  if (body.sha256 !== blobId || body.bytes !== value.byteLength || value.byteLength > 262144 || await hash3(value) !== blobId) fail2("Source blob checksum or size is invalid.");
+  if (body.sha256 !== blobId || body.bytes !== value.byteLength || value.byteLength > 262144 || await hash3(value) !== blobId) fail3("Source blob checksum or size is invalid.");
   const stage2 = await savedStage(db, body);
-  if (!stage2.sourceManifest.files.some((file) => file.storage !== "ranking-assets" && file.parts.some((part) => part.sha256 === blobId && part.bytes === value.byteLength))) fail2("Source blob is not a D1 part in the staged checkpoint.");
+  if (!stage2.sourceManifest.files.some((file) => file.storage !== "ranking-assets" && file.parts.some((part) => part.sha256 === blobId && part.bytes === value.byteLength))) fail3("Source blob is not a D1 part in the staged checkpoint.");
   const stored = { sha256: blobId, bytes: value.byteLength, base64: body.base64 };
   if (!await snapshot2(db, "wtarg:source_blob", blobId)) {
     await requireWtargStorage(db, env, storageCharge(payloadBytes(stored)));
@@ -6108,13 +6197,13 @@ async function uploadBlob(db, env, body, blobId, now) {
 }
 async function pace(db, body, now) {
   const { state } = await activeJob(db, body, now);
-  if (state.websiteOnly) fail2("A website publication cannot request provider access.", 409);
-  if (!["itf", "wta"].includes(body.provider) || !["api", "profile", "browser"].includes(body.kind)) fail2("Unknown provider pacing class.");
+  if (state.websiteOnly) fail3("A website publication cannot request provider access.", 409);
+  if (!["itf", "wta"].includes(body.provider) || !["api", "profile", "browser"].includes(body.kind)) fail3("Unknown provider pacing class.");
   const interval = body.provider === "wta" ? 1e3 : body.kind === "profile" ? 2e3 : 13e3;
   const source = "wtarg:pace", scope = body.provider;
   await db.prepare("INSERT OR IGNORE INTO wtarg_source_state(source,scope) SELECT ?,? WHERE " + fence2).bind(source, scope, ...fenceValues2(body, now)).run();
   if (body.backoffMs !== void 0) {
-    if (!Number.isInteger(body.backoffMs) || body.backoffMs < 1 || body.backoffMs > 3e5) fail2("Provider backoff is limited to five minutes.");
+    if (!Number.isInteger(body.backoffMs) || body.backoffMs < 1 || body.backoffMs > 3e5) fail3("Provider backoff is limited to five minutes.");
     await db.prepare("UPDATE wtarg_source_state SET backoff_until=max(backoff_until,?) WHERE source=? AND scope=? AND " + fence2).bind(now + body.backoffMs, source, scope, ...fenceValues2(body, now)).run();
     const held = await db.prepare("SELECT not_before,backoff_until FROM wtarg_source_state WHERE source=? AND scope=?").bind(source, scope).first();
     return { granted: false, waitMs: Math.max(1, Math.max(held.not_before, held.backoff_until) - now) };
@@ -6133,7 +6222,7 @@ async function pace(db, body, now) {
 }
 async function verifiedWtn(db, env, body, now) {
   await activeJob(db, body, now);
-  if (!Array.isArray(body.observations) || body.observations.length > 12) fail2("At most 12 singles observations are accepted.");
+  if (!Array.isArray(body.observations) || body.observations.length > 12) fail3("At most 12 singles observations are accepted.");
   let saved = 0;
   const parts = Object.fromEntries(new Intl.DateTimeFormat("en", { timeZone: "Europe/Madrid", year: "numeric", month: "2-digit", day: "2-digit" }).formatToParts(new Date(now)).map((part) => [part.type, part.value]));
   const today2 = `${parts.year}-${parts.month}-${parts.day}`;
@@ -6151,26 +6240,26 @@ async function verifiedWtn(db, env, body, now) {
       "no_wtn_checked_at",
       "last_profile_url"
     ]);
-    if (!/^800\d+$/.test(item?.playerId || "") || !object5(observation) || Object.keys(observation).some((key) => !allowed.has(key)) || bytes2(json2(observation)) > 6e3) fail2("Only verified singles profile observations are accepted.");
+    if (!/^800\d+$/.test(item?.playerId || "") || !object5(observation) || Object.keys(observation).some((key) => !allowed.has(key)) || bytes2(json2(observation)) > 6e3) fail3("Only verified singles profile observations are accepted.");
     const value = Number(observation.wtn);
     const negative = day5(observation.no_wtn_checked_at);
     const observed = observation.observed_on || (typeof observation.retrieved_at === "string" ? observation.retrieved_at.slice(0, 10) : "");
     const positive = observation.source === "profile" && typeof observation.wtn !== "boolean" && Number.isFinite(value) && value > 0 && value <= 40 && day5(observed) && (day5(observation.retrieved_at) || timestamp(observation.retrieved_at));
-    if (!positive && !negative) fail2("WTN observation provenance is incomplete.");
-    if (positive && observed > today2 || negative && observation.no_wtn_checked_at > today2) fail2("A verified profile observation cannot be dated in the future.");
+    if (!positive && !negative) fail3("WTN observation provenance is incomplete.");
+    if (positive && observed > today2 || negative && observation.no_wtn_checked_at > today2) fail3("A verified profile observation cannot be dated in the future.");
     let url;
     try {
       url = new URL(negative ? observation.last_profile_url : observation.profile_url);
     } catch {
-      fail2("A verified singles profile link is required.");
+      fail3("A verified singles profile link is required.");
     }
     if (url.protocol !== "https:" || !["www.itftennis.com", "www.world.tennis", "world.tennis"].includes(url.hostname) || url.username || url.password || url.search || url.hash || url.href.length > 500 || !new RegExp(`^/en/players/[a-z0-9-]+/${item.playerId}/[a-z]{2,3}/(?:wt/s/overview|jt/s)/?$`, "i").test(url.pathname)) {
-      fail2("The verified profile link is not an official singles player profile.");
+      fail3("The verified profile link is not an official singles player profile.");
     }
     const old = parsed(await snapshot2(db, "wtarg:verified_wtn", item.playerId));
     const previous = old?.observation || {};
     const observationFields = ["wtn", "source", "source_key", "profile_url", "retrieved_at", "observed_on"];
-    const priority = (record) => [String(record.observed_on || (record.source === "entry_list" ? "" : record.retrieved_at) || ""), record.source === "profile" ? "1" : "0"].join(":");
+    const priority = (record2) => [String(record2.observed_on || (record2.source === "entry_list" ? "" : record2.retrieved_at) || ""), record2.source === "profile" ? "1" : "0"].join(":");
     let merged = { ...previous, ...observation.name ? { name: observation.name } : {}, ...observation.country ? { country: observation.country } : {} };
     const hasPrior = Number(previous.wtn) > 0 && Number(previous.wtn) <= 40;
     if (!hasPrior || priority(observation) >= priority(previous)) {
@@ -6194,22 +6283,22 @@ async function verifiedWtn(db, env, body, now) {
 }
 async function heartbeat(db, body, now) {
   const { row, state } = await activeJob(db, body, now, true);
-  if (body.state !== void 0 && !["collecting", "publishing"].includes(body.state)) fail2("Unknown collector progress state.");
+  if (body.state !== void 0 && !["collecting", "publishing"].includes(body.state)) fail3("Unknown collector progress state.");
   const progress = safeMessage(body.progress) || state.progress || "";
   const renewed = await db.prepare("UPDATE wtarg_jobs SET lease_until=?,payload_json=json_set(payload_json,'$.phase',CASE WHEN json_extract(payload_json,'$.phase')='repairing' THEN 'repairing' ELSE ? END,'$.progress',?) WHERE job_key=? AND " + fence2 + " RETURNING lease_until").bind(Math.min(now + LEASE3, row.job_expires_at), body.state || state.phase, progress, JOB4, ...fenceValues2(body, now)).first();
-  if (!renewed) fail2("Collector lease expired or changed.", 409);
+  if (!renewed) fail3("Collector lease expired or changed.", 409);
   return { leaseUntil: renewed.lease_until };
 }
 async function finish(db, body, now) {
   const { state } = await activeJob(db, body, now, true);
   if (body.state === "unchanged" && state.itfOnly) {
-    if ((await journalState(db, body.jobId)).remaining) fail2("Unpublished changes require rollback.", 409);
+    if ((await journalState(db, body.jobId)).remaining) fail3("Unpublished changes require rollback.", 409);
     const next2 = { ...state, phase: "complete", progress: "Saved data is current." };
     const closed = await db.prepare("UPDATE wtarg_jobs SET status='complete',payload_json=?,error=NULL,lease_token=NULL,lease_until=0 WHERE job_key=? AND " + fence2 + " RETURNING status").bind(json2(next2), JOB4, ...fenceValues2(body, now)).first();
-    if (!closed) fail2("Collector lease expired or changed.", 409);
+    if (!closed) fail3("Collector lease expired or changed.", 409);
     return { needsRollback: false };
   }
-  if (!["failed", "partial"].includes(body.state)) fail2("Only a failed or partial collector is finished without publication.");
+  if (!["failed", "partial"].includes(body.state)) fail3("Only a failed or partial collector is finished without publication.");
   const journal = await journalState(db, body.jobId);
   const needsRollback = journal.remaining > 0;
   const next = {
@@ -6229,7 +6318,7 @@ async function finish(db, body, now) {
     ...fenceValues2(body, now)
   )];
   if (body.details !== void 0) {
-    if (payloadBytes(body.details) > 65536) fail2("Collector diagnostics exceed their emergency reserve.");
+    if (payloadBytes(body.details) > 65536) fail3("Collector diagnostics exceed their emergency reserve.");
     statements.unshift(put(
       db,
       "wtarg:collector_diagnostic",
@@ -6244,7 +6333,7 @@ async function finish(db, body, now) {
 }
 async function rollback(db, body, now) {
   const { state } = await activeJob(db, body, now, true);
-  if (state.phase !== "repairing") fail2("This collector is not restoring an interrupted update.", 409);
+  if (state.phase !== "repairing") fail3("This collector is not restoring an interrupted update.", 409);
   const result = await rollbackDelta(db, body, now);
   const journal = await journalState(db, body.jobId);
   if (!journal.remaining) {
@@ -6255,7 +6344,7 @@ async function rollback(db, body, now) {
 }
 async function commit(db, env, body, now) {
   const outcome = body.outcome || "success";
-  if (!["success", "degraded"].includes(outcome)) fail2("Only a validated success or degraded transaction can be published.");
+  if (!["success", "degraded"].includes(outcome)) fail3("Only a validated success or degraded transaction can be published.");
   const receipt = parsed(await snapshot2(db, "wtarg:collector_receipt", body.jobId || ""));
   if (receipt && receipt.leaseHash === await hash3(body.leaseToken || "")) return {
     committed: true,
@@ -6269,11 +6358,11 @@ async function commit(db, env, body, now) {
   try {
     await validateRankingWeekIndex(db, await validateRankingAssets(env, manifest, staged.sourceManifest));
   } catch {
-    fail2("Ranking assets are unavailable; the saved release was retained.", 409);
+    fail3("Ranking assets are unavailable; the saved release was retained.", 409);
   }
   const journal = await journalState(db, body.jobId);
   if (journal.batches !== staged.expectedBatches || journal.entries.some((entry, index) => entry.operationsHash !== staged.deltaHashes[index])) {
-    fail2("Normalized update batches are incomplete or differ from the staged plan.", 409);
+    fail3("Normalized update batches are incomplete or differ from the staged plan.", 409);
   }
   const requiredParts = [];
   for (const [name, resource] of Object.entries(manifest.resources)) if (resource.storage === "d1" && !resource.d1ReleaseId) {
@@ -6284,13 +6373,13 @@ async function commit(db, env, body, now) {
     const saved = await db.prepare("SELECT s.scope,json_extract(s.payload_json,'$.bytes') AS bytes,json_extract(s.payload_json,'$.sha256') AS sha256 FROM wta_snapshots s JOIN json_each(?) r ON s.scope=json_extract(r.value,'$.scope') WHERE s.kind=?").bind(json2(required), kind).all();
     const byScope = new Map(saved.results.map((row) => [row.scope, row]));
     if (required.some((part) => byScope.get(part.scope)?.bytes !== part.bytes || byScope.get(part.scope)?.sha256 !== part.sha256)) {
-      fail2("Staged public data or compressed source checkpoint is incomplete.", 409);
+      fail3("Staged public data or compressed source checkpoint is incomplete.", 409);
     }
   }
   const existing = await snapshot2(db, "wtarg:read_manifest", manifest.releaseId);
-  if (existing && existing.payload_json !== json2(manifest)) fail2("An accepted release cannot be replaced.", 409);
+  if (existing && existing.payload_json !== json2(manifest)) fail3("An accepted release cannot be replaced.", 409);
   const sourceExisting = await snapshot2(db, "wtarg:source_manifest", manifest.releaseId);
-  if (sourceExisting && sourceExisting.payload_json !== json2(staged.sourceManifest)) fail2("An accepted source checkpoint cannot be replaced.", 409);
+  if (sourceExisting && sourceExisting.payload_json !== json2(staged.sourceManifest)) fail3("An accepted source checkpoint cannot be replaced.", 409);
   await requireWtargStorage(db, env, storageCharge(payloadBytes(manifest) + payloadBytes(staged.sourceManifest), 10));
   await reserveWrites(db, body, 12, env, now, { websiteOnly: state.websiteOnly });
   const current = { schemaVersion: 1, releaseId: manifest.releaseId };
@@ -6344,7 +6433,7 @@ async function commit(db, env, body, now) {
   return { committed: true, releaseId: manifest.releaseId, sourceVersion: staged.sourceManifest.sourceVersion, outcome };
 }
 async function privateSource(db, env, route, request) {
-  if (request.method !== "GET") fail2("Use POST with a source blob identifier to upload compressed content.", 405);
+  if (request.method !== "GET") fail3("Use POST with a source blob identifier to upload compressed content.", 405);
   if (route.blob) {
     const source = await currentSource(db);
     if (source) {
@@ -6352,13 +6441,13 @@ async function privateSource(db, env, route, request) {
       if (external) return external;
     }
     const blob = parsed(await snapshot2(db, "wtarg:source_blob", route.blob));
-    if (!blob) fail2("Source blob is not available.", 404);
+    if (!blob) fail3("Source blob is not available.", 404);
     return blob;
   }
   return { manifest: await currentSource(db), ...await wtnPage(db, "") };
 }
 async function wtnPage(db, cursor) {
-  if (cursor !== "" && !/^800\d+$/.test(cursor || "")) fail2("Invalid singles WTN page cursor.");
+  if (cursor !== "" && !/^800\d+$/.test(cursor || "")) fail3("Invalid singles WTN page cursor.");
   const observations = await db.prepare("SELECT scope,payload_json FROM wta_snapshots WHERE kind='wtarg:verified_wtn' AND scope>? ORDER BY scope LIMIT 51").bind(cursor).all();
   const records = observations.results.slice(0, 50);
   const wtnObservations = Object.fromEntries(records.map((row) => [row.scope, JSON.parse(row.payload_json).observation]));
@@ -6366,7 +6455,7 @@ async function wtnPage(db, cursor) {
 }
 async function garbageCollect(db, env, body, now) {
   const limit = body.limit === void 0 ? 20 : body.limit;
-  if (!Number.isInteger(limit) || limit < 1 || limit > 50) fail2("Collector cleanup is limited to 50 rows per request.");
+  if (!Number.isInteger(limit) || limit < 1 || limit > 50) fail3("Collector cleanup is limited to 50 rows per request.");
   const [row, currentRead, previousRead, currentCheckpoint, previousCheckpoint] = await Promise.all([
     jobRow(db),
     snapshot2(db, "wtarg:read_current"),
@@ -6378,7 +6467,7 @@ async function garbageCollect(db, env, body, now) {
   const currentReadId = parsed(currentRead)?.releaseId;
   const currentSourcePointer = parsed(currentCheckpoint);
   if (!HASH2.test(currentReadId || "") || !HASH2.test(currentSourcePointer?.sourceVersion || "")) {
-    fail2("An approved source and public baseline are required before cleanup.", 409);
+    fail3("An approved source and public baseline are required before cleanup.", 409);
   }
   const [stageRow, planRow] = state.jobId ? await Promise.all([
     snapshot2(db, "wtarg:collector_stage", state.jobId),
@@ -6392,11 +6481,11 @@ async function garbageCollect(db, env, body, now) {
   const manifests = /* @__PURE__ */ new Map();
   for (const id of readIds) {
     const manifest = await acceptedWtargManifest(db, id);
-    if (!manifest) fail2("Accepted public data could not be verified before cleanup.", 409);
+    if (!manifest) fail3("Accepted public data could not be verified before cleanup.", 409);
     manifests.set(id, manifest);
   }
   for (const stage2 of staged) {
-    if (!validWtargManifest(stage2.manifest, stage2.manifest?.releaseId)) fail2("Invalid staged cleanup inventory.", 409);
+    if (!validWtargManifest(stage2.manifest, stage2.manifest?.releaseId)) fail3("Invalid staged cleanup inventory.", 409);
     manifests.set(stage2.manifest.releaseId, stage2.manifest);
   }
   const metadataIds = /* @__PURE__ */ new Set();
@@ -6413,9 +6502,9 @@ async function garbageCollect(db, env, body, now) {
   const sourceManifests = [];
   for (const pointer of [currentSourcePointer, parsed(previousCheckpoint)].filter(Boolean)) {
     const id = pointer.checkpointId || pointer.sourceVersion;
-    if (!HASH2.test(id || "")) fail2("Invalid accepted source pointer before cleanup.", 409);
+    if (!HASH2.test(id || "")) fail3("Invalid accepted source pointer before cleanup.", 409);
     const manifest = parsed(await snapshot2(db, "wtarg:source_manifest", id));
-    if (!manifest || manifest.sourceVersion !== pointer.sourceVersion) fail2("Accepted source inventory is missing.", 409);
+    if (!manifest || manifest.sourceVersion !== pointer.sourceVersion) fail3("Accepted source inventory is missing.", 409);
     await validateSource(manifest);
     sourceIds.add(id);
     sourceManifests.push(manifest);
@@ -6438,13 +6527,13 @@ async function garbageCollect(db, env, body, now) {
     "wtarg:collector_receipt"
   ];
   const cursor = parsed(await snapshot2(db, "wtarg:collector_gc")) || { kind: "", scope: "" };
-  const rows = await db.prepare("SELECT s.kind,s.scope,s.fetched_at,EXISTS(SELECT 1 FROM wta_snapshots a WHERE a.kind='wtarg:read_accepted' AND a.scope=substr(s.scope,1,64)) AS accepted FROM wta_snapshots s WHERE s.kind IN (" + kinds.map(() => "?").join(",") + ") AND (s.kind>? OR (s.kind=? AND s.scope>?)) ORDER BY s.kind,s.scope LIMIT 1000").bind(...kinds, cursor.kind, cursor.kind, cursor.scope).all();
+  const rows2 = await db.prepare("SELECT s.kind,s.scope,s.fetched_at,EXISTS(SELECT 1 FROM wta_snapshots a WHERE a.kind='wtarg:read_accepted' AND a.scope=substr(s.scope,1,64)) AS accepted FROM wta_snapshots s WHERE s.kind IN (" + kinds.map(() => "?").join(",") + ") AND (s.kind>? OR (s.kind=? AND s.scope>?)) ORDER BY s.kind,s.scope LIMIT 1000").bind(...kinds, cursor.kind, cursor.kind, cursor.scope).all();
   const deletions = [];
   let last = null;
-  for (const candidate of rows.results) {
+  for (const candidate of rows2.results) {
     last = { kind: candidate.kind, scope: candidate.scope };
     const age = now - Date.parse(candidate.fetched_at);
-    if (!Number.isFinite(age)) fail2("Invalid cleanup row age; saved data was kept.", 409);
+    if (!Number.isFinite(age)) fail3("Invalid cleanup row age; saved data was kept.", 409);
     let remove = false;
     if (candidate.kind === "wtarg:read_part" || candidate.kind === "wtarg:read_part_meta") {
       remove = !partScopes.has(candidate.scope) && (!candidate.accepted || age > 36e5);
@@ -6458,7 +6547,7 @@ async function garbageCollect(db, env, body, now) {
     if (remove) deletions.push(candidate);
     if (deletions.length >= limit) break;
   }
-  const nextCursor = last && (deletions.length >= limit || rows.results.length === 1e3) ? last : { kind: "", scope: "" };
+  const nextCursor = last && (deletions.length >= limit || rows2.results.length === 1e3) ? last : { kind: "", scope: "" };
   const continuation = nextCursor.kind !== "";
   const checkpointId = currentSourcePointer.checkpointId || currentSourcePointer.sourceVersion;
   const marker = {
@@ -6491,7 +6580,7 @@ async function garbageCollect(db, env, body, now) {
   const reserved = parsed(oldBudget)?.reserved || 0;
   const charge = deletions.length * 2 + 12;
   if (!Number.isSafeInteger(reserved) || reserved < 0 || reserved + charge > budgetLimit) {
-    fail2("The collector cleanup write reserve is exhausted; collection remains stopped.", 429);
+    fail3("The collector cleanup write reserve is exhausted; collection remains stopped.", 429);
   }
   const guard = db.prepare("INSERT INTO wta_snapshots(kind,scope,payload_json,fetched_at,expires_at) VALUES('wtarg:collector_gc_guard','global',CASE WHEN " + unchanged + " AND (SELECT payload_json FROM wtarg_source_state WHERE source=? AND scope=?) IS ? THEN '{}' ELSE '[' END,?,NULL)").bind(...values, CONTROL, budgetScope, oldBudget?.payload_json || null, iso6(now));
   try {
@@ -6502,9 +6591,9 @@ async function garbageCollect(db, env, body, now) {
       db.prepare("INSERT INTO wta_snapshots(kind,scope,payload_json,fetched_at,expires_at) VALUES('wtarg:collector_gc','global',?,?,NULL) ON CONFLICT(kind,scope) DO UPDATE SET payload_json=excluded.payload_json,fetched_at=excluded.fetched_at").bind(json2(marker), iso6(now)),
       db.prepare("DELETE FROM wta_snapshots WHERE kind='wtarg:collector_gc_guard' AND scope='global'")
     ]);
-    return { scanned: rows.results.length, deleted: results[2].meta?.changes || 0, continuation, complete: !continuation };
+    return { scanned: rows2.results.length, deleted: results[2].meta?.changes || 0, continuation, complete: !continuation };
   } catch {
-    return { scanned: rows.results.length, deleted: 0, continuation: true, complete: false };
+    return { scanned: rows2.results.length, deleted: 0, continuation: true, complete: false };
   }
 }
 async function wtargCollectorResponse(request, env, headers = {}, now = Date.now()) {
@@ -6515,22 +6604,24 @@ async function wtargCollectorResponse(request, env, headers = {}, now = Date.now
   }
   const reply = (value, status = 200) => Response.json(value, { status, headers: responseHeaders });
   try {
-    if (!route) fail2("Unknown WTARG collector route.", 404);
+    if (!route) fail3("Unknown WTARG collector route.", 404);
     if (!route.public) await authorized(request, env);
-    if (!route.method.split(", ").includes(request.method)) fail2("Method not allowed.", 405);
-    if (!env.ENTRY_LISTS_DB) fail2("WTARG collection storage is unavailable.", 503);
+    if (!route.method.split(", ").includes(request.method)) fail3("Method not allowed.", 405);
+    if (!env.ENTRY_LISTS_DB) fail3("WTARG collection storage is unavailable.", 503);
     const db = env.ENTRY_LISTS_DB;
     if (route.operation === "status") return reply(await statusState(db, env, now));
     if (request.method === "POST" && await snapshot2(db, "wtarg:admin_lock")) {
-      fail2("WTARG migration maintenance is active. Saved data remains available.", 409);
+      fail3("WTARG migration maintenance is active. Saved data remains available.", 409);
     }
     if (route.operation === "storage") return reply(await wtargStorage(db, env));
     if (route.operation === "write-budget") return reply(await writeBudgetStatus(db, env, now));
     if (route.operation === "itf-drawsheet") return reply(await readItfDrawSource(db, env, route.key, now));
+    if (route.operation === "order-of-play" && request.method === "GET") return reply(await readOrderOfPlay(db));
     if (route.operation === "source" && request.method === "GET") return reply(await privateSource(db, env, route, request));
     const body = await readBody(request);
     if (route.operation === "tournament-source-baselines") return reply(await tournamentSourceBaselines(db, body, now));
     if (route.operation === "itf-request-audit") return reply(await saveNativeItfAudit(db, env, body, now));
+    if (route.operation === "order-of-play") return reply(await saveOrderOfPlay(db, env, body, now));
     if (route.operation === "claim") return reply(await claim(db, env, body, now));
     if (route.operation === "heartbeat") return reply(await heartbeat(db, body, now));
     if (route.operation === "preflight") return reply(await preflight(db, env, body, now));
@@ -6539,16 +6630,16 @@ async function wtargCollectorResponse(request, env, headers = {}, now = Date.now
     if (route.operation === "source" && route.blob) return reply(await uploadBlob(db, env, body, route.blob, now));
     if (route.operation === "delta") {
       const { state } = await activeJob(db, body, now);
-      if (!Number.isInteger(body.batchId) || body.batchId < 0 || body.batchId >= 1e4) fail2("Unknown normalized batch.");
+      if (!Number.isInteger(body.batchId) || body.batchId < 0 || body.batchId >= 1e4) fail3("Unknown normalized batch.");
       const plan = await updatePlan(db, body);
-      if (!Array.isArray(body.operations) || body.operations.length < 1 || body.operations.length > 8 || body.batchId >= plan.deltaBudget.batches) fail2("The normalized batch exceeds its approved storage plan.", 409);
+      if (!Array.isArray(body.operations) || body.operations.length < 1 || body.operations.length > 8 || body.batchId >= plan.deltaBudget.batches) fail3("The normalized batch exceeds its approved storage plan.", 409);
       const stage2 = parsed(await snapshot2(db, "wtarg:collector_stage", body.jobId));
-      if (stage2 && body.batchId >= stage2.expectedBatches) fail2("The normalized plan was already sealed.", 409);
+      if (stage2 && body.batchId >= stage2.expectedBatches) fail3("The normalized plan was already sealed.", 409);
       const journal = await deltaSummary(db, body.jobId);
       if (body.batchId >= journal.batches) {
         const operationBytes = payloadBytes(body.operations);
         if (journal.operations + body.operations.length > plan.deltaBudget.operations || journal.operationBytes + operationBytes > plan.deltaBudget.bytes) {
-          fail2("Normalized changes exceed the approved operation or byte allowance.", 409);
+          fail3("Normalized changes exceed the approved operation or byte allowance.", 409);
         }
         await requireWtargStorage(db, env, Math.ceil(operationBytes * 1.5) + body.operations.length * 8192);
         await reserveWrites(
@@ -6572,7 +6663,7 @@ async function wtargCollectorResponse(request, env, headers = {}, now = Date.now
       return reply(await wtnPage(db, body.cursor || ""));
     }
     if (route.operation === "gc") return reply(await garbageCollect(db, env, body, now));
-    fail2("Unknown collector operation.", 404);
+    fail3("Unknown collector operation.", 404);
   } catch (error) {
     const message = error.status ? error.message : "WTARG collector storage is unavailable. The previous saved version was kept.";
     if (route?.public) {

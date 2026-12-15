@@ -196,7 +196,9 @@
 
     function loadCatalogue() {
         if (!catalogue) {
-            catalogue = fetch('assets/order-of-play.json').then(response => {
+            catalogue = Promise.resolve(window.readLiveOrderOfPlay?.()).then(async live => {
+                if (live) return live;
+                const response = await fetch('assets/order-of-play.json');
                 if (!response.ok) throw new Error('Schedule asset unavailable');
                 return response.json();
             }).catch(error => {
