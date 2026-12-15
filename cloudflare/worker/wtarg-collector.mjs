@@ -191,11 +191,16 @@ async function tournamentSourceBaselines(db, body, now) {
         !Array.isArray(key) || key.length !== 2 || key.some(value => typeof value !== "string" || !value))) {
         fail("Invalid tournament source keys.");
     }
-    const { results: rows } = await db.prepare("SELECT * FROM wtarg_tournament_sources " +
-        "WHERE (source,source_event_key) IN (SELECT json_extract(value,'$[0]'),json_extract(value,'$[1]') FROM json_each(?))")
-        .bind(json(keys)).all();
-    if (payloadBytes({ rows }) > BODY_LIMIT) fail("Tournament source baselines exceed the bounded response size.", 413);
-    return { rows };
+    const filter = "FROM wtarg_tournament_sources WHERE (source,source_event_key) IN " +
+        "(SELECT json_extract(value,'$[0]'),json_extract(value,'$[1]') FROM json_each(?))";
+    const [{ results: rows }, { results: tournaments }] = await db.batch([
+        db.prepare("SELECT * " + filter).bind(json(keys)),
+        db.prepare("SELECT * FROM wtarg_tournaments WHERE tournament_key IN (SELECT tournament_key " + filter + ")")
+            .bind(json(keys)),
+    ]);
+    const result = { rows, tournaments };
+    if (payloadBytes(result) > BODY_LIMIT) fail("Tournament source baselines exceed the bounded response size.", 413);
+    return result;
 }
 
 function collectorWriteBudget(env, now) {

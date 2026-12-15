@@ -133,6 +133,7 @@ test("tournament source baselines read only the requested aliases under the acti
     assert.equal(result.status, 200);
     assert.deepEqual(result.data.rows, [{ source: "wta", source_event_key: "wta:808:2025", tournament_key: tournament,
         event_id: null, source_url: null, payload_json: '{"records":[]}', updated_at: null }]);
+    assert.deepEqual(result.data.tournaments.map(row => row.tournament_key), [tournament]);
 });
 
 test("a collector cannot discard the accepted ITF entry summary metadata", async t => {

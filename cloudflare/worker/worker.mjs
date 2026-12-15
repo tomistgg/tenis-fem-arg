@@ -5757,9 +5757,14 @@ async function tournamentSourceBaselines(db, body, now) {
   if (!Array.isArray(keys) || keys.length < 1 || keys.length > 32 || keys.some((key) => !Array.isArray(key) || key.length !== 2 || key.some((value) => typeof value !== "string" || !value))) {
     fail2("Invalid tournament source keys.");
   }
-  const { results: rows } = await db.prepare("SELECT * FROM wtarg_tournament_sources WHERE (source,source_event_key) IN (SELECT json_extract(value,'$[0]'),json_extract(value,'$[1]') FROM json_each(?))").bind(json2(keys)).all();
-  if (payloadBytes({ rows }) > BODY_LIMIT) fail2("Tournament source baselines exceed the bounded response size.", 413);
-  return { rows };
+  const filter = "FROM wtarg_tournament_sources WHERE (source,source_event_key) IN (SELECT json_extract(value,'$[0]'),json_extract(value,'$[1]') FROM json_each(?))";
+  const [{ results: rows }, { results: tournaments }] = await db.batch([
+    db.prepare("SELECT * " + filter).bind(json2(keys)),
+    db.prepare("SELECT * FROM wtarg_tournaments WHERE tournament_key IN (SELECT tournament_key " + filter + ")").bind(json2(keys))
+  ]);
+  const result = { rows, tournaments };
+  if (payloadBytes(result) > BODY_LIMIT) fail2("Tournament source baselines exceed the bounded response size.", 413);
+  return result;
 }
 function collectorWriteBudget(env, now) {
   const limit = Number(env.WTARG_DAILY_WRITE_BUDGET || DEFAULT_COLLECTOR_WRITE_BUDGET);

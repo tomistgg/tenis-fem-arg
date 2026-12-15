@@ -11,6 +11,7 @@ from contextlib import closing
 from datetime import date
 from pathlib import Path
 
+from cloudflare.assess_import import insert
 from cloudflare.canonical_keys import remap_model_keys
 
 EDITION = re.compile(r"(wta:[0-9]+:[0-9]{4}):([0-9]{4}-[0-9]{2}-[0-9]{2})")
@@ -63,6 +64,59 @@ def _metric_regions(db: sqlite3.Connection):
 
 def _json(value: object) -> str:
     return json.dumps(value, sort_keys=True, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
+
+
+def restore_tournament_source_baselines(
+    before_model: Path, after_model: Path, retained: list[tuple[dict, dict]], previous: dict | None,
+) -> dict:
+    """Restore the live starting rows and keep the established key of a reappearing WTA edition."""
+    history = {"keys": {}, "regions": {}} if previous is None else {
+        kind: dict(items) for kind, items in validate_tournament_history(previous).items()
+    }
+    with (closing(sqlite3.connect(before_model.resolve().as_uri() + "?mode=rw", uri=True)) as before,
+          closing(sqlite3.connect(after_model.resolve().as_uri() + "?mode=ro", uri=True)) as after):
+        before.row_factory = after.row_factory = sqlite3.Row
+        before.execute("PRAGMA foreign_keys=ON")
+        columns = {
+            table: {column[0] for column in before.execute(f"SELECT * FROM {table} LIMIT 0").description}
+            for table in ("wtarg_tournament_sources", "wtarg_tournaments")
+        }
+        with before:
+            for alias, tournament in retained:
+                if (alias.keys() != columns["wtarg_tournament_sources"]
+                        or tournament.keys() != columns["wtarg_tournaments"]):
+                    raise ValueError("Invalid retained tournament source baseline columns.")
+                key = alias["source"], alias["source_event_key"]
+                stable = alias["tournament_key"]
+                candidate = after.execute(
+                    "SELECT t.* FROM wtarg_tournaments t JOIN wtarg_tournament_sources s USING (tournament_key) "
+                    "WHERE s.source=? AND s.source_event_key=?", key,
+                ).fetchone()
+                if candidate is None or tournament["tournament_key"] != stable:
+                    raise ValueError(f"Retained tournament source {key} has no matching edition.")
+                if candidate["tournament_key"] != stable:
+                    provider = f"wta:{tournament['source_id']}:{tournament['season']}"
+                    old_start, start = tournament["start_date"], candidate["start_date"]
+                    # A saved draw size can use the Monday of the tournament's official start week.
+                    same_week = (old_start and start
+                                 and date.fromisoformat(old_start).isocalendar()[:2]
+                                 == date.fromisoformat(start).isocalendar()[:2])
+                    if (key != ("wta", provider) or candidate["source"] != "wta" or tournament["source"] != "wta"
+                            or (candidate["source_id"], candidate["season"])
+                            != (tournament["source_id"], tournament["season"]) or not same_week):
+                        raise ValueError(f"Retained tournament source {key} conflicts with its planned edition.")
+                    if history["keys"].setdefault(f"{provider}:{start}", stable) != stable:
+                        raise ValueError(f"Retained tournament source {key} conflicts with its saved key.")
+                current = before.execute(
+                    "SELECT * FROM wtarg_tournaments WHERE tournament_key=?", (stable,),
+                ).fetchone()
+                if current is None:
+                    insert(before, "wtarg_tournaments", tournament)
+                elif dict(current) != tournament:
+                    raise ValueError(f"Retained tournament source {key} has a different starting tournament row.")
+                insert(before, "wtarg_tournament_sources", alias)
+            validate_tournament_history(history)
+    return history
 
 
 def reconcile_tournament_history(

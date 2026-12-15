@@ -293,8 +293,7 @@ def new_tournament_source_keys(before_path: Path, after_path: Path) -> list[tupl
 
 
 def write_delta_plan(before_path: Path, after_path: Path, target: Path, *, max_writes: int = 60000,
-                     checkpoint_entry_baselines: bool = False,
-                     tournament_source_baselines: dict[tuple[str, str], dict] | None = None) -> dict:
+                     checkpoint_entry_baselines: bool = False) -> dict:
     """The planning ceiling includes indexes and journal overhead; actual billing is still measured separately."""
     if not 1 <= max_writes <= 60000:
         raise ValueError("The normalized-write planning allowance must be between 1 and 60000.")
@@ -308,16 +307,6 @@ def write_delta_plan(before_path: Path, after_path: Path, target: Path, *, max_w
             # The lossless source checkpoint already keeps every last-seen entry.
             continue
         table = operation["table"]
-        if tournament_source_baselines and table == "wtarg_tournament_sources" and operation["before"] is None:
-            key = operation["key"]["source"], operation["key"]["source_event_key"]
-            retained = tournament_source_baselines.get(key)
-            if retained is not None:
-                following = operation["after"]
-                if retained.keys() != following.keys() or retained["tournament_key"] != following["tournament_key"]:
-                    raise ValueError(f"Retained tournament source {key} conflicts with its planned edition.")
-                if retained == following:
-                    continue
-                operation["before"] = retained
         changes[table] += 1
         estimated += write_cost[table]
         if estimated > max_writes:
