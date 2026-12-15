@@ -220,6 +220,7 @@ window.WTARG_TRANSLATIONS = {
         "No draw available": "No hay cuadro disponible",
         "Show Full Draw": "Mostrar cuadro completo",
         "Order of Play": "Orden de Juego",
+        "OR": "O",
         "Official schedule": "Orden de juego oficial",
         "Official schedule PDF": "PDF del orden de juego oficial",
         "Schedule date": "Fecha del orden de juego",

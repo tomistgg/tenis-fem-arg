@@ -96,6 +96,16 @@ class PlayerNames:
     def player(self, name, country, tag, event, itf_id=""):
         record = self.index.resolve("itf", player_id=itf_id) if itf_id else None
         record = record or self.index.resolve("wta", name=name)
+        short_name = re.fullmatch(r"([^\W\d_])\. (.+)", name_key(name))
+        if not record and short_name:
+            initial, surname = short_name.groups()
+            matches = {
+                candidate for alias, records in self.index.name_candidates.items()
+                if alias.startswith(initial) and name_key(alias.partition(" ")[2]) == surname
+                for candidate in records if not country or not candidate.country or country == candidate.country
+            }
+            if len(matches) == 1:
+                record = next(iter(matches))
         if record and country and record.country and country != record.country:
             record = None
         discipline = "Doubles" if event == "WD" else "Singles"
@@ -204,6 +214,19 @@ def wta_player(line, event, identities):
     return identities.player(name, country, prefix[1] if prefix else "", event)
 
 
+def wta_side(lines):
+    alternatives = [[]]
+    for line in lines:
+        for index, name in enumerate(re.split(r"(?<!\S)OR(?!\S| [A-Z]{3}$)", line)):
+            if index:
+                alternatives.append([])
+            if name.strip():
+                alternatives[-1].append(name.strip())
+    if not all(alternatives):
+        raise ValueError("WTA match alternative is missing a player")
+    return alternatives
+
+
 def wta_day(pdf, url, identities):
     courts = defaultdict(list)
     with pymupdf.open(stream=pdf, filetype="pdf") as document:
@@ -244,16 +267,18 @@ def wta_day(pdf, url, identities):
                     split = next((index for index, line in enumerate(lines) if line.lower() == "vs"), -1)
                     if split <= 0 or split == len(lines) - 1:
                         raise ValueError("WTA match did not contain two sides")
-                    sides = [lines[:split], lines[split + 1:]]
-                    sides = [[" ".join(players)] if any(line.endswith(" OR") for line in players) else players
-                             for players in sides]
-                    event = "WD" if all(len(side) == 2 for side in sides) else (
+                    sides = [wta_side(lines[:split]), wta_side(lines[split + 1:])]
+                    event = "WD" if all(len(players) == 2 for side in sides for players in side) else (
                         "WSQ" if round_name.startswith("Q") and round_name != "QF" else "WS"
                     )
                     timing, time = match_time(schedule)
                     courts[name].append({
                         "event": event, "round": round_name, "timing": timing, "time": time,
-                        "teams": [[wta_player(line, event, identities) for line in side] for side in sides],
+                        "teams": [[
+                            wta_player(line, event, identities)
+                            | ({"alternative": True} if option and index == 0 else {})
+                            for option, players in enumerate(side) for index, line in enumerate(players)
+                        ] for side in sides],
                     })
     if not courts:
         raise ValueError("No courts found in WTA order of play")
