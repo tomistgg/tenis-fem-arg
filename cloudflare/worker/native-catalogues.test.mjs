@@ -142,8 +142,10 @@ test("the official WTA draw page supplies new qualifying and main brackets witho
             export default { async fetch(request, env) {
                 Date.now = () => ${now};
                 if (request.method === 'POST') {
-                    await scheduledWtaDrawSource(env, {fetcher: async url => {
-                        if (!url.endsWith('/10/example/2026/draws/')) throw new Error('Wrong official draw URL');
+                    await scheduledWtaDrawSource(env, {fetcher: async (url, options) => {
+                        const drawRequest = new Request(url, options);
+                        if (!drawRequest.url.endsWith('/10/example/2026/draws/')) throw new Error('Wrong official draw URL');
+                        if (drawRequest.redirect !== 'manual') throw new Error('The draw request must handle redirects as responses');
                         return new Response(request.body, {headers: {'Content-Type':'text/html'}});
                     }});
                     return new Response(null, {status:204});
