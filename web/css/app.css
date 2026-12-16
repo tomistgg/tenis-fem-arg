@@ -884,9 +884,8 @@
             .rankings-load-btn { border-left: 2px solid var(--c-border-strong); border-radius: 0; padding: 0 10px; }
             .rankings-controls { display: flex; align-items: center; width: 100%; gap: 8px; }
             .rankings-controls .search-container { position: static; transform: none; flex: 1; display: flex; justify-content: flex-start; }
-            .rankings-controls .rankings-filter-container { position: static; transform: none; flex: 0 0 auto; }
             .rankings-btn-end { flex: 1; display: flex; justify-content: flex-end; }
-            #rankings-search { width: 190px; }
+            #rankings-search { width: min(190px, 100%); min-width: 0; }
             input, select { padding: var(--sp-2) var(--sp-3); border: 2px solid var(--c-border-strong); font-family: inherit; font-size: var(--fs-lg); width: 250px; }
             input:focus, select:focus { border-color: var(--c-primary-strong); }
             .select2-container--default .select2-selection:focus-visible { outline: 3px solid var(--c-focus-ring); outline-offset: 2px; }
@@ -1024,14 +1023,77 @@
             #view-rankings td { font-size: 12px; padding: 6px 10px; }
             /* Rankings: current view refinements. */
             #view-rankings { max-width: 860px; }
+            #view-rankings [hidden] { display: none !important; }
+            .rankings-modes { display: flex; justify-content: center; gap: 6px; }
+            .rankings-modes .rankings-toggle-btn { min-width: clamp(70px, 8vw, 88px); }
+            .rankings-mode-picker { position: relative; display: flex; }
+            .rankings-mode-picker > .rankings-toggle-btn { flex-direction: column; gap: 2px; }
+            .rankings-picker-label::after {
+                content: "";
+                display: inline-block;
+                margin-left: 5px;
+                border: 3px solid transparent;
+                border-top-color: currentColor;
+                transform: translateY(2px);
+            }
+            .rankings-picked-date { font-size: 9px; font-variant-numeric: tabular-nums; }
+            .rankings-week-panel {
+                position: absolute;
+                z-index: 20;
+                top: calc(100% + 4px);
+                left: 0;
+                box-shadow: 0 5px 16px #0f172a26;
+            }
+            .rankings-week-options {
+                right: 0;
+                left: auto;
+                min-width: 116px;
+                max-height: 255px;
+                overflow-y: auto;
+                border: 2px solid var(--c-border-strong);
+                border-radius: var(--radius-md);
+                background: var(--c-surface);
+                padding: 3px;
+            }
+            .rankings-week-options button {
+                width: 100%;
+                min-height: 30px;
+                padding: 4px 8px;
+                border: 0;
+                border-radius: 4px;
+                background: var(--c-surface);
+                color: var(--c-text-primary);
+                font: inherit;
+                font-size: var(--fs-sm);
+                cursor: pointer;
+            }
+            .rankings-week-options button:hover { background: var(--c-surface-alt); }
+            .rankings-week-options button[aria-pressed="true"] {
+                background: var(--c-chrome-bg);
+                color: white;
+            }
+            #rankings-body .ranking-player { text-align: left; font-weight: bold; }
+            #rankings-body .rankings-playing .calendar-tournament { white-space: normal; overflow-wrap: anywhere; }
+            #rankings-table #rankings-body .rankings-empty { text-align: center; }
+            #rankings-body .rankings-expired { color: var(--c-error, #a41826); font-weight: bold; }
             #rankings-body tr.rankings-visible-odd td { background: var(--c-surface) !important; }
             #rankings-body tr.rankings-visible-even td { background: var(--c-surface-alt) !important; }
+            #rankings-body .rankings-chr-match { color: var(--c-success-strong); }
+            #rankings-body .rankings-chr-near { color: #713f12; }
+            [data-theme="dark"] #rankings-body .rankings-chr-match { color: var(--c-success-soft); }
+            [data-theme="dark"] #rankings-body .rankings-chr-near { color: #fef08a; }
             @media (min-width: 769px) {
                 #view-rankings .header-row h1 {
                     width: 100%;
                     text-align: center;
                 }
-                #view-rankings .rankings-date-picker,
+                #view-rankings .rankings-controls {
+                    display: grid;
+                    grid-template-columns: minmax(0, 1fr) auto minmax(88px, 1fr);
+                }
+                .rankings-modes .rankings-toggle-btn {
+                    padding-inline: clamp(6px, calc(3vw - 17px), 12px);
+                }
                 #view-rankings .rankings-date-select,
                 #view-rankings .rankings-load-btn { border-radius: 0 !important; }
                 #view-rankings #rankings-toggle-btn {
@@ -1042,6 +1104,7 @@
                 }
             }
             @media (max-width: 768px) {
+                .rankings-modes { flex: 0 0 100%; order: -1; }
                 #view-rankings .search-container {
                     flex: 1 1 0 !important;
                     width: auto !important;
@@ -1059,7 +1122,6 @@
                     padding-right: 9px;
                     gap: 6px;
                 }
-                #view-rankings .rankings-date-picker,
                 #view-rankings .rankings-date-select,
                 #view-rankings .rankings-load-btn { border-radius: 0 !important; }
                 #view-rankings table thead th {
@@ -1070,6 +1132,47 @@
                     line-height: 1.05;
                 }
                 #view-rankings tbody td { font-size: 8px !important; }
+                .rankings-modes .rankings-toggle-btn { min-width: 0; padding: 6px 10px; white-space: nowrap; }
+                #view-rankings #rankings-table :is(th, td):first-child,
+                #view-rankings:is([data-ranking-view="live"], [data-ranking-view="future"]) #rankings-table :is(th, td):nth-child(2) {
+                    width: calc(4ch + 4px) !important;
+                    padding-inline: 1px !important;
+                    font-size: 8px !important;
+                    text-align: center;
+                    font-variant-numeric: tabular-nums;
+                }
+                #view-rankings:is([data-ranking-view="live"], [data-ranking-view="future"]) #rankings-table :is(th, td):nth-child(3) {
+                    width: auto !important;
+                    white-space: normal;
+                    overflow-wrap: anywhere;
+                }
+                #view-rankings:is([data-ranking-view="live"], [data-ranking-view="future"]) #rankings-table :is(th, td):nth-child(4),
+                #view-rankings[data-ranking-view="live"] #rankings-table :is(th, td):is(:nth-child(6), :nth-child(7)) {
+                    width: calc(5ch + 4px) !important;
+                    padding-inline: 1px !important;
+                    font-size: 8px !important;
+                    font-variant-numeric: tabular-nums;
+                }
+                #view-rankings[data-ranking-view="live"] #rankings-table :is(th, td):nth-child(5) {
+                    width: clamp(50px, calc(40vw - 78px), 128px) !important;
+                }
+                #rankings-body .ranking-player {
+                    padding-inline: 1px;
+                }
+                #rankings-body .ranking-player img {
+                    width: 13px !important;
+                    height: 10px !important;
+                    margin-right: 1px !important;
+                }
+                #rankings-body .rankings-playing { padding-inline: 1px; }
+                #rankings-body .rankings-playing .calendar-tournament {
+                    font-size: inherit;
+                    padding-inline: 2px;
+                }
+                #rankings-body .rankings-playing .schedule-tournament-heading { white-space: normal; }
+                #view-rankings[data-ranking-view="future"] #rankings-table :is(th, td):nth-child(5) {
+                    width: 48px !important;
+                }
             }
 
             .sticky-col { position: sticky; background: var(--c-surface) !important; z-index: 2; }
@@ -1305,11 +1408,11 @@
                 #view-upcoming .col-week, #view-upcoming td.col-week { width: auto !important; min-width: 0 !important; max-width: none !important; }
                 #view-upcoming td.col-week { vertical-align: middle; }
                 #view-upcoming .calendar-tournament { line-height: 1.5; }
-                #view-upcoming .calendar-tournament img { width: 13px !important; height: 9px !important; }
-                #view-upcoming .schedule-tournament-split { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; column-gap: 1px; row-gap: 0; }
-                #view-upcoming .schedule-tournament-heading, #view-upcoming .schedule-tournament-status { white-space: nowrap; }
-                #view-upcoming .schedule-tournament-heading { display: inline-flex; align-items: center; justify-content: center; }
-                #view-upcoming .schedule-tournament-name { order: 2; flex: 0 0 100%; }
+                :is(#view-upcoming, #view-rankings) .calendar-tournament img { width: 13px !important; height: 9px !important; }
+                :is(#view-upcoming, #view-rankings) .schedule-tournament-split { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; column-gap: 1px; row-gap: 0; }
+                :is(#view-upcoming, #view-rankings) .schedule-tournament-heading, #view-upcoming .schedule-tournament-status { white-space: nowrap; }
+                :is(#view-upcoming, #view-rankings) .schedule-tournament-heading { display: inline-flex; align-items: center; justify-content: center; }
+                :is(#view-upcoming, #view-rankings) .schedule-tournament-name { order: 2; flex: 0 0 100%; }
                 #view-upcoming .schedule-tournament-status { order: 1; }
             }
 
@@ -1782,14 +1885,6 @@
                     margin: 0;
                 }
                 #view-rankings #rankings-search::placeholder { font-size: 10px; }
-                #view-rankings .rankings-filter-container {
-                    flex: 1 1 auto !important;
-                    width: auto !important;
-                    position: static;
-                    transform: none;
-                    order: 2;
-                    justify-content: flex-start;
-                }
                 #view-rankings .rankings-btn-end {
                     order: 3;
                 }
@@ -2745,13 +2840,10 @@
                 /* Reset Filters button: smaller on mobile */
                 .filter-btn-clear { font-size: 9px; padding: 4px 10px; }
 
-                /* Rankings mobile layout:
-                   Row 1 - search input (flexible) + Show ARG button
-                   Row 2 - date filter centered */
+                /* Rankings mobile: keep search and country scope together below the ranking views. */
                 #view-rankings .search-container { order: 1 !important; }
                 #view-rankings #rankings-search { width: 100% !important; }
                 #view-rankings .rankings-btn-end { order: 1 !important; }
-                #view-rankings .rankings-filter-container { flex: 0 0 100% !important; order: 2 !important; justify-content: center; }
                 /* Consistent heights */
                 #view-rankings .rankings-date-picker { height: 30px; box-sizing: border-box; }
                 #view-rankings .rankings-date-select { height: 30px; line-height: 30px; box-sizing: border-box; }

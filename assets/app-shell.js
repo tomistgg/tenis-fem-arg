@@ -242,6 +242,11 @@
             var link = event.target.closest('a[data-tab]');
             if (!link || (link.target && link.target !== '_self') || link.hasAttribute('download')) return;
             event.preventDefault();
+            if (link.dataset.tab === 'rankings' && location.search) {
+                var url = new URL(location.href);
+                url.search = '';
+                history.replaceState(history.state, '', url);
+            }
             window.switchTab(link.dataset.tab);
         });
 

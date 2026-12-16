@@ -358,20 +358,17 @@
                 const search = document.getElementById('rankings-search');
                 if (search && search.value.trim()) state.q = slugStateValue(search.value);
                 if (showArgOnly) state.scope = 'arg';
-                const year = document.getElementById('rankings-year-select');
-                const month = document.getElementById('rankings-month-select');
-                const day = document.getElementById('rankings-day-select');
-                if (year && month && day && year.value && month.value && day.value) {
-                    state.date = year.value + '-' + String(month.value).padStart(2, '0') + '-' + String(day.value).padStart(2, '0');
-                }
+                if (_rankingsMode !== 'current') state.mode = _rankingsMode;
+                if (_rankingsMode === 'old' || _rankingsMode === 'future') state.date = _rankingsDisplayedDate;
                 return state;
             }
 
             async function restoreRankingsUrlState(params) {
+                const seq = _urlStateRestoreSeq;
                 const [snapshot, weeks] = await Promise.all(['rankings', 'rankingWeeks']
                     .map(resource => window.readSharedWtaSnapshot?.(resource)));
                 await window.__WTARG_APP_READY__;
-                if (_currentTabName !== 'rankings') return;
+                if (_currentTabName !== 'rankings' || seq !== _urlStateRestoreSeq) return;
                 addRankingWeeks(weeks);
                 if (snapshot) useSharedRankings(snapshot);
                 const search = document.getElementById('rankings-search');
@@ -383,23 +380,8 @@
                     if (btn) btn.innerHTML = showArgOnly ? 'Show ALL' : 'Show <img class="btn-flag-icon" src="assets/argentina.png" alt="ARG">';
                     if (view) view.classList.toggle('rankings-show-all', !showArgOnly);
                 }
-                const date = params.get('date') || latestRankingDate();
-                if (date.length === 10) {
-                    const parts = date.split('-');
-                    const year = parts[0], month = parseInt(parts[1], 10), day = parseInt(parts[2], 10);
-                    if (_rankingsDatesIndex[year] && _rankingsDatesIndex[year][String(month)] && _rankingsDatesIndex[year][String(month)].includes(day)) {
-                        const ySel = document.getElementById('rankings-year-select');
-                        if (ySel) ySel.value = year;
-                        _populateRankingMonths(year, month, day);
-                        _rankingsInitialized = true;
-                        return switchRankingWeek(date);
-                    }
-                }
-                if (!_rankingsInitialized) {
-                    _rankingsInitialized = true;
-                    return applyRankingSelection();
-                }
-                filterRankings();
+                const date = params.get('date');
+                return showRankingMode(params.get('mode') || (date && date !== latestRankingDate() ? 'old' : 'current'), date);
             }
 
             function collectRoadToGSUrlState() {
@@ -1899,7 +1881,7 @@
                         row.classList.remove('hidden');
                         return;
                     }
-                    const text = row.textContent.toLowerCase();
+                    const text = (row.querySelector('.ranking-player')?.textContent || row.textContent).toLowerCase();
                     const nat = row.getAttribute('data-country') || (row.children[2] ? row.children[2].textContent.trim().toUpperCase() : '');
                     const matchesSearch = text.includes(q);
                     const matchesCountry = !showArgOnly || nat === 'ARG';
@@ -1919,7 +1901,7 @@
                     !Array.isArray(rows) || rows.length < 1000 || rows.length > 4000 ||
                     rows.some(row => !Number.isInteger(row?.rank) || !Number.isInteger(row.points) ||
                         typeof row.name !== 'string' || typeof row.country !== 'string' || typeof row.dob !== 'string')) return null;
-                return rows.map(row => ({r: row.rank, pts: row.points,
+                return rows.map(row => ({r: row.rank, pts: row.points, id: String(row.id || ''),
                     n: getDisplayNameForIdentity('wta', row.id, row.name), c: row.country, d: row.dob}));
             }
             function registerRankingDate(date) {
@@ -1998,13 +1980,23 @@
                     });
                 return _rankingBundlePromises[file];
             }
+            function rankingCell(value, className = '') {
+                if (value == null || value === '') return '<td class="rankings-empty">-</td>';
+                return `<td${className ? ` class="${className}"` : ''}>${value}</td>`;
+            }
+
+            function rankingPlayerCell(name, country) {
+                return rankingCell(name ? `${countryFlag(country || '', false)} ${escapeHtml(name)}` : '', 'ranking-player');
+            }
+
             function _renderRankingRows(players) {
                 const tbody = document.getElementById('rankings-body');
                 let html = '';
                 players.forEach(p => {
                     const dob = (p.d || '').split('T')[0];
                     const name = (p.n || '').toLowerCase().replace(/(^|\s)(\S)/g, (_, b, c) => b + c.toUpperCase());
-                    html += `<tr data-country="${escapeHtml((p.c||'').toUpperCase())}"><td>${escapeHtml(p.r || '')}</td><td style="text-align:left;font-weight:bold;">${countryFlag(p.c || '', false)} ${escapeHtml(name)}</td><td>${escapeHtml(p.pts || '')}</td><td>${escapeHtml(dob)}</td></tr>`;
+                    html += `<tr data-country="${escapeHtml((p.c || '').toUpperCase())}">${rankingCell(escapeHtml(p.r))}
+                        ${rankingPlayerCell(name, p.c)}${rankingCell(escapeHtml(p.pts))}${rankingCell(escapeHtml(dob))}</tr>`;
                 });
                 tbody.innerHTML = html;
                 filterRankings();
@@ -2038,14 +2030,27 @@
                 const month = +document.getElementById('rankings-month-select').value;
                 _populateRankingDays(year, month, null);
             }
+            function archiveRankingDate(date) {
+                const official = latestRankingDate();
+                const available = Object.entries(_rankingsDatesIndex).flatMap(([year, months]) =>
+                    Object.entries(months).flatMap(([month, days]) => days.map(day =>
+                        `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`)));
+                return available.includes(date) && date < official ? date
+                    : available.filter(week => week < official).sort().at(-1);
+            }
+            function setArchiveRankingPicker(date) {
+                const [year, month, day] = date.split('-');
+                document.getElementById('rankings-year-select').value = year;
+                _populateRankingMonths(year, +month, +day);
+            }
             function applyRankingSelection() {
                 const year = document.getElementById('rankings-year-select').value;
                 const month = document.getElementById('rankings-month-select').value;
                 const day = document.getElementById('rankings-day-select').value;
                 if (!year || !month || !day) return;
-                const mm = month.toString().padStart(2,'0');
-                const dd = day.toString().padStart(2,'0');
-                return switchRankingWeek(`${year}-${mm}-${dd}`);
+                closeRankingPicker(true);
+                const date = `${year}-${month.padStart(2, '0')}-${day.padStart(2, '0')}`;
+                return showRankingMode(date === latestRankingDate() ? 'current' : 'old', date);
             }
             function _renderRankingSkeleton(rowCount) {
                 const tbody = document.getElementById('rankings-body');
@@ -2063,8 +2068,133 @@
                 }
                 tbody.innerHTML = html;
             }
-            let _rankingLoadSeq = 0;
+            const rankingColumns = {
+                current: [['RANK', 55], ['PLAYER'], ['POINTS', 70], ['DOB', 100]],
+                live: [['RANK', 55], ['CHR', 48], ['PLAYER'], ['PTS', 58], ['PLAYING'], ['NEXT', 58], ['MAX', 58]],
+                future: [['RANK', 55], ['CHR', 48], ['PLAYER'], ['PTS', 72], ['EXPIRED', 80]]
+            };
+            let _rankingLoadSeq = 0, _rankingsMode = 'current', _rankingsDisplayedDate = '', _rankingsOldDate = '';
+            let _rankingsFutureDate = '', _openRankingPicker = null;
+
+            function closeRankingPicker(restoreFocus = false) {
+                if (!_openRankingPicker) return;
+                const {button, panel} = _openRankingPicker;
+                _openRankingPicker = null;
+                panel.hidden = true;
+                button.setAttribute('aria-expanded', 'false');
+                if (restoreFocus) button.focus();
+            }
+
+            function toggleRankingPicker(button) {
+                const wasOpen = _openRankingPicker?.button === button;
+                closeRankingPicker();
+                if (wasOpen) return;
+                const panel = document.getElementById(button.getAttribute('aria-controls'));
+                if (button.dataset.rankingMode === 'old') {
+                    const date = archiveRankingDate(_rankingsOldDate);
+                    if (date) setArchiveRankingPicker(date);
+                } else {
+                    const {future} = rankingProjectionDates(latestRankingDate());
+                    panel.innerHTML = future.map(week => `<button type="button" data-ranking-week="${week}"
+                        aria-pressed="${week === _rankingsFutureDate}">${week}</button>`).join('');
+                }
+                panel.hidden = false;
+                button.setAttribute('aria-expanded', 'true');
+                _openRankingPicker = {button, panel};
+                const selected = panel.querySelector('[aria-pressed="true"]');
+                if (selected) panel.scrollTop = selected.offsetTop - panel.clientHeight / 2;
+                (selected || panel.querySelector('select, button'))?.focus({preventScroll: true});
+            }
+
+            function rankingStatusRow(message, className = 'cell-state-info') {
+                const span = (rankingColumns[_rankingsMode] || rankingColumns.current).length;
+                document.getElementById('rankings-body').innerHTML =
+                    `<tr class="rankings-system-row"><td colspan="${span}" class="${className}">${escapeHtml(message)}</td></tr>`;
+            }
+
+            function showRankingMode(requestedMode, date) {
+                _rankingsMode = ['old', 'live', 'future'].includes(requestedMode) ? requestedMode : 'current';
+                const projected = ['live', 'future'].includes(_rankingsMode);
+                const view = document.getElementById('view-rankings');
+                view.dataset.rankingView = _rankingsMode;
+                for (const button of view.querySelectorAll('[data-ranking-mode]')) {
+                    const selected = button.dataset.rankingMode === _rankingsMode;
+                    button.classList.toggle('active', selected);
+                    button.setAttribute('aria-pressed', selected);
+                    const dateLabel = button.querySelector('.rankings-picked-date');
+                    if (dateLabel) dateLabel.hidden = true;
+                }
+                const columnLabels = rankingColumns[_rankingsMode] || rankingColumns.current;
+                document.getElementById('rankings-columns').innerHTML = columnLabels.map(([label, width]) => {
+                    const heading = label === 'RANK'
+                        ? '<span class="desktop-only">RANK</span><span class="mobile-only">RK</span>' : label;
+                    return `<th scope="col"${width ? ` style="width:${width}px"` : ''}>${heading}</th>`;
+                }).join('');
+                const dateLabel = view.querySelector('[data-ranking-mode][aria-pressed="true"] .rankings-picked-date');
+                const official = latestRankingDate();
+                if (_rankingsMode === 'old') {
+                    date = archiveRankingDate(date || _rankingsOldDate);
+                    if (!date) {
+                        ++_rankingLoadSeq;
+                        _rankingsDisplayedDate = '';
+                        rankingStatusRow('No older rankings are available.');
+                        syncUrlStateForTab('rankings');
+                        return;
+                    }
+                    dateLabel.textContent = date;
+                    dateLabel.hidden = false;
+                    setArchiveRankingPicker(date);
+                    return switchRankingWeek(date);
+                }
+                if (!projected) return switchRankingWeek(official);
+                const days = rankingProjectionDates(official);
+                const target = _rankingsMode === 'live' ? days.live : days.future.includes(date) ? date : days.future[0];
+                if (_rankingsMode === 'future') {
+                    _rankingsFutureDate = target;
+                    dateLabel.textContent = target;
+                    dateLabel.hidden = false;
+                }
+                _rankingsDisplayedDate = target;
+                syncUrlStateForTab('rankings');
+                return renderRankingsProjection(official, target, days, _rankingsMode);
+            }
+
+            async function renderRankingsProjection(official, target, days, mode) {
+                const loadSeq = ++_rankingLoadSeq;
+                rankingStatusRow('Calculating ranking projection…');
+                try {
+                    const data = await _loadRankingDataForDate(official);
+                    const base = data[official];
+                    if (!base?.length) throw new Error('The official WTA ranking is unavailable.');
+                    const {rows} = await projectRankings(base, official, target, days, mode);
+                    if (loadSeq !== _rankingLoadSeq) return;
+                    if (!rows.length) {
+                        rankingStatusRow('No players have enough points for this projected week.');
+                        return;
+                    }
+                    document.getElementById('rankings-body').innerHTML = rows.map(row => {
+                        const gap = mode === 'live' && row.chr !== null ? row.r - row.chr : null;
+                        const chrClass = gap === 0 ? 'rankings-chr-match' : gap > 0 && gap <= 10 ? 'rankings-chr-near' : '';
+                        const details = mode === 'live'
+                            ? rankingCell(row.playing.map(tournament => window.scheduleTournamentBadge(tournament).outerHTML).join(''),
+                                'rankings-playing') + rankingCell(escapeHtml(row.next)) + rankingCell(escapeHtml(row.max))
+                            : rankingCell(escapeHtml(row.expired), row.expired < 0 ? 'rankings-expired' : '');
+                        return `<tr data-country="${escapeHtml(row.c.toUpperCase())}">${rankingCell(escapeHtml(row.r))}
+                            ${rankingCell(escapeHtml(row.chr), chrClass)}${rankingPlayerCell(row.n, row.c)}
+                            ${rankingCell(escapeHtml(row.pts))}${details}</tr>`;
+                    }).join('');
+                    filterRankings();
+                } catch (error) {
+                    if (loadSeq !== _rankingLoadSeq) return;
+                    console.error('Failed to calculate ranking projection:', error);
+                    rankingStatusRow('Ranking projection could not be calculated. Please try again.', 'cell-state-error');
+                }
+            }
+
             function switchRankingWeek(dateStr) {
+                if (_rankingsMode === 'old' && dateStr >= latestRankingDate()) return showRankingMode('current');
+                if (_rankingsMode === 'old') _rankingsOldDate = dateStr;
+                _rankingsDisplayedDate = dateStr;
                 const loadSeq = ++_rankingLoadSeq;
                 const controls = ['rankings-year-select','rankings-month-select','rankings-day-select','rankings-load-btn'].map(id => document.getElementById(id));
                 controls.forEach(el => { if(el) { el.disabled = true; el.style.opacity = '0.5'; } });
@@ -2074,12 +2204,12 @@
                         if (loadSeq !== _rankingLoadSeq) return;
                         const players = data[dateStr];
                         if (players) _renderRankingRows(players);
-                        else document.getElementById('rankings-body').innerHTML = '<tr class="rankings-system-row"><td colspan="4" class="cell-state-info rankings-system-row">No rankings found for the selected date.</td></tr>';
+                        else rankingStatusRow('No rankings found for the selected date.');
                     })
                     .catch(err => {
                         if (loadSeq !== _rankingLoadSeq) return;
                         console.error('Failed to load rankings data:', err);
-                        document.getElementById('rankings-body').innerHTML = '<tr class="rankings-system-row"><td colspan="4" class="cell-state-error rankings-system-row">Rankings could not be loaded. Please try again.</td></tr>';
+                        rankingStatusRow('Rankings could not be loaded. Please try again.', 'cell-state-error');
                     })
                     .finally(() => {
                         if (loadSeq !== _rankingLoadSeq) return;
@@ -2087,7 +2217,32 @@
                         syncUrlStateForTab('rankings');
                     });
             }
-            let _rankingsInitialized = false;
+            const rankingModes = document.querySelector('.rankings-modes');
+            rankingModes.addEventListener('click', event => {
+                const button = event.target.closest('button');
+                if (!button) return;
+                if (button.hasAttribute('aria-expanded')) {
+                    toggleRankingPicker(button);
+                } else if (button.dataset.rankingWeek) {
+                    closeRankingPicker(true);
+                    void showRankingMode('future', button.dataset.rankingWeek);
+                } else if (button.dataset.rankingMode) {
+                    closeRankingPicker();
+                    void showRankingMode(button.dataset.rankingMode);
+                }
+            });
+            rankingModes.addEventListener('keydown', event => {
+                if (event.key !== 'Escape' || !_openRankingPicker) return;
+                event.stopPropagation();
+                closeRankingPicker(true);
+            });
+            function dismissRankingPicker(event) {
+                if (_openRankingPicker && !_openRankingPicker.button.parentElement.contains(event.target)) {
+                    closeRankingPicker();
+                }
+            }
+            document.addEventListener('click', dismissRankingPicker);
+            document.addEventListener('focusin', dismissRankingPicker);
             _populateRankingMonths(window.WTARG_DATA.rankingsLatestYear, window.WTARG_DATA.rankingsLatestMonth, window.WTARG_DATA.rankingsLatestDay);
             function filterNational() {
                 const q = document.getElementById('national-search').value.toLowerCase();
@@ -2691,20 +2846,10 @@
                     if (drawsChanged || wtaChanged || itfChanged) updateEntryList();
                     await fillEntryMenuSurfaces();
                 } else {
-                    const selected = collectRankingsUrlState().date;
-                    const previous = latestRankingDate();
                     addRankingWeeks(other);
                     if (snapshot) useSharedRankings(snapshot);
-                    if (!selected || selected === previous) {
-                        const latest = latestRankingDate();
-                        if (!latest) return;
-                        const [year, month, day] = latest.split('-');
-                        document.getElementById('rankings-year-select').value = year;
-                        _populateRankingMonths(year, Number(month), Number(day));
-                        await switchRankingWeek(latest);
-                    } else {
-                        const [year, month, day] = selected.split('-');
-                        _populateRankingMonths(year, Number(month), Number(day));
+                    if (_rankingsMode !== 'old' && latestRankingDate()) {
+                        await showRankingMode(_rankingsMode, _rankingsDisplayedDate);
                     }
                 }
             };

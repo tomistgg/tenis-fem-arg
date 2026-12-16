@@ -490,7 +490,7 @@
                 return entries.filter(row => !missedEditions.has(row.archiveEvent)).concat(rows);
             }
 
-            function _rtgsComputeBreakdown(selectedPlayer, windowEndStr, reconciledCommitments) {
+            function _rtgsComputeBreakdown(selectedPlayer, windowEndStr, reconciledCommitments, projection) {
                 _rtgs_initLookups();
                 const archivePlayer = _rtgsArchivePlayers.get(selectedPlayer);
                 const history = archivePlayer ? archivePlayer.matches.map(match => {
@@ -500,13 +500,13 @@
                         DATE: date, CATEGORY: event.category, DRAW: draw, ROUND: round,
                         _archiveEvent: event, _walkover: walkover,
                         _winnerKey: _rtgsArchive.players[winner].key, _loserKey: _rtgsArchive.players[loser].key };
-                }) : _rtgsHistoryRows();
+                }) : projection ? [] : _rtgsHistoryRows();
                 if (!Array.isArray(history)) return _rtgsEmptyBreakdown();
                 const windowEnd = new Date(windowEndStr);
                 const windowStart = new Date(windowEnd);
-                windowStart.setDate(windowStart.getDate() - 385); // 55 weeks: wide enough for W15/W35 +7 effective date shift
+                windowStart.setUTCDate(windowStart.getUTCDate() - 385);
 
-                const matches = history.filter(row => {
+                const matches = history.concat(projection?.matches || []).filter(row => {
                     const mt = (row['MATCH_TYPE']||'').trim();
                     if (mt==='Fed/BJK Cup') return false;
                     const wn = row._winnerKey ?? getDisplayName(String(row._winnerName || '').toUpperCase()).toUpperCase();
@@ -514,7 +514,7 @@
                     if (wn!==selectedPlayer && ln!==selectedPlayer) return false;
                     const ds = _rtgsMatchDate(row); if (!ds) return false;
                     const md = new Date(ds);
-                    return md>=windowStart && md<=windowEnd;
+                    return md >= windowStart && md <= windowEnd && (!projection || ds <= projection.asOf);
                 });
                 const tMap = new Map();
                 matches.forEach(row => {
@@ -540,9 +540,10 @@
                         e.archiveEvent = archiveEvent;
                         e.drawSizes = archiveEvent;
                         e.wtaFinals = cat === 'Finals';
-                        e.pointsExclusion = archivePlayer.pointsExclusions?.[archiveEvent.index];
-                        e.itfQualifier = archivePlayer.itfQualifiers?.includes(archiveEvent.index);
-                        e.wtaDirectEntry = archivePlayer.wtaDirectEntries?.includes(archiveEvent.index);
+                        e.pointsExclusion = archivePlayer?.pointsExclusions?.[archiveEvent.index];
+                        e.itfQualifier ||= archivePlayer?.itfQualifiers?.includes(archiveEvent.index) || row._entry === 'Q';
+                        e.wtaDirectEntry ||= archivePlayer?.wtaDirectEntries?.includes(archiveEvent.index)
+                            || row._entry === 'DIRECT';
                         if (isUC || e.wtaFinals) e.displayName = tName;
                         if (e.wtaFinals && res === 'W') {
                             const points = { 'Round Robin': 200, 'Semi-finals': 400, Final: 500 };
@@ -584,13 +585,19 @@
                 // Filter: only include tournaments whose points are still live at windowEnd.
                 // publicationDateStr > windowEndStr means points are not yet live at cutoff.
                 // dropDate > windowEnd â†’ points still on the rolling 12-month ranking.
-                const ts=_rtgs_keepLatestGrandSlamEditions(Array.from(tMap.values())).filter(t => {
+                const editions = Array.from(tMap.values());
+                const inWindow = (projection ? editions : _rtgs_keepLatestGrandSlamEditions(editions)).filter(t => {
                     if (!t.date) return false;
                     const { publicationDateStr, dropDate } = _rtgs_computeDropDate(t);
+                    if (projection && t.archiveEvent) {
+                        const dates = projection.dates.get(t.archiveEvent.key);
+                        if (dates) return dates.publish <= windowEndStr && dates.drop > windowEndStr;
+                    }
                     if (t.archiveEvent && _rtgsShiftDays(_rtgs_monday(t.archiveEvent.end), 7) > windowEndStr) return false;
                     if (publicationDateStr > windowEndStr) return false;
                     return dropDate > windowEnd;
                 });
+                const ts = projection ? _rtgs_keepLatestGrandSlamEditions(inWindow) : inWindow;
                 ts.forEach(t => {
                     if (t.wtaFinals) {
                         t.points = t.finalsPoints || 0;
@@ -647,11 +654,13 @@
                         }
                     }
                     const { dropDate }=_rtgs_computeDropDate(t);
-                    t.dropDate=dropDate.toISOString().slice(0,10);
+                    t.dropDate = projection?.dates.get(t.archiveEvent?.key)?.drop || dropDate.toISOString().slice(0,10);
                     if (t.pointsExclusion) {
                         t.excludedPoints = t.points;
                         t.points = 0;
                     }
+                    const official = projection?.adjustments?.[t.archiveEvent?.key];
+                    if (Number.isInteger(official)) t.points = official;
                 });
 
                 if (archivePlayer) {

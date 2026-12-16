@@ -78,6 +78,7 @@ _FRONTEND_ASSETS = {
     "js/tabs/calendar.js": "assets/js/tabs/calendar.js",
     "js/tabs/milestones.js": "assets/js/tabs/milestones.js",
     "js/tabs/roadtogs.js": "assets/js/tabs/roadtogs.js",
+    "js/tabs/ranking-projections.js": "assets/js/tabs/ranking-projections.js",
     "js/tabs/tstrength.js": "assets/js/tabs/tstrength.js",
     "js/tabs/planner.js": "assets/js/tabs/planner.js",
     "js/tabs/planner-points.js": "assets/js/tabs/planner-points.js",
@@ -981,6 +982,40 @@ def _ranking_bundle_rows(players):
     return rows
 
 
+def ranking_career_highs(weeks):
+    if "p" in weeks:
+        players = weeks["p"]
+        rows = ({"r": rank, "n": players[slot][0], "c": players[slot][1], "d": players[slot][2]}
+                for week in weeks["d"].values() for rank, _, slot in week)
+    else:
+        rows = (row for week in weeks.values() for row in week)
+    highs = {}
+    for row in rows:
+        rank = row["r"]
+        if not isinstance(rank, int) or rank < 1:
+            continue
+        key = row["n"].lower() + "|" + (row["d"][:10] or row["c"].upper())
+        highs[key] = min(highs.get(key, rank), rank)
+    return highs
+
+
+def write_ranking_career_highs(data_dir, summaries):
+    highs = {}
+    for summary in summaries:
+        for key, rank in summary.items():
+            highs[key] = min(highs.get(key, rank), rank)
+    notes_path = Path(__file__).with_name("data") / "points_archive_corrections.json"
+    notes = json.loads(notes_path.read_bytes())["rankingNotes"]
+    adjustments = {key: dict(zip(note["events"], note["projectionPoints"], strict=True))
+                   for key, note in notes.items() if "projectionPoints" in note}
+    write_text_if_changed(
+        str(Path(data_dir) / "wta-ranking-highs.json"),
+        json.dumps({"highs": highs, "adjustments": adjustments}, ensure_ascii=False,
+                   separators=(",", ":"), sort_keys=True),
+        encoding="utf-8",
+    )
+
+
 def _write_wta_ranking_bundles(rankings_by_date, data_dir, dates=None):
     """Write one lazy-load bundle per year plus a tiny latest-week bundle."""
 
@@ -994,9 +1029,11 @@ def _write_wta_ranking_bundles(rankings_by_date, data_dir, dates=None):
         dates_by_year.setdefault(year, []).append(date_str)
 
     expected_files = {"wta_rankings_latest_bundle.js"}
+    career_summaries = []
     for year, year_dates in sorted(dates_by_year.items()):
         filename = f"wta_rankings_{year}_bundle.js"
         payload = {date_str: _ranking_bundle_rows(rankings_by_date.get(date_str) or []) for date_str in year_dates}
+        career_summaries.append(ranking_career_highs(payload))
         _write_js_bundle_file(
             os.path.join(data_dir, filename),
             f"__WTA_RANKINGS_{year}__",
@@ -1007,6 +1044,7 @@ def _write_wta_ranking_bundles(rankings_by_date, data_dir, dates=None):
 
     latest_date = all_dates[-1] if all_dates else ""
     latest_payload = {latest_date: _ranking_bundle_rows(rankings_by_date.get(latest_date) or [])} if latest_date else {}
+    write_ranking_career_highs(data_dir, career_summaries)
     _write_js_bundle_file(
         os.path.join(data_dir, "wta_rankings_latest_bundle.js"),
         "__WTA_RANKINGS_LATEST__",
@@ -1908,13 +1946,15 @@ def generate_html(
             dob = dob.split("T")[0]
         name = escape(format_player_name(_ranking_display_name(p)))
         country_code = str(p.get("Country") or "")
+        rank = p.get("Rank")
+        points = p.get("Points")
+        player = (f'<td class="ranking-player">{country_flag_html(country_code, show_code=False)} {name}</td>'
+                  if name else '<td class="rankings-empty">-</td>')
         rankings_rows += (
             f'<tr data-country="{escape(country_code.upper(), quote=True)}">'
-            f'<td>{escape(str(p.get("Rank", "")))}</td>'
-            f'<td style="text-align:left;font-weight:bold;">'
-            f'{country_flag_html(country_code, show_code=False)} {name}</td>'
-            f'<td>{escape(str(p.get("Points", "")))}</td>'
-            f'<td>{escape(str(dob))}</td></tr>'
+            f'<td>{escape(str(rank if rank is not None else "-"))}</td>'
+            f'{player}<td>{escape(str(points if points is not None else "-"))}</td>'
+            f'<td>{escape(str(dob or "-"))}</td></tr>'
         )
 
     default_national_columns = ["N", "Player", "Date", "Event", "Partner", "Opponent", "Score"]
