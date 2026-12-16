@@ -10,6 +10,7 @@ import { scheduledItfCalendarEntries } from "./itf-calendar-entries.mjs";
 import { scheduledItfProfiles } from "./itf-profile-source.mjs";
 import { attemptStatements, auditItfFetch } from "./itf-request-audit.mjs";
 import { scheduledBjkcSource } from "./bjkc-source.mjs";
+import { ORDER_OF_PLAY_CRON, refreshOrderOfPlay } from "./order-of-play-source.mjs";
 
 // Both GitHub Pages websites share this origin, even though their paths differ.
 const ALLOWED_ORIGIN = "https://tomistgg.github.io";
@@ -252,6 +253,10 @@ export default {
         }
     },
     async scheduled(controller, env, ctx) {
+        if (controller.cron === ORDER_OF_PLAY_CRON) {
+            ctx.waitUntil(refreshOrderOfPlay(env).then(result => console.info("Order of Play refresh", result)));
+            return;
+        }
         if (controller.cron === STRENGTH_CRON) {
             ctx.waitUntil(scheduledRankingStrength(env));
             ctx.waitUntil(scheduledWtnScores(env));

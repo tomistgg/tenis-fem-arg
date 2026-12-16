@@ -7,6 +7,7 @@ import { scheduledItfCalendarEntries } from "./itf-calendar-entries.mjs";
 import { scheduledItfDrawSource } from "./itf-draw-source.mjs";
 import { scheduledBjkcSource } from "./bjkc-source.mjs";
 import { scheduledItfProfiles } from "./itf-profile-source.mjs";
+import { refreshOrderOfPlay } from "./order-of-play-source.mjs";
 import worker from "./worker-source.mjs";
 
 const event = { tournamentName: "W35 Nuevo", tournamentKey: "W-ITF-ARG-2026-004", category: "W35",
@@ -44,6 +45,86 @@ async function read(path, env) {
     assert.equal(response.status, 200);
     return (await response.json()).snapshot;
 }
+
+test("native Order of Play publishes both providers and retains the catalogue after blocked refreshes", async t => {
+    const { db, env } = await setup(t);
+    env.WTARG_WTA_DRAW_SOURCE_ENABLED = "true";
+    const now = Date.parse("2026-11-09T14:00:00Z");
+    const stamp = new Date(now).toISOString();
+    const itfKey = "w-itf-arg-2026-004", wtaKey = "https://www.wtatennis.com/tournaments/10/example/2026/player-list";
+    const edition = { name: "Example", country: "ARG", start_date: "2026-11-09", end_date: "2026-11-15" };
+    const save = (kind, scope, record) => db.prepare(
+        "INSERT INTO wta_snapshots(kind,scope,payload_json,fetched_at,expires_at) VALUES (?,?,?,?,?)",
+    ).bind(kind, scope, JSON.stringify(record), stamp, now + 86400000).run();
+    await save("wtarg:itf_draw_index", "1100200000_M_0", {
+        ...edition, key: itfKey, event_id: "1100200000", type: "MDS", players: [{ id: "800123", name: "Ana Ejemplo" }],
+    });
+    await save("wtarg:itf_calendar_live", "global", { items: [
+        { key: "itf:" + itfKey, tournamentLink: "/en/tournament/w35-example/arg/2026/w-itf-arg-2026-004/" },
+    ] });
+    await save("wtarg:wta_bracket", "10:2026", { ...edition, key: wtaKey, saved_at: stamp, draws: { MDS: {} } });
+    await save("rankings_public", "global", { date: "2026-11-09", rows: [
+        { id: "123", name: "Ana Ejemplo", country: "ARG", rank: 120 },
+    ] });
+    const wtaMatch = { MatchId: "LS001", RoundId: 5, NotBefore: "Not before 1:15 PM",
+        MatchupDisplayLine: "Ana Ejemplo (ARG) vs Otra Jugadora (PER) OR Last Qualifier (FRA)",
+        Players: [
+            { plyrTeam: 1, Seed: 1, Player: { id: 123, FirstName: "Ana", SurName: "Ejemplo", Country: "ARG" } },
+            { plyrTeam: 2, Player: { id: 234, FirstName: "Otra", SurName: "Jugadora", Country: "PER" } },
+        ] };
+    const wtaData = [{ OOP: { Schedule: { WtaEventCode: 10, Day: {
+        ISODate: "2026-11-09", Court: { CourtName: "Centre", Matches: { Match: [
+            wtaMatch, { ...wtaMatch, MatchId: "LD001", RoundId: 3, MatchupDisplayLine: "", NotBefore: "Followed By" },
+        ] } },
+    } } } }];
+    const itfMatch = { matchDescription: "WSQ", schedule: "Starting at 12:00", roundGroupDesc: "2nd Round",
+        teams: [{ entryStatus: "WC", players: [{ playerId: 800123, givenName: "Ana", familyName: "Ejemplo", nationality: "ARG" }] },
+            { players: [null] }] };
+    let timestamp = now, failed = false, rankingPages = 0;
+    const fetcher = async input => {
+        if (failed) return new Response(null, { status: 403 });
+        const url = new URL(input);
+        if (url.hostname === "www.wtatennis.com") {
+            return new Response(`<script>console.log( 'tennisTournamentOop:', ${JSON.stringify(wtaData)} );\n</script>`,
+                { headers: { "Content-Type": "text/html" } });
+        }
+        if (url.hostname === "api.wtatennis.com") {
+            const page = Number(url.searchParams.get("page"));
+            rankingPages++;
+            assert.equal(url.searchParams.get("metric"), "DOUBLES");
+            return Response.json(Array.from({ length: page < 6 ? 100 : 0 }, (_, index) => {
+                const ranking = 100 * page + index + 1;
+                return { player: { id: ranking, fullName: ranking === 123 ? "Ana Ejemplo" : "Ranked Player",
+                    countryCode: "ARG" }, ranking, rankedAt: "2026-11-09T00:00:00Z" };
+            }));
+        }
+        assert.equal(url.hostname, "www.world.tennis");
+        if (url.pathname.endsWith("/GetOrderOfPlayDays")) {
+            assert.equal(url.searchParams.get("tournamentKey"), itfKey);
+            return Response.json([{ playDate: "2026-11-09T00:00:00", orderOfPlayDayId: 190 }]);
+        }
+        assert.equal(url.searchParams.get("orderOfPlayDayId"), "190");
+        return Response.json([{ courtName: "Quadra 2", matches: [itfMatch] }]);
+    };
+    const refresh = time => refreshOrderOfPlay(env, { now: time, clock: () => (timestamp += 14000), fetcher });
+    assert.deepEqual(await refresh(now), { checked: 2, failed: 0, changed: true });
+    const snapshot = await read("order-of-play", env);
+    const itfCourt = snapshot[itfKey].days[0].courts[0];
+    assert.equal(itfCourt.name, "Court 2");
+    assert.deepEqual(itfCourt.matches[0], { event: "WSQ", round: "QR2", timing: "", time: "12:00",
+        teams: [[{ name: "Ana Ejemplo", flag: "ar", tag: "WC", rank: 120 }], [{ name: "TBA" }]] });
+    const wtaCourt = snapshot[wtaKey].days[0].courts[0];
+    assert.equal(wtaCourt.name, "Centre Court");
+    assert.deepEqual(wtaCourt.matches[0], { event: "WS", round: "R32", timing: "before", time: "13:15",
+        teams: [[{ name: "Ana Ejemplo", flag: "ar", tag: "1", rank: 120 }],
+            [{ name: "Otra Jugadora", flag: "pe" }, { name: "Last Qualifier", flag: "fr", alternative: true }]] });
+    assert.equal(wtaCourt.matches[1].teams[0][0].rank, 123);
+    assert.deepEqual(await refresh(now + 60000), { checked: 2, failed: 0, changed: false });
+    assert.equal(rankingPages, 7);
+    failed = true;
+    assert.deepEqual(await refresh(now + 120000), { checked: 0, failed: 2, changed: false });
+    assert.deepEqual(await read("order-of-play", env), snapshot);
+});
 
 test("only a complete calendar becomes visible and a blocked page preserves accepted dates", async t => {
     const { env } = await setup(t);

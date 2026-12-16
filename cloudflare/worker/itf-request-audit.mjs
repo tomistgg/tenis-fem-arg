@@ -7,7 +7,7 @@ export const ITF_LOG_RETENTION = 35 * 24 * HOUR;
 const madrid = new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Madrid",
     year: "numeric", month: "2-digit", day: "2-digit" });
 const queryFields = new Set(["circuitcode", "datefrom", "dateto", "days", "eventclassificationcode", "matchtypecode",
-    "page", "playerid", "skip", "take", "tournamentid", "tournamentkey", "tourtype", "weeknumber"]);
+    "orderofplaydayid", "page", "playerid", "skip", "take", "tournamentid", "tournamentkey", "tourtype", "weeknumber"]);
 const nativeFields = new Set(["timestamp", "source", "transport", "method", "host", "path", "operation", "parameters",
     "http_status", "outcome", "retry_after", "reason", "purpose"]);
 const nativeOutcomes = new Set(["http_success", "http_403", "http_429", "html_blocks", "redirects", "incomplete",

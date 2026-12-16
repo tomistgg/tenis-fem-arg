@@ -201,9 +201,9 @@ async function readSeedingWeek(env, eventWeek, today2) {
   return await readRankingWeek(env, week) || (week === current ? readRankingWeek(env, addDays(week, -7)) : null);
 }
 function projectSeeds(players, limit) {
-  const candidates = players.filter((player) => Number.isSafeInteger(player.seed_rank));
+  const candidates = players.filter((player2) => Number.isSafeInteger(player2.seed_rank));
   candidates.sort((a, b) => a.seed_rank - b.seed_rank || a.name.localeCompare(b.name));
-  for (const [index, player] of candidates.slice(0, limit).entries()) player.seed = index + 1;
+  for (const [index, player2] of candidates.slice(0, limit).entries()) player2.seed = index + 1;
 }
 async function wtaIdsForItfPlayers(db, ids) {
   const requested = [...new Set(ids.filter(playerId))];
@@ -807,10 +807,10 @@ function applyRankings(job, date4, rows2) {
   for (const model of job.models) {
     for (const side of ["main", "qualifying"]) {
       if (model.dates[side] !== date4) continue;
-      model[side] = model[side].map((player) => {
-        const row = ranked.get(player.id);
-        const name = row?.name || player.name;
-        return { ...player, id: player.id, name, country: name.toUpperCase() === "CATHERINE HARRISON" ? "USA" : row?.country && row.country !== "-" ? row.country : player.country || "-", rank: row?.rank ?? null };
+      model[side] = model[side].map((player2) => {
+        const row = ranked.get(player2.id);
+        const name = row?.name || player2.name;
+        return { ...player2, id: player2.id, name, country: name.toUpperCase() === "CATHERINE HARRISON" ? "USA" : row?.country && row.country !== "-" ? row.country : player2.country || "-", rank: row?.rank ?? null };
       }).sort((a, b) => (a.rank ?? Infinity) - (b.rank ?? Infinity));
     }
   }
@@ -824,9 +824,9 @@ async function applyProjectedSeeds(job, io) {
   for (const { main, qualifying, level } of job.models) {
     const grandSlam = level === "Grand Slam";
     const limit = grandSlam || main.length > 70 ? 32 : main.length >= 40 ? 16 : main.length >= 18 ? 8 : 4;
-    for (const player of [...main, ...qualifying]) {
-      player.seed_rank = ranks.get(player.id) ?? "";
-      player.seed = "";
+    for (const player2 of [...main, ...qualifying]) {
+      player2.seed_rank = ranks.get(player2.id) ?? "";
+      player2.seed = "";
     }
     projectSeeds(main, limit);
     if (grandSlam) projectSeeds(qualifying, 32);
@@ -950,10 +950,10 @@ async function advanceEntryJob(job, io) {
         if (row?.rankedAt && String(row.rankedAt).slice(0, 10) !== date4) {
           throw new Error("WTA returned a different ranking week.");
         }
-        const player = compactRanking(row);
-        if (found.has(player.id)) throw new Error("WTA returned incomplete or repeated ranking pages.");
-        found.add(player.id);
-        job.ranking_rows.push(player);
+        const player2 = compactRanking(row);
+        if (found.has(player2.id)) throw new Error("WTA returned incomplete or repeated ranking pages.");
+        found.add(player2.id);
+        job.ranking_rows.push(player2);
       }
       const count = job.ranking_rows.length;
       if (job.ranking_total !== null && (count > job.ranking_total || rows2.length < 100 && count !== job.ranking_total)) throw new Error("The WTA rankings response is incomplete.");
@@ -1009,23 +1009,23 @@ function withEntryHistory(models, previous, detectedAt) {
         continue;
       }
       if (before.length) {
-        const previousIds = new Set(before.map((player) => player.id));
-        const currentIds = new Set(current.map((player) => player.id));
-        const record2 = (player, action) => changes.push({
-          id: `${at}:${draw}:${action}:${player.id}`,
+        const previousIds = new Set(before.map((player2) => player2.id));
+        const currentIds = new Set(current.map((player2) => player2.id));
+        const record2 = (player2, action) => changes.push({
+          id: `${at}:${draw}:${action}:${player2.id}`,
           at,
           date: date4,
           draw,
           action,
-          player_id: player.id,
-          name: player.name,
-          country: player.country,
-          rank: player.rank,
-          pos: player.pos,
+          player_id: player2.id,
+          name: player2.name,
+          country: player2.country,
+          rank: player2.rank,
+          pos: player2.pos,
           confirmed: model.verified?.[draw] === true
         });
-        for (const player of before) if (!currentIds.has(player.id)) record2(player, "removed");
-        for (const player of current) if (!previousIds.has(player.id)) record2(player, "added");
+        for (const player2 of before) if (!currentIds.has(player2.id)) record2(player2, "removed");
+        for (const player2 of current) if (!previousIds.has(player2.id)) record2(player2, "added");
       }
       baselines[draw] = baseline(current);
     }
@@ -1578,13 +1578,13 @@ function bracketRounds(matches) {
     const number = /^LS0*([1-9]\d*)$/.exec(String(match.MatchID || ""));
     if (number) nodes.set(Number(number[1]), match);
   }
-  const player = (match, side) => {
+  const player2 = (match, side) => {
     const value = person(match, side);
     return value.id && value.id !== "0" && value.name && !["BYE", "TBD"].includes(value.name.toUpperCase()) ? value : null;
   };
   const winner = (number) => {
     const match = nodes.get(number) || {}, code = String(match.Winner || "");
-    return match.MatchState === "F" && ["2", "3", "4", "5", "6", "7"].includes(code) ? player(match, ["2", "4", "6"].includes(code) ? "A" : "B") : null;
+    return match.MatchState === "F" && ["2", "3", "4", "5", "6", "7"].includes(code) ? player2(match, ["2", "4", "6"].includes(code) ? "A" : "B") : null;
   };
   const rounds = {};
   for (const [round, start, end] of [["F", 1, 2], ["S", 2, 4], ["Q", 4, 8]]) {
@@ -1594,15 +1594,15 @@ function bracketRounds(matches) {
       rounds[round].push({
         id: "LS" + String(n).padStart(3, "0"),
         position: n - start,
-        players: [player(match, "A") || winner(n * 2), player(match, "B") || winner(n * 2 + 1)],
+        players: [player2(match, "A") || winner(n * 2), player2(match, "B") || winner(n * 2 + 1)],
         state: match.MatchState || "U"
       });
     }
   }
   return rounds;
 }
-function mergePlayerForm(playerId3, history, draws, now = Date.now()) {
-  playerId3 = String(playerId3);
+function mergePlayerForm(playerId4, history, draws, now = Date.now()) {
+  playerId4 = String(playerId4);
   const cutoff = new Date(now);
   cutoff.setUTCFullYear(cutoff.getUTCFullYear() - 1);
   cutoff.setUTCHours(0, 0, 0, 0);
@@ -1610,7 +1610,7 @@ function mergePlayerForm(playerId3, history, draws, now = Date.now()) {
   const matches = /* @__PURE__ */ new Map();
   for (const match of history) {
     const event = match.tourn_nbr + ":" + match.tourn_year;
-    const side = String(match.player_1) === playerId3 ? 1 : String(match.player_2) === playerId3 ? 2 : 0;
+    const side = String(match.player_1) === playerId4 ? 1 : String(match.player_2) === playerId4 ? 2 : 0;
     const time = Date.parse(match.StartDate);
     if (activeEvents.has(event) || match.s_d_flag !== "S" || !side || ![1, 2].includes(Number(match.winner)) || !Number.isFinite(time) || time < cutoff.getTime() || time > now || !/\d/.test(match.scores || "") || /w\s*\/\s*o|walkover|bye/i.test(match.scores || "")) continue;
     const round = Number(match.tourn_round) || ({ Q: 90, S: 91, F: 92 }[match.round_name] || 0);
@@ -1620,7 +1620,7 @@ function mergePlayerForm(playerId3, history, draws, now = Date.now()) {
   }
   for (const { tournament: tournament2, matches: rows2 } of draws) {
     for (const match of rows2) {
-      const side = String(match.PlayerIDA) === playerId3 ? "A" : String(match.PlayerIDB) === playerId3 ? "B" : "";
+      const side = String(match.PlayerIDA) === playerId4 ? "A" : String(match.PlayerIDB) === playerId4 ? "B" : "";
       const code = String(match.Winner || ""), time = completedAt(match);
       if (!side || match.DrawMatchType !== "S" || match.MatchState !== "F" || !["2", "3", "4", "5"].includes(code) || !match.MatchID || !Number.isFinite(time) || time < cutoff.getTime() || time > now) continue;
       const key = tournament2.tournamentGroup.id + ":" + tournament2.year + ":" + match.MatchID;
@@ -1643,8 +1643,8 @@ function drawChampion(tournament2, matches, now = Date.now()) {
     if (sides.length === 1) side = sides[0];
   }
   if (!side) return null;
-  const player = person(match, side);
-  if (!player.id || player.id === "0" || !player.name) throw new Error("A WTA singles champion has missing player details.");
+  const player2 = person(match, side);
+  if (!player2.id || player2.id === "0" || !player2.name) throw new Error("A WTA singles champion has missing player details.");
   const group = tournament2.tournamentGroup;
   return {
     tournament_id: String(group.id),
@@ -1655,7 +1655,7 @@ function drawChampion(tournament2, matches, now = Date.now()) {
     city: tournament2.city || group.name || "WTA",
     category: tournament2.level,
     surface: tournament2.surface || "",
-    champion: { id: player.id, name: player.name, country: player.country }
+    champion: { id: player2.id, name: player2.name, country: player2.country }
   };
 }
 function mergeCalendar(existing, source) {
@@ -1784,16 +1784,16 @@ function itfDrawRoster(rounds) {
   for (const [slot, match] of opening.entries()) {
     if (!Array.isArray(match?.teams) || match.teams.length !== 2) continue;
     for (const [side, team] of match.teams.entries()) {
-      const pos = slot * 2 + side + 1, player = team?.players?.[0];
-      const id = String(player?.playerId || ""), first = String(player?.givenName || "").trim();
-      const last = String(player?.familyName || "").trim().toUpperCase();
+      const pos = slot * 2 + side + 1, player2 = team?.players?.[0];
+      const id = String(player2?.playerId || ""), first = String(player2?.givenName || "").trim();
+      const last = String(player2?.familyName || "").trim().toUpperCase();
       if (/^[1-9]\d{0,14}$/.test(id) && (first || last)) {
         const entry = String(team.entryStatus || "");
         players.push({
           pos,
           itf_id: id,
           name: [last, first].filter(Boolean).join(", ").slice(0, 120),
-          country: String(player.nationality || "").toUpperCase().slice(0, 3),
+          country: String(player2.nationality || "").toUpperCase().slice(0, 3),
           seed: team.seeding ? String(team.seeding).slice(0, 3) : "",
           entry: Object.hasOwn(entries, entry) ? entries[entry] : entry.slice(0, 5)
         });
@@ -1884,7 +1884,7 @@ function wtaHistoryEvents(events2) {
       const code = text(match.Winner);
       if (match.DrawMatchType !== "S" || match.MatchState !== "F" || !/^[2-7]$/.test(code) || !["M", "Q"].includes(match.DrawLevelType) || country(match.PlayerCountryA) !== "ARG" && country(match.PlayerCountryB) !== "ARG") continue;
       const side = ["2", "4", "6"].includes(code) ? "A" : "B";
-      const player = (key) => ({
+      const player2 = (key) => ({
         id: text(match["PlayerID" + key], 15),
         nation: country(match["PlayerCountry" + key]),
         name: [text(match["PlayerNameFirst" + key]), text(match["PlayerNameLast" + key])].filter(Boolean).join(" "),
@@ -1899,7 +1899,7 @@ function wtaHistoryEvents(events2) {
         score,
         round: draw === "Q" && qualifying.includes(round) ? `QR${qualifying.indexOf(round) + 1}` : Object.hasOwn(mainRounds, round) ? mainRounds[round] : round,
         status: score === "W/O" ? "Walkover" : score.endsWith("ret.") ? "Retired" : score.endsWith("def.") ? "Default" : ""
-      }, player(side), player(side === "A" ? "B" : "A"));
+      }, player2(side), player2(side === "A" ? "B" : "A"));
       if (row) rows2.push(row);
     }
     return rows2.length ? [{ scope, rows: rows2 }] : [];
@@ -1930,7 +1930,7 @@ function itfHistoryEvents(job, data, now) {
     const winning = match.teams.filter((team) => String(team.isWinner).toLowerCase() === "true");
     if (winning.length !== 1) continue;
     const [winner] = winning, loser = match.teams[1 - match.teams.indexOf(winner)];
-    const player = (team) => ({
+    const player2 = (team) => ({
       id: text(team.players?.[0]?.playerId, 15),
       nation: country(team.players?.[0]?.nationality),
       name: [text(team.players?.[0]?.givenName), text(team.players?.[0]?.familyName)].filter(Boolean).join(" "),
@@ -1945,7 +1945,7 @@ function itfHistoryEvents(job, data, now) {
     });
     const status = code === "BYE" ? "Bye" : code === "WO" ? "Walkover" : code === "RET" ? "Retired" : code === "DEF" ? "Defaulted" : text(match.resultStatusDesc, 32);
     const score = code === "BYE" ? "-" : code === "WO" ? "W/O" : sets.length ? sets.join(" ") + (status === "Retired" ? " ret." : status === "Defaulted" ? " def." : "") : "";
-    const opponent = player(loser);
+    const opponent = player2(loser);
     if (code === "BYE" || code === "WO" && !opponent.name) {
       opponent.name = code === "BYE" ? "Bye" : "Unknown";
       opponent.nation = code === "BYE" ? "-" : "";
@@ -1957,13 +1957,13 @@ function itfHistoryEvents(job, data, now) {
       score,
       status,
       round: qRound >= 0 ? `QR${qRound + 1}` : text(round.roundDesc, 32)
-    }, player(winner), opponent);
+    }, player2(winner), opponent);
     if (row) rows2.push(row);
   }
   if (!rows2.length) return [];
   const rosters = groups.map((group) => itfDrawRoster(group.rounds));
   if (rosters.every((roster2) => roster2 && roster2.players.length + roster2.byes.length === roster2.draw_size)) {
-    const size = new Set(rosters.flatMap((roster2) => roster2.players.map((player) => player.itf_id))).size;
+    const size = new Set(rosters.flatMap((roster2) => roster2.players.map((player2) => player2.itf_id))).size;
     if (size >= 8 && size <= 128) {
       const field = job.code === "Q" ? "_qualifyingDrawSize" : "_mainDrawSize";
       for (const row of rows2) row[field] = size;
@@ -1987,7 +1987,7 @@ async function rankNewMatches(db, candidates) {
     const ranks = new Map(snapshot3.rows.map((row) => [row.id, row.rank]));
     for (const row of matches) {
       if (row.MATCH_TYPE === "ITF" && !identities) continue;
-      const id = (player) => row.MATCH_TYPE === "ITF" ? identities.get(player) : player;
+      const id = (player2) => row.MATCH_TYPE === "ITF" ? identities.get(player2) : player2;
       row._winnerRank = ranks.get(id(row._winnerId)) ?? "";
       row._loserRank = ranks.get(id(row._loserId)) ?? "";
       row._rankingWeek = week;
@@ -2129,11 +2129,11 @@ function tournament(item) {
   };
 }
 function rankedPlayer(row, expectedDate) {
-  const player = row?.player, id = String(player?.id || ""), name = player?.fullName || [player?.firstName, player?.lastName].filter(Boolean).join(" ");
-  if (!/^[1-9]\d*$/.test(id) || typeof name !== "string" || !name.trim() || !Number.isInteger(row.ranking) || row.ranking <= 0 || !Number.isInteger(row.points) || row.points < 0 || row.rankedAt && String(row.rankedAt).slice(0, 10) !== expectedDate || player.countryCode != null && typeof player.countryCode !== "string") throw new Error("WTA returned an invalid ranked player.");
-  const dob = player.dateOfBirth ? String(player.dateOfBirth).slice(0, 10) : null;
+  const player2 = row?.player, id = String(player2?.id || ""), name = player2?.fullName || [player2?.firstName, player2?.lastName].filter(Boolean).join(" ");
+  if (!/^[1-9]\d*$/.test(id) || typeof name !== "string" || !name.trim() || !Number.isInteger(row.ranking) || row.ranking <= 0 || !Number.isInteger(row.points) || row.points < 0 || row.rankedAt && String(row.rankedAt).slice(0, 10) !== expectedDate || player2.countryCode != null && typeof player2.countryCode !== "string") throw new Error("WTA returned an invalid ranked player.");
+  const dob = player2.dateOfBirth ? String(player2.dateOfBirth).slice(0, 10) : null;
   if (dob && !validDate3(dob)) throw new Error("WTA returned an invalid player birth date.");
-  return { id, name: name.trim(), country: player.countryCode || "", dob, rank: row.ranking, points: row.points };
+  return { id, name: name.trim(), country: player2.countryCode || "", dob, rank: row.ranking, points: row.points };
 }
 function createSharedJob(kind, scope = "global", nowMs = Date.now(), titles = null) {
   if (!KINDS.has(kind) || (kind === "player_form" ? !/^[1-9]\d*$/.test(String(scope)) : scope !== "global") || !Number.isFinite(nowMs)) throw new Error("Unknown shared WTA collection job.");
@@ -2343,10 +2343,10 @@ async function advanceSharedJob(job, io) {
       }
       const found = new Set(job.rankings.map((row) => row.id));
       for (const row of rows2) {
-        const player = rankedPlayer(row, job.ranking_date);
-        if (found.has(player.id)) throw new Error("WTA repeated a ranking page.");
-        found.add(player.id);
-        job.rankings.push(player);
+        const player2 = rankedPlayer(row, job.ranking_date);
+        if (found.has(player2.id)) throw new Error("WTA repeated a ranking page.");
+        found.add(player2.id);
+        job.rankings.push(player2);
       }
       if (job.total !== null && (job.rankings.length > job.total || rows2.length < 100 && job.rankings.length !== job.total)) {
         throw new Error("The WTA rankings response is incomplete.");
@@ -2623,21 +2623,21 @@ async function readPlayers(db) {
     summaries.set(row.champion_id, summary);
   }
   const players = rows2.results.map((row) => {
-    const player = JSON.parse(row.profile_json);
-    const rank = ranked.get(String(player.id));
+    const player2 = JSON.parse(row.profile_json);
+    const rank = ranked.get(String(player2.id));
     return rank ? {
-      ...player,
+      ...player2,
       rank: rank.rank,
       points: rank.points,
-      previous_rank: previousRanks[player.id] ?? null,
+      previous_rank: previousRanks[player2.id] ?? null,
       last_rank: rank.rank,
       last_rank_date: date4
-    } : player;
-  }).filter((player) => player.last_rank_date >= today(cutoff.getTime())).map((player) => {
-    const title = summaries.get(String(player.id));
+    } : player2;
+  }).filter((player2) => player2.last_rank_date >= today(cutoff.getTime())).map((player2) => {
+    const title = summaries.get(String(player2.id));
     return {
-      ...player,
-      previous_rank: player.rank === null ? null : player.previous_rank,
+      ...player2,
+      previous_rank: player2.rank === null ? null : player2.previous_rank,
       tour_title_count: title?.count || 0,
       tour_title_ids: title?.ids || [],
       latest_title: title?.tour || title?.wta125 || null
@@ -2753,10 +2753,10 @@ async function singlesArchiveUpdates(db, route, token, events2, recoveredHistory
     kind === LIVE_HISTORY ? iso(now) : fetchedAt
   ));
 }
-function playerUpdates(previous, rankings, rankingDate, previousDate, nameIndex, previousPublicRanks) {
-  const ranked = new Map(rankings.map((row) => [String(row.id), row]));
+function playerUpdates(previous, rankings2, rankingDate, previousDate, nameIndex, previousPublicRanks) {
+  const ranked = new Map(rankings2.map((row) => [String(row.id), row]));
   const profiles = new Map(previous.map((profile) => [String(profile.id), profile]));
-  for (const row of rankings) if (!profiles.has(String(row.id))) profiles.set(String(row.id), {
+  for (const row of rankings2) if (!profiles.has(String(row.id))) profiles.set(String(row.id), {
     id: String(row.id),
     name: row.name,
     display_name: nameIndex.by_wta_id?.[row.id] || row.name,
@@ -2840,7 +2840,7 @@ async function publishResult(db, route, token, result, job, now) {
     const nextMetadata = { snapshot_date: result.ranking_date, complete };
     if (complete) {
       const sameWeek = previousDate === result.ranking_date;
-      const rankPairs = oldProfiles.map((player) => [String(player.id), sameWeek ? player.previous_rank : previous.previous_ranks ? previousPublicRanks.get(String(player.id)) : player.rank]);
+      const rankPairs = oldProfiles.map((player2) => [String(player2.id), sameWeek ? player2.previous_rank : previous.previous_ranks ? previousPublicRanks.get(String(player2.id)) : player2.rank]);
       nextMetadata.previous_ranks = sameWeek && previous.previous_ranks ? previous.previous_ranks : Object.fromEntries(rankPairs.filter(([, rank]) => Number.isInteger(rank)));
     }
     const profiles = playerUpdates(
@@ -3071,6 +3071,7 @@ var queryFields = /* @__PURE__ */ new Set([
   "days",
   "eventclassificationcode",
   "matchtypecode",
+  "orderofplaydayid",
   "page",
   "playerid",
   "skip",
@@ -3559,12 +3560,12 @@ function drawIndexStatement(db, job, key, data, now, confirmedAt) {
   const rosters = data.koGroups.map((group) => itfDrawRoster(group.rounds));
   const ends = Date.parse(event?.end_date + "T00:00:00Z");
   if (!match || !Number.isFinite(ends) || typeof event.name !== "string" || !rosters.some(Boolean)) return null;
-  const complete = rosters.every((roster2) => roster2 && roster2.players.length + roster2.byes.length === roster2.draw_size && roster2.players.every((player) => /^[A-Z]{3}$/.test(player.country)));
+  const complete = rosters.every((roster2) => roster2 && roster2.players.length + roster2.byes.length === roster2.draw_size && roster2.players.every((player2) => /^[A-Z]{3}$/.test(player2.country)));
   const finished = complete && data.koGroups.every((group) => {
     const final = group.rounds.at(-1)?.matches;
     return final?.length && final.every((match2) => (match2.playStatusCode === "PC" || ["WO", "RET", "DEF"].includes(match2.resultStatusCode)) && match2.teams.filter((team) => String(team.isWinner).toLowerCase() === "true").length === 1);
   });
-  const players = [...new Map(rosters.flatMap((roster2) => roster2?.players || []).filter((player) => player.country === "ARG").map(({ itf_id, name }) => [itf_id, { id: itf_id, name }])).values()];
+  const players = [...new Map(rosters.flatMap((roster2) => roster2?.players || []).filter((player2) => player2.country === "ARG").map(({ itf_id, name }) => [itf_id, { id: itf_id, name }])).values()];
   if (!players.length && !complete) return null;
   const saved = [KIND, key, confirmedAt];
   const fresh = "EXISTS (SELECT 1 FROM wta_snapshots WHERE kind = ? AND scope = ? AND fetched_at = ?)";
@@ -3725,8 +3726,8 @@ function projectDraw(type, rounds) {
         return {
           ...team,
           members,
-          key: members.map((player) => player.id).sort().join(":"),
-          name: members.map((player) => player.name).join(" / ")
+          key: members.map((player2) => player2.id).sort().join(":"),
+          name: members.map((player2) => player2.name).join(" / ")
         };
       });
       if (teams.some((team) => team.members.some((member) => !member.name) || team.members.length && team.members.length !== (type === "MDD" ? 2 : 1))) return null;
@@ -3784,7 +3785,7 @@ async function parseWtaBrackets(response, event) {
   if (!response.ok || !response.headers.get("content-type")?.includes("text/html") || Number(response.headers.get("content-length")) > MAX_HTML_BYTES || !response.body) return {};
   const sections = /* @__PURE__ */ new Map();
   const identifier = new RegExp(`^js-match-${event.id}-${event.year}-((?:LS|RS|LD)\\d+)$`);
-  let active = false, rounds, round, match, team, player, set, total = 0;
+  let active = false, rounds, round, match, team, player2, set, total = 0;
   const bounded = response.body.pipeThrough(new TransformStream({ transform(chunk, controller) {
     total += chunk.byteLength;
     if (total > MAX_HTML_BYTES) throw new Error("The WTA draw page exceeded its size limit.");
@@ -3840,16 +3841,16 @@ async function parseWtaBrackets(response, event) {
   } }).on(".match-table__player[data-player-id]", { element(node) {
     const id = node.getAttribute("data-player-id");
     if (!team || !/^\d+$/.test(id)) return;
-    player = { id, name: "", country: "" };
-    team.members.push(player);
+    player2 = { id, name: "", country: "" };
+    team.members.push(player2);
     node.onEndTag(() => {
-      player = null;
+      player2 = null;
     });
   } }).on(".match-table__player-fullname", { text(chunk) {
-    if (player) player.name += chunk.text;
+    if (player2) player2.name += chunk.text;
   } }).on(".match-table__player-flag img", { element(node) {
     const code = node.getAttribute("alt");
-    if (player && /^[A-Z]{3}$/.test(code)) player.country = code;
+    if (player2 && /^[A-Z]{3}$/.test(code)) player2.country = code;
   } }).on(".match-table__player-name--bye", { element() {
     if (team) team.bye = true;
   } }).on(".match-table__player-lname", { text(chunk) {
@@ -3985,7 +3986,7 @@ function formatSet(winner, loser, tiebreak) {
 function projectItfDraw(draw) {
   const rounds = draw?.koGroups?.[0]?.rounds;
   const roster2 = itfDrawRoster(rounds);
-  if (!roster2?.players.some((player) => player.country === "ARG")) return null;
+  if (!roster2?.players.some((player2) => player2.country === "ARG")) return null;
   const matches = [];
   for (const [roundIndex, round] of rounds.entries()) {
     for (const [slot, match] of round.matches.entries()) {
@@ -4100,7 +4101,7 @@ async function readWtaResults(db, route, start, end, now, useIds = false) {
       const sets = result.sets.map((set) => formatSet(set.winner, set.loser, set.tiebreak)).filter(Boolean);
       if (!sets.length) continue;
       const score = [...sets, ...result.status ? [result.status.replace(".", "")] : []].join(" ");
-      const identity = (player) => useIds ? player.id : `${player.last_name}, ${player.first_name}`;
+      const identity = (player2) => useIds ? player2.id : `${player2.last_name}, ${player2.first_name}`;
       results.push({ node: Number(node[1]), winner: identity(result.winner), loser: identity(result.loser), score });
     } catch {
     }
@@ -4108,7 +4109,7 @@ async function readWtaResults(db, route, start, end, now, useIds = false) {
   return { fetched_at: row.fetched_at, matches: results };
 }
 function addWtaSinglesScores(draw, results) {
-  const roster2 = new Map(draw.players.map((player) => [player.pos, player]));
+  const roster2 = new Map(draw.players.map((player2) => [player2.pos, player2]));
   let players = Array.from({ length: draw.draw_size }, (_, index) => roster2.get(index + 1));
   for (const pos of draw.byes) players[pos - 1] = null;
   const saved = new Map(draw.matches.map((match) => [2 ** (draw.num_rounds - match.round) + match.match_num, match]));
@@ -4145,14 +4146,14 @@ async function readWtaDraw(db, env, route, start, end, now) {
     if (route.schedule) return { rosters: brackets.flatMap(({ draws, saved_at, complete, ...event2 }) => ["MDS", "QS"].flatMap((type) => {
       const draw2 = draws[type];
       if (!draw2) return [];
-      const players = draw2.players.filter((player) => player.country === "ARG").map((player) => ({ id: player.wta_id, name: player.name }));
+      const players = draw2.players.filter((player2) => player2.country === "ARG").map((player2) => ({ id: player2.wta_id, name: player2.name }));
       const fieldSize = draw2.draw_size - draw2.byes.length;
       return [{
         ...event2,
         type,
         players,
         draw_size: fieldSize,
-        complete: draw2.players.length === fieldSize && draw2.players.every((player) => /^[A-Z]{3}$/.test(player.country))
+        complete: draw2.players.length === fieldSize && draw2.players.every((player2) => /^[A-Z]{3}$/.test(player2.country))
       }];
     })) };
     if (route.index) return { tournaments: brackets.map(({ draws, saved_at, ...event2 }) => ({
@@ -4250,6 +4251,7 @@ function normalizeItfCalendarPage(page, job) {
       endDate,
       surface: text2(item.surfaceDesc || item.surface, 30),
       country: text2(item.hostNationCode || item.countryCode, 3).toUpperCase(),
+      ...typeof item.tournamentLink === "string" && item.tournamentLink.startsWith("/en/tournament/") ? { tournamentLink: item.tournamentLink } : {},
       ...item.indoorOrOutDoor === "Indoor" ? { indoor: true } : {},
       .../\bCN\b|cancel/i.test(status) ? { cancelled: true } : {},
       .../multi[- ]week/i.test(`${item.category || ""} ${name}`) ? { multiweek: true } : {}
@@ -4303,7 +4305,7 @@ function withdrawalDate(information) {
 function normalizeItfAcceptance(data, event, previous, day6) {
   const groups = Array.isArray(data) && data.filter((group) => /^women['’]s$/i.test(group?.playerTypeDesc || ""));
   if (groups?.length !== 1 || !Array.isArray(groups[0].entryClassifications)) throw new Error("Unrecognized ITF acceptance list.");
-  const old = new Map((previous?.players || []).filter((player) => player.player_id).map((player) => [player.player_id, player]));
+  const old = new Map((previous?.players || []).filter((player2) => player2.player_id).map((player2) => [player2.player_id, player2]));
   const deadline = addDays(monday(event.startDate), -12);
   const withdrawals = new Map((previous?.withdrawals || []).filter((row) => row.date >= deadline).map((row) => [row.player_id, row]));
   const players = [], sections = /* @__PURE__ */ new Set();
@@ -4317,11 +4319,11 @@ function normalizeItfAcceptance(data, event, previous, day6) {
       if (!entry || entry.players != null && (!Array.isArray(entry.players) || entry.players.length > 1)) {
         throw new Error("Invalid ITF singles entry.");
       }
-      const player = entry.players?.[0];
+      const player2 = entry.players?.[0];
       const pos = text2(entry.positionDisplay, 12) || "-";
       const pos_num = Number(pos.replace(/\D/g, "")) || 999;
       const priority = text2(entry.priority, 4);
-      if (!player) {
+      if (!player2) {
         if (type && (entry.isAvailableSlot || entry.isExemption)) players.push({
           pos,
           pos_num,
@@ -4335,14 +4337,14 @@ function normalizeItfAcceptance(data, event, previous, day6) {
         });
         continue;
       }
-      if (player.hiddenPlayer) continue;
-      const player_id = text2(player.playerId || player.playerID || player.id, 16);
-      const name = text2(`${player.givenName || ""} ${player.familyName || ""}`);
-      const country2 = text2(player.nationalityCode, 3).toUpperCase() || "-";
+      if (player2.hiddenPlayer) continue;
+      const player_id = text2(player2.playerId || player2.playerID || player2.id, 16);
+      const name = text2(`${player2.givenName || ""} ${player2.familyName || ""}`);
+      const country2 = text2(player2.nationalityCode, 3).toUpperCase() || "-";
       if (!/^\d{1,15}$/.test(player_id) || !name) throw new Error("ITF entry is missing its player identity.");
-      const wtn = text2(player.worldRating, 12) || "-";
-      const itfRank = text2(player.itfWorldTennisRanking || player.itfBTRank, 12);
-      const ranking = text2(player.atpWtaRank, 12);
+      const wtn = text2(player2.worldRating, 12) || "-";
+      const itfRank = text2(player2.itfWorldTennisRanking || player2.itfBTRank, 12);
+      const ranking = text2(player2.atpWtaRank, 12);
       const rank = ranking || (itfRank ? `ITF ${itfRank}` : wtn === "-" ? "-" : `WTN ${wtn}`);
       if (code === "W") {
         const observed = withdrawalDate(entry.information);
@@ -4375,8 +4377,8 @@ function normalizeItfAcceptance(data, event, previous, day6) {
       });
     }
   }
-  if (!players.some((player) => player.player_id)) throw new Error("ITF acceptance list is unpublished or empty.");
-  for (const player of previous?.players || []) if (!sections.has(player.type)) players.push(player);
+  if (!players.some((player2) => player2.player_id)) throw new Error("ITF acceptance list is unpublished or empty.");
+  for (const player2 of previous?.players || []) if (!sections.has(player2.type)) players.push(player2);
   players.sort((a, b) => ["MAIN", "QUAL", "ALT"].indexOf(a.type) - ["MAIN", "QUAL", "ALT"].indexOf(b.type) || Number(Boolean(b.player_id)) - Number(Boolean(a.player_id)) || a.pos_num - b.pos_num);
   const seen = /* @__PURE__ */ new Set();
   return {
@@ -4384,7 +4386,7 @@ function normalizeItfAcceptance(data, event, previous, day6) {
     key: event.key.replace(/^itf:/, ""),
     deadline,
     sections: [...sections],
-    players: players.filter((player) => !player.player_id || !seen.has(player.player_id) && seen.add(player.player_id)),
+    players: players.filter((player2) => !player2.player_id || !seen.has(player2.player_id) && seen.add(player2.player_id)),
     withdrawals: [...withdrawals.values()]
   };
 }
@@ -4469,14 +4471,14 @@ async function advanceEntries(db, fetcher, job, slot, now, env) {
     const accepted = normalizeItfAcceptance(data, event, await snapshot(db, ENTRIES, event.key), slot.day);
     const week = await readSeedingWeek(env, monday(event.startDate), slot.day).catch(() => null);
     if (week) {
-      const ids = await wtaIdsForItfPlayers(db, accepted.players.map((player) => player.player_id)).catch(() => null);
+      const ids = await wtaIdsForItfPlayers(db, accepted.players.map((player2) => player2.player_id)).catch(() => null);
       if (ids) {
         const ranks = new Map(week.rows.map((row) => [row.id, row.rank]));
-        for (const player of accepted.players) {
-          player.seed = "";
-          player.seed_rank = ranks.get(ids.get(player.player_id)) ?? "";
+        for (const player2 of accepted.players) {
+          player2.seed = "";
+          player2.seed_rank = ranks.get(ids.get(player2.player_id)) ?? "";
         }
-        const main = accepted.players.filter((player) => player.type === "MAIN");
+        const main = accepted.players.filter((player2) => player2.type === "MAIN");
         projectSeeds(main, main.length <= 24 ? 8 : 16);
       }
     }
@@ -4601,32 +4603,32 @@ async function scheduledItfProfiles(env, { now = Date.now(), fetcher = fetch } =
   if (!db || env.WTARG_ITF_PROFILES_ENABLED !== "true" || !madrid7.format(now).endsWith("02")) return;
   if (await db.prepare("SELECT 1 FROM wta_snapshots WHERE kind='wtarg:admin_lock' AND scope='global'").first()) return;
   if (await db.prepare("SELECT 1 FROM wta_snapshots WHERE kind=? AND scope='paused' AND expires_at>?").bind(KIND3, now).first()) return;
-  const player = await findPlayer(db, now);
-  if (!player || !isId(player.id)) return;
+  const player2 = await findPlayer(db, now);
+  if (!player2 || !isId(player2.id)) return;
   const reservation = await reserveItf(db, now);
   if (!reservation) return;
   const url = new URL("https://www.world.tennis/tennis/api/PlayerApi/GetHeadToHeadPlayerDetails");
-  url.search = new URLSearchParams({ circuitCode: "WT", playerId: player.id });
+  url.search = new URLSearchParams({ circuitCode: "WT", playerId: player2.id });
   let profile;
   try {
     const data = await fetchItfData(db, fetcher, now, url);
-    if (!data || Array.isArray(data) || String(data.playerId || "") !== player.id) throw new Error("Invalid ITF profile identity.");
+    if (!data || Array.isArray(data) || String(data.playerId || "") !== player2.id) throw new Error("Invalid ITF profile identity.");
     const year = Number(data.birthYear);
     profile = {
       birthYear: Number.isInteger(year) && year >= 1900 && year < Number(iso4(now).slice(0, 4)) ? year : null,
-      name: String(data.FullName || player.name).trim().slice(0, 100),
+      name: String(data.FullName || player2.name).trim().slice(0, 100),
       playHand: String(data.playHand || "").trim().slice(0, 30),
       backHandStyle: String(data.backHandStyle || "").trim().slice(0, 30)
     };
   } catch (error) {
-    const failures = (player.failures || 0) + 1;
+    const failures = (player2.failures || 0) + 1;
     profile = { failures, retryAt: iso4(now + Math.min(7, 2 ** Math.min(failures - 1, 3)) * DAY10), error: error.message };
     if (error.blocked) await db.prepare(`INSERT INTO wta_snapshots(kind,scope,payload_json,fetched_at,expires_at) VALUES(?,'paused','{}',?,?)
             ON CONFLICT(kind,scope) DO UPDATE SET fetched_at=excluded.fetched_at,expires_at=excluded.expires_at`).bind(KIND3, iso4(now), now + 60 * 6e4).run();
   }
   await db.prepare(`INSERT INTO wta_snapshots(kind,scope,payload_json,fetched_at) VALUES(?,?,?,?)
         ON CONFLICT(kind,scope) DO UPDATE SET payload_json=excluded.payload_json,fetched_at=excluded.fetched_at
-        WHERE wta_snapshots.fetched_at<excluded.fetched_at`).bind(KIND3, player.id, JSON.stringify(profile), iso4(now)).run();
+        WHERE wta_snapshots.fetched_at<excluded.fetched_at`).bind(KIND3, player2.id, JSON.stringify(profile), iso4(now)).run();
   return reservation.not_before;
 }
 async function itfProfileResponse(env, headers) {
@@ -4689,13 +4691,13 @@ function argentinaTies(data) {
   return [...result.values()];
 }
 function parseSide(side) {
-  const players = (side.sidePlayer || []).flatMap(({ player }) => {
-    const name = text3(player?._admin_name || player?.person?._admin_name);
+  const players = (side.sidePlayer || []).flatMap(({ player: player2 }) => {
+    const name = text3(player2?._admin_name || player2?.person?._admin_name);
     return name ? [{
       name,
-      country: text3(player.person?.country?.ISOcode, 3),
-      surname: text3(player.person?.lastName),
-      id: text3(player.id, 36)
+      country: text3(player2.person?.country?.ISOcode, 3),
+      surname: text3(player2.person?.lastName),
+      id: text3(player2.id, 36)
     }] : [];
   });
   return { players, sets: new Map((side.sideSets || []).map((set) => [set.setNumber, set])) };
@@ -4714,7 +4716,7 @@ function parseBjkcTie(data, event, year) {
     if (!uuid.test(match.id) || !Array.isArray(match.sides) || match.sides.length !== 2) throw new Error("Invalid BJK Cup match.");
     const winner = match.sides.findIndex((side) => side.id === match.winnerSideId);
     const sides = match.sides.map(parseSide);
-    const arg2 = sides.findIndex((side) => side.players.some((player) => player.country === "ARG"));
+    const arg2 = sides.findIndex((side) => side.players.some((player2) => player2.country === "ARG"));
     if (winner < 0 || arg2 < 0 || !sides[arg2].players.length || !sides[1 - arg2].players.length) {
       throw new Error("A completed BJK Cup match is missing its sides.");
     }
@@ -4867,7 +4869,7 @@ function calculateTournamentStrength({
 }) {
   const finals = edition2.level === "WTA Finals" || edition2.level === "Finals";
   if (!levels.has(edition2.level) || edition2.name.trim().toUpperCase() === "UNITED CUP" || draw !== "MD" && (draw !== "Q" || finals)) return { status: "excluded" };
-  const { players, participantsLocked } = verifiedPlayers ? { players: verifiedPlayers.map((player) => player.name), participantsLocked: true } : roster(matches, draw);
+  const { players, participantsLocked } = verifiedPlayers ? { players: verifiedPlayers.map((player2) => player2.name), participantsLocked: true } : roster(matches, draw);
   const hasSinglesFinal = matches.some((match) => match.DrawMatchType === "S" && match.DrawLevelType === "M" && match.RoundID === "F" && match.MatchState === "F" && match.PlayerNameLastA && match.PlayerNameLastB);
   const drawComplete = draw === "Q" ? today2 > edition2.startDate : hasSinglesFinal;
   const rankingWeek = strengthRankingWeek(edition2.startDate, draw, Object.keys(rankingWeeks));
@@ -4897,8 +4899,8 @@ function calculateTournamentStrength({
     }
   }
   const keys = players.map(strengthNameKey);
-  const rankings = keys.map((key, index) => ids.get(verifiedPlayers?.[index]?.id) ?? ranks.get(key) ?? ranks.get(shortName(key)) ?? 2e3).sort((a, b) => a - b);
-  if (rankings.every((rank) => rank === 2e3)) return { ...result, status: "ranking-unavailable" };
+  const rankings2 = keys.map((key, index) => ids.get(verifiedPlayers?.[index]?.id) ?? ranks.get(key) ?? ranks.get(shortName(key)) ?? 2e3).sort((a, b) => a - b);
+  if (rankings2.every((rank) => rank === 2e3)) return { ...result, status: "ranking-unavailable" };
   const wtValues = keys.map((key) => wtn.get(key)).filter((value) => value !== void 0);
   const padded = wtValues.concat(Array(players.length - wtValues.length).fill(30));
   return {
@@ -4906,9 +4908,9 @@ function calculateTournamentStrength({
     status: "complete",
     participantsLocked: true,
     playerCount: players.length,
-    rankings,
-    hm: average(rankings, false),
-    gm: average(rankings, true),
+    rankings: rankings2,
+    hm: average(rankings2, false),
+    gm: average(rankings2, true),
     wtnPlayerCount: haveEntries ? wtValues.length : null,
     wtn_hm: haveEntries ? average(wtValues, false) : null,
     wtn_gm: haveEntries ? average(padded, true) : null
@@ -4929,9 +4931,9 @@ function verifiedResultRoster(edition2, draw, matches, bracket) {
   }
   const count = players.size;
   if (!finals && bracket?.complete && !bracket.qualifiers?.length && bracket.players?.length && bracket.players.length + (bracket.byes?.length || 0) === bracket.draw_size) {
-    const roster2 = new Map(bracket.players.map((player) => {
-      const id = String(player.wta_id || "");
-      const [last, given] = player.name.split(", ");
+    const roster2 = new Map(bracket.players.map((player2) => {
+      const id = String(player2.wta_id || "");
+      const [last, given] = player2.name.split(", ");
       return [id, players.get(id) || { name: given ? `${given} ${last}` : last, id }];
     }));
     if (!roster2.has("") && !roster2.has("0") && roster2.size === bracket.players.length && [...players.keys()].every((id) => roster2.has(id))) return [...roster2.values()];
@@ -5148,7 +5150,7 @@ async function scheduledWtnScores(env, { now = Date.now() } = {}) {
   const size = Number(draw?.draw_size);
   const qualifying = job.draw_code === "QS";
   if (!Array.isArray(players) || !players.length || !Array.isArray(draw.byes || []) || !Number.isSafeInteger(size) || size < (qualifying ? 2 : 8) || size > 128) return false;
-  const slots = [...players.map((player) => Number(player.pos)), ...(draw.byes || []).map(Number)];
+  const slots = [...players.map((player2) => Number(player2.pos)), ...(draw.byes || []).map(Number)];
   if (new Set(slots).size !== size || slots.length !== size || slots.some((pos) => !Number.isInteger(pos) || pos < 1 || pos > size)) return false;
   const { results } = await db.prepare(`SELECT e.row_key,e.status,coalesce(
         CASE WHEN e.status='observed' AND e.observed_on<=? THEN e.value END,
@@ -5172,8 +5174,8 @@ async function scheduledWtnScores(env, { now = Date.now() } = {}) {
   ).all();
   if (results.length !== players.length || results.some((row) => row.status === "qualifier")) return false;
   const bySlot = new Map(results.map((row) => [row.row_key, row.value]));
-  if (players.some((player) => !bySlot.has(`slot:${player.pos}`))) return false;
-  const score = calculateWtnTournamentScore(players.map((player) => bySlot.get(`slot:${player.pos}`)), 0);
+  if (players.some((player2) => !bySlot.has(`slot:${player2.pos}`))) return false;
+  const score = calculateWtnTournamentScore(players.map((player2) => bySlot.get(`slot:${player2.pos}`)), 0);
   if (!score?.wtn_gm) return false;
   const key = qualifying ? job.source_key + "#qualifying" : job.source_key;
   const payload = JSON.stringify({
@@ -6729,6 +6731,557 @@ async function wtargCollectorResponse(request, env, headers = {}, now = Date.now
   }
 }
 
+// order-of-play-flags.json
+var order_of_play_flags_default = {
+  AFG: "af",
+  ALB: "al",
+  ALG: "dz",
+  AND: "ad",
+  ANG: "ao",
+  ARG: "ar",
+  ARM: "am",
+  ASA: "as",
+  AUS: "au",
+  AUT: "at",
+  AZE: "az",
+  BAH: "bs",
+  BAR: "bb",
+  BDI: "bi",
+  BEL: "be",
+  BEN: "bj",
+  BIH: "ba",
+  BLR: "by",
+  BOL: "bo",
+  BOT: "bw",
+  BRA: "br",
+  BUL: "bg",
+  CAL: "nc",
+  CAM: "kh",
+  CAN: "ca",
+  CHE: "ch",
+  CHI: "cl",
+  CHL: "cl",
+  CHN: "cn",
+  CIV: "ci",
+  CMR: "cm",
+  COD: "cd",
+  COL: "co",
+  CRC: "cr",
+  CRO: "hr",
+  CUB: "cu",
+  CUW: "cw",
+  CYP: "cy",
+  CZE: "cz",
+  CZS: "cz",
+  DEN: "dk",
+  DOM: "do",
+  DZA: "dz",
+  ECU: "ec",
+  EGY: "eg",
+  ERI: "er",
+  ESA: "sv",
+  ESP: "es",
+  EST: "ee",
+  FIJ: "fj",
+  FIN: "fi",
+  FRA: "fr",
+  FRG: "de",
+  GAB: "ga",
+  GBR: "gb",
+  GEO: "ge",
+  GER: "de",
+  GHA: "gh",
+  GLP: "gp",
+  GRB: "gb",
+  GRE: "gr",
+  GRC: "gr",
+  GUA: "gt",
+  GUF: "gf",
+  HAI: "ht",
+  HKG: "hk",
+  HON: "hn",
+  HRV: "hr",
+  HUN: "hu",
+  INA: "id",
+  IND: "in",
+  IRI: "ir",
+  IRL: "ie",
+  IRN: "ir",
+  ISR: "il",
+  ITA: "it",
+  JAM: "jm",
+  JOR: "jo",
+  JPN: "jp",
+  KAZ: "kz",
+  KEN: "ke",
+  KGZ: "kg",
+  KHM: "kh",
+  KOR: "kr",
+  KOS: "xk",
+  KSA: "sa",
+  LAO: "la",
+  LAT: "lv",
+  LIE: "li",
+  LTU: "lt",
+  LUX: "lu",
+  MAD: "mg",
+  MAR: "ma",
+  MAS: "my",
+  MDA: "md",
+  MEX: "mx",
+  MGL: "mn",
+  MKD: "mk",
+  MLI: "ml",
+  MLT: "mt",
+  MNE: "me",
+  MON: "mc",
+  MRI: "mu",
+  MTQ: "mq",
+  MOZ: "mz",
+  NAM: "na",
+  NCA: "ni",
+  NCD: "nc",
+  NED: "nl",
+  NEP: "np",
+  NET: "nl",
+  NGA: "ng",
+  NGR: "ng",
+  NOR: "no",
+  NZL: "nz",
+  OMA: "om",
+  OMN: "om",
+  PAK: "pk",
+  PAN: "pa",
+  PAR: "py",
+  PER: "pe",
+  PHI: "ph",
+  PLE: "ps",
+  PNG: "pg",
+  POL: "pl",
+  POR: "pt",
+  PRT: "pt",
+  PRY: "py",
+  PUR: "pr",
+  PYF: "pf",
+  QAT: "qa",
+  ROC: "ru",
+  ROM: "ro",
+  ROU: "ro",
+  RSA: "za",
+  RUS: "ru",
+  SAF: "za",
+  SAM: "ws",
+  SEN: "sn",
+  SGP: "sg",
+  SIN: "sg",
+  SLO: "si",
+  SMR: "sm",
+  SRB: "rs",
+  SRI: "lk",
+  SUI: "ch",
+  SVK: "sk",
+  SWE: "se",
+  SYR: "sy",
+  TCH: "cz",
+  THA: "th",
+  TKM: "tm",
+  TOG: "tg",
+  TPE: "tw",
+  TRI: "tt",
+  TTO: "tt",
+  TUN: "tn",
+  TUR: "tr",
+  UAE: "ae",
+  UKR: "ua",
+  URU: "uy",
+  USA: "us",
+  UZB: "uz",
+  VEN: "ve",
+  VIE: "vn",
+  XKX: "xk",
+  ZAM: "zm",
+  ZIM: "zw"
+};
+
+// order-of-play-provider.mjs
+var ITF_EVENTS = /* @__PURE__ */ new Set(["WS", "WD", "WSQ", "MS", "MD", "MSQ"]);
+var WTA_ROUNDS = {
+  1: "F",
+  2: "SF",
+  3: "QF",
+  4: "R16",
+  5: "R32",
+  6: "R64",
+  7: "R128",
+  11: "QR1",
+  12: "QR2",
+  13: "QR3"
+};
+var compact = (value) => String(value ?? "").trim().replace(/\s+/g, " ");
+var named = (value) => compact(value).normalize("NFKD").replace(/\p{M}/gu, "").toLowerCase();
+var rankName = (value) => named(value).replace(/-/g, " ").replace(/’/g, "'");
+var list = (value) => Array.isArray(value) ? value : value ? [value] : [];
+var playerId3 = (value) => /^\d{1,15}$/.test(String(value ?? "")) ? String(value) : "";
+function matchTiming(value) {
+  const text4 = compact(value).toLowerCase();
+  const clock = /\b(\d{1,2}):(\d{2})(?:\s*([ap])m)?\b/.exec(text4);
+  const hour = clock && (clock[3] ? Number(clock[1]) % 12 + (clock[3] === "p" ? 12 : 0) : Number(clock[1]));
+  const time = clock && hour < 24 && Number(clock[2]) < 60 ? `${String(hour).padStart(2, "0")}:${clock[2]}` : "";
+  let timing = "";
+  if (text4.includes("after rest")) timing = text4.includes("not before") ? "after_before" : text4.includes("tba") ? "after_tba" : "after";
+  else if (text4.includes("not before")) timing = "before";
+  else if (text4.includes("followed by")) timing = "followed";
+  else if (text4.replace(/court tba$/, "").includes("tba")) timing = "tba";
+  return { timing, time };
+}
+function courtName(value) {
+  const name = compact(value);
+  if (/^(quadra central|cent(er|re)( court)?)$/i.test(name)) return "Centre Court";
+  const number = /^quadra (\d+)$/i.exec(name);
+  return number ? "Court " + number[1] : name || "Court to be announced";
+}
+function player(source, id, name, country2, tag) {
+  return { source, id: playerId3(id), name: compact(name) || "TBA", country: compact(country2), tag: compact(tag) };
+}
+function projectItfDay(date4, eventId, dayId, schedule) {
+  if (!Array.isArray(schedule) || !playerId3(eventId) || !playerId3(dayId)) throw new Error("Invalid ITF schedule.");
+  const courts = /* @__PURE__ */ new Map();
+  for (const court of schedule) {
+    for (const raw of court.matches) {
+      const event = raw.matchDescription;
+      if (!ITF_EVENTS.has(event)) continue;
+      const name = /court tba/i.test(raw.schedule) ? "Court to be announced" : courtName(court.courtName);
+      const qualifying = /^(\d+)/.exec(raw.roundGroupDesc);
+      const code = compact(raw.roundCode).toUpperCase();
+      const round = event.endsWith("Q") && qualifying ? "QR" + qualifying[1] : /^\d+$/.test(code) ? "R" + code : code;
+      const match = { event, round, ...matchTiming(raw.schedule) };
+      if (event.startsWith("W")) {
+        if (raw.teams?.length !== 2) throw new Error("Invalid ITF schedule teams.");
+        match.teams = raw.teams.map((team) => {
+          const tag = ["Q", "WC", "LL"].includes(team.entryStatus) ? team.entryStatus : team.seeding || "";
+          return team.players.filter(Boolean).map((p) => player(
+            "itf",
+            p.playerId,
+            `${p.givenName || ""} ${p.familyName || ""}`,
+            p.nationality,
+            tag
+          ));
+        });
+      }
+      if (!courts.has(name)) courts.set(name, []);
+      courts.get(name).push(match);
+    }
+  }
+  const weight = (name) => Number(/^Court (\d+)$/.exec(name)?.[1] || (name === "Court to be announced" ? 999 : 0));
+  const query = new URLSearchParams({ tournamentid: eventId, orderOfPlayDayId: dayId });
+  return {
+    date: date4,
+    pdf: "https://www.world.tennis/en/tournament/order-of-play/print/?" + query,
+    courts: [...courts].sort(([a], [b]) => weight(a) - weight(b)).map(([name, matches]) => ({ name, matches }))
+  };
+}
+function wtaLabel(text4, players) {
+  const match = /^(?:\[(\w+)\]\s*)?(.+?)(?:\s+\(([A-Z]{3})\))?(?:\s+\[(\w+)\])?$/.exec(compact(text4));
+  if (!match) return player("wta", "", "", "", "");
+  const [, entry, name, country2, seed] = match;
+  const known = players.find((p) => rankName(p.name) === rankName(name) && (!country2 || p.country === country2));
+  return player("wta", known?.id, name, country2 || known?.country, entry || seed || known?.tag);
+}
+function wtaMatch(raw) {
+  const event = { RS: "WSQ", LS: "WS", LD: "WD" }[raw.MatchId?.slice(0, 2)];
+  if (!event) throw new Error("Invalid WTA match type.");
+  const players = list(raw.Players);
+  const names = [1, 2].map((team) => players.filter((side) => Number(side.plyrTeam) === team).flatMap((side) => list(side.Player).map((p) => player(
+    "wta",
+    p.id,
+    `${p.FirstName || ""} ${p.SurName || ""}`,
+    p.Country,
+    side.EntryType || side.Seed || ""
+  ))));
+  const sides = compact(raw.MatchupDisplayLine).split(/\s+vs\.?\s+/i);
+  const teams = names.map((known, index) => {
+    const label = sides.length === 2 ? sides[index] : "";
+    if (label && (!known.length || /\sOR\s/.test(label))) {
+      return label.split(/\s+OR\s+/).flatMap((option, i) => option.split(/\s+\/\s+/).map((text4, j) => ({
+        ...wtaLabel(text4, known),
+        ...i && !j ? { alternative: true } : {}
+      })));
+    }
+    return known;
+  });
+  return { event, round: WTA_ROUNDS[raw.RoundId] || "", ...matchTiming(raw.NotBefore), teams };
+}
+function projectWtaDays(html, event, tournamentId, from, through) {
+  const marker = /console\.log\(\s*["']tennisTournamentOop:["']\s*,\s*/.exec(html);
+  if (!marker) throw new Error("Official WTA page did not include a schedule.");
+  const start = marker.index + marker[0].length;
+  const payload = /^(\[[^\r\n]*\])\s*\);/.exec(html.slice(start))?.[1];
+  if (!payload) throw new Error("Incomplete WTA schedule script.");
+  let schedule;
+  try {
+    schedule = JSON.parse(payload)?.[0]?.OOP?.Schedule;
+  } catch {
+    throw new Error("Invalid WTA schedule data.");
+  }
+  if (String(schedule?.WtaEventCode) !== tournamentId) throw new Error("WTA schedule edition did not match.");
+  return list(schedule.Day).filter((day6) => /^\d{4}-\d{2}-\d{2}$/.test(day6.ISODate) && from <= day6.ISODate && day6.ISODate <= through && event.start <= day6.ISODate && day6.ISODate <= event.end).map((day6) => ({
+    date: day6.ISODate,
+    pdf: event.source,
+    courts: list(day6.Court).map((court) => ({
+      name: courtName(court.CourtName),
+      matches: list(court.Matches?.Match).map(wtaMatch)
+    })).filter((court) => court.matches.length)
+  }));
+}
+function rankings(rows2) {
+  const ids = /* @__PURE__ */ new Map(), names = /* @__PURE__ */ new Map();
+  for (const { id, name, country: country2, rank } of rows2) {
+    if (!Number.isSafeInteger(rank) || rank < 1) continue;
+    ids.set(String(id), { country: country2, rank });
+    const key = rankName(name);
+    if (!names.has(key)) names.set(key, []);
+    names.get(key).push({ country: country2, rank });
+  }
+  return { ids, names };
+}
+async function schedulePlayers(db, days, singles, doubles) {
+  const allTeams = days.flatMap((day6) => day6.courts.flatMap((court) => court.matches.flatMap((match) => (match.teams || []).map((team) => ({ team, event: match.event })))));
+  const requested = allTeams.flatMap(({ team }) => team.map(({ source, id, name, country: country2 }) => ({ source, id, name: named(name), country: country2 })));
+  for (const { team } of allTeams) {
+    if (!team.length) team.push({ name: "TBA" });
+  }
+  if (!requested.length) return;
+  const { results } = await db.prepare(`WITH requested AS (
+        SELECT key AS idx, json_extract(value,'$.source') AS source, json_extract(value,'$.id') AS id,
+            json_extract(value,'$.name') AS name, json_extract(value,'$.country') AS country
+        FROM json_each(?)
+    ), identities AS (
+        SELECT r.*, coalesce(i.player_key, (SELECT CASE WHEN count(*)=1 THEN min(player_key) END FROM (
+            SELECT DISTINCT a.player_key FROM wtarg_player_aliases a JOIN wtarg_players p USING (player_key)
+            WHERE a.normalized_alias=r.name AND (p.country='' OR r.country='' OR p.country=r.country)
+        ))) AS player_key
+        FROM requested r LEFT JOIN wtarg_player_ids i ON i.source=r.source AND i.source_id=r.id
+    )
+    SELECT i.idx, p.country, coalesce(nullif(p.presentation_name,''),p.display_name) AS name,
+        w.source_id AS wta_id FROM identities i JOIN wtarg_players p USING (player_key)
+    LEFT JOIN wtarg_player_ids w ON w.player_key=i.player_key AND w.source='wta' AND w.is_primary=1
+    WHERE p.country='' OR i.country='' OR p.country=i.country`).bind(JSON.stringify(requested)).all();
+  const identity = new Map(results.map((row) => [Number(row.idx), row]));
+  const singlesIndex = rankings(singles), doublesIndex = rankings(doubles);
+  let idx = 0;
+  for (const { team, event } of allTeams) {
+    const index = event === "WD" ? doublesIndex : singlesIndex;
+    for (const [pos, raw] of team.entries()) {
+      if (!raw.source) continue;
+      const known = identity.get(idx++);
+      const name = (known?.name || raw.name).replace(/\s+\((?:ITF|WTA)\s+\d+\)$/i, "");
+      const country2 = raw.country || known?.country || "";
+      const id = raw.source === "wta" && raw.id || known?.wta_id;
+      const candidates = id && index.ids.has(id) ? [index.ids.get(id)] : [...index.names.get(rankName(name)) || [], ...index.names.get(rankName(raw.name)) || []];
+      const ranks = new Set(candidates.filter((row) => !country2 || !row.country || country2 === row.country).map((row) => row.rank));
+      const flag = order_of_play_flags_default[country2];
+      team[pos] = {
+        name,
+        ...flag ? { flag } : {},
+        ...raw.tag ? { tag: raw.tag } : {},
+        ...ranks.size === 1 ? { rank: [...ranks][0] } : {},
+        ...raw.alternative ? { alternative: true } : {}
+      };
+    }
+  }
+}
+
+// order-of-play-source.mjs
+var ORDER_OF_PLAY_CRON = "19 */2 * * *";
+var ITF = "https://www.world.tennis";
+var ITF_KEY2 = /^w-itf-[a-z]{3}-\d{4}-\d{1,6}$/;
+var ITF_PATH = /^\/en\/tournament\/[\w-]+\/[a-z]{3}\/\d{4}\/(w-itf-[\w-]+)\/?$/;
+var WTA_KEY2 = /^https:\/\/www\.wtatennis\.com\/tournaments\/(\d{1,10})\/[\w-]+\/(\d{4})\/player-list$/;
+var TIME_ZONES = { BRA: "America/Sao_Paulo", FRA: "Europe/Paris", PER: "America/Lima", SGP: "Asia/Singapore" };
+var DOUBLES_CACHE = "wtarg:order_of_play_doubles_ranks";
+var sleep = (delay) => new Promise((resolve) => setTimeout(resolve, delay));
+async function readUpstream(fetcher, url, type, maximum) {
+  const response = await fetcher(url, { headers: { Accept: type }, redirect: "follow", signal: AbortSignal.timeout(2e4) });
+  if (!response.ok || !response.headers.get("content-type")?.includes(type)) {
+    await response.body?.cancel();
+    throw new Error(`Unexpected schedule response (HTTP ${response.status}).`);
+  }
+  const reader = response.body.getReader(), decoder2 = new TextDecoder();
+  let size = 0, text4 = "";
+  try {
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) return text4 + decoder2.decode();
+      size += value.byteLength;
+      if (size > maximum) throw new Error("Schedule response exceeded its size limit.");
+      text4 += decoder2.decode(value, { stream: true });
+    }
+  } finally {
+    await reader.cancel();
+  }
+}
+function localWindow(now, timeZone) {
+  const format = new Intl.DateTimeFormat("en-CA", {
+    timeZone,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    hourCycle: "h23"
+  });
+  const parts = Object.fromEntries(format.formatToParts(now).map(({ type, value }) => [type, value]));
+  return { day: `${parts.year}-${parts.month}-${parts.day}`, open: Number(parts.hour) >= 7 };
+}
+async function fromItf(db, fetcher, clock, tournament2, today2) {
+  const get = async (endpoint, params) => {
+    const url = new URL("/tennis/api/TournamentApi/" + endpoint, ITF);
+    url.search = new URLSearchParams(params);
+    for (let attempt = 0; attempt < 4; attempt++) {
+      const timestamp2 = clock();
+      if (await reserveItf(db, timestamp2)) return fetchItfData(db, fetcher, timestamp2, url);
+      if (attempt < 3) await sleep(13e3);
+    }
+    throw new Error("ITF schedule pacing did not grant a request.");
+  };
+  const days = await get("GetOrderOfPlayDays", { tournamentKey: tournament2.key });
+  if (!Array.isArray(days)) throw new Error("Invalid ITF schedule dates.");
+  const result = [];
+  for (const { orderOfPlayDayId: id, playDate } of days) {
+    const date4 = playDate?.slice(0, 10);
+    if (!date4 || date4 < today2 || date4 > addDays(today2, 1) || date4 > tournament2.end) continue;
+    if (!Number.isSafeInteger(id) || id < 1) throw new Error("Invalid ITF schedule day ID.");
+    const raw = await get("GetOrderOfPlay", { orderOfPlayDayId: id });
+    result.push(projectItfDay(date4, tournament2.event_id, id, raw));
+  }
+  return result;
+}
+async function findTargets(env, now) {
+  const db = env.ENTRY_LISTS_DB, { day: day6 } = localWindow(now, "Europe/Madrid");
+  const start = addDays(day6, -1), end = addDays(day6, 1);
+  const [itf, wta] = await Promise.all([
+    readItfIndex(db, env, start, end, now, true),
+    wtaDrawSourceEnabled(env) ? readWtaBrackets(db, null, start, end) : []
+  ]);
+  const targets = new Map((itf?.rosters || []).filter((event) => event.players?.length && ITF_KEY2.test(event.key) && /^\d{1,15}$/.test(event.event_id)).map((event) => [event.key, event]));
+  if (targets.size) {
+    const { results } = await db.prepare(`WITH keys AS (SELECT value AS key FROM json_each(?))
+            SELECT s.source_event_key AS key, json_extract(t.payload_json,'$.catalog_records[0].tournamentLink') AS path
+            FROM keys JOIN wtarg_tournament_sources s ON s.source='itf' AND s.source_event_key=keys.key
+            JOIN wtarg_tournaments t USING(tournament_key)
+            UNION ALL
+            SELECT keys.key, json_extract(item.value,'$.tournamentLink')
+            FROM wta_snapshots c, json_each(c.payload_json,'$.items') item
+            JOIN keys ON json_extract(item.value,'$.key')='itf:' || keys.key
+            WHERE c.kind=? AND c.scope='global'`).bind(JSON.stringify([...targets.keys()]), ITF_LIVE_CALENDAR).all();
+    for (const { key, path } of results) {
+      if (ITF_PATH.exec(path)?.[1] === key) targets.get(key).path = path;
+    }
+  }
+  for (const event of wta) {
+    if (WTA_KEY2.test(event.key)) targets.set(event.key, event);
+  }
+  return targets;
+}
+async function readDoubles(db, fetcher, week, now) {
+  const saved = await db.prepare("SELECT payload_json FROM wta_snapshots WHERE kind=? AND scope=?").bind(DOUBLES_CACHE, week).first("payload_json");
+  if (saved) return JSON.parse(saved);
+  const ids = /* @__PURE__ */ new Set(), rows2 = [];
+  for (let page = 0; page < 25; page++) {
+    const url = new URL("https://api.wtatennis.com/tennis/players/ranked");
+    url.search = new URLSearchParams({
+      metric: "DOUBLES",
+      type: "rankDoubles",
+      sort: "asc",
+      at: week,
+      page: String(page),
+      pageSize: "100"
+    });
+    const part = JSON.parse(await readUpstream(fetcher, url, "application/json", 12e4));
+    if (!Array.isArray(part) || part.length > 100) throw new Error("Invalid WTA doubles rankings page.");
+    for (const { player: player2, ranking, rankedAt } of part) {
+      if (rankedAt?.slice(0, 10) !== week || !player2?.id || ids.has(player2.id) || !Number.isSafeInteger(ranking) || ranking < 1) throw new Error("Invalid WTA doubles ranking.");
+      ids.add(player2.id);
+      rows2.push({ id: player2.id, name: player2.fullName, country: player2.countryCode, rank: ranking });
+    }
+    if (part.length === 100) continue;
+    if (rows2.length < 500 || rows2[0].rank !== 1) throw new Error("Incomplete WTA doubles rankings.");
+    await db.prepare("INSERT OR IGNORE INTO wta_snapshots(kind,scope,payload_json,fetched_at,expires_at) VALUES(?,?,?,?,?)").bind(DOUBLES_CACHE, week, JSON.stringify(rows2), new Date(now).toISOString(), now + 14 * 864e5).run();
+    return rows2;
+  }
+  throw new Error("WTA doubles rankings exceeded the page limit.");
+}
+async function refreshOrderOfPlay(env, { now = Date.now(), fetcher = fetch, clock = Date.now } = {}) {
+  const db = env.ENTRY_LISTS_DB;
+  const { snapshot: snapshot3, version } = await readOrderOfPlay(db);
+  const saved = snapshot3 || {};
+  const { day: day6 } = localWindow(now, "Europe/Madrid");
+  const snapshotNext = Object.fromEntries(Object.entries(saved).filter(([, event]) => event.end >= addDays(day6, -14)));
+  const attempts = [], itfFetch = auditItfFetch(attempts, fetcher, clock);
+  const targets = await findTargets(env, now);
+  const week = madridRankingWeek(now);
+  let singles, doubles, checked = 0, failed = 0;
+  for (const [key, event] of targets) {
+    const timeZone = TIME_ZONES[event.country] || "UTC";
+    const { day: today2, open } = localWindow(now, timeZone);
+    if (!open || today2 < event.start_date || today2 > event.end_date) continue;
+    try {
+      const wta = WTA_KEY2.exec(key);
+      const next = {
+        key,
+        name: event.name,
+        flag: order_of_play_flags_default[event.country] || "",
+        timeZone,
+        start: event.start_date,
+        end: event.end_date,
+        event_id: event.event_id
+      };
+      let days;
+      if (wta) {
+        next.source = `https://wtafiles.wtatennis.com/pdf/draws/${wta[2]}/${wta[1]}/OP.pdf`;
+        const html = await readUpstream(fetcher, key.replace(/player-list$/, "order-of-play"), "text/html", 3e6);
+        days = projectWtaDays(html, next, wta[1], today2, addDays(today2, 1));
+      } else {
+        const path = event.path || saved[key]?.source?.slice(ITF.length).replace(/order-of-play\/$/, "");
+        if (ITF_PATH.exec(path)?.[1] !== key) throw new Error("Official ITF schedule link unavailable.");
+        next.source = ITF + path.replace(/\/$/, "") + "/order-of-play/";
+        days = await fromItf(db, itfFetch, clock, next, today2);
+      }
+      const playable = days.filter((date4) => date4.courts.length);
+      if (playable.length) {
+        singles ||= await readRankingWeek(env, week) || await readRankingWeek(env, addDays(week, -7));
+        if (playable.some((date4) => date4.courts.some((court) => court.matches.some((match) => match.event === "WD")))) {
+          doubles ||= await readDoubles(db, fetcher, week, now).catch(() => {
+            console.warn("Order of Play could not retrieve a complete WTA doubles ranking.");
+            return [];
+          });
+        }
+        await schedulePlayers(db, playable, singles?.rows || [], doubles || []);
+        const merged = new Map((saved[key]?.days || []).map((date4) => [date4.date, date4]));
+        for (const date4 of playable) merged.set(date4.date, date4);
+        const { name, flag, source, start, end } = next;
+        snapshotNext[key] = {
+          name,
+          flag,
+          timeZone,
+          source,
+          start,
+          end,
+          days: [...merged.values()].filter((date4) => start <= date4.date && date4.date <= end).sort((a, b) => a.date.localeCompare(b.date))
+        };
+      }
+      checked++;
+    } catch (error) {
+      failed++;
+      console.warn("Order of Play refresh failed for an edition.", key, error.message);
+    }
+  }
+  if (attempts.length) {
+    await db.batch(attemptStatements(db, attempts.map((attempt) => ({ ...attempt, purpose: "order_of_play" })))).catch(() => console.warn("Order of Play requests could not be saved to the ITF audit."));
+  }
+  const { changed } = Object.keys(snapshotNext).length ? await saveOrderOfPlay(db, env, { snapshot: snapshotNext, version }, now) : { changed: false };
+  return { checked, failed, changed };
+}
+
 // worker-source.mjs
 var ALLOWED_ORIGIN = "https://tomistgg.github.io";
 var PHOTO_TYPES = /* @__PURE__ */ new Set(["image/jpeg", "image/png", "image/webp"]);
@@ -6969,6 +7522,10 @@ var worker_source_default = {
     }
   },
   async scheduled(controller, env, ctx) {
+    if (controller.cron === ORDER_OF_PLAY_CRON) {
+      ctx.waitUntil(refreshOrderOfPlay(env).then((result) => console.info("Order of Play refresh", result)));
+      return;
+    }
     if (controller.cron === STRENGTH_CRON) {
       ctx.waitUntil(scheduledRankingStrength(env));
       ctx.waitUntil(scheduledWtnScores(env));
