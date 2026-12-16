@@ -659,6 +659,8 @@ def test_generated_site_loads_rankings_bundle_offline(offline_generated_site):
                 }));
                 const event = {tournamentGroup: {id: 981, name: 'Cloudflare Fixture'}, year: 2026,
                     city: 'Fixture City', level: 'WTA 250', startDate: date(7), endDate: date(13), countryCode: 'ARG'};
+                const itfEvent = {key: 'itf:w-itf-fra-2027-013', name: 'W35+H Cayenne (French Guiana)',
+                    level: 'W35', country: 'FRA', surface: 'Clay', startDate: date(14), endDate: date(20)};
                 window.readSharedWtaSnapshot = async resource => {
                     if (resource === 'rankingWeeks') return {dates: [latest, old]};
                     if (resource === 'rankings') return {date: latest, rows: roster('Current Cloudflare Week')};
@@ -668,30 +670,36 @@ def test_generated_site_loads_rankings_bundle_offline(offline_generated_site):
                             {action: 'added', after: {...event, country: 'ARG'}},
                         ]}]};
                     if (resource === 'itfCalendar') return {schema_version: 1, from: date(-7), to: date(20),
-                        fetched_at: new Date().toISOString(), items: [{key: 'itf:w-itf-arg-2026-123',
-                            name: 'W35 Live ITF Event', level: 'W35', country: 'ARG', surface: 'Clay',
-                            startDate: date(14), endDate: date(20)}], changes: []};
+                        fetched_at: new Date().toISOString(), items: [itfEvent], changes: [{date: today, changes: [
+                            {action: 'added', after: itfEvent},
+                        ]}]};
                     return original(resource);
                 };
                 try {
                     switchTab('calendar');
                     await window.refreshCalendar();
                     const calendar = [...document.querySelectorAll('#view-calendar .calendar-table tbody td')]
-                        .map(cell => cell.textContent.trim()).filter(text => /Event|Fixture City/.test(text));
+                        .map(cell => cell.textContent.trim()).filter(text => /Event|Fixture City|Cayenne/.test(text));
                     const itfBadge = [...document.querySelectorAll('#view-calendar .calendar-tournament')]
-                        .find(badge => badge.textContent.trim() === 'W35 Live ITF Event');
+                        .find(badge => badge.textContent.trim() === 'W35+H Cayenne');
+                    const itfCountry = itfBadge?.querySelector('img')?.alt;
+                    const itfRegion = itfBadge?.closest('tr')?.dataset.calRowContinent;
                     const w35Toggle = document.querySelector('[data-cal-filter-toggle="w35"]');
                     const itfVisible = itfBadge?.checkVisibility() ?? false;
                     w35Toggle.click();
                     const itfHiddenWithCategoryOff = itfBadge ? !itfBadge.checkVisibility() : false;
                     w35Toggle.click();
-                    const changed = document.getElementById('calendar-changes-panel').textContent.includes('Added');
+                    const changes = document.getElementById('calendar-changes-panel');
+                    const changed = changes.textContent.includes('Added');
+                    const itfChangeCountry = [...changes.querySelectorAll('.calendar-change-item')]
+                        .find(item => item.textContent.includes('Cayenne'))?.querySelector('img')?.alt;
                     switchTab('rankings');
                     await restoreRankingsUrlState(new URLSearchParams({date: old}));
                     const years = [...document.getElementById('rankings-year-select').options]
                         .map(option => option.value);
                     const rankings = document.getElementById('rankings-body').textContent;
-                    return {calendar, changed, itfVisible, itfHiddenWithCategoryOff,
+                    return {calendar, changed, itfCountry, itfRegion, itfChangeCountry,
+                        itfVisible, itfHiddenWithCategoryOff,
                         archivedYear: years.includes('2027'), archived: rankings.includes('Archived Cloudflare Week')};
                 } finally {
                     window.readSharedWtaSnapshot = original;
@@ -699,8 +707,9 @@ def test_generated_site_loads_rankings_bundle_offline(offline_generated_site):
             })().then(done).catch(error => done({error: String(error)}));
         ''')
         assert calendar_ranking == {
-            "calendar": ["Manual EventITF Event", "WTA 250 Fixture City", "W35 Live ITF Event"],
+            "calendar": ["Manual EventITF Event", "WTA 250 Fixture City", "W35+H Cayenne"],
             "changed": True, "itfVisible": True, "itfHiddenWithCategoryOff": True,
+            "itfCountry": "GUF", "itfRegion": "south_america", "itfChangeCountry": "GUF",
             "archivedYear": True, "archived": True,
         }
 

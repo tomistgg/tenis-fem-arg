@@ -30,7 +30,7 @@ def format_player_name(text):
     return text.title()
 
 
-_COMPACT_TOURNAMENT_NAME_REPLACEMENTS = {
+COMPACT_TOURNAMENT_NAME_REPLACEMENTS = {
     "NINGBO": "Ningbo",
     "OSAKA": "Osaka",
     "Alcala de Henares": "Alcala de H.",
@@ -82,7 +82,7 @@ def compact_tournament_name(name):
     """Return the compact tournament label shared by Calendar and Schedule."""
     display_name = display_tournament_name(name)
     display_name = re.sub(r"\s+\d+\s*$", "", display_name)
-    for full_name, short_name in _COMPACT_TOURNAMENT_NAME_REPLACEMENTS.items():
+    for full_name, short_name in COMPACT_TOURNAMENT_NAME_REPLACEMENTS.items():
         display_name = display_name.replace(full_name, short_name)
     return display_name.strip()
 
