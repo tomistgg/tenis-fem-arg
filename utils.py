@@ -60,6 +60,8 @@ COMPACT_TOURNAMENT_NAME_REPLACEMENTS = {
     "US Open Qualifying": "US Open [Q]",
     "Villeneuve d'Ascq": "Villeneuve",
     "Viserba di Rimini": "Viserba",
+    "W100 Bonita Springs, FL": "W100 Bonita Springs",
+    "W100 Charlottesville, VA": "W100 Charlottesville",
     "Wimbledon Qualifying": "Wimbledon [Q]",
 }
 
