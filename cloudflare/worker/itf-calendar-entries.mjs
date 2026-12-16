@@ -5,6 +5,7 @@ import { projectSeeds, readSeedingWeek, wtaIdsForItfPlayers } from "./wta-rankin
 
 const DAY = 86400000;
 const PAGE_SIZE = 125;
+const CALENDAR_HOURS = [7, 9, 11, 19];
 const ENTRIES = "wtarg:itf_entries_live";
 const ITF_API = "https://www.world.tennis/tennis/api/TournamentApi/";
 const madrid = new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Madrid",
@@ -23,9 +24,10 @@ function madridSlot(now, hours) {
         return { date: `${parts.year}-${parts.month}-${parts.day}`, hour: Number(parts.hour) };
     };
     const current = time(now);
-    const hour = hours.findLast(hour => hour <= current.hour);
+    const hour = hours ? hours.findLast(hour => hour <= current.hour) : current.hour;
     if (hour === undefined || current.hour >= hour + 1) return null;
-    return { day: current.date, id: `${current.date}T${String(hour).padStart(2, "0")}`, hour };
+    const id = hours ? `${current.date}T${String(hour).padStart(2, "0")}` : `${current.date}-manual`;
+    return { day: current.date, id, hour };
 }
 
 export function normalizeItfCalendarPage(page, job) {
@@ -192,11 +194,49 @@ function upsert(db, kind, key, payload, now, expires = null) {
         WHERE wta_snapshots.fetched_at<excluded.fetched_at`).bind(kind, key, JSON.stringify(payload), iso(now), expires);
 }
 
-async function advanceCalendar(db, fetcher, job, slot, now) {
+const CALENDAR_BROWSER_SCRIPT = String.raw`async ({ page }, path) => {
+    await page.goto("https://www.world.tennis/en/tournament-calendar/womens-world-tennis-tour-calendar/",
+        { waitUntil: "domcontentloaded", timeout: 12000 });
+    return page.evaluate(async endpoint => {
+        if (location.origin !== "https://www.world.tennis") return null;
+        const response = await fetch(endpoint, { headers: { "Content-Type": "application/json" } });
+        const contentType = response.headers.get("content-type") || "";
+        const data = response.ok && contentType.includes("json") ? await response.json() : null;
+        return { status: response.status, contentType, data };
+    }, path);
+}`;
+
+async function browserCalendarPage(browser, parameters, now, attempts) {
+    const path = "/tennis/api/TournamentApi/GetCalendar";
+    const request = path + "?" + new URLSearchParams(parameters);
+    const code = `async (context) => (${CALENDAR_BROWSER_SCRIPT})(context, ${JSON.stringify(request)})`;
+    const response = await browser.script(code, { library: "playwright", timeout: 18000, keepAlive: 10000 });
+    const sessionId = response.headers.get("cf-browser-session-id");
+    try {
+        if (!response.ok) throw new Error(`ITF calendar browser session returned HTTP ${response.status}.`);
+        const result = (await response.json()).result;
+        if (!result) throw new Error("ITF calendar browser did not reach the official site.");
+        const { status, contentType, data } = result;
+        const outcome = status === 403 || status === 429 ? `http_${status}` : status >= 400 ? "other_http_errors"
+            : contentType.includes("html") ? "html_blocks" : data ? "http_success" : "incomplete";
+        const { circuitCode, skip, take, dateFrom, dateTo } = parameters;
+        attempts.push({ timestamp: iso(now), source: "worker", transport: "browser", method: "GET",
+            host: "www.world.tennis", path, operation: "GetCalendar", http_status: status, outcome,
+            parameters: { circuitCode, skip: String(skip), take: String(take), dateFrom, dateTo } });
+        if (!data) throw new Error(`Official ITF calendar did not return JSON (HTTP ${status}).`);
+        return data;
+    } finally {
+        if (sessionId) await browser.closeSession(sessionId).catch(() => console.warn("ITF calendar browser did not close."));
+    }
+}
+
+async function advanceCalendar(db, fetcher, job, slot, now, env, attempts) {
     const year = Number(slot.day.slice(0, 4));
     const state = job || { from: `${year}-01-01`, to: `${year + 1}-12-31`, offset: 0, items: [] };
-    const page = await providerJson(db, fetcher, now, "GetCalendar", { circuitCode: "WT", searchString: "",
-        skip: state.offset, take: PAGE_SIZE, dateFrom: state.from, dateTo: state.to, isOrderAscending: "true", orderField: "startDate" });
+    const parameters = { circuitCode: "WT", searchString: "", skip: state.offset, take: PAGE_SIZE,
+        dateFrom: state.from, dateTo: state.to, isOrderAscending: "true", orderField: "startDate" };
+    const page = env.ITF_BROWSER ? await browserCalendarPage(env.ITF_BROWSER, parameters, now, attempts)
+        : await providerJson(db, fetcher, now, "GetCalendar", parameters);
     const next = normalizeItfCalendarPage(page, state);
     if (next.offset !== next.total) return { job: next };
     const previous = await snapshot(db, CALENDAR);
@@ -255,10 +295,12 @@ async function advanceEntries(db, fetcher, job, slot, now, env) {
     }
 }
 
-export async function scheduledItfCalendarEntries(env, { now = Date.now(), fetcher = fetch } = {}) {
+export async function scheduledItfCalendarEntries(env, {
+    now = Date.now(), fetcher = fetch, attempts = [], refreshCalendar = false,
+} = {}) {
     const db = env.ENTRY_LISTS_DB;
     if (!db) return;
-    const calendarSlot = itfCalendarEnabled(env) && madridSlot(now, [7, 19]);
+    const calendarSlot = itfCalendarEnabled(env) && madridSlot(now, refreshCalendar ? null : CALENDAR_HOURS);
     const entriesSlot = itfEntriesEnabled(env) && madridSlot(now, [6, 8, 10]);
     if (!calendarSlot && !entriesSlot) return;
     const kind = calendarSlot ? CALENDAR : ENTRIES, slot = calendarSlot || entriesSlot;
@@ -276,7 +318,7 @@ export async function scheduledItfCalendarEntries(env, { now = Date.now(), fetch
     const job = stored?.slot === slot.id ? stored.queue : null;
     let result;
     try {
-        result = await (calendarSlot ? advanceCalendar : advanceEntries)(db, fetcher, job, slot, now, env);
+        result = await (calendarSlot ? advanceCalendar : advanceEntries)(db, fetcher, job, slot, now, env, attempts);
         if (result.publish) await requireWtargStorage(db, env, result.growth);
     } catch (error) {
         // Keep the accepted snapshot after interrupted or blocked calendar pagination.

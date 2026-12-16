@@ -128,7 +128,7 @@ export async function refreshOrderOfPlay(env, { now = Date.now(), fetcher = fetc
     const saved = snapshot || {};
     const { day } = localWindow(now, "Europe/Madrid");
     const snapshotNext = Object.fromEntries(Object.entries(saved).filter(([, event]) => event.end >= addDays(day, -14)));
-    const attempts = [], browser = itfScheduleBrowser(env.ORDER_OF_PLAY_BROWSER);
+    const attempts = [], browser = itfScheduleBrowser(env.ITF_BROWSER);
     const targets = await findTargets(env, now);
     const week = madridRankingWeek(now);
     let singles, doubles, checked = 0, failed = 0;

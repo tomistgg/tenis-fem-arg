@@ -265,7 +265,7 @@ export default {
         ctx.waitUntil((async () => {
             const attempts = [];
             const options = { fetcher: auditItfFetch(attempts) };
-            const nextItfRequest = await (async () => await scheduledItfCalendarEntries(env, options) ||
+            const nextItfRequest = await (async () => await scheduledItfCalendarEntries(env, { ...options, attempts }) ||
                 await scheduledItfProfiles(env, options))()
                 .catch(() => { console.warn("The ITF calendar, acceptance-list or profile job could not advance."); });
             if (attempts.length) {
