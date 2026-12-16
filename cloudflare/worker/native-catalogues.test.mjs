@@ -8,6 +8,7 @@ import { scheduledItfDrawSource } from "./itf-draw-source.mjs";
 import { scheduledBjkcSource } from "./bjkc-source.mjs";
 import { scheduledItfProfiles } from "./itf-profile-source.mjs";
 import { refreshOrderOfPlay } from "./order-of-play-source.mjs";
+import { pruneSharedData } from "./shared-store.mjs";
 import worker from "./worker-source.mjs";
 
 const event = { tournamentName: "W35 Nuevo", tournamentKey: "W-ITF-ARG-2026-004", category: "W35",
@@ -159,7 +160,7 @@ test("only a complete calendar becomes visible and a blocked page preserves acce
     assert.deepEqual((await read("itf-calendar", env)).changes[0].changes[0].fields, ["surface"]);
 });
 
-test("the Browser Run calendar refresh publishes April events and checks three Madrid morning slots", async t => {
+test("the Browser Run calendar survives cleanup and checks three Madrid morning slots", async t => {
     const { env } = await setup(t);
     const april = { ...event, tournamentKey: "W-ITF-USA-2027-022", tournamentName: "W100 Charlotte, NC",
         hostNationCode: "USA", category: "W100", startDate: "2027-04-12", endDate: "2027-04-18" };
@@ -186,8 +187,11 @@ test("the Browser Run calendar refresh publishes April events and checks three M
     });
     await advance("2026-11-08T06:00:00Z");
     assert.equal(await read("itf-calendar", env), null);
+    await pruneSharedData(env.ENTRY_LISTS_DB, Date.parse("2026-11-08T06:00:30Z"));
     await advance("2026-11-08T06:01:00Z");
     assert.equal((await read("itf-calendar", env)).items.at(-1).key, "itf:w-itf-usa-2027-022");
+    await pruneSharedData(env.ENTRY_LISTS_DB, Date.parse("2026-11-08T06:01:30Z"));
+    await advance("2026-11-08T06:02:00Z");
     await advance("2026-11-08T07:00:00Z");
     await advance("2026-11-08T08:00:00Z");
     await advance("2026-11-08T08:01:00Z");
