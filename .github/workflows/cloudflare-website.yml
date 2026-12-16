@@ -109,6 +109,10 @@ jobs:
         with:
           path: .site
 
+      # shortcut: Allow time for artifact lookup to catch up until actions/deploy-pages#451 is fixed.
+      - name: Wait for Pages artifact visibility
+        run: sleep 60
+
       - name: Refuse a superseded website deployment
         env:
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
