@@ -44,6 +44,8 @@ export function normalizeItfCalendarPage(page, job) {
             item.tourStatusCode, item.tourStatusDesc, name].join(" ");
         return { key: `itf:${key}`, name, level, startDate, endDate,
             surface: text(item.surfaceDesc || item.surface, 30), country: text(item.hostNationCode || item.countryCode, 3).toUpperCase(),
+            ...(typeof item.tournamentLink === "string" && item.tournamentLink.startsWith("/en/tournament/")
+                ? { tournamentLink: item.tournamentLink } : {}),
             ...(item.indoorOrOutDoor === "Indoor" ? { indoor: true } : {}),
             ...(/\bCN\b|cancel/i.test(status) ? { cancelled: true } : {}),
             ...(/multi[- ]week/i.test(`${item.category || ""} ${name}`) ? { multiweek: true } : {}),

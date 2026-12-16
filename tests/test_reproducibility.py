@@ -1,3 +1,4 @@
+import json
 import re
 from pathlib import Path
 
@@ -68,7 +69,6 @@ def test_website_is_the_only_workflow_that_publishes_to_github_pages():
 
     website = yaml.safe_load(website_source)
     collector = yaml.safe_load(workflows["cloudflare-collector.yml"])
-    schedule = yaml.load(workflows["cloudflare-order-of-play.yml"], Loader=yaml.BaseLoader)
     assert website["concurrency"] == collector["concurrency"]
     cloudflare_gate = (
         "vars.WTARG_CLOUDFLARE_ENABLED == 'true' && "
@@ -77,8 +77,14 @@ def test_website_is_the_only_workflow_that_publishes_to_github_pages():
     assert website["jobs"]["build"]["if"] == cloudflare_gate
     assert website["jobs"]["deploy"]["if"] == cloudflare_gate
     assert website["jobs"]["deploy"]["needs"] == "build"
-    assert schedule["on"]["schedule"] == [{"cron": "19 */2 * * *"}]
-    assert schedule["jobs"]["refresh"]["if"] == cloudflare_gate
+
+
+def test_order_of_play_collection_runs_on_the_worker():
+    worker = json.loads((PROJECT_DIR / "cloudflare/worker/wrangler.json").read_text(encoding="utf-8"))
+    assert "19 */2 * * *" in worker["triggers"]["crons"]
+    assert not any(
+        "publish_order_of_play.py" in path.read_text(encoding="utf-8") for path in WORKFLOW_DIR.glob("*.yml")
+    )
 
 
 def test_deployment_does_not_rebase_main_or_require_removed_secrets():

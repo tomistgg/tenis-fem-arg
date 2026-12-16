@@ -186,10 +186,12 @@ HTTP 429 and explicit rate-limit messages provide rate-limit evidence. Unexpecte
 Report timeouts, redirects and incomplete observations separately. An interrupted or failed upload can leave a
 gap. The audit retains classifications and allowed request metadata. It discards response body samples.
 
-The Order of Play workflow uses the same audit with `purpose: "order_of_play"` for its official ITF and WTA
-requests. It checks every two hours during the existing tournament-local refresh window and uses only the ITF
-tournaments in WTARG's saved Draws feed. It saves the schedule catalogue to `wtarg:order_of_play` only when
-its content changes. Draws reads it at `/wtarg/v1/order-of-play`, with the bundled schedule as a fallback.
+The Cloudflare Worker refreshes Order of Play every two hours during each tournament's local refresh window.
+It reads official ITF schedule JSON through Cloudflare Browser Run and the structured schedule from the official WTA tournament page.
+ITF requests use the shared pacing and audit, with `purpose` set to `order_of_play`. The Worker checks ITF
+tournaments in WTARG's saved Draws feed and keeps the last published schedule when a provider fails.
+It writes `wtarg:order_of_play` only when the catalogue changes. Draws reads it from
+`/wtarg/v1/order-of-play`, with the bundled schedule as a fallback.
 
 ### Collector failure diagnostics
 

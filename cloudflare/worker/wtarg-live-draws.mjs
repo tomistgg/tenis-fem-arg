@@ -86,7 +86,7 @@ async function readItfResults(db, env, route, start, end, now) {
     return null;
 }
 
-async function readItfIndex(db, env, start, end, now, schedule) {
+export async function readItfIndex(db, env, start, end, now, schedule) {
     if (!itfDrawSourceEnabled(env)) return null;
     const { results } = await db.prepare("SELECT payload_json FROM wta_snapshots WHERE kind = ? AND expires_at > ? " +
         "ORDER BY scope LIMIT 257").bind(ITF_DRAW_INDEX, now).all();
