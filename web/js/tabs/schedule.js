@@ -221,6 +221,7 @@
         }
         return label;
     }
+    window.scheduleTournamentBadge = scheduleBadge;
 
     function renderSchedule({ weeks, players, cells }) {
         const head = document.querySelector('#schedule-table thead tr');

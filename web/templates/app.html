@@ -31,7 +31,7 @@
         <link href="assets/vendor/select2-4.1.0-rc.0.min.css" rel="stylesheet" />
         <script defer src="assets/vendor/jquery-3.6.0.min.js"></script>
         <script defer src="assets/vendor/select2-4.1.0-rc.0.min.js"></script>
-        <link rel="stylesheet" href="assets/app.css?v=20261108-race-column-order">
+        <link rel="stylesheet" href="assets/app.css?v=20261216-rankings">
         <link rel="stylesheet" href="assets/planner.css?v=20261019-compact-breakdown">
         <link rel="stylesheet" href="assets/language.css?v=20261002-focus-contrast">
         <link rel="stylesheet" href="assets/order-of-play.css">
@@ -195,12 +195,25 @@
                             <div class="search-container">
                                 <input type="text" id="rankings-search" placeholder="Search player..." oninput="filterRankings()">
                             </div>
-                            <div class="rankings-filter-container">
-                                <div class="rankings-date-picker">
-                                    <select id="rankings-year-select" class="rankings-date-select" aria-label="Rankings year" onchange="onRankingYearChange(this.value)" data-wtarg-fragment="RANKINGS_YEAR_OPTIONS">@@WTARG_RANKINGS_YEAR_OPTIONS@@</select>
-                                    <select id="rankings-month-select" class="rankings-date-select" aria-label="Rankings month" onchange="onRankingMonthChange()"></select>
-                                    <select id="rankings-day-select" class="rankings-date-select" aria-label="Rankings day"></select>
-                                    <button type="button" id="rankings-load-btn" class="rankings-load-btn" aria-label="Show rankings for selected date" onclick="applyRankingSelection()">&#8594;</button>
+                            <div class="rankings-modes" role="group" aria-label="Ranking view">
+                                <div class="rankings-mode-picker">
+                                    <button type="button" class="rankings-toggle-btn" data-ranking-mode="old" aria-pressed="false" aria-expanded="false" aria-controls="rankings-old-date">
+                                        <span class="rankings-picker-label">Archive</span><span class="rankings-picked-date" translate="no" hidden></span>
+                                    </button>
+                                    <div id="rankings-old-date" class="rankings-week-panel rankings-date-picker" hidden>
+                                        <select id="rankings-year-select" class="rankings-date-select" aria-label="Rankings year" onchange="onRankingYearChange(this.value)" data-wtarg-fragment="RANKINGS_YEAR_OPTIONS">@@WTARG_RANKINGS_YEAR_OPTIONS@@</select>
+                                        <select id="rankings-month-select" class="rankings-date-select" aria-label="Rankings month" onchange="onRankingMonthChange()"></select>
+                                        <select id="rankings-day-select" class="rankings-date-select" aria-label="Rankings day"></select>
+                                        <button type="button" id="rankings-load-btn" class="rankings-load-btn" aria-label="Show rankings for selected date" onclick="applyRankingSelection()">&#8594;</button>
+                                    </div>
+                                </div>
+                                <button type="button" class="rankings-toggle-btn active" data-ranking-mode="current" aria-pressed="true">Official</button>
+                                <button type="button" class="rankings-toggle-btn" data-ranking-mode="live" data-i18n-key="Live ranking" aria-pressed="false">Live</button>
+                                <div class="rankings-mode-picker">
+                                    <button type="button" class="rankings-toggle-btn" data-ranking-mode="future" aria-pressed="false" aria-expanded="false" aria-controls="rankings-future-week">
+                                        <span class="rankings-picker-label">Future</span><span class="rankings-picked-date" translate="no" hidden></span>
+                                    </button>
+                                    <div id="rankings-future-week" class="rankings-week-panel rankings-week-options" role="group" aria-label="Future ranking week" hidden></div>
                                 </div>
                             </div>
                             <div class="rankings-btn-end">
@@ -212,11 +225,11 @@
                         <div class="table-wrapper">
                             <table id="rankings-table">
                                 <thead>
-                                    <tr>
-                                        <th style="width:55px">RANK</th>
-                                        <th>PLAYER</th>
-                                        <th style="width:70px">POINTS</th>
-                                        <th style="width:100px">DOB</th>
+                                    <tr id="rankings-columns">
+                                        <th scope="col" style="width:55px"><span class="desktop-only">RANK</span><span class="mobile-only">RK</span></th>
+                                        <th scope="col">PLAYER</th>
+                                        <th scope="col" style="width:70px">POINTS</th>
+                                        <th scope="col" style="width:100px">DOB</th>
                                     </tr>
                                 </thead>
                                 <tbody id="rankings-body" data-wtarg-fragment="RANKINGS_ROWS">@@WTARG_RANKINGS_ROWS@@</tbody>
@@ -725,9 +738,10 @@
         </div>
         <script type="application/wtarg-script" data-src="assets/js/tabs/tstrength.js?v=20261209-wtn-qualy"></script>
         <script type="application/wtarg-script" data-src="data/player_aliases_wta_itf_bundle.js"></script>
-        <script type="application/wtarg-script" data-src="assets/js/app.js?v=20261114"></script>
+        <script type="application/wtarg-script" data-src="assets/js/app.js?v=20261216-ranking-views"></script>
         <script type="application/wtarg-script" data-src="assets/js/refresh.js"></script>
-        <script type="application/wtarg-script" data-src="assets/js/tabs/roadtogs.js?v=20261019-breakdown"></script>
+        <script type="application/wtarg-script" data-src="assets/js/tabs/roadtogs.js?v=20261216-projections"></script>
+        <script type="application/wtarg-script" data-src="assets/js/tabs/ranking-projections.js"></script>
         <script type="application/wtarg-script" data-src="assets/js/tabs/planner-points.js?v=20261019-breakdown-rounds"></script>
         <script type="application/wtarg-script" data-src="assets/js/tabs/planner.js?v=20261019-breakdown-badges"></script>
         <script type="application/wtarg-script" data-src="assets/js/order-of-play.js"></script>

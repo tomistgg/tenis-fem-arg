@@ -8,7 +8,9 @@ from html.parser import HTMLParser
 import requests
 
 from cloudflare.prepare_read_release import MAX_RESOURCE_BYTES, PART_BYTES, RESOURCE_NAME, digest
-from html_generator import _write_js_bundle_file, write_frontend_site
+from cloudflare.ranking_assets import read_points_assets
+from html_generator import _write_js_bundle_file, ranking_career_highs, write_frontend_site, write_ranking_career_highs
+from points_archive import install_points_archive
 from utils import dumps_history_data, dumps_wta_rankings_bundle
 
 ORIGIN = "https://tennis-wta-api.schiter-tomas.workers.dev"
@@ -83,6 +85,7 @@ def _write_resource(site, base, name, descriptor):
         filename, global_name = f"wta_rankings_{suffix}", f"__WTA_RANKINGS_{suffix.upper()}__"
         formatter = dumps_wta_rankings_bundle
     _write_js_bundle_file(site / "data" / f"{filename}_bundle.js", global_name, payload, formatter=formatter)
+    return ranking_career_highs(payload) if name.startswith("rankings-") else {}
 
 
 def render_public_site(site):
@@ -111,7 +114,11 @@ def render_public_site(site):
     with ThreadPoolExecutor(max_workers=4) as executor:
         jobs = [executor.submit(_write_resource, site, base, name, descriptor)
                 for name, descriptor in resources.items() if name != "bootstrap"]
-        for job in jobs:
-            job.result()
+        reference = manifest.get("rankingAssets")
+        points_job = executor.submit(read_points_assets, reference, ["points-archive.json"]) if reference else None
+        write_ranking_career_highs(site / "data", (job.result() for job in jobs))
     write_frontend_site(site, bootstrap["data"], bootstrap["fragments"])
+    points = points_job.result() if points_job else None
+    if points:
+        install_points_archive(site, points["points-archive.json"])
     print(f"Used Cloudflare release {release[:12]} saved at {manifest.get('sourceFrozenAt', 'an unknown time')}.")
