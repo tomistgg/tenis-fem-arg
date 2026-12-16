@@ -10,6 +10,7 @@ import main
 from cloudflare import collector_runner as runner
 from cloudflare import wtn_recovery as wtn
 from cloudflare.collector_client import CollectorError
+from cloudflare.tournament_result_retries import RETRIES_ENV
 
 
 def clock(monkeypatch, value):
@@ -49,6 +50,27 @@ def test_catchup_runs_both_match_loaders_without_full_collection(monkeypatch):
         ("itf_load_new.py", "2026-11-30", None),
         ("wta_load_new.py", "2026-11-30", "1"),
     ]
+
+
+def test_managed_wta_history_retries_only_the_saved_tournaments(monkeypatch, tmp_path):
+    retries = tmp_path / "retries.json"
+    retries.write_text("{}", encoding="utf-8")
+    monkeypatch.setenv(RETRIES_ENV, str(retries))
+    monkeypatch.setenv("WTARG_WTA_HISTORY_MANAGED", "1")
+    monkeypatch.setenv("WTARG_BJKC_SOURCE_ENABLED", "true")
+    monkeypatch.setattr(main, "HOURLY_PREFLIGHT_SCRIPTS", (("WTA loader", "wta_load_new.py"),))
+    calls = []
+    monkeypatch.setattr(main.subprocess, "run", lambda command, *, env, **_kwargs: calls.append(
+        (command[1], env.get("WTARG_WTA_RESULTS_RETRY_ONLY")),
+    ))
+    main._run_hourly_preflight(scheduled_itf=True)
+    assert calls == []
+    runner._atomic_json(retries, {"wta": {"1166/2026": {
+        "startDate": "2026-10-19", "endDate": "2026-10-25", "title": "Saved Event",
+        "country": "ARG", "level": "WTA 125", "surface": "Clay", "inOutdoor": "Outdoor",
+    }}})
+    main._run_hourly_preflight(scheduled_itf=True)
+    assert calls == [("wta_load_new.py", "1")]
 
 
 def test_draw_size_preflight_timeout_leaves_the_other_steps_running(monkeypatch, tmp_path):
@@ -136,9 +158,12 @@ def test_independent_collection_warnings_do_not_hold_back_completed_match_histor
     clock(monkeypatch, "2026-12-09T10:00:00+00:00")
     assert runner.match_history_window({"matchHistorySince": boundary})["itfWindowStart"] == "2026-12-07"
 
-    match_issue = {"component": "itf-loader", "operation": "fetch drawsheet", "severity": "degraded"}
+    match_issue = {"component": "itf-loader", "operation": "fetch drawsheet", "severity": "degraded",
+                   "context": {"tournament_id": "123"}}
     unresolved = {**state, "issues": [*warnings, match_issue]}
     assert runner.next_match_history_since(source, unresolved) == source["matchHistorySince"]
+    tracked = {"itf": {"w-itf-arg-2026-001": {"tournamentId": "123"}}}
+    assert runner.next_match_history_since(source, unresolved, tracked) == state["started_at"]
     assert runner.next_match_history_since(source, {**state, "status": "partial"}) == source["matchHistorySince"]
 
 

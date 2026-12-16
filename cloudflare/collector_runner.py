@@ -43,6 +43,13 @@ from cloudflare.source_checkpoint import (
     validate_manifest,
 )
 from cloudflare.tournament_history import reconcile_tournament_history, restore_tournament_source_baselines
+from cloudflare.tournament_result_retries import (
+    RETRIES_CHECKPOINT_KEY,
+    RETRIES_ENV,
+    RETRIES_FILENAME,
+    load_result_retries,
+    validate_result_retries,
+)
 from cloudflare.wtn_recovery import load_pending, merge_observations, observation_date, save_pending, upload_pending
 from run_state import _atomic_json, run_madrid_date
 from time_utils import MADRID, itf_match_window, parse_utc_timestamp, utc_now
@@ -53,6 +60,14 @@ EMAIL = ROOT / ".run_snapshot/cloudflare_email_report.md"
 WORK_ROOT = ROOT / "cloudflare/.local/collector-runs"
 INDEPENDENT_COLLECTION_WARNINGS = (
     ("draw-sizes", "refresh draw sizes"),
+    ("draw-sizes-wta-matches", "HTTP GET"),
+    ("draw-sizes-wta-matches", "read qualifying matches"),
+    ("itf-tournament-ids", "HTTP GET"),
+    ("itf-tournament-ids", "fetch tournament ID"),
+    ("itf", "fetch tournament event filters"),
+    ("itf", "parse tournament event filters"),
+    ("wta-tournament-results", "HTTP GET"),
+    ("wta-tournament-results", "read completed matches"),
     ("itf-wtn", "refresh active singles draw WTNs"),
     ("main-draw-wtn", "calculate main-draw GMs"),
     ("bjkc-series", "HTTP GET"),
@@ -120,15 +135,23 @@ def match_history_window(source: dict) -> dict:
             "itfWindowStart": itf_start.isoformat(), "itfCatchup": itf_start < normal_itf_start}
 
 
-def next_match_history_since(source: dict, state: dict) -> str:
+def next_match_history_since(source: dict, state: dict, result_retries: dict | None = None) -> str:
     """Keep unresolved match collection in scope and advance only to a validated run's start."""
     previous = source["matchHistorySince"]
     if state["status"] != "success":
         issues = state.get("issues")
+        retry_itf_ids = {
+            event["tournamentId"] for event in (result_retries or {}).get("itf", {}).values() if event["tournamentId"]
+        }
         if state["status"] != "degraded" or not isinstance(issues, list) or not issues or any(
             not isinstance(issue, dict)
             or issue.get("severity") != "degraded"
-            or (issue.get("component"), issue.get("operation")) not in INDEPENDENT_COLLECTION_WARNINGS
+            or (
+                (issue.get("component"), issue.get("operation")) not in INDEPENDENT_COLLECTION_WARNINGS
+                and not (issue.get("component") == "itf-loader"
+                         and issue.get("operation") in {"fetch drawsheet", "fetch drawsheet via HTTP"}
+                         and (issue.get("context") or {}).get("tournament_id") in retry_itf_ids)
+            )
             for issue in issues
         ):
             return previous
@@ -228,6 +251,7 @@ def run_pipeline(
     environment.pop("CLOUDFLARE_API_TOKEN", None)
     environment.pop("WTARG_RANKING_PUBLISH_ENABLED", None)
     environment.pop("WTARG_ITF_MATCH_HISTORY_START", None)
+    environment.pop("WTARG_SCOPED_ITF", None)
     environment.update({
         "WTARG_DATA_DIR": str(work / "data"), "WTARG_SITE_ROOT": str(work / "generated"),
         "WTARG_LIVE_SITE_ROOT": str(work / "generated"), "WTARG_DEPLOY_ROOT": str(work / "site"),
@@ -242,6 +266,7 @@ def run_pipeline(
         "WTARG_RANKING_STRENGTH_ENABLED": "1" if client.ranking_strength_enabled else "0",
         "WTARG_SHARED_WTA_ORIGIN": client.origin,
         "WTARG_SHARED_RANKINGS_ONLY": "1" if repair_keys is None else "0",
+        RETRIES_ENV: str(work / RETRIES_FILENAME),
         "WTARG_RUN_TIMEOUT_SECONDS": "6000", "WTARG_SITE_BUILD_TIMEOUT_SECONDS": "900",
         "PYTHONDONTWRITEBYTECODE": "1", "PYTHONUTF8": "1", "PYTHONIOENCODING": "utf-8",
     })
@@ -249,6 +274,8 @@ def run_pipeline(
         environment["WTARG_BJKC_SOURCE_ENABLED"] = "true"
     if itf_history_start is not None:
         environment["WTARG_ITF_MATCH_HISTORY_START"] = itf_history_start
+    if scheduled_itf_job in {"draws", "entries06", "entries08", "entries10", "calendar", "details"}:
+        environment["WTARG_SCOPED_ITF"] = "1"
     command = [sys.executable, "-B"]
     if repair_keys is None:
         command.append(str(ROOT / "main.py"))
@@ -615,6 +642,8 @@ def collect(*, client: CollectorClient | None = None, pipeline=run_pipeline, ass
                 raise CollectorError("An approved complete source checkpoint must be bootstrapped before collection.")
             raise CollectorError("Source seeding requires the reviewed Step 6 bootstrap; collection was not started.")
         validate_manifest(source)
+        previous_result_retries = validate_result_retries(source.get(RETRIES_CHECKPOINT_KEY, {}))
+        _atomic_json(work / RETRIES_FILENAME, previous_result_retries)
         if source["sourceVersion"] != claim.get("baseSourceVersion"):
             raise CollectorError("The claimed source version differs from its accepted checkpoint.")
         if "summarizedItfEntryLists" in source and claim.get("itfEntrySummariesSupported") is not True:
@@ -680,7 +709,8 @@ def collect(*, client: CollectorClient | None = None, pipeline=run_pipeline, ass
         phase = "prepare the publication plan"
         # Native loaders read today's date independently; a run can cross a narrowing weekday boundary.
         match_history_window(source)
-        history_since = (next_match_history_since(source, state) if full_collection or recover_history
+        result_retries = load_result_retries(work / RETRIES_FILENAME)
+        history_since = (next_match_history_since(source, state, result_retries) if full_collection or recover_history
                          else source["matchHistorySince"])
         heartbeat.update("Preparing validated source and normalized changes", state="publishing")
         normalized_at = source.get("normalizedAt")
@@ -692,6 +722,8 @@ def collect(*, client: CollectorClient | None = None, pipeline=run_pipeline, ass
                                                    external_rankings=True)
         updated_source["gitIdentityHash"] = git_identity
         updated_source["matchHistorySince"] = history_since
+        if result_retries:
+            updated_source[RETRIES_CHECKPOINT_KEY] = result_retries
         if identity_patch:
             updated_source["identityPatchRevision"] = revision
         current = client.call("GET", "/wtarg/v1/manifest", public=True)
@@ -699,6 +731,7 @@ def collect(*, client: CollectorClient | None = None, pipeline=run_pipeline, ass
             raise CollectorError("The public release changed while this collector was running.")
         if (scoped_itf_job and state["status"] == "success"
                 and history_since == source["matchHistorySince"]
+                and result_retries == previous_result_retries
                 and updated_source["sourceVersion"] == source["sourceVersion"]):
             from html_generator import frontend_application_version
 

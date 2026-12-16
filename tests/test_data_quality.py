@@ -196,6 +196,42 @@ def test_allow_stale_still_checks_date_and_cache_structure(tmp_path):
         _validate_freshness(tmp_path, policy, date(2026, 7, 22), allow_stale=True)
 
 
+def test_scoped_itf_freshness_only_warns_about_unchanged_usable_wta_data(tmp_path):
+    rankings = "wta_rankings_20_29.csv"
+    calendar = "wta_full_calendar_cache.json"
+    cache = {"files": {calendar: {"fetchedAt": "2026-07-01T00:00:00Z"}}, "entries": {}}
+    wta_calendar = {"from": "2026-01-01", "to": "2026-12-31", "items": [{"startDate": "2026-07-20"}]}
+    baseline = tmp_path / "accepted"
+    baseline.mkdir()
+    for folder in (baseline, tmp_path):
+        (folder / rankings).write_text("date\n2026-07-01\n", encoding="utf-8")
+        (folder / calendar).write_text(json.dumps(wta_calendar), encoding="utf-8")
+        (folder / "cache_state.json").write_text(json.dumps(cache), encoding="utf-8")
+    policy = QualityPolicyModel(
+        schema_version=1,
+        tables={rankings: TablePolicyModel(
+            kind="rankings", minimum_rows=1, freshness=FreshnessModel(column="date", max_age_days=14),
+        )},
+        cache_freshness={calendar: 7},
+    )
+    today = date(2026, 7, 22)
+    with pytest.raises(DataValidationError, match="age 21 days"):
+        _validate_freshness(tmp_path, policy, today)
+    warnings = []
+    _validate_freshness(tmp_path, policy, today, saved_wta_baseline=baseline, warnings=warnings)
+    assert [warning.split()[0] for warning in warnings] == [rankings, calendar]
+
+    (tmp_path / rankings).write_text("date\n2026-07-02\n", encoding="utf-8")
+    with pytest.raises(DataValidationError, match="age 20 days"):
+        _validate_freshness(tmp_path, policy, today, saved_wta_baseline=baseline)
+    (tmp_path / rankings).write_text("date\n2026-07-22\n", encoding="utf-8")
+    wta_calendar["to"] = "2026-07-21"
+    for folder in (baseline, tmp_path):
+        (folder / calendar).write_text(json.dumps(wta_calendar), encoding="utf-8")
+    with pytest.raises(DataValidationError, match="cache was fetched at"):
+        _validate_freshness(tmp_path, policy, today, saved_wta_baseline=baseline)
+
+
 def test_allow_stale_cli_passes_mode_to_quality_gate(monkeypatch):
     seen = []
     monkeypatch.setattr(data_quality, "run_data_quality_gate", lambda *args, **kwargs: seen.append(kwargs) or {})

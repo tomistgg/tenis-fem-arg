@@ -19,6 +19,12 @@ if _REPO_ROOT not in sys.path:
 
 from canonical_data import normalized_identifier, source_match_key, sync_itf_players
 from cloudflare.itf_request_audit import audit_itf_browser, enable_itf_browser_audit
+from cloudflare.tournament_result_retries import (
+    RETRIES_ENV,
+    defer_tournament_result,
+    load_result_retries,
+    resolve_tournament_result,
+)
 from config import ITF_CALENDAR_CACHE_FILE
 from draws import _draw_is_complete, _drawsheet_has_arg_in_round1
 from http_client import get_with_retry
@@ -64,6 +70,7 @@ DRAWS_STORE_CACHE_FILE = os.path.join(DATA_DIR, "draws_store_cache.json")
 ENTRY_LISTS_CACHE_FILE = os.path.join(DATA_DIR, "entry_lists_cache.json")
 
 ITF_BLOCKED_RESPONSES = []
+_DRAW_FETCH_GAPS: set[str] = set()
 _ITF_FETCH_BLOCKED = object()
 ITF_PAGE_LOAD_TIMEOUT_SECONDS = 45
 ITF_SCRIPT_TIMEOUT_SECONDS = 30
@@ -144,6 +151,7 @@ def _record_draw_outcome(
     severity,
     reason,
 ):
+    _DRAW_FETCH_GAPS.add(str(tournament_id))
     error = PipelineError(
         component="itf-loader",
         operation="fetch drawsheet",
@@ -464,18 +472,22 @@ def create_tournament_df(tournament_list):
                 "category": item.get("category"),
                 "surfaceDesc": item.get("surfaceDesc"),
                 "indoorOrOutDoor": item.get("indoorOrOutDoor"),
-                "tournamentKey": ("/en/tournament/" + item.get("tournamentLink", "")).rstrip("/").split("/")[-1],
+                "tournamentKey": item.get("tournamentKey") or item.get("tournamentLink", "").rstrip("/").split("/")[-1],
             }
         )
 
     return pd.DataFrame(rows)
 
 
-def fetch_itf_ids_to_json(keys_list, driver=None):
+def fetch_itf_ids_to_json(keys_list, driver=None, *, failed_keys=None):
     if not keys_list:
         return "[]"
 
-    id_cache = _load_cached_tournament_ids()
+    id_cache = {
+        key: int(event["tournamentId"]) for key, event in load_result_retries().get("itf", {}).items()
+        if event["tournamentId"]
+    }
+    id_cache.update(_load_cached_tournament_ids())
     results = []
     missing_keys = []
 
@@ -501,16 +513,20 @@ def fetch_itf_ids_to_json(keys_list, driver=None):
             if idx > 0:
                 time.sleep(random.uniform(5.0, 10.0))
             url = f"{ITF_BASE_URL}/tennis/api/TournamentApi/GetEventFilters?tournamentKey={key}"
+            failure_severity = "degraded" if failed_keys is not None and os.environ.get(RETRIES_ENV) else "partial"
             try:
                 response = get_with_retry(
                     url,
-                    component="itf-loader",
+                    component="itf-tournament-ids",
                     attempts=3,
                     headers=headers,
                     timeout=(10, 20),
+                    failure_status=failure_severity,
                 )
                 raw = response.text.strip()
-                if response.status_code == 200 and raw and not raw.startswith("<"):
+                if raw.startswith("<"):
+                    raise ValueError("ITF tournament ID endpoint returned HTML.")
+                if response.status_code == 200 and raw:
                     data = response.json()
                     if isinstance(data, dict) and "tournamentId" in data:
                         try:
@@ -522,13 +538,17 @@ def fetch_itf_ids_to_json(keys_list, driver=None):
                         results.append({"tournamentKey": key, "tournamentId": tid})
                         newly_fetched[key.lower()] = tid
             except PipelineError:
+                if failed_keys is not None:
+                    failed_keys.add(key)
                 continue
             except Exception as e:
+                if failed_keys is not None:
+                    failed_keys.add(key)
                 report_run_issue(
-                    "itf-loader",
+                    "itf-tournament-ids",
                     "fetch tournament ID",
                     e,
-                    severity="partial",
+                    severity=failure_severity,
                     context={"tournament_key": str(key)},
                 )
 
@@ -549,7 +569,7 @@ def fetch_itf_ids_to_json(keys_list, driver=None):
 def merge_ids_with_pandas(calendar_df, json_ids_string):
     try:
         ids_list = json.loads(json_ids_string)
-        ids_df = pd.DataFrame(ids_list)
+        ids_df = pd.DataFrame(ids_list) if ids_list != [] else pd.DataFrame(columns=["tournamentKey", "tournamentId"])
         return pd.merge(calendar_df, ids_df, on="tournamentKey", how="left")
     except Exception as e:
         raise DataValidationError(
@@ -1193,17 +1213,13 @@ def _load_cached_calendar_tournaments(week_start, week_end, *, required=False):
     return results
 
 
-if __name__ == "__main__":
-    from pipeline_transaction import run_current_script_transaction, transaction_is_active
-
-    if not transaction_is_active():
-        raise SystemExit(run_current_script_transaction(__file__))
-
+def main():
     update_csv_smart("itf_matches_arg.csv", pd.DataFrame())
     required_start = os.environ.get("WTARG_ITF_MATCH_HISTORY_START")
     window_start, window_end = itf_match_window(
         madrid_today(), date.fromisoformat(required_start) if required_start else None,
     )
+    pending = load_result_retries().get("itf", {})
 
     # Most runs are fully served by disk caches and direct HTTP. Keep Chrome
     # dormant unless a future browser fallback actually accesses it.
@@ -1230,13 +1246,14 @@ if __name__ == "__main__":
                 )
             cached_items = live_items
 
-        seen_keys = set()
-        raw_data = []
+        raw_events = {}
         for t in cached_items:
-            key = t.get("tournamentKey")
-            if key and key not in seen_keys:
-                raw_data.append(t)
-                seen_keys.add(key)
+            key = str(t.get("tournamentKey") or "").strip().lower()
+            if key:
+                raw_events.setdefault(key, {**t, "tournamentKey": key})
+        for key, event in pending.items():
+            raw_events.setdefault(key, {**event, "tournamentKey": key})
+        raw_data = list(raw_events.values())
         if not raw_data:
             logger.info("  No ITF tournaments are scheduled in this window.")
             raise SystemExit(0)
@@ -1251,7 +1268,7 @@ if __name__ == "__main__":
         entry_cache = expand_entry_lists_cache(load_cache(ENTRY_LISTS_CACHE_FILE)) or {}
         tournaments_df, skipped_argless_entries = _filter_tournaments_with_arg_entry_lists(
             tournaments_df,
-            entry_cache,
+            {key: rows for key, rows in entry_cache.items() if key.lower() not in pending},
         )
         if skipped_argless_entries:
             logger.debug(
@@ -1263,7 +1280,7 @@ if __name__ == "__main__":
             raise SystemExit(0)
 
         completed_mask = tournaments_df["tournamentKey"].map(
-            lambda key: bool(key and is_draw_completed(_canonical_draw_store_key(key)))
+            lambda key: bool(key and key not in pending and is_draw_completed(_canonical_draw_store_key(key)))
         )
         if completed_mask.any():
             skipped_completed = int(completed_mask.sum())
@@ -1290,10 +1307,13 @@ if __name__ == "__main__":
             raise SystemExit(0)
 
         cached_ids = _load_cached_tournament_ids()
+        possible_keys = set(tournaments_df["tournamentKey"])
         tournaments_df, skipped_no_arg = _filter_tournaments_with_possible_arg_draws(
             tournaments_df,
             cached_ids,
         )
+        for key in (possible_keys - set(tournaments_df["tournamentKey"])) & pending.keys():
+            resolve_tournament_result("itf", key)
         if skipped_no_arg:
             logger.debug(
                 f"  Skipping {skipped_no_arg} tournament(s): published qualifying "
@@ -1305,7 +1325,8 @@ if __name__ == "__main__":
 
         keys_list = tournaments_df["tournamentKey"].dropna().unique().tolist()
 
-        json_ids_string = fetch_itf_ids_to_json(keys_list, driver=driver)
+        failed_keys = set()
+        json_ids_string = fetch_itf_ids_to_json(keys_list, driver=driver, failed_keys=failed_keys)
 
         final_df = merge_ids_with_pandas(tournaments_df, json_ids_string)
 
@@ -1336,6 +1357,8 @@ if __name__ == "__main__":
 
         final_df["tournamentId"] = final_df["tournamentId"].apply(_coerce_id)
         _warn_unresolved_tournament_ids(final_df)
+        for key in set(final_df.loc[final_df["tournamentId"] == "", "tournamentKey"]) & failed_keys:
+            defer_tournament_result("itf", key, raw_events[key])
 
         regular_ids = {
             str(row.get("tournamentId") or "").strip()
@@ -1380,6 +1403,7 @@ if __name__ == "__main__":
                 tId = tourney.get("tournamentId")
                 tName = tourney.get("tournamentName")
                 tCategory = tourney.get("category", "")
+                event_key = tourney["tournamentKey"]
 
                 if tCategory and str(tCategory).strip().startswith("Tier"):
                     continue
@@ -1392,7 +1416,7 @@ if __name__ == "__main__":
 
                 requested_codes = ["Q", "M"]
                 completed_codes = set()
-                if not is_multiweek:
+                if not is_multiweek and event_key not in pending:
                     cached_draw_entry = draws_store.get(_canonical_draw_store_key(tourney.get("tournamentKey"))) or {}
                     cached_draws = cached_draw_entry.get("draws") if isinstance(cached_draw_entry, dict) else {}
                     if _draw_is_complete((cached_draws or {}).get("QS"), is_qualifying=True):
@@ -1407,11 +1431,15 @@ if __name__ == "__main__":
                     excluded_codes = no_arg_draw_codes.get(str(tId), set())
                     requested_codes = [code for code in requested_codes if code not in excluded_codes]
                 if not requested_codes:
+                    if event_key in pending:
+                        resolve_tournament_result("itf", event_key)
                     logger.debug(f"  Skipping {tName} — its published draws contain no ARG players")
                     continue
 
                 active_count += 1
                 tourney_matches_before = len(all_matches)
+                _DRAW_FETCH_GAPS.discard(str(tId))
+                fetched_draws = False
 
                 if is_multiweek:
                     for week in range(1, 11):
@@ -1426,6 +1454,7 @@ if __name__ == "__main__":
                             external_driver=driver,
                             skip_live_codes=completed_codes,
                         )
+                        fetched_draws |= all(draw_payloads.get(code) for code in requested_codes)
 
                         for code in requested_codes:
                             json_data = draw_payloads.get(code)
@@ -1450,6 +1479,7 @@ if __name__ == "__main__":
                         external_driver=driver,
                         skip_live_codes=completed_codes,
                     )
+                    fetched_draws = all(draw_payloads.get(code) for code in requested_codes)
 
                     for code in requested_codes:
                         json_data = draw_payloads.get(code)
@@ -1471,6 +1501,11 @@ if __name__ == "__main__":
 
                 added = len(all_matches) - tourney_matches_before
                 logger.debug(f"  {tName} (id={tId}): {added} ARG matches found")
+
+                if str(tId) in _DRAW_FETCH_GAPS:
+                    defer_tournament_result("itf", event_key, {**raw_events[event_key], "tournamentId": tId})
+                elif fetched_draws and event_key in pending:
+                    resolve_tournament_result("itf", event_key)
 
                 got_any_draw = any(draw_payloads.values())
                 if got_any_draw:
@@ -1494,7 +1529,8 @@ if __name__ == "__main__":
     save_json_file(ITF_BLOCKED_RESPONSES_FILE, ITF_BLOCKED_RESPONSES)
 
     if all_matches:
-        apply_shared_match_dates(all_matches, window_start)
+        retry_starts = (date.fromisoformat(event["startDate"][:10]) for event in pending.values())
+        apply_shared_match_dates(all_matches, min(window_start, *retry_starts) if pending else window_start)
         added_players = sync_itf_players(Path(DATA_DIR) / "player_aliases_wta_itf.json", all_matches)
         if added_players:
             logger.info(f"Added {added_players} new ITF identities to the canonical player table.")
@@ -1508,3 +1544,11 @@ if __name__ == "__main__":
         mark_draw_completed(draw_key)
     if completed_draw_keys:
         logger.debug(f"Marked {len(completed_draw_keys)} tournament(s) complete for ARG match history.")
+
+
+if __name__ == "__main__":
+    from pipeline_transaction import run_current_script_transaction, transaction_is_active
+
+    if not transaction_is_active():
+        raise SystemExit(run_current_script_transaction(__file__))
+    main()

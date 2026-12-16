@@ -11,6 +11,7 @@ import sys
 import tempfile
 from collections.abc import Mapping, Sequence
 from datetime import UTC, date, datetime
+from filecmp import cmp
 from pathlib import Path
 from typing import Any, Literal
 
@@ -23,6 +24,7 @@ from canonical_data import CanonicalConstraintError, validate_project_data
 from pipeline_errors import DataValidationError
 from time_utils import madrid_today, utc_now
 from tournament_snapshot import expand_tournament_snapshot
+from utils import expand_wta_calendar_cache
 
 PROJECT_ROOT = Path(__file__).resolve().parent
 DEFAULT_DATA_DIR = PROJECT_ROOT / "data"
@@ -493,7 +495,31 @@ def _validate_freshness(
     today: date,
     *,
     allow_stale: bool = False,
+    saved_wta_baseline: Path | None = None,
+    warnings: list[str] | None = None,
 ) -> dict[str, str]:
+    def retain_saved_wta(filename: str, message: str, fetched_at: datetime | None = None) -> bool:
+        if saved_wta_baseline is None or filename not in {"wta_rankings_20_29.csv", "wta_full_calendar_cache.json"}:
+            return False
+        saved = saved_wta_baseline / filename
+        if not saved.is_file() or not cmp(data_dir / filename, saved, shallow=False):
+            return False
+        if filename == "wta_full_calendar_cache.json":
+            try:
+                payload = expand_wta_calendar_cache(_read_json(saved))
+                covered = date.fromisoformat(payload["from"]) <= today <= date.fromisoformat(payload["to"])
+                if not covered or not isinstance(payload["items"], list) or not payload["items"]:
+                    return False
+            except (KeyError, TypeError, ValueError):
+                return False
+            baseline_cache = CacheStateModel.model_validate(_read_json(saved_wta_baseline / "cache_state.json"))
+            saved_meta = baseline_cache.files.get(filename)
+            if saved_meta is None or saved_meta.fetchedAt != fetched_at:
+                return False
+        if warnings is not None:
+            warnings.append(message)
+        return True
+
     observed: dict[str, str] = {}
     for filename, table_policy in policy.tables.items():
         freshness = table_policy.freshness
@@ -501,10 +527,13 @@ def _validate_freshness(
             continue
         latest = _latest_csv_date(data_dir / filename, freshness.column)
         age = (today - latest).days
-        if age < -freshness.future_tolerance_days or (not allow_stale and age > freshness.max_age_days):
+        message = f"{filename} latest {freshness.column} is {latest.isoformat()} (age {age} days)"
+        if age < -freshness.future_tolerance_days or (
+            not allow_stale and age > freshness.max_age_days and not retain_saved_wta(filename, message)
+        ):
             raise _quality_error(
                 "freshness",
-                f"{filename} latest {freshness.column} is {latest.isoformat()} (age {age} days)",
+                message,
                 latest=latest.isoformat(),
                 today=today.isoformat(),
                 max_age_days=freshness.max_age_days,
@@ -529,10 +558,14 @@ def _validate_freshness(
             )
         fetched_at = metadata.fetchedAt.astimezone(UTC)
         age_seconds = (now - fetched_at).total_seconds()
-        if age_seconds < -2 * 86400 or (not allow_stale and age_seconds > max_age_days * 86400):
+        message = f"{filename} cache was fetched at {fetched_at.isoformat()}"
+        if age_seconds < -2 * 86400 or (
+            not allow_stale and age_seconds > max_age_days * 86400
+            and not retain_saved_wta(filename, message, fetched_at)
+        ):
             raise _quality_error(
                 "freshness",
-                f"{filename} cache was fetched at {fetched_at.isoformat()}",
+                message,
                 fetched_at=fetched_at.isoformat(),
                 today=today.isoformat(),
                 max_age_days=max_age_days,
@@ -614,6 +647,7 @@ def run_data_quality_gate(
     policy_path: Path | str = DEFAULT_POLICY_PATH,
     today: date | None = None,
     allow_stale: bool = False,
+    allow_saved_wta_age: bool = False,
     site_root: Path | str | None = None,
     deploy_root: Path | str | None = None,
 ) -> dict[str, Any]:
@@ -647,8 +681,10 @@ def run_data_quality_gate(
         ) from exc
 
     comparisons = _validate_thresholds(resolved_data, resolved_baseline, policy, table_counts)
+    freshness_warnings: list[str] = []
     observed_freshness = _validate_freshness(
-        resolved_data, policy, today or madrid_today(), allow_stale=allow_stale
+        resolved_data, policy, today or madrid_today(), allow_stale=allow_stale,
+        saved_wta_baseline=resolved_baseline if allow_saved_wta_age else None, warnings=freshness_warnings,
     )
     site = None
     if site_root is not None:
@@ -666,6 +702,7 @@ def run_data_quality_gate(
         "table_rows": table_counts,
         "canonical": canonical,
         "freshness": observed_freshness,
+        "freshness_warnings": freshness_warnings,
         "freshness_enforced": not allow_stale,
         "thresholds": comparisons,
         "site": site,

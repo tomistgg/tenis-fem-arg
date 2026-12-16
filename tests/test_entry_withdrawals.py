@@ -450,7 +450,7 @@ def test_itf_initial_withdrawal_fetch_is_not_skipped_by_acceptance_polling(monke
     monkeypatch.setattr(main, "parse_itf_entry_list", lambda entries: current)
     fetches = []
 
-    def fetch(*args):
+    def fetch(*args, **_kwargs):
         fetches.append(args)
         return [{"entryClassificationCode": "W", "entries": [withdrawal(90001, "W 16 Sep 2026")]}]
 

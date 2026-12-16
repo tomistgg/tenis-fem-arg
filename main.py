@@ -27,6 +27,7 @@ from selenium.webdriver.chrome.options import Options
 from selenium.webdriver.chrome.service import Service
 from webdriver_manager.chrome import ChromeDriverManager
 
+from cloudflare.tournament_result_retries import load_result_retries
 from ranking_publication import accepted_ranking_dates, effective_wta_ranking_date, load_ranking_status
 from run_state import report_run_issue, run_madrid_date
 from runtime_logging import configure_logging, get_logger
@@ -266,7 +267,10 @@ def _run_hourly_preflight(*, scheduled_itf=False, match_history_only=False):
             continue
         if label == "ITF player details updater" and (scheduled_itf or cloudflare_profiles):
             continue
-        if label == "WTA loader" and not match_history_only and os.getenv("WTARG_WTA_HISTORY_MANAGED") == "1":
+        retry_wta_only = (
+            label == "WTA loader" and not match_history_only and os.getenv("WTARG_WTA_HISTORY_MANAGED") == "1"
+        )
+        if retry_wta_only and not load_result_retries().get("wta"):
             continue
         if label == "draw sizes updater" and os.getenv("WTARG_DRAW_SIZES_FROM_CLOUDFLARE") == "true":
             continue
@@ -274,6 +278,8 @@ def _run_hourly_preflight(*, scheduled_itf=False, match_history_only=False):
         environment = _subprocess_env()
         if match_history_only and label == "WTA loader":
             environment["WTARG_WTA_MATCH_CALENDAR_SAVED"] = "1"
+        if retry_wta_only:
+            environment["WTARG_WTA_RESULTS_RETRY_ONLY"] = "1"
         draw_sizes = label == "draw sizes updater"
         existing_temps = set(Path(DATA_DIR).glob(".*.tmp")) if draw_sizes else set()
         try:
@@ -1544,7 +1550,7 @@ def process_tournaments(
                     # Entry list not published yet (before Friday 3 weeks prior)
                     tourney_players_list = list(cached_players)
                 else:
-                    itf_entries = get_itf_players(key, driver)
+                    itf_entries = get_itf_players(key, driver, has_saved_list=bool(cached_players))
                     try:
                         fresh_players = parse_itf_entry_list(itf_entries)
                     except (AttributeError, KeyError, TypeError, ValueError) as exc:

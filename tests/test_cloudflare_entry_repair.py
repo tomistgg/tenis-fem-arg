@@ -27,7 +27,9 @@ def test_repair_updates_only_the_selected_list_and_matches(tmp_path, monkeypatch
     monkeypatch.setattr(main, "_save_acceptance_state", lambda state: None)
     monkeypatch.setattr(main, "get_wta_rankings_cached", lambda *_args, **_kwargs: [])
     requests = []
-    monkeypatch.setattr(main, "get_itf_players", lambda key, _driver: requests.append(key) or ([{}] if fresh else []))
+    monkeypatch.setattr(
+        main, "get_itf_players", lambda key, _driver, **_kwargs: requests.append(key) or ([{}] if fresh else []),
+    )
     player = {"name": "Fixture Player", "country": "ARG", "type": "MAIN", "pos": "1", "pos_num": 1}
     monkeypatch.setattr(main, "parse_itf_entry_list", lambda rows: [dict(player)] if rows else [])
 

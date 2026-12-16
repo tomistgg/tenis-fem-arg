@@ -1,10 +1,16 @@
 import json
-from datetime import date
+from datetime import date, datetime, timedelta
+from functools import partial
 from types import SimpleNamespace
 
+import pytest
+from requests import Response
 from selenium.common.exceptions import TimeoutException
 
+from cloudflare.collector_runner import next_match_history_since
+from http_client import request_with_retry
 from populate_data import tournament_sizes_update
+from run_state import initialize_run_state, load_run_state
 
 
 def test_draw_lookup_range_is_last_and_current_week_on_monday():
@@ -93,6 +99,58 @@ def test_saved_wta_size_skips_qualifying_matches_endpoint(monkeypatch):
     )
 
     assert result == []
+
+
+@pytest.mark.parametrize("failed_response", [(403, {}), (200, {"matches": None})], ids=["http", "invalid-matches"])
+def test_wta_qualifying_size_failure_keeps_other_updates_and_retries(monkeypatch, tmp_path, failed_response):
+    status_path = tmp_path / "status.json"
+    monkeypatch.setenv("WTARG_RUN_STATUS_PATH", str(status_path))
+    initialize_run_state(status_path, "first", tmp_path)
+    monkeypatch.setattr(
+        tournament_sizes_update,
+        "_load_wta_calendar_cache",
+        lambda *_args: [_wta_tournament(1166, "First Event"), _wta_tournament(1167, "Second Event")],
+    )
+    monkeypatch.setattr(tournament_sizes_update.time, "sleep", lambda _delay: None)
+    available = False
+    requested = []
+
+    def request(_method, url, **_kwargs):
+        tournament_id = url.split("/")[-3]
+        requested.append(tournament_id)
+        status, payload = 200, {"matches": []}
+        if tournament_id == "1166":
+            if available:
+                payload = {"matches": [{"DrawLevelType": "Q", "DrawMatchType": "S", "PlayerIDA": 1, "PlayerIDB": 2}]}
+            else:
+                status, payload = failed_response
+        response = Response()
+        response.url = url
+        response.status_code = status
+        response._content = json.dumps(payload).encode()
+        return response
+
+    monkeypatch.setattr(
+        tournament_sizes_update, "get_with_retry", partial(request_with_retry, "GET", requester=request),
+    )
+    first = tournament_sizes_update.fetch_wta_updates("2026-08-17", "2026-08-23", set())
+    assert [(row["tournamentId"], row["qualifyingSize"]) for row in first] == [("1167", 0)]
+    state = load_run_state(status_path)
+    assert state["status"] == "degraded"
+    assert [(issue["component"], issue["severity"]) for issue in state["issues"]] == [
+        ("draw-sizes-wta-matches", "degraded"),
+    ]
+    previous = datetime.fromisoformat(state["started_at"]) - timedelta(hours=1)
+    assert next_match_history_since({"matchHistorySince": previous.isoformat()}, state) == state["started_at"]
+
+    available = True
+    initialize_run_state(status_path, "retry", tmp_path)
+    retried = tournament_sizes_update.fetch_wta_updates(
+        "2026-08-17", "2026-08-23", set(), tournament_sizes_update._valid_draw_size_aliases(first),
+    )
+    assert [(row["tournamentId"], row["qualifyingSize"]) for row in retried] == [("1166", 2)]
+    assert requested == ["1166", "1167", "1166"]
+    assert load_run_state(status_path)["issues"] == []
 
 
 def test_saved_legacy_itf_size_skips_id_and_drawsheet_endpoints(monkeypatch):

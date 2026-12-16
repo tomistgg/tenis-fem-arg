@@ -13,6 +13,7 @@ import itf_drawsheet_cache
 import main
 import site_renderer
 import utils
+from cloudflare.tournament_result_retries import RETRIES_ENV, load_result_retries
 from data_quality import QualityPolicyModel, _validate_freshness
 from lazy_browser import LazyBrowserSession
 from pipeline_errors import DataValidationError
@@ -186,7 +187,7 @@ def test_itf_acceptance_polls_first_run_and_madrid_noon_every_day(monkeypatch, d
     monkeypatch.setattr(main, "_save_acceptance_state", lambda state: None)
     monkeypatch.setattr(main, "get_wta_rankings_cached", lambda *args, **kwargs: [])
 
-    def fetch_players(key, driver):
+    def fetch_players(key, driver, **_kwargs):
         fetches.append(current_time)
         if len(fetches) == 1 and first_result == "failed":
             return []
@@ -245,7 +246,7 @@ def test_cloudflare_itf_acceptance_polls_madrid_slots_with_same_day_catch_up(mon
     monkeypatch.setattr(main, "_save_acceptance_state", lambda state: None)
     monkeypatch.setattr(main, "get_wta_rankings_cached", lambda *args, **kwargs: [])
 
-    def blocked_fetch(key, driver):
+    def blocked_fetch(key, driver, **_kwargs):
         calls.append(current_time)
         return []
 
@@ -288,7 +289,7 @@ def test_scheduled_itf_entries_keep_their_slot_when_the_runner_is_delayed(monkey
     monkeypatch.setattr(main, "utc_now", lambda: now.astimezone(UTC))
     monkeypatch.setattr(main, "_load_acceptance_state", lambda: state)
     monkeypatch.setattr(main, "_save_acceptance_state", lambda state: None)
-    monkeypatch.setattr(main, "get_itf_players", lambda key, driver: calls.append(key) or [])
+    monkeypatch.setattr(main, "get_itf_players", lambda key, driver, **_kwargs: calls.append(key) or [])
 
     main.process_tournaments(None, groups, {start: "Week"}, {}, use_saved_itf_entries=True)
     assert calls == []
@@ -333,7 +334,7 @@ def test_current_week_acceptance_is_refetched_and_withdrawal_removed(monkeypatch
     monkeypatch.setattr(main, "get_wta_rankings_cached", lambda *args, **kwargs: [])
     monkeypatch.setattr(main, "parse_itf_entry_list", lambda entries: fresh_players)
 
-    def fetch_players(key, driver):
+    def fetch_players(key, driver, **_kwargs):
         fetches.append(key)
         return ["fresh acceptance response"]
 
@@ -554,7 +555,7 @@ def test_argless_entry_list_closes_even_if_the_monday_job_was_missed(monkeypatch
     monkeypatch.setattr(main, "get_wta_rankings_cached", lambda *args, **kwargs: [])
     fetches = []
 
-    def fetch_players(key, driver):
+    def fetch_players(key, driver, **_kwargs):
         fetches.append(key)
         return []
 
@@ -1159,15 +1160,16 @@ def test_itf_blocked_request_reports_response_details(monkeypatch):
 
 
 @pytest.mark.parametrize(
-    ("json_payload", "html_recovered", "expected_status"),
+    ("json_payload", "html_recovered", "has_saved_list", "expected_status"),
     [
-        (None, True, "running"),
-        (None, False, "partial"),
-        ({"entryClassifications": []}, False, "running"),
+        (None, True, False, "running"),
+        (None, False, False, "partial"),
+        (None, False, True, "degraded"),
+        ({"entryClassifications": []}, False, False, "running"),
     ],
 )
 def test_itf_acceptance_reports_only_unrecovered_failure(
-    monkeypatch, tmp_path, json_payload, html_recovered, expected_status
+    monkeypatch, tmp_path, json_payload, html_recovered, has_saved_list, expected_status
 ):
     status_path = tmp_path / "run.json"
     initialize_run_state(status_path, "test-run", tmp_path / "stage")
@@ -1210,13 +1212,13 @@ def test_itf_acceptance_reports_only_unrecovered_failure(
         def get_cookies(self):
             return []
 
-    entries = itf.get_itf_players("w-test", AcceptanceDriver())
+    entries = itf.get_itf_players("w-test", AcceptanceDriver(), has_saved_list=has_saved_list)
 
     assert bool(entries) is html_recovered
     state = load_run_state(status_path)
     assert state["status"] == expected_status
     assert [issue["severity"] for issue in state["issues"]] == (
-        ["partial"] if expected_status == "partial" else []
+        [expected_status] if expected_status != "running" else []
     )
 
 
@@ -1389,6 +1391,66 @@ def test_itf_event_filter_cache_normalizes_ids_and_drops_invalid_values(monkeypa
     monkeypatch.setattr(itf, "_itf_event_filters_cache", None)
 
     assert itf._load_itf_event_filters_cache() == {"w-valid": 123}
+
+
+def test_itf_id_failure_retries_a_tournament_outside_the_normal_history_window(monkeypatch, tmp_path):
+    status_path = tmp_path / "status.json"
+    retries = tmp_path / "retries.json"
+    retries.write_text("{}", encoding="utf-8")
+    monkeypatch.setenv(RETRIES_ENV, str(retries))
+    monkeypatch.setenv("WTARG_RUN_STATUS_PATH", str(status_path))
+    monkeypatch.setenv("WTARG_ITF_CALENDAR_MODE", "saved")
+    key = "w-itf-arg-2026-001"
+    event = {"tournamentKey": key, "tournamentName": "W35 Retry Event", "category": "W35",
+             "startDate": "2026-08-17", "endDate": "2026-08-23"}
+    initialize_run_state(status_path, "unavailable", tmp_path)
+    monkeypatch.setattr(itf, "madrid_today", lambda: date(2026, 8, 20))
+    monkeypatch.setattr(itf, "_fetch_itf_calendar_raw", lambda _driver: [event])
+    monkeypatch.setattr(itf, "_load_itf_event_filters_cache", lambda: {})
+    monkeypatch.setattr(itf, "_fetch_itf_json", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(itf, "_fetch_itf_json_via_navigation", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(itf.time, "sleep", lambda _delay: None)
+    itf.get_draws_itf_tournament_list(None)
+    assert load_run_state(status_path)["status"] == "degraded"
+    assert list(load_result_retries()["itf"]) == [key]
+
+    initialize_run_state(status_path, "retry", tmp_path)
+    monkeypatch.setattr(itf_load_new, "madrid_today", lambda: date(2026, 9, 14))
+    monkeypatch.setattr(itf_load_new, "_load_cached_calendar_tournaments", lambda *_args, **_kwargs: [])
+    monkeypatch.setattr(itf_load_new, "ITF_EVENT_FILTERS_CACHE_FILE", str(tmp_path / "event-ids.json"))
+    available = False
+    monkeypatch.setattr(itf_load_new, "get_with_retry", lambda *_args, **_kwargs: SimpleNamespace(
+        status_code=200, text='{"tournamentId":123}' if available else "<html>Unavailable</html>",
+        json=lambda: {"tournamentId": 123},
+    ))
+    monkeypatch.setattr(itf_load_new, "load_cache", lambda _path: {})
+    monkeypatch.setattr(itf_load_new, "save_json_file", lambda *_args: None)
+    monkeypatch.setattr(itf_load_new, "is_draw_completed", lambda _key: False)
+    monkeypatch.setattr(itf_load_new, "tournament_draw_codes_with_definitive_no_nationality", lambda *_args: {})
+    monkeypatch.setattr(itf_load_new, "tournament_ids_with_definitive_no_nationality", lambda *_args: set())
+    monkeypatch.setattr(itf_load_new, "fetch_tournament_draw_data", lambda _tid, _name, codes, **_kwargs: {
+        code: {"code": code} for code in codes
+    })
+    monkeypatch.setattr(itf_load_new, "parse_drawsheet", lambda _data, tournament, code, **_kwargs: [
+        {"tournamentId": tournament["tournamentId"], "draw": code},
+    ])
+    monkeypatch.setattr(itf_load_new, "apply_shared_match_dates", lambda *_args: None)
+    monkeypatch.setattr(itf_load_new, "sync_itf_players", lambda *_args: 0)
+    archived = []
+    monkeypatch.setattr(itf_load_new, "update_csv_smart", lambda _path, rows, **_kwargs: archived.extend(
+        rows.to_dict("records"),
+    ))
+
+    itf_load_new.main()
+    assert archived == []
+    assert load_run_state(status_path)["status"] == "degraded"
+    assert list(load_result_retries()["itf"]) == [key]
+
+    available = True
+    initialize_run_state(status_path, "recovered", tmp_path)
+    itf_load_new.main()
+    assert [(row["tournamentId"], row["draw"]) for row in archived] == [("123", "Q"), ("123", "M")]
+    assert load_result_retries() == {}
 
 
 def test_itf_id_loader_does_not_cache_null_tournament_id(monkeypatch, tmp_path):
