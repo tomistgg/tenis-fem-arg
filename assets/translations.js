@@ -157,7 +157,7 @@ window.WTARG_TRANSLATIONS = {
         "Age eligibility": "Requisito de edad",
         "ITF play-down rule": "Restricción de la ITF según el ranking",
         "ITF play-down rule (WTA No. {rank} on {date})": "Restricción de la ITF según el ranking (puesto {rank} de la WTA al {date})",
-        "Estimated exclusion from the July 20, 2026 WTA ranking update": "Posible exclusión en la actualización del ranking de la WTA del 20 de julio de 2026",
+        "WTA same-week withdrawal rule (WTA 125 Newport)": "Regla de la WTA sobre retiros en la misma semana (WTA 125 Newport)",
         "Last week with WTA ranking: {value}": "Última semana con ranking WTA: {value}",
         "Total ever WTA points earned: {value}": "Total histórico de puntos WTA: {value}",
         "Matches: {value}": "Partidos: {value}",
