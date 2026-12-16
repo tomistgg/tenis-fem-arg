@@ -11,10 +11,16 @@
     const levelOrder = ['grandslam', 'wta1000', 'wta500', 'wta250', 'wta125', 'finals', 'wtafinals'];
     const levelKey = level => normalize(level).replace(/ /g, '');
     const editionKey = key => /^wta:\d+:\d{4}(\|qualifying)?$/.test(key) ? key.replace(/\|qualifying$/, '') : null;
-    const compactName = name => name.replace(/\s*\(\s*moved\s+from\b[^)]*\)/gi, '').replace(/\s+\d+\s*$/, '').trim();
+    const displayName = name => String(name || '').replace(/\s+-\s+(?:Carribean|Caribbean) Islands(?=\))/gi, '')
+        .replace(/\s*\(\s*moved\s+from\b[^)]*\)/gi, '').trim();
+    const compactName = (name, replacements) => Object.entries(replacements).reduce(
+        (text, [from, to]) => text.replaceAll(from, to), displayName(name).replace(/\s+\d+\s*$/, '')
+    ).trim();
+    const calendarCountry = (name, country, presentation) => Object.entries(presentation.territories)
+        .find(([territory]) => name.includes(territory))?.[1] || country;
 
     function eventName(event, presentation) {
-        if (event.key?.startsWith('itf:')) return presentation.names[event.name] || event.name;
+        if (event.key?.startsWith('itf:')) return displayName(presentation.names[event.name] || event.name);
         const level = levelKey(event.level);
         if (level === 'finals' || level === 'wtafinals') return 'WTA Finals';
         const city = String(event.city || event.group || '').trim().toLowerCase()
@@ -44,7 +50,7 @@
         });
     }
 
-    function calendarBadge(item, continent) {
+    function calendarBadge(item, continent, presentation) {
         const badge = document.createElement('span');
         const level = levelKey(item.level);
         const isItf = item.key.startsWith('itf:');
@@ -54,7 +60,7 @@
         badge.dataset.calContinent = continent;
         badge.dataset.calSurface = surface;
         if (item.country) badge.innerHTML = countryFlag(item.country, false) + ' ';
-        badge.append(compactName(item.name));
+        badge.append(compactName(item.name, presentation.compactNames));
         return badge;
     }
 
@@ -68,7 +74,9 @@
             const start = dateNumber(event.startDate), end = dateNumber(event.endDate);
             if (event.cancelled || !/^itf:w-itf-[a-z]{3}-\d{4}-\d{1,6}$/.test(event.key) ||
                 !Number.isFinite(start) || !Number.isFinite(end) || end < start || typeof event.name !== 'string') continue;
-            items.push({...event, name: eventName(event, presentation), start, end});
+            const name = eventName(event, presentation);
+            const country = calendarCountry(name, event.country, presentation);
+            items.push({...event, name, country, start, end});
         }
         for (const badge of stored) {
             const id = editionKey(badge.dataset.calKey);
@@ -105,7 +113,7 @@
             const events = (live.get(date) || []).sort((a, b) => order(a.item) - order(b.item));
             for (const [index, row] of body.entries()) {
                 const badges = events.filter(event => event.continent === row.dataset.calRowContinent)
-                    .map(event => calendarBadge(event.item, event.continent));
+                    .map(event => calendarBadge(event.item, event.continent, presentation));
                 column.cells[index].prepend(...badges);
             }
             return column;
@@ -164,7 +172,7 @@
                 li.className = 'calendar-change-item';
                 const flag = document.createElement('span');
                 flag.className = 'calendar-change-flag';
-                flag.innerHTML = countryFlag(reference.country, false);
+                flag.innerHTML = countryFlag(calendarCountry(name, reference.country, presentation), false);
                 if (flag.firstChild) li.append(flag);
                 const line = document.createElement('span');
                 const title = document.createElement('strong');

@@ -12,6 +12,7 @@ from urllib.parse import urlsplit
 
 from calendar_builder import format_week_label
 from config import (
+    CALENDAR_TERRITORY_COUNTRIES,
     CITY_CASE_FIXES,
     CONTINENT_KEYS,
     CONTINENT_LABELS,
@@ -39,6 +40,7 @@ from runtime_paths import DATA_DIR as RUNTIME_DATA_DIR
 from runtime_paths import SITE_ROOT as RUNTIME_SITE_ROOT
 from time_utils import madrid_today, new_york_now
 from utils import (
+    COMPACT_TOURNAMENT_NAME_REPLACEMENTS,
     compact_tournament_name,
     compress_history_data,
     display_tournament_name,
@@ -2356,6 +2358,7 @@ def generate_html(
         "schemaVersion": 1,
         "calendarPresentation": {
             "continents": COUNTRY_TO_CONTINENT, "names": TOURNAMENT_NAME_OVERRIDES, "cities": CITY_CASE_FIXES,
+            "compactNames": COMPACT_TOURNAMENT_NAME_REPLACEMENTS, "territories": CALENDAR_TERRITORY_COUNTRIES,
         },
         "schedule": {
             **(schedule or {}),
