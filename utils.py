@@ -46,6 +46,8 @@ COMPACT_TOURNAMENT_NAME_REPLACEMENTS = {
     "Hilton Head Island, SC": "Hilton H.I., SC",
     "Kursumlijska Banja": "K. Banja",
     "Le Lamentin (Martinique)": "Le Lamentin",
+    "Les Sables D'Olonne": "Les Sables",
+    "Les Sables d'Olonne": "Les Sables",
     "New Braunfels, TX": "N. Braunfels, TX",
     "Petit-Bourg (Guadeloupe)": "Petit-Bourg",
     "Port St. Lucie, FL": "Port SL",
