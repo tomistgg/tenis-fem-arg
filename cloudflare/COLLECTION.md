@@ -57,7 +57,7 @@ using the existing Pages archive for older weeks.
 | WTA calendar and changes | Cloudflare refreshes at 10:00 and 20:00 Madrid time. The native collector combines it with WTARG's ITF and manual calendar data. |
 | ITF match history and singles draws | The Cloudflare queue starts at :15 and :45 every Madrid hour when enabled. Each valid drawsheet stays fresh for one hour, including unchanged responses. The native collector reuses the same saved drawsheet for history and brackets. |
 | ITF acceptance lists and withdrawals | Native collector at 06:00, 08:00 and 10:00 Madrid time, with the existing Wednesday withdrawal boundary. |
-| ITF calendar and changes | Native collector at 07:00 and 19:00 Madrid time. Replace the saved calendar after validating the complete provider response. |
+| ITF calendar and changes | Cloudflare Worker at 07:00, 09:00, 11:00, and 19:00 Madrid time. Publish the live calendar after validating every provider page. |
 | ITF player details | Native collector at 02:00 Madrid time with the existing profile retry rules. |
 | Singles WTN profiles | Part of the two-hour full cycle at :15 of even Madrid hours. Entry-list jobs can reuse published singles WTN values without requesting player profiles. |
 | WTA Ranking Strength | With `WTARG_RANKING_STRENGTH_ENABLED=true`, the Worker checks one completed singles draw at :07, :22, :37 and :52. It uses shared WTA results and accepted ranking weeks. WTARG reads new scores directly and retains the verified archive. The GitHub collector defers to the Worker when its claim confirms that the job is enabled. |
@@ -102,13 +102,12 @@ matches the native baseline.
 
 ### Cloudflare previews for tournament data
 
-The Worker can run three new source jobs with the existing D1 binding. The flags below are off in
-the production configuration. The scheduled GitHub jobs continue to provide the accepted baseline
-during validation.
+The Worker uses the existing D1 binding for the live ITF calendar, ITF entry lists, and WTA draws.
+The scheduled GitHub collector supplies the accepted baseline for the legacy collection pipeline.
 
 | Worker variable | Cloudflare source and site behavior |
 | --- | --- |
-| `WTARG_ITF_CALENDAR_ENABLED=true` | Collect all pages of the official ITF calendar at **07:00 and 19:00 Madrid**. Publish the complete calendar and three days of changes together. Eligible new tournaments can resolve their event IDs and enter the existing ITF draw queue. |
+| `WTARG_ITF_CALENDAR_ENABLED=true` | Collect the official ITF calendar at **07:00, 09:00, 11:00, and 19:00 Madrid**. The Worker reads one page per invocation through Browser Run and publishes the calendar and three days of changes together. Eligible new tournaments can resolve their event IDs and enter the existing ITF draw queue. |
 | `WTARG_ITF_ENTRIES_ENABLED=true` | Collect eligible ITF entries at **06:00, 08:00, and 10:00 Madrid**. Share the existing ITF pacing gate, stop at draw publication, and use the official dated withdrawals and existing Wednesday cutoff. |
 | `WTARG_WTA_DRAW_SOURCE_ENABLED=true` | Check official WTA draw pages every **30 minutes**. Serve qualifying, main singles and doubles brackets directly once the published draw structure validates. The saved PDF bracket is available when a live draw cannot be validated. |
 
@@ -121,8 +120,9 @@ files and reviewed date corrections.
 All three reuse the existing database and storage reserve. A blocked or incomplete provider response
 keeps the previous accepted data. Use the existing [Worker dry run](worker/DEPLOY.md) before enabling a
 flag. Verify provider reachability, pre-event WTA bracket parity, and actual production CPU and D1
-usage within the Free limits before retiring the matching native collection. The canonical ITF
-calendar API and calendar webpage returned block HTML in the December 8 check.
+usage within the Free limits before retiring the matching native collection. Direct Worker requests
+to the official ITF calendar have returned block pages. Browser Run opens the public calendar and reads
+its JSON API from that page.
 
 ### Cloudflare previews for Schedule, points, and national team history
 

@@ -4198,6 +4198,7 @@ async function liveDrawResponse(request, env, headers, route, ctx) {
 // itf-calendar-entries.mjs
 var DAY9 = 864e5;
 var PAGE_SIZE2 = 125;
+var CALENDAR_HOURS = [7, 9, 11, 19];
 var ENTRIES = "wtarg:itf_entries_live";
 var ITF_API = "https://www.world.tennis/tennis/api/TournamentApi/";
 var madrid6 = new Intl.DateTimeFormat("en-CA", {
@@ -4220,9 +4221,10 @@ function madridSlot(now, hours) {
     return { date: `${parts.year}-${parts.month}-${parts.day}`, hour: Number(parts.hour) };
   };
   const current = time(now);
-  const hour = hours.findLast((hour2) => hour2 <= current.hour);
+  const hour = hours ? hours.findLast((hour2) => hour2 <= current.hour) : current.hour;
   if (hour === void 0 || current.hour >= hour + 1) return null;
-  return { day: current.date, id: `${current.date}T${String(hour).padStart(2, "0")}`, hour };
+  const id = hours ? `${current.date}T${String(hour).padStart(2, "0")}` : `${current.date}-manual`;
+  return { day: current.date, id, hour };
 }
 function normalizeItfCalendarPage(page, job) {
   if (!Array.isArray(page?.items) || !Number.isInteger(page.totalItems) || page.totalItems < 1 || page.totalItems > 2500 || job.total != null && page.totalItems !== job.total || !page.items.length || page.items.length > PAGE_SIZE2 || job.offset + page.items.length > page.totalItems) throw new Error("Incomplete ITF calendar page.");
@@ -4417,10 +4419,52 @@ function upsert(db, kind, key, payload, now, expires = null) {
         ON CONFLICT(kind,scope) DO UPDATE SET payload_json=excluded.payload_json,fetched_at=excluded.fetched_at,expires_at=excluded.expires_at
         WHERE wta_snapshots.fetched_at<excluded.fetched_at`).bind(kind, key, JSON.stringify(payload), iso3(now), expires);
 }
-async function advanceCalendar(db, fetcher, job, slot, now) {
+var CALENDAR_BROWSER_SCRIPT = String.raw`async ({ page }, path) => {
+    await page.goto("https://www.world.tennis/en/tournament-calendar/womens-world-tennis-tour-calendar/",
+        { waitUntil: "domcontentloaded", timeout: 12000 });
+    return page.evaluate(async endpoint => {
+        if (location.origin !== "https://www.world.tennis") return null;
+        const response = await fetch(endpoint, { headers: { "Content-Type": "application/json" } });
+        const contentType = response.headers.get("content-type") || "";
+        const data = response.ok && contentType.includes("json") ? await response.json() : null;
+        return { status: response.status, contentType, data };
+    }, path);
+}`;
+async function browserCalendarPage(browser, parameters, now, attempts) {
+  const path = "/tennis/api/TournamentApi/GetCalendar";
+  const request = path + "?" + new URLSearchParams(parameters);
+  const code = `async (context) => (${CALENDAR_BROWSER_SCRIPT})(context, ${JSON.stringify(request)})`;
+  const response = await browser.script(code, { library: "playwright", timeout: 18e3, keepAlive: 1e4 });
+  const sessionId = response.headers.get("cf-browser-session-id");
+  try {
+    if (!response.ok) throw new Error(`ITF calendar browser session returned HTTP ${response.status}.`);
+    const result = (await response.json()).result;
+    if (!result) throw new Error("ITF calendar browser did not reach the official site.");
+    const { status, contentType, data } = result;
+    const outcome = status === 403 || status === 429 ? `http_${status}` : status >= 400 ? "other_http_errors" : contentType.includes("html") ? "html_blocks" : data ? "http_success" : "incomplete";
+    const { circuitCode, skip, take, dateFrom, dateTo } = parameters;
+    attempts.push({
+      timestamp: iso3(now),
+      source: "worker",
+      transport: "browser",
+      method: "GET",
+      host: "www.world.tennis",
+      path,
+      operation: "GetCalendar",
+      http_status: status,
+      outcome,
+      parameters: { circuitCode, skip: String(skip), take: String(take), dateFrom, dateTo }
+    });
+    if (!data) throw new Error(`Official ITF calendar did not return JSON (HTTP ${status}).`);
+    return data;
+  } finally {
+    if (sessionId) await browser.closeSession(sessionId).catch(() => console.warn("ITF calendar browser did not close."));
+  }
+}
+async function advanceCalendar(db, fetcher, job, slot, now, env, attempts) {
   const year = Number(slot.day.slice(0, 4));
   const state = job || { from: `${year}-01-01`, to: `${year + 1}-12-31`, offset: 0, items: [] };
-  const page = await providerJson(db, fetcher, now, "GetCalendar", {
+  const parameters = {
     circuitCode: "WT",
     searchString: "",
     skip: state.offset,
@@ -4429,7 +4473,8 @@ async function advanceCalendar(db, fetcher, job, slot, now) {
     dateTo: state.to,
     isOrderAscending: "true",
     orderField: "startDate"
-  });
+  };
+  const page = env.ITF_BROWSER ? await browserCalendarPage(env.ITF_BROWSER, parameters, now, attempts) : await providerJson(db, fetcher, now, "GetCalendar", parameters);
   const next = normalizeItfCalendarPage(page, state);
   if (next.offset !== next.total) return { job: next };
   const previous = await snapshot(db, ITF_LIVE_CALENDAR);
@@ -4491,10 +4536,15 @@ async function advanceEntries(db, fetcher, job, slot, now, env) {
     return { job: remaining.length ? remaining : null, error: error.message };
   }
 }
-async function scheduledItfCalendarEntries(env, { now = Date.now(), fetcher = fetch } = {}) {
+async function scheduledItfCalendarEntries(env, {
+  now = Date.now(),
+  fetcher = fetch,
+  attempts = [],
+  refreshCalendar = false
+} = {}) {
   const db = env.ENTRY_LISTS_DB;
   if (!db) return;
-  const calendarSlot = itfCalendarEnabled(env) && madridSlot(now, [7, 19]);
+  const calendarSlot = itfCalendarEnabled(env) && madridSlot(now, refreshCalendar ? null : CALENDAR_HOURS);
   const entriesSlot = itfEntriesEnabled(env) && madridSlot(now, [6, 8, 10]);
   if (!calendarSlot && !entriesSlot) return;
   const kind = calendarSlot ? ITF_LIVE_CALENDAR : ENTRIES, slot = calendarSlot || entriesSlot;
@@ -4512,7 +4562,7 @@ async function scheduledItfCalendarEntries(env, { now = Date.now(), fetcher = fe
   const job = stored?.slot === slot.id ? stored.queue : null;
   let result;
   try {
-    result = await (calendarSlot ? advanceCalendar : advanceEntries)(db, fetcher, job, slot, now, env);
+    result = await (calendarSlot ? advanceCalendar : advanceEntries)(db, fetcher, job, slot, now, env, attempts);
     if (result.publish) await requireWtargStorage(db, env, result.growth);
   } catch (error) {
     const year = Number(slot.day.slice(0, 4));
@@ -7296,7 +7346,7 @@ async function refreshOrderOfPlay(env, { now = Date.now(), fetcher = fetch, cloc
   const saved = snapshot3 || {};
   const { day: day6 } = localWindow(now, "Europe/Madrid");
   const snapshotNext = Object.fromEntries(Object.entries(saved).filter(([, event]) => event.end >= addDays(day6, -14)));
-  const attempts = [], browser = itfScheduleBrowser(env.ORDER_OF_PLAY_BROWSER);
+  const attempts = [], browser = itfScheduleBrowser(env.ITF_BROWSER);
   const targets = await findTargets(env, now);
   const week = madridRankingWeek(now);
   let singles, doubles, checked = 0, failed = 0;
@@ -7618,7 +7668,7 @@ var worker_source_default = {
     ctx.waitUntil((async () => {
       const attempts = [];
       const options = { fetcher: auditItfFetch(attempts) };
-      const nextItfRequest = await (async () => await scheduledItfCalendarEntries(env, options) || await scheduledItfProfiles(env, options))().catch(() => {
+      const nextItfRequest = await (async () => await scheduledItfCalendarEntries(env, { ...options, attempts }) || await scheduledItfProfiles(env, options))().catch(() => {
         console.warn("The ITF calendar, acceptance-list or profile job could not advance.");
       });
       if (attempts.length) {

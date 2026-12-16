@@ -81,7 +81,7 @@ test("native Order of Play publishes both providers and retains the catalogue af
         teams: [{ entryStatus: "WC", players: [{ playerId: 800123, givenName: "Ana", familyName: "Ejemplo", nationality: "ARG" }] },
             { players: [null] }] };
     let timestamp = now, failed = false, rankingPages = 0, closed = 0;
-    env.ORDER_OF_PLAY_BROWSER = {
+    env.ITF_BROWSER = {
         async script(code, options) {
             assert.match(code, /www\.world\.tennis\/en\/tournament\/w35-example\/arg\/2026\/w-itf-arg-2026-004/);
             assert.equal(options.library, "playwright");
@@ -157,6 +157,49 @@ test("only a complete calendar becomes visible and a blocked page preserves acce
     assert.deepEqual(await read("itf-calendar", env), accepted);
     await advance("2026-11-08T18:15:00Z", async () => calendar([{ ...older, surfaceDesc: "Hard" }, event]));
     assert.deepEqual((await read("itf-calendar", env)).changes[0].changes[0].fields, ["surface"]);
+});
+
+test("the Browser Run calendar refresh publishes April events and checks three Madrid morning slots", async t => {
+    const { env } = await setup(t);
+    const april = { ...event, tournamentKey: "W-ITF-USA-2027-022", tournamentName: "W100 Charlotte, NC",
+        hostNationCode: "USA", category: "W100", startDate: "2027-04-12", endDate: "2027-04-18" };
+    const calls = [], attempts = [];
+    let closed = 0;
+    env.ITF_BROWSER = {
+        async script(code, options) {
+            assert.match(code, /www\.world\.tennis\/en\/tournament-calendar\/womens-world-tennis-tour-calendar\//);
+            assert.equal(options.library, "playwright");
+            const skip = Number(/skip=(\d+)/.exec(code)[1]);
+            calls.push(skip);
+            const data = skip ? { items: [april], totalItems: 2 } : { items: [event], totalItems: 2 };
+            return Response.json({ result: { status: 200, contentType: "application/json", data } },
+                { headers: { "cf-browser-session-id": "calendar" } });
+        },
+        async closeSession(id) {
+            assert.equal(id, "calendar");
+            closed++;
+        },
+    };
+    const advance = (when, refreshCalendar = false) => scheduledItfCalendarEntries(env, {
+        now: Date.parse(when), refreshCalendar, attempts,
+        fetcher: () => assert.fail("Production ITF calendar uses the hosted browser"),
+    });
+    await advance("2026-11-08T06:00:00Z");
+    assert.equal(await read("itf-calendar", env), null);
+    await advance("2026-11-08T06:01:00Z");
+    assert.equal((await read("itf-calendar", env)).items.at(-1).key, "itf:w-itf-usa-2027-022");
+    await advance("2026-11-08T07:00:00Z");
+    await advance("2026-11-08T08:00:00Z");
+    await advance("2026-11-08T08:01:00Z");
+    await advance("2026-11-08T10:00:00Z");
+    await advance("2026-11-08T10:01:00Z");
+    await advance("2026-11-08T11:00:00Z", true);
+    await advance("2026-11-08T11:01:00Z", true);
+    assert.deepEqual(calls, [0, 1, 0, 1, 0, 1, 0, 1]);
+    assert.equal(closed, calls.length);
+    assert.equal(attempts.length, calls.length);
+    assert.ok(attempts.every(record => record.transport === "browser" && record.outcome === "http_success"));
+    assert.equal((await read("itf-calendar", env)).fetched_at, "2026-11-08T11:01:00.000Z");
 });
 
 test("acceptance lists use Madrid slots and the existing Wednesday withdrawals boundary", async t => {
