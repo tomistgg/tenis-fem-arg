@@ -21,6 +21,8 @@ window.WTARG_TRANSLATIONS = {
         "NEXT": "SIG.",
         "MAX": "MÁX.",
         "EXPIRED": "VENCIDOS",
+        "Points earned from {tournament} Qualifying are added when the Main Draw is over on the ranking of {date}.": "Los puntos de la clasificación de {tournament} se suman al terminar el cuadro principal, en el ranking del {date}.",
+        "Next ranking update is {date} because of a 2-week event that freezes the rankings.": "La próxima actualización del ranking es el {date} porque un torneo de dos semanas congela el ranking.",
         "Calculating ranking projection…": "Calculando la proyección del ranking…",
         "No players have enough points for this projected week.": "Ninguna jugadora tiene suficientes puntos para esta semana proyectada.",
         "Ranking projection could not be calculated. Please try again.": "No se pudo calcular la proyección del ranking. Inténtalo de nuevo.",
