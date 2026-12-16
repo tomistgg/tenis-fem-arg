@@ -823,6 +823,31 @@ def test_blocked_draw_refresh_hides_old_value_and_retries_on_next_run(tmp_path, 
     assert draws["w-itf-active"]["draws"]["MDS"]["wtn_gm"] == 20
 
 
+def test_singles_refresh_uses_corrected_profile_and_alert_link(tmp_path, monkeypatch):
+    player_id = "800757258"
+    previous_url = ("https://www.itftennis.com/en/players/julia-julia-cerqueira-carvalho-farias-lima/"
+                    f"{player_id}/bra/wt/s/overview/")
+    profile = f"https://www.world.tennis/en/players/julia-farias-lima/{player_id}/bra/wt/s/"
+    path = tmp_path / "cache.json"
+    path.write_text(json.dumps({player_id: {"last_profile_url": previous_url}}))
+    draws = {"w-itf-bra-2026-018": {"endDate": "2026-12-20", "draws": {"MDS": {"players": [
+        {"player_id": player_id, "name": "Julia FARIAS LIMA", "country": "BRA"},
+    ]}}}}
+    issues = []
+    fetched = []
+    monkeypatch.setattr("run_state.report_run_issue", lambda *args, **kwargs: issues.append(kwargs))
+
+    def blocked(url):
+        fetched.append(url)
+        raise ITFProfileBlocked("challenge")
+
+    cache = itf_wtn.refresh_draw_wtn(None, draws, path, today=date(2026, 12, 16), fetch_source=blocked)
+    assert fetched == [profile + "overview/"]
+    assert issues[0]["context"]["players"][0]["profile_url"] == profile + "activity/#pprofile-info-tabs"
+    assert not cache[player_id].get("wtn")
+    assert not cache[player_id].get("no_wtn_checked_at")
+
+
 def test_draw_only_wta_player_resolves_and_missing_wtn_is_fetched(tmp_path):
     path = tmp_path / "cache.json"
     draws = {"https://wta.example/active": {"draws": {

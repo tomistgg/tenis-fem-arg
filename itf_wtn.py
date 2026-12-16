@@ -23,6 +23,9 @@ logger = get_logger("itf-wtn")
 ITF_WTN_CACHE_FILENAME = "itf_wtn_cache.json"
 WTN_DRAW_HISTORY_FILENAME = "wtn_singles_draw_history.json"
 PROFILE_URL = "https://www.itftennis.com/en/players/{slug}/{player_id}/{country}/wt/s/overview/"
+PROFILE_BASE_OVERRIDES = {
+    "800757258": "https://www.world.tennis/en/players/julia-farias-lima/800757258/bra/wt/s/",
+}
 REQUEST_INTERVAL_SECONDS = 2.0
 PROFILE_BATCH_SIZE = 8
 PROFILE_BATCH_COOLDOWN_SECONDS = 61.0
@@ -38,15 +41,20 @@ def _slug(value):
 
 
 def player_profile_url(player):
+    player_id = str(player.get("player_id") or "").strip()
+    if base := PROFILE_BASE_OVERRIDES.get(player_id):
+        return f"{base}overview/"
     return PROFILE_URL.format(
         slug=_slug(player.get("name")),
-        player_id=str(player.get("player_id") or "").strip(),
+        player_id=player_id,
         country=str(player.get("country") or "").strip().lower() or "xx",
     )
 
 
 def player_profile_urls(player, preferred_url=""):
     women_url = player_profile_url(player)
+    if str(player.get("player_id") or "").strip() in PROFILE_BASE_OVERRIDES:
+        return [women_url]
     junior_url = women_url.replace("/wt/s/overview/", "/jt/s/")
     api_url = str(player.get("profile_url") or "").strip().rstrip("/")
     if api_url.endswith("/wt"):
@@ -57,6 +65,11 @@ def player_profile_urls(player, preferred_url=""):
         preferred_url, api_url, women_url, junior_url
     )
     return list(dict.fromkeys(url for url in urls if url))
+
+
+def player_profile_alert_url(player_id, fallback):
+    base = PROFILE_BASE_OVERRIDES.get(player_id)
+    return f"{base}activity/#pprofile-info-tabs" if base else fallback
 
 
 def parse_wtn_singles(page_source):
@@ -528,7 +541,7 @@ def _profile_source(driver, url, settle_seconds):
 
 def _profile_fetcher(driver, settle_seconds, request_interval_seconds):
     """Reuse the browser's verified ITF session for inexpensive profile requests."""
-    bootstrapped = False
+    bootstrapped_host = None
     browser_cookies = []
     user_agent = ""
     last_request_at = 0.0
@@ -561,11 +574,12 @@ def _profile_fetcher(driver, settle_seconds, request_interval_seconds):
             return response.text
 
     def fetch(url):
-        nonlocal bootstrapped
-        if not bootstrapped:
+        nonlocal bootstrapped_host
+        hostname = urlsplit(url).hostname
+        if bootstrapped_host is None or bootstrapped_host != hostname:
             source = _profile_source(driver, url, settle_seconds)
             copy_browser_session()
-            bootstrapped = True
+            bootstrapped_host = hostname
             return source
 
         source = request_source(url)
@@ -888,8 +902,8 @@ def refresh_draw_wtn(
                 if pid in failures and pid not in targets and not _recent_no_wtn_check(cache.get(pid, {}), today):
                     unresolved.append({"name": _player_name(player), "itf_id": pid,
                                        "tournament": key, "draw": "entry",
-                                       "profile_url": (
-                                           _latest_profile_url(cache.get(pid, {})) or player_profile_url(resolved)
+                                       "profile_url": player_profile_alert_url(
+                                           pid, _latest_profile_url(cache.get(pid, {})) or player_profile_url(resolved)
                                        ),
                                        "reason": failures[pid]})
     for pid, player in targets.items():
@@ -898,7 +912,9 @@ def refresh_draw_wtn(
         ):
             unresolved.extend(
                 {**location, "name": player.get("name", pid), "itf_id": pid,
-                 "profile_url": _latest_profile_url(cache.get(pid, {})) or player_profile_url(player),
+                 "profile_url": player_profile_alert_url(
+                     pid, _latest_profile_url(cache.get(pid, {})) or player_profile_url(player)
+                 ),
                  "reason": failures.get(pid, "Fresh singles WTN unavailable")}
                 for location in locations[pid]
             )

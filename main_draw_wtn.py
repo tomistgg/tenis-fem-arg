@@ -17,6 +17,7 @@ from itf_wtn import (
     _resolver_with_entry_cache_fallback,
     _select_recent_observation,
     _wta_player_with_itf_id,
+    player_profile_alert_url,
 )
 from run_state import report_run_issue
 from runtime_logging import get_logger
@@ -325,7 +326,7 @@ def refresh_main_draw_wtn(
             )
             missing.append({
                 "name": name, "itf_id": player_id,
-                "profile_url": _latest_profile_url(record), "reason": reason,
+                "profile_url": player_profile_alert_url(player_id, _latest_profile_url(record)), "reason": reason,
             })
 
         complete = not missing and not unfilled
