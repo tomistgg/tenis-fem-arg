@@ -72,8 +72,9 @@ def record_run_issue(
     *,
     severity: IssueSeverity = "partial",
     context: dict[str, Any] | None = None,
+    path: Path | None = None,
 ) -> None:
-    path = _status_path()
+    path = path or _status_path()
     if path is None:
         return
     state = load_run_state(path)

@@ -581,6 +581,10 @@ def test_runner_publishes_only_after_bounded_deltas_checkpoint_and_parts(
     source["gitIdentityHash"] = "f" * 64
     catching_up = scheduled_job in {"draws", "history"}
     source["matchHistorySince"] = "2026-11-07T01:22:42+00:00" if catching_up else "2026-11-14T01:22:42+00:00"
+    retry_event = {"startDate": "2026-10-19", "endDate": "2026-10-25", "title": "Saved Event",
+                   "country": "ARG", "level": "WTA 125", "surface": "Clay", "inOutdoor": "Outdoor"}
+    if scheduled_job == "history":
+        source[runner.RETRIES_CHECKPOINT_KEY] = {"wta": {"1166/2026": retry_event}}
     monkeypatch.setattr(runner, "utc_now", lambda: datetime.fromisoformat("2026-11-14T03:22:42+00:00"))
     monkeypatch.setenv("WTARG_COLLECTOR_ENABLED", "1")
     monkeypatch.setattr(runner, "WORK_ROOT", tmp_path / "runs")
@@ -702,6 +706,10 @@ def test_runner_publishes_only_after_bounded_deltas_checkpoint_and_parts(
             return {}
 
     def collect_fixture(work, client, heartbeat, **options):
+        if scheduled_job == "history":
+            retries = work / runner.RETRIES_FILENAME
+            assert runner.load_result_retries(retries) == source[runner.RETRIES_CHECKPOINT_KEY]
+            runner._atomic_json(retries, {"wta": {"1167/2026": retry_event}})
         if catching_up:
             assert options == {"scheduled_itf_job": "history", "itf_history_start": "2026-11-02"}
         else:
@@ -753,6 +761,8 @@ def test_runner_publishes_only_after_bounded_deltas_checkpoint_and_parts(
     assert bool(result.get("cleanup_warning")) == cleanup_fails
     accepted = client.staged["sourceManifest"]
     assert accepted["catalogRowKeys"] == catalog_keys
+    if scheduled_job == "history":
+        assert accepted[runner.RETRIES_CHECKPOINT_KEY] == {"wta": {"1167/2026": retry_event}}
     assert (accepted["sourceVersion"] == source["sourceVersion"]) == catching_up
     expected_history_start = (STAMP if outcome == "success" and repair_keys is None and not identity_only
                               else source["matchHistorySince"])

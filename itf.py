@@ -14,6 +14,7 @@ from urllib3.exceptions import HTTPError as Urllib3HTTPError
 
 from calendar_builder import get_next_monday
 from cloudflare.provider_pacing import install_request_pacing, report_provider_backoff, wait_for_provider
+from cloudflare.tournament_result_retries import defer_tournament_result
 from config import (
     ITF_CALENDAR_CACHE_FILE,
     PLAYER_IDENTITY_INDEX,
@@ -22,7 +23,7 @@ from config import (
 from draws import draw_results_window_start
 from lazy_browser import LazyBrowserSession
 from pipeline_errors import DataValidationError, SourceRequestError
-from run_state import report_run_issue
+from run_state import IssueSeverity, report_run_issue
 from runtime_logging import get_logger
 from time_utils import madrid_today, parse_utc_timestamp, utc_now
 from utils import (
@@ -1086,7 +1087,7 @@ def get_full_itf_calendar(driver):
     return [t for t in tournaments if (t.get("endDate") or t.get("startDate") or "") >= today_str]
 
 
-def get_itf_players(tournament_key, driver):
+def get_itf_players(tournament_key, driver, *, has_saved_list=False):
     key = (tournament_key or "").strip()
     key_lower = key.lower()
     url = f"{ITF_BASE_URL}/tennis/api/TournamentApi/GetAcceptanceList?tournamentKey={key_lower}&circuitCode=WT"
@@ -1123,12 +1124,13 @@ def get_itf_players(tournament_key, driver):
                     root_data = []
 
         if not root_data:
+            failure_severity: IssueSeverity = "degraded" if has_saved_list else "partial"
             if html_error is not None:
                 report_run_issue(
                     "itf",
                     "parse acceptance page fallback",
                     html_error,
-                    severity="partial",
+                    severity=failure_severity,
                     context={"tournament_key": key},
                 )
             elif not api_response_received:
@@ -1142,7 +1144,7 @@ def get_itf_players(tournament_key, driver):
                         context={"tournament_key": key, "url": url},
                         retryable=True,
                     ),
-                    severity="partial",
+                    severity=failure_severity,
                 )
 
         return root_data
@@ -1271,6 +1273,7 @@ def get_draws_itf_tournament_list(driver, *, include_next_week=False):
                 if isinstance(nav_tid, int) and nav_tid > 0:
                     tid = nav_tid
             if transport_failed and not (isinstance(tid, int) and tid > 0):
+                deferred = defer_tournament_result("itf", key, item)
                 report_run_issue(
                     "itf",
                     "fetch tournament event filters",
@@ -1281,18 +1284,19 @@ def get_draws_itf_tournament_list(driver, *, include_next_week=False):
                         context={"tournament_key": key, "url": api_url},
                         retryable=True,
                     ),
-                    severity="partial",
+                    severity="degraded" if deferred else "partial",
                 )
             item["_tid"] = tid
             if isinstance(tid, int) and tid > 0:
                 event_filters_cache[key] = tid
                 cache_dirty = True
         except (AttributeError, KeyError, TypeError, ValueError) as exc:
+            deferred = defer_tournament_result("itf", key, item)
             report_run_issue(
                 "itf",
                 "parse tournament event filters",
                 exc,
-                severity="partial",
+                severity="degraded" if deferred else "partial",
                 context={"tournament_key": str(key)},
             )
             item["_tid"] = None

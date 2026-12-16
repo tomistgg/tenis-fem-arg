@@ -1,5 +1,8 @@
 import runpy
 from datetime import date
+from functools import partial
+
+from requests import Response
 
 import draws
 import main
@@ -7,6 +10,8 @@ import runtime_paths
 import tstrength
 import wta
 import wta_calendar_cache
+from cloudflare.tournament_result_retries import RETRIES_ENV, load_result_retries
+from http_client import request_with_retry
 from populate_data import tournament_sizes_update, wta_load_new
 from run_state import initialize_run_state, load_run_state
 
@@ -39,6 +44,50 @@ def test_wta_results_loader_requests_completed_matches_only(monkeypatch):
     wta_load_new.fetch_matches(1017, 2026)
 
     assert requested == ["https://api.wtatennis.com/tennis/tournaments/1017/2026/matches?states=C"]
+
+
+def test_wta_results_retry_uses_the_saved_edition_after_it_leaves_the_calendar(monkeypatch, tmp_path):
+    status_path = tmp_path / "status.json"
+    retries = tmp_path / "retries.json"
+    retries.write_text("{}", encoding="utf-8")
+    monkeypatch.setenv(RETRIES_ENV, str(retries))
+    monkeypatch.setenv("WTARG_RUN_STATUS_PATH", str(status_path))
+    monkeypatch.setattr(wta_load_new.time, "sleep", lambda _delay: None)
+    monkeypatch.setattr(wta_load_new, "madrid_today", lambda: date(2026, 8, 24))
+    monkeypatch.setattr(wta_load_new, "DATA_DIR", str(tmp_path))
+    monkeypatch.setattr(wta_load_new, "load_existing_match_ids", lambda _path: set())
+    calendar = [
+        {"tournamentGroup": {"id": 1166}, "title": "Retry Event", "startDate": "2026-08-17"},
+        {"tournamentGroup": {"id": 1167}, "title": "Available Event", "startDate": "2026-08-17"},
+    ]
+    monkeypatch.setattr(wta_load_new, "get_shared_wta_calendar", lambda *_args, **_kwargs: calendar)
+    saved = []
+    monkeypatch.setattr(wta_load_new, "append_to_csv", lambda rows, _path: saved.extend(rows))
+    monkeypatch.setattr(wta_load_new, "sync_itf_players", lambda *_args: 0)
+    monkeypatch.setattr(wta_load_new, "sync_wta_match_players", lambda *_args: 0)
+    monkeypatch.setattr(wta_load_new, "source_match_key", lambda row, _source: row["tournamentName"])
+    monkeypatch.setattr(wta_load_new, "parse_match", lambda _match, meta, _rounds: meta)
+
+    def request(_method, url, **_kwargs):
+        response = Response()
+        response.url = url
+        response.status_code = 403 if calendar and "/1166/" in url else 200
+        response._content = b'{"matches":[{"MatchState":"F","DrawMatchType":"S","PlayerCountryA":"ARG"}]}'
+        return response
+
+    monkeypatch.setattr(wta_load_new, "get_with_retry", partial(request_with_retry, "GET", requester=request))
+    initialize_run_state(status_path, "first", tmp_path)
+    wta_load_new.main()
+    assert load_run_state(status_path)["status"] == "degraded"
+    assert list(load_result_retries()["wta"]) == ["1166/2026"]
+    assert [row["tournamentName"] for row in saved] == ["Available Event"]
+
+    calendar.clear()
+    monkeypatch.setattr(wta_load_new, "madrid_today", lambda: date(2026, 9, 14))
+    initialize_run_state(status_path, "retry", tmp_path)
+    wta_load_new.main()
+    assert load_result_retries() == {}
+    assert [row["tournamentName"] for row in saved] == ["Available Event", "Retry Event"]
 
 
 def test_wta_draw_size_requests_completed_matches_only(monkeypatch):

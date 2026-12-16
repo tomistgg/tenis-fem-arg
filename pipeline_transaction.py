@@ -16,13 +16,14 @@ from typing import Any
 
 from data_quality import run_data_quality_gate, validate_site_artifacts
 from generated_artifacts import GENERATED_DATA_PATTERNS, remove_generated_data_artifacts
-from pipeline_errors import DataPromotionError, DataValidationError
+from pipeline_errors import DataPromotionError, DataValidationError, PipelineError
 from run_state import (
     RunStatus,
     copy_run_state,
     finalize_run_state,
     initialize_run_state,
     load_run_state,
+    record_run_issue,
 )
 from runtime_logging import get_logger
 from runtime_paths import DATA_DIR as RUNTIME_DATA_DIR
@@ -158,7 +159,9 @@ def validate_staged_dataset(data_dir: Path) -> dict[str, Any]:
         csv_rows += _validate_csv(path)
         csv_count += 1
 
-    quality = run_data_quality_gate(data_dir, baseline_dir=PRODUCTION_DATA_DIR)
+    quality = run_data_quality_gate(
+        data_dir, baseline_dir=PRODUCTION_DATA_DIR, allow_saved_wta_age=os.environ.get("WTARG_SCOPED_ITF") == "1",
+    )
     return {
         "json_files": json_count,
         "csv_files": csv_count,
@@ -686,6 +689,13 @@ def run_refresh_transaction(
 
     try:
         validation = {"dataset": validate_staged_dataset(staging_data)}
+        for warning in validation["dataset"].get("quality_gate", {}).get("freshness_warnings", []):
+            record_run_issue(
+                "wta-saved-data",
+                PipelineError("wta-saved-data", "retain saved WTA data", f"Using previously saved data. {warning}"),
+                severity="degraded", path=run_state_path,
+            )
+            issue_statuses.add("degraded")
         if include_generated_site:
             _build_staged_deploy_site(staging_deploy, environment)
             validation["site"] = validate_staged_site(staging_deploy, staging_deploy)

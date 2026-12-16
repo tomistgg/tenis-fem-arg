@@ -7,14 +7,23 @@ import time
 from datetime import timedelta
 from pathlib import Path
 
+from requests import RequestException
+
 # Allow imports from the project root when invoked as `python populate_data/wta_load_new.py`.
 _REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if _REPO_ROOT not in sys.path:
     sys.path.insert(0, _REPO_ROOT)
 
 from canonical_data import source_match_key, sync_itf_players, sync_wta_match_players
+from cloudflare.tournament_result_retries import (
+    RETRIES_ENV,
+    defer_tournament_result,
+    load_result_retries,
+    resolve_tournament_result,
+)
 from http_client import get_with_retry
 from pipeline_errors import PipelineError
+from run_state import report_run_issue
 from runtime_logging import get_logger
 from runtime_paths import DATA_DIR as RUNTIME_DATA_DIR
 from time_utils import madrid_today
@@ -209,11 +218,17 @@ def parse_match(m, meta, q_map=None):
 
 def fetch_matches(tournament_id, year):
     url = MATCHES_URL.format(tournament_id=tournament_id, year=year)
-    return fetch_json(url).get("matches", [])
+    matches = fetch_json(url)["matches"]
+    if not isinstance(matches, list) or not all(isinstance(match, dict) for match in matches):
+        raise ValueError("Expected a list of completed WTA matches.")
+    return matches
 
 
 def fetch_json(url):
-    response = get_with_retry(url, component="wta-loader", headers=HEADERS)
+    response = get_with_retry(
+        url, component="wta-tournament-results", headers=HEADERS,
+        failure_status="degraded" if os.environ.get(RETRIES_ENV) else "partial",
+    )
     raw = response.content
     try:
         text = raw.decode("utf-8")
@@ -243,43 +258,40 @@ def append_to_csv(new_rows, output_file):
     atomic_write_csv(output_file, CSV_COLUMNS, keyed_rows.values())
 
 
-if __name__ == "__main__":
-    from pipeline_transaction import run_current_script_transaction, transaction_is_active
-
-    if not transaction_is_active():
-        raise SystemExit(run_current_script_transaction(__file__))
-
+def main():
     today = madrid_today()
     range_start, range_end = get_week_boundaries(today)
-
-    from_date_str = range_start.strftime("%Y-%m-%d")
-    to_date_str = range_end.strftime("%Y-%m-%d")
-    tournaments = get_shared_wta_calendar(
-        from_date_str,
-        to_date_str,
-        exclude_levels={"Grand Slam"},
-        component="wta-loader",
-        cached_only=os.getenv("WTARG_WTA_MATCH_CALENDAR_SAVED") == "1",
-    )
-    logger.debug(f"  Using shared WTA calendar ({len(tournaments)} tournaments in window).")
+    tournaments = {}
+    if os.getenv("WTARG_WTA_RESULTS_RETRY_ONLY") != "1":
+        calendar = get_shared_wta_calendar(
+            range_start.isoformat(), range_end.isoformat(), exclude_levels={"Grand Slam"}, component="wta-loader",
+            cached_only=os.getenv("WTARG_WTA_MATCH_CALENDAR_SAVED") == "1",
+        )
+        for event in calendar:
+            tournament_id = event.get("tournamentGroup", {}).get("id")
+            if tournament_id:
+                year = (event.get("startDate") or today.isoformat())[:4]
+                tournaments[f"{tournament_id}/{year}"] = event
+    pending = load_result_retries().get("wta", {})
+    for key, event in pending.items():
+        tournaments.setdefault(key, event)
+    logger.debug(f"  Collecting completed WTA matches for {len(tournaments)} tournaments.")
 
     existing_ids = load_existing_match_ids(OUTPUT_FILE)
     new_rows = []
 
-    for t in tournaments:
-        t_id = t.get("tournamentGroup", {}).get("id")
-        t_name = t.get("title", "")
-        if not t_id:
-            continue
-
-        # Determine tournament year from startDate
-        start_date = t.get("startDate", "")
-        t_year = int(start_date[:4]) if start_date else today.year
-
+    for key, event in tournaments.items():
+        t_id, t_year = key.split("/")
         try:
             raw_matches = fetch_matches(t_id, t_year)
         except PipelineError as e:
-            logger.warning(f"  [!] Failed to fetch matches for {t_name} ({t_id}): {e}")
+            defer_tournament_result("wta", key, event)
+            logger.warning(f"  [!] Failed to fetch matches for {event.get('title', '')} ({key}): {e}")
+            continue
+        except (KeyError, TypeError, ValueError, RequestException) as exc:
+            deferred = defer_tournament_result("wta", key, event)
+            report_run_issue("wta-tournament-results", "read completed matches", exc,
+                             severity="degraded" if deferred else "partial", context={"tournament": key})
             continue
 
         arg_matches = [
@@ -291,15 +303,17 @@ if __name__ == "__main__":
         ]
 
         if arg_matches:
-            meta = build_meta(t)
+            meta = build_meta(event)
             q_map = build_q_round_map(raw_matches)
             for m in arg_matches:
                 row = parse_match(m, meta, q_map)
-                key = source_match_key(row, "wta")
-                if key not in existing_ids:
+                match_key = source_match_key(row, "wta")
+                if match_key not in existing_ids:
                     new_rows.append(row)
-                    existing_ids.add(key)
+                    existing_ids.add(match_key)
 
+        if key in pending and raw_matches:
+            resolve_tournament_result("wta", key)
         time.sleep(0.3)
 
     if new_rows:
@@ -309,3 +323,11 @@ if __name__ == "__main__":
         if added_players:
             logger.info(f"Added {added_players} new ITF identities to the canonical player table.")
         append_to_csv(new_rows, OUTPUT_FILE)
+
+
+if __name__ == "__main__":
+    from pipeline_transaction import run_current_script_transaction, transaction_is_active
+
+    if not transaction_is_active():
+        raise SystemExit(run_current_script_transaction(__file__))
+    main()

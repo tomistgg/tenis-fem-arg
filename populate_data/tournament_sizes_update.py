@@ -15,6 +15,7 @@ import time
 import unicodedata
 from datetime import datetime, timedelta
 
+from requests import RequestException
 from selenium import webdriver
 from selenium.common.exceptions import WebDriverException
 from selenium.webdriver.chrome.options import Options
@@ -33,6 +34,7 @@ from http_client import get_with_retry
 from itf import ITF_BASE_URL, ITF_CALENDAR_PAGE_URL, _is_cancelled_itf_calendar_item, get_itf_level
 from itf_drawsheet_cache import get_cached_drawsheet, save_drawsheet
 from lazy_browser import LazyBrowserSession
+from pipeline_errors import SourceRequestError
 from run_state import report_run_issue
 from runtime_logging import get_logger
 from runtime_paths import DATA_DIR as RUNTIME_DATA_DIR
@@ -190,26 +192,35 @@ WTA_HEADERS = {
 }
 
 
-def wta_count_qualifying_players(tournament_id, year):
+def wta_count_qualifying_players(tournament_id, year) -> int | None:
     url = f"https://api.wtatennis.com/tennis/tournaments/{tournament_id}/{year}/matches?states=C"
     try:
         r = get_with_retry(
             url,
             component="draw-sizes-wta-matches",
             headers=WTA_HEADERS,
+            failure_status="degraded",
         )
-        matches = r.json().get("matches", [])
-    except Exception as e:
-        logger.warning(f"  Error fetching WTA matches for {tournament_id}/{year}: {e}")
-        return 0
-
-    players = set()
-    for m in matches:
-        if m.get("DrawLevelType") == "Q" and m.get("DrawMatchType") == "S":
-            for key in ["PlayerIDA", "PlayerIDB"]:
-                pid = m.get(key)
-                if pid:
-                    players.add(pid)
+        matches = r.json()["matches"]
+        if not isinstance(matches, list):
+            raise ValueError("Expected a list of completed WTA matches.")
+        players = set()
+        for match in matches:
+            if match.get("DrawLevelType") == "Q" and match.get("DrawMatchType") == "S":
+                for key in ("PlayerIDA", "PlayerIDB"):
+                    player_id = match.get(key)
+                    if player_id:
+                        players.add(player_id)
+    except SourceRequestError:
+        return None
+    except (AttributeError, KeyError, TypeError, ValueError, RequestException) as exc:
+        report_run_issue(
+            "draw-sizes-wta-matches",
+            "read qualifying matches",
+            exc,
+            context={"tournament_id": tournament_id, "year": year},
+        )
+        return None
     return len(players)
 
 
@@ -284,6 +295,8 @@ def fetch_wta_updates(from_date, to_date, desc_set, saved_size_aliases=None):
         if level == "WTA 125" and t_id:
             qual_size = wta_count_qualifying_players(t_id, year)
             time.sleep(0.3)
+            if qual_size is None:
+                continue
 
         desc = wta_get_description(level, main_draw_size, qual_size)
         if desc and desc not in desc_set:

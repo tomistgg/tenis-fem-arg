@@ -869,7 +869,8 @@ def test_deploy_promotion_falls_back_when_live_directory_is_locked(monkeypatch, 
     assert not (deploy_target / "obsolete.html").exists()
 
 
-def test_degraded_refresh_validates_builds_and_promotes(tmp_path, monkeypatch):
+@pytest.mark.parametrize("freshness_warning", [False, True])
+def test_degraded_refresh_validates_builds_and_promotes(tmp_path, monkeypatch, freshness_warning):
     project = tmp_path / "project"
     production = project / "data"
     production.mkdir(parents=True)
@@ -890,15 +891,15 @@ def test_degraded_refresh_validates_builds_and_promotes(tmp_path, monkeypatch):
 
     def run_child(*args, **kwargs):
         calls.append("extract-transform")
-        monkeypatch.setenv(
-            "WTARG_RUN_STATUS_PATH",
-            kwargs["env"]["WTARG_RUN_STATUS_PATH"],
-        )
-        record_run_issue("itf-loader", RuntimeError("draw unavailable"), severity="degraded")
+        if not freshness_warning:
+            monkeypatch.setenv("WTARG_RUN_STATUS_PATH", kwargs["env"]["WTARG_RUN_STATUS_PATH"])
+            record_run_issue("itf-loader", RuntimeError("draw unavailable"), severity="degraded")
         return SimpleNamespace(returncode=0)
 
     def validate_dataset(path):
         calls.append("validate-data")
+        if freshness_warning:
+            return {"quality_gate": {"freshness_warnings": ["Saved WTA rankings are over 14 days old"]}}
         return {"valid": True}
 
     def build_site(path, environment):
@@ -927,6 +928,7 @@ def test_degraded_refresh_validates_builds_and_promotes(tmp_path, monkeypatch):
     assert result == 0
     latest_state = load_run_state(project / ".run_state" / "latest.json")
     assert latest_state["status"] == "degraded"
+    assert latest_state["issues"][0]["component"] == ("wta-saved-data" if freshness_warning else "itf-loader")
     assert latest_state["staging_retained"] is False
     assert not (project / ".run_staging" / "test-run").exists()
     assert [path.name for path in (project / ".run_state").iterdir()] == ["latest.json"]
