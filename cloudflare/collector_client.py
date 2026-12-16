@@ -197,6 +197,16 @@ class CollectorClient:
         raise CollectorError("Provider pacing remained unavailable; collection stopped.")
 
 
+def fetch_source_blob(client, checksum: str, *, sleeper=time.sleep) -> dict:
+    path = "/source/blobs/" + checksum
+    for delay in (1, 2):
+        try:
+            return client.call("GET", path)
+        except CollectorTransportError:
+            sleeper(delay)
+    return client.call("GET", path)
+
+
 class Heartbeat:
     def __init__(self, client: CollectorClient, interval: float = 45):
         self.client, self.interval = client, interval

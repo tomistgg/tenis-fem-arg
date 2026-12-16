@@ -15,7 +15,13 @@ from datetime import date, timedelta
 from pathlib import Path
 
 from cloudflare.assess_import import ROOT, fingerprints, json_text, read_json
-from cloudflare.collector_client import CollectorClient, CollectorError, Heartbeat, log_workflow_error
+from cloudflare.collector_client import (
+    CollectorClient,
+    CollectorError,
+    Heartbeat,
+    fetch_source_blob,
+    log_workflow_error,
+)
 from cloudflare.collector_delta import (
     DeltaBudgetExceeded,
     migrate_legacy_entry_keys,
@@ -621,7 +627,7 @@ def collect(*, client: CollectorClient | None = None, pipeline=run_pipeline, ass
             or (scheduled_itf_job == "draws" and history_window["sinceMonday"] == history_window["wtaWindowStart"])
         )
         full_collection = not identity_only and repair_keys is None and not scoped_itf_job and not recover_history
-        unpack_sources(source, work / "before", lambda checksum: client.call("GET", "/source/blobs/" + checksum))
+        unpack_sources(source, work / "before", lambda checksum: fetch_source_blob(client, checksum))
         heartbeat.check()
         shutil.copytree(work / "before", work / "data")
         summary["retired_sources"] = retire_sources(work / "data", source)
