@@ -4197,6 +4197,7 @@ async function liveDrawResponse(request, env, headers, route, ctx) {
 
 // itf-calendar-entries.mjs
 var DAY9 = 864e5;
+var HOUR4 = 36e5;
 var PAGE_SIZE2 = 125;
 var CALENDAR_HOURS = [7, 9, 11, 19];
 var ENTRIES = "wtarg:itf_entries_live";
@@ -4572,9 +4573,11 @@ async function scheduledItfCalendarEntries(env, {
       retry: now + 15 * 6e4
     };
   }
-  const finish2 = db.prepare(`UPDATE wta_refresh_state SET job_json=?,next_refresh_at=?,last_success_at=coalesce(?,last_success_at),
+  const finish2 = db.prepare(`UPDATE wta_refresh_state SET job_json=?,job_expires_at=?,next_refresh_at=?,
+        last_success_at=coalesce(?,last_success_at),
         lease_token=NULL,lease_until=0,error=? WHERE kind=? AND scope='global' AND lease_token=?`).bind(
     JSON.stringify({ slot: slot.id, queue: result.job || null }),
+    now + HOUR4,
     result.retry || 0,
     result.publish ? iso3(now) : null,
     result.error || null,
@@ -4699,7 +4702,7 @@ async function itfProfileResponse(env, headers) {
 var ORIGIN = "https://api.itf-production.sports-data.stadion.io/custom/";
 var KIND4 = "wtarg:bjkc_results";
 var JOB3 = "wtarg:bjkc_collection";
-var HOUR4 = 36e5;
+var HOUR5 = 36e5;
 var madrid8 = new Intl.DateTimeFormat("en-CA", {
   timeZone: "Europe/Madrid",
   year: "numeric",
@@ -4854,7 +4857,7 @@ async function scheduledBjkcSource(env, { now = Date.now(), fetcher = fetch } = 
     error = issue.message;
   }
   const finish2 = db.prepare(`UPDATE wta_refresh_state SET job_json=?,last_success_at=coalesce(?,last_success_at),
-        error=?,next_refresh_at=?,lease_token=NULL,lease_until=0 WHERE kind=? AND scope='global' AND lease_token=?`).bind(finished || !job ? null : JSON.stringify(job), finished ? today2 : null, error, error ? now + 2 * HOUR4 : 0, JOB3, token);
+        error=?,next_refresh_at=?,lease_token=NULL,lease_until=0 WHERE kind=? AND scope='global' AND lease_token=?`).bind(finished || !job ? null : JSON.stringify(job), finished ? today2 : null, error, error ? now + 2 * HOUR5 : 0, JOB3, token);
   await db.batch(published ? [published, finish2] : [finish2]);
 }
 async function bjkcSourceResponse(env, headers) {

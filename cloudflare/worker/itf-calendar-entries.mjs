@@ -4,6 +4,7 @@ import { payloadBytes, requireWtargStorage, storageCharge } from "./wtarg-storag
 import { projectSeeds, readSeedingWeek, wtaIdsForItfPlayers } from "./wta-ranking-weeks.mjs";
 
 const DAY = 86400000;
+const HOUR = 3600000;
 const PAGE_SIZE = 125;
 const CALENDAR_HOURS = [7, 9, 11, 19];
 const ENTRIES = "wtarg:itf_entries_live";
@@ -326,9 +327,11 @@ export async function scheduledItfCalendarEntries(env, {
         result = { job: job || (calendarSlot ? { from: `${year}-01-01`, to: `${year + 1}-12-31`, offset: 0, items: [] } : null),
             error: error.message, retry: now + 15 * 60000 };
     }
-    const finish = db.prepare(`UPDATE wta_refresh_state SET job_json=?,next_refresh_at=?,last_success_at=coalesce(?,last_success_at),
+    // Keep the pagination checkpoint and the completed-slot marker through shared cleanup.
+    const finish = db.prepare(`UPDATE wta_refresh_state SET job_json=?,job_expires_at=?,next_refresh_at=?,
+        last_success_at=coalesce(?,last_success_at),
         lease_token=NULL,lease_until=0,error=? WHERE kind=? AND scope='global' AND lease_token=?`)
-        .bind(JSON.stringify({ slot: slot.id, queue: result.job || null }), result.retry || 0,
+        .bind(JSON.stringify({ slot: slot.id, queue: result.job || null }), now + HOUR, result.retry || 0,
             result.publish ? iso(now) : null, result.error || null, kind, token);
     await db.batch(result.publish ? [result.publish, finish] : [finish]);
     return reservation.not_before;
