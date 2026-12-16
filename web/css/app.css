@@ -2051,11 +2051,11 @@
                 #view-rankings th:nth-child(2), #view-rankings td:nth-child(2) {
                     width: 120px !important;
                     max-width: 120px !important;
-                    text-align: left;
                     white-space: nowrap;
                     overflow: hidden;
                     text-overflow: ellipsis;
                 }
+                #view-rankings td:nth-child(2) { text-align: left; }
                 #view-rankings th:nth-child(3), #view-rankings td:nth-child(3) { width: 26px !important; }
                 #view-rankings th:nth-child(4), #view-rankings td:nth-child(4) { width: 42px !important; }
                 #view-rankings th:nth-child(5), #view-rankings td:nth-child(5) { width: 34px !important; }
