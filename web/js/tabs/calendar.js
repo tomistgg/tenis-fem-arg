@@ -50,7 +50,7 @@
         const isItf = item.key.startsWith('itf:');
         const surface = ['clay', 'carpet', 'grass'].find(key => normalize(item.surface).includes(key)) || 'hard';
         badge.className = `calendar-tournament cal-${surface}${isItf ? '' : ' cal-tournament-bold cal-tournament-wta'}`;
-        badge.dataset.calFilter = isItf ? 'itf' : level === 'grandslam' ? 'gs' : level === 'wta125' ? 'wta125' : 'wta_tour';
+        badge.dataset.calFilter = isItf ? level : level === 'grandslam' ? 'gs' : level === 'wta125' ? 'wta125' : 'wta_tour';
         badge.dataset.calContinent = continent;
         badge.dataset.calSurface = surface;
         if (item.country) badge.innerHTML = countryFlag(item.country, false) + ' ';

@@ -678,14 +678,21 @@ def test_generated_site_loads_rankings_bundle_offline(offline_generated_site):
                     await window.refreshCalendar();
                     const calendar = [...document.querySelectorAll('#view-calendar .calendar-table tbody td')]
                         .map(cell => cell.textContent.trim()).filter(text => /Event|Fixture City/.test(text));
+                    const itfBadge = [...document.querySelectorAll('#view-calendar .calendar-tournament')]
+                        .find(badge => badge.textContent.trim() === 'W35 Live ITF Event');
+                    const w35Toggle = document.querySelector('[data-cal-filter-toggle="w35"]');
+                    const itfVisible = itfBadge?.checkVisibility() ?? false;
+                    w35Toggle.click();
+                    const itfHiddenWithCategoryOff = itfBadge ? !itfBadge.checkVisibility() : false;
+                    w35Toggle.click();
                     const changed = document.getElementById('calendar-changes-panel').textContent.includes('Added');
                     switchTab('rankings');
                     await restoreRankingsUrlState(new URLSearchParams({date: old}));
                     const years = [...document.getElementById('rankings-year-select').options]
                         .map(option => option.value);
                     const rankings = document.getElementById('rankings-body').textContent;
-                    return {calendar, changed, archivedYear: years.includes('2027'),
-                        archived: rankings.includes('Archived Cloudflare Week')};
+                    return {calendar, changed, itfVisible, itfHiddenWithCategoryOff,
+                        archivedYear: years.includes('2027'), archived: rankings.includes('Archived Cloudflare Week')};
                 } finally {
                     window.readSharedWtaSnapshot = original;
                 }
@@ -693,7 +700,8 @@ def test_generated_site_loads_rankings_bundle_offline(offline_generated_site):
         ''')
         assert calendar_ranking == {
             "calendar": ["Manual EventITF Event", "WTA 250 Fixture City", "W35 Live ITF Event"],
-            "changed": True, "archivedYear": True, "archived": True,
+            "changed": True, "itfVisible": True, "itfHiddenWithCategoryOff": True,
+            "archivedYear": True, "archived": True,
         }
 
         schedule_updates = driver.execute_async_script(r'''
