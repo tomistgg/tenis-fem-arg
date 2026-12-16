@@ -7,6 +7,7 @@
   "workers_dev": true,
   "preview_urls": false,
   "keep_vars": true,
+  "browser": { "binding": "ORDER_OF_PLAY_BROWSER" },
   "vars": {
     "WTARG_DAILY_WRITE_BUDGET": "80000",
     "WTARG_ITF_DRAW_SOURCE_ENABLED": "true",

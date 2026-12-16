@@ -1,7 +1,7 @@
 import { addDays } from "./entry-utils.mjs";
-import { fetchItfData } from "./itf-calendar-entries.mjs";
-import { ITF_LIVE_CALENDAR, reserveItf } from "./itf-draw-source.mjs";
-import { attemptStatements, auditItfFetch } from "./itf-request-audit.mjs";
+import { ITF_LIVE_CALENDAR, ITF_REQUEST_GAP, reserveItf } from "./itf-draw-source.mjs";
+import { attemptStatements } from "./itf-request-audit.mjs";
+import { itfScheduleBrowser } from "./order-of-play-browser.mjs";
 import { readOrderOfPlay, saveOrderOfPlay } from "./order-of-play-store.mjs";
 import { readWtaBrackets, wtaDrawSourceEnabled } from "./wta-draw-source.mjs";
 import { madridRankingWeek, readRankingWeek } from "./wta-ranking-weeks.mjs";
@@ -47,28 +47,27 @@ function localWindow(now, timeZone) {
     return { day: `${parts.year}-${parts.month}-${parts.day}`, open: Number(parts.hour) >= 7 };
 }
 
-async function fromItf(db, fetcher, clock, tournament, today) {
-    const get = async (endpoint, params) => {
-        const url = new URL("/tennis/api/TournamentApi/" + endpoint, ITF);
-        url.search = new URLSearchParams(params);
-        for (let attempt = 0; attempt < 4; attempt++) {
-            const timestamp = clock();
-            if (await reserveItf(db, timestamp)) return fetchItfData(db, fetcher, timestamp, url);
-            if (attempt < 3) await sleep(13000);
+async function fromItf(db, browser, attempts, clock, tournament, today) {
+    for (let attempt = 0; attempt < 4; attempt++) {
+        const now = clock();
+        if (await reserveItf(db, now)) {
+            const tomorrow = addDays(today, 1);
+            const result = await browser.read({ key: tournament.key, url: tournament.source, today, tomorrow });
+            for (const request of result?.attempts || []) {
+                const { path, parameters, status, contentType } = request;
+                const outcome = status === 403 || status === 429 ? `http_${status}` : status >= 400 ? "other_http_errors"
+                    : status >= 300 ? "redirects" : contentType.includes("html") ? "html_blocks" : "http_success";
+                attempts.push({ timestamp: new Date(now).toISOString(), source: "worker", transport: "browser",
+                    purpose: "order_of_play", method: "GET", host: "www.world.tennis", path, parameters,
+                    operation: path.split("/").at(-1), http_status: status, outcome });
+            }
+            if (!Array.isArray(result?.days)) throw new Error("Official ITF page did not return valid schedule data.");
+            return result.days.filter(({ date }) => date >= today && date <= tomorrow && date <= tournament.end)
+                .map(({ date, id, courts }) => projectItfDay(date, tournament.event_id, id, courts));
         }
-        throw new Error("ITF schedule pacing did not grant a request.");
-    };
-    const days = await get("GetOrderOfPlayDays", { tournamentKey: tournament.key });
-    if (!Array.isArray(days)) throw new Error("Invalid ITF schedule dates.");
-    const result = [];
-    for (const { orderOfPlayDayId: id, playDate } of days) {
-        const date = playDate?.slice(0, 10);
-        if (!date || date < today || date > addDays(today, 1) || date > tournament.end) continue;
-        if (!Number.isSafeInteger(id) || id < 1) throw new Error("Invalid ITF schedule day ID.");
-        const raw = await get("GetOrderOfPlay", { orderOfPlayDayId: id });
-        result.push(projectItfDay(date, tournament.event_id, id, raw));
+        if (attempt < 3) await sleep(ITF_REQUEST_GAP);
     }
-    return result;
+    throw new Error("ITF schedule pacing did not grant a browser session.");
 }
 
 async function findTargets(env, now) {
@@ -78,9 +77,9 @@ async function findTargets(env, now) {
         readItfIndex(db, env, start, end, now, true),
         wtaDrawSourceEnabled(env) ? readWtaBrackets(db, null, start, end) : [],
     ]);
-    const targets = new Map((itf?.rosters || []).filter(event => event.players?.length &&
+    const itfTargets = new Map((itf?.rosters || []).filter(event => event.players?.length &&
         ITF_KEY.test(event.key) && /^\d{1,15}$/.test(event.event_id)).map(event => [event.key, event]));
-    if (targets.size) {
+    if (itfTargets.size) {
         const { results } = await db.prepare(`WITH keys AS (SELECT value AS key FROM json_each(?))
             SELECT s.source_event_key AS key, json_extract(t.payload_json,'$.catalog_records[0].tournamentLink') AS path
             FROM keys JOIN wtarg_tournament_sources s ON s.source='itf' AND s.source_event_key=keys.key
@@ -89,15 +88,12 @@ async function findTargets(env, now) {
             SELECT keys.key, json_extract(item.value,'$.tournamentLink')
             FROM wta_snapshots c, json_each(c.payload_json,'$.items') item
             JOIN keys ON json_extract(item.value,'$.key')='itf:' || keys.key
-            WHERE c.kind=? AND c.scope='global'`).bind(JSON.stringify([...targets.keys()]), ITF_LIVE_CALENDAR).all();
+            WHERE c.kind=? AND c.scope='global'`).bind(JSON.stringify([...itfTargets.keys()]), ITF_LIVE_CALENDAR).all();
         for (const { key, path } of results) {
-            if (ITF_PATH.exec(path)?.[1] === key) targets.get(key).path = path;
+            if (ITF_PATH.exec(path)?.[1] === key) itfTargets.get(key).path = path;
         }
     }
-    for (const event of wta) {
-        if (WTA_KEY.test(event.key)) targets.set(event.key, event);
-    }
-    return targets;
+    return new Map([...wta.filter(event => WTA_KEY.test(event.key)).map(event => [event.key, event]), ...itfTargets]);
 }
 
 async function readDoubles(db, fetcher, week, now) {
@@ -132,54 +128,58 @@ export async function refreshOrderOfPlay(env, { now = Date.now(), fetcher = fetc
     const saved = snapshot || {};
     const { day } = localWindow(now, "Europe/Madrid");
     const snapshotNext = Object.fromEntries(Object.entries(saved).filter(([, event]) => event.end >= addDays(day, -14)));
-    const attempts = [], itfFetch = auditItfFetch(attempts, fetcher, clock);
+    const attempts = [], browser = itfScheduleBrowser(env.ORDER_OF_PLAY_BROWSER);
     const targets = await findTargets(env, now);
     const week = madridRankingWeek(now);
     let singles, doubles, checked = 0, failed = 0;
-    for (const [key, event] of targets) {
-        const timeZone = TIME_ZONES[event.country] || "UTC";
-        const { day: today, open } = localWindow(now, timeZone);
-        if (!open || today < event.start_date || today > event.end_date) continue;
-        try {
-            const wta = WTA_KEY.exec(key);
-            const next = { key, name: event.name, flag: flags[event.country] || "", timeZone,
-                start: event.start_date, end: event.end_date, event_id: event.event_id };
-            let days;
-            if (wta) {
-                next.source = `https://wtafiles.wtatennis.com/pdf/draws/${wta[2]}/${wta[1]}/OP.pdf`;
-                const html = await readUpstream(fetcher, key.replace(/player-list$/, "order-of-play"), "text/html", 3000000);
-                days = projectWtaDays(html, next, wta[1], today, addDays(today, 1));
-            } else {
-                const path = event.path || saved[key]?.source?.slice(ITF.length).replace(/order-of-play\/$/, "");
-                if (ITF_PATH.exec(path)?.[1] !== key) throw new Error("Official ITF schedule link unavailable.");
-                next.source = ITF + path.replace(/\/$/, "") + "/order-of-play/";
-                days = await fromItf(db, itfFetch, clock, next, today);
-            }
-            const playable = days.filter(date => date.courts.length);
-            if (playable.length) {
-                singles ||= await readRankingWeek(env, week) || await readRankingWeek(env, addDays(week, -7));
-                if (playable.some(date => date.courts.some(court => court.matches.some(match => match.event === "WD")))) {
-                    doubles ||= await readDoubles(db, fetcher, week, now).catch(() => {
-                        console.warn("Order of Play could not retrieve a complete WTA doubles ranking.");
-                        return [];
-                    });
+    try {
+        for (const [key, event] of targets) {
+            const timeZone = TIME_ZONES[event.country] || "UTC";
+            const { day: today, open } = localWindow(now, timeZone);
+            if (!open || today < event.start_date || today > event.end_date) continue;
+            try {
+                const wta = WTA_KEY.exec(key);
+                const next = { key, name: event.name, flag: flags[event.country] || "", timeZone,
+                    start: event.start_date, end: event.end_date, event_id: event.event_id };
+                let days;
+                if (wta) {
+                    next.source = `https://wtafiles.wtatennis.com/pdf/draws/${wta[2]}/${wta[1]}/OP.pdf`;
+                    const html = await readUpstream(fetcher, key.replace(/player-list$/, "order-of-play"), "text/html", 3000000);
+                    days = projectWtaDays(html, next, wta[1], today, addDays(today, 1));
+                } else {
+                    const path = event.path || saved[key]?.source?.slice(ITF.length).replace(/order-of-play\/$/, "");
+                    if (ITF_PATH.exec(path)?.[1] !== key) throw new Error("Official ITF schedule link unavailable.");
+                    next.source = ITF + path.replace(/\/$/, "") + "/order-of-play/";
+                    days = await fromItf(db, browser, attempts, clock, next, today);
                 }
-                await schedulePlayers(db, playable, singles?.rows || [], doubles || []);
-                const merged = new Map((saved[key]?.days || []).map(date => [date.date, date]));
-                for (const date of playable) merged.set(date.date, date);
-                const { name, flag, source, start, end } = next;
-                snapshotNext[key] = { name, flag, timeZone, source, start, end,
-                    days: [...merged.values()].filter(date => start <= date.date && date.date <= end)
-                        .sort((a, b) => a.date.localeCompare(b.date)) };
+                const playable = days.filter(date => date.courts.length);
+                if (playable.length) {
+                    singles ||= await readRankingWeek(env, week) || await readRankingWeek(env, addDays(week, -7));
+                    if (playable.some(date => date.courts.some(court => court.matches.some(match => match.event === "WD")))) {
+                        doubles ||= await readDoubles(db, fetcher, week, now).catch(() => {
+                            console.warn("Order of Play could not retrieve a complete WTA doubles ranking.");
+                            return [];
+                        });
+                    }
+                    await schedulePlayers(db, playable, singles?.rows || [], doubles || []);
+                    const merged = new Map((saved[key]?.days || []).map(date => [date.date, date]));
+                    for (const date of playable) merged.set(date.date, date);
+                    const { name, flag, source, start, end } = next;
+                    snapshotNext[key] = { name, flag, timeZone, source, start, end,
+                        days: [...merged.values()].filter(date => start <= date.date && date.date <= end)
+                            .sort((a, b) => a.date.localeCompare(b.date)) };
+                }
+                checked++;
+            } catch (error) {
+                failed++;
+                console.warn("Order of Play refresh failed for an edition.", key, error.message);
             }
-            checked++;
-        } catch (error) {
-            failed++;
-            console.warn("Order of Play refresh failed for an edition.", key, error.message);
         }
+    } finally {
+        await browser.close().catch(() => console.warn("Order of Play could not close its ITF browser session."));
     }
     if (attempts.length) {
-        await db.batch(attemptStatements(db, attempts.map(attempt => ({ ...attempt, purpose: "order_of_play" }))))
+        await db.batch(attemptStatements(db, attempts))
             .catch(() => console.warn("Order of Play requests could not be saved to the ITF audit."));
     }
     const { changed } = Object.keys(snapshotNext).length

@@ -80,7 +80,23 @@ test("native Order of Play publishes both providers and retains the catalogue af
     const itfMatch = { matchDescription: "WSQ", schedule: "Starting at 12:00", roundGroupDesc: "2nd Round",
         teams: [{ entryStatus: "WC", players: [{ playerId: 800123, givenName: "Ana", familyName: "Ejemplo", nationality: "ARG" }] },
             { players: [null] }] };
-    let timestamp = now, failed = false, rankingPages = 0;
+    let timestamp = now, failed = false, rankingPages = 0, closed = 0;
+    env.ORDER_OF_PLAY_BROWSER = {
+        async script(code, options) {
+            assert.match(code, /www\.world\.tennis\/en\/tournament\/w35-example\/arg\/2026\/w-itf-arg-2026-004/);
+            assert.equal(options.library, "playwright");
+            if (failed) return new Response(null, { status: 403 });
+            return Response.json({ success: true, result: {
+                days: [{ date: "2026-11-09", id: 190, courts: [{ courtName: "Quadra 2", matches: [itfMatch] }] }],
+                attempts: [{ path: "/tennis/api/TournamentApi/GetOrderOfPlay",
+                    parameters: { orderOfPlayDayId: "190" }, status: 200, contentType: "application/json" }],
+            } }, { headers: { "cf-browser-session-id": "session", "cf-browser-target-id": "target" } });
+        },
+        async closeSession(id) {
+            assert.equal(id, "session");
+            closed++;
+        },
+    };
     const fetcher = async input => {
         if (failed) return new Response(null, { status: 403 });
         const url = new URL(input);
@@ -98,13 +114,7 @@ test("native Order of Play publishes both providers and retains the catalogue af
                     countryCode: "ARG" }, ranking, rankedAt: "2026-11-09T00:00:00Z" };
             }));
         }
-        assert.equal(url.hostname, "www.world.tennis");
-        if (url.pathname.endsWith("/GetOrderOfPlayDays")) {
-            assert.equal(url.searchParams.get("tournamentKey"), itfKey);
-            return Response.json([{ playDate: "2026-11-09T00:00:00", orderOfPlayDayId: 190 }]);
-        }
-        assert.equal(url.searchParams.get("orderOfPlayDayId"), "190");
-        return Response.json([{ courtName: "Quadra 2", matches: [itfMatch] }]);
+        assert.fail("Unexpected direct schedule request: " + url);
     };
     const refresh = time => refreshOrderOfPlay(env, { now: time, clock: () => (timestamp += 14000), fetcher });
     assert.deepEqual(await refresh(now), { checked: 2, failed: 0, changed: true });
@@ -121,6 +131,7 @@ test("native Order of Play publishes both providers and retains the catalogue af
     assert.equal(wtaCourt.matches[1].teams[0][0].rank, 123);
     assert.deepEqual(await refresh(now + 60000), { checked: 2, failed: 0, changed: false });
     assert.equal(rankingPages, 7);
+    assert.equal(closed, 2);
     failed = true;
     assert.deepEqual(await refresh(now + 120000), { checked: 0, failed: 2, changed: false });
     assert.deepEqual(await read("order-of-play", env), snapshot);
