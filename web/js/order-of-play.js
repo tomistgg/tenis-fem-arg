@@ -143,7 +143,8 @@
     function render() {
         picker.setAttribute('aria-label', translate('Schedule date'));
 
-        const day = tournament?.days.find(item => item.date === date);
+        const days = tournament?.days || [];
+        const day = days.find(item => item.date === date);
         const url = officialUrl(day?.pdf) || officialUrl(tournament?.source) || officialUrl(fallbackSource);
         source.hidden = !url;
         if (url) {
@@ -153,8 +154,12 @@
             source.setAttribute('aria-label', translate(print ? 'Official schedule PDF' : 'Official schedule'));
             document.getElementById('source-name').textContent = print ? 'PDF' : translate('Official schedule');
         }
-        picker.replaceChildren(...(tournament?.days || []).map(item => new Option(formatDate(item.date), item.date)));
-        picker.hidden = picker.options.length < 2;
+        const showArrow = days.length > 1 && currentKey.startsWith('w-itf-');
+        picker.replaceChildren(...days.map(item => {
+            const label = formatDate(item.date) + (showArrow && item.date === date ? ' ▾' : '');
+            return new Option(label, item.date);
+        }));
+        picker.hidden = days.length < 2;
         picker.value = date;
         scheduleDate.hidden = !day || !picker.hidden;
         if (day) {
@@ -236,9 +241,7 @@
             const data = await loadCatalogue();
             if (currentKey !== key) return;
             tournament = Object.hasOwn(data, key) ? data[key] : null;
-            const dates = tournament?.days || [];
-            const today = new Date().toLocaleDateString('sv-SE', { timeZone: tournament?.timeZone });
-            date = (dates.find(day => day.date >= today) || dates.at(-1))?.date || '';
+            date = tournament?.days.at(-1)?.date || '';
             error = '';
         } catch (_) {
             if (currentKey !== key) return;
