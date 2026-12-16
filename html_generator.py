@@ -88,6 +88,13 @@ _CSP_META_RE = re.compile(
     r'\s*<meta\s+http-equiv=["\']Content-Security-Policy["\']\s+content=(?:"[^"]*"|\'[^\']*\')\s*/?>',
     re.IGNORECASE,
 )
+_CALENDAR_PRESENTATION = {
+    "continents": COUNTRY_TO_CONTINENT,
+    "names": TOURNAMENT_NAME_OVERRIDES,
+    "cities": CITY_CASE_FIXES,
+    "compactNames": COMPACT_TOURNAMENT_NAME_REPLACEMENTS,
+    "territories": CALENDAR_TERRITORY_COUNTRIES,
+}
 
 
 def frontend_application_version():
@@ -103,6 +110,7 @@ def frontend_application_version():
         digest.update(path.relative_to(Path(__file__).parent).as_posix().encode("utf-8"))
         digest.update(b"\0")
         digest.update(path.read_bytes())
+    digest.update(json.dumps(_CALENDAR_PRESENTATION).encode("utf-8"))
     return digest.hexdigest()
 
 
@@ -2356,10 +2364,7 @@ def generate_html(
                                                  "draw": draw.group(1) if draw else ""})
     frontend_data = {
         "schemaVersion": 1,
-        "calendarPresentation": {
-            "continents": COUNTRY_TO_CONTINENT, "names": TOURNAMENT_NAME_OVERRIDES, "cities": CITY_CASE_FIXES,
-            "compactNames": COMPACT_TOURNAMENT_NAME_REPLACEMENTS, "territories": CALENDAR_TERRITORY_COUNTRIES,
-        },
+        "calendarPresentation": _CALENDAR_PRESENTATION,
         "schedule": {
             **(schedule or {}),
             "events": {
