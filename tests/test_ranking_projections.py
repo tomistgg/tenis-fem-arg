@@ -6,10 +6,10 @@ import pytest
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 NODE = shutil.which("node")
+pytestmark = pytest.mark.skipif(NODE is None, reason="Node.js unavailable")
 
 
-@pytest.mark.skipif(NODE is None, reason="Node.js unavailable")
-def test_official_correction_expirations_and_live_win_scenarios_share_the_ledger():
+def run_ranking_check(check):
     script = r"""
         const assert = require('node:assert/strict');
         const fs = require('node:fs');
@@ -19,11 +19,19 @@ def test_official_correction_expirations_and_live_win_scenarios_share_the_ledger
         context.WTARG_DATA = {itfDrawSizes: [], wtaDrawSizes: [], pointsDistribution: [
             {Description: 'W50 (32M, 32Q)', R32: 1, R16: 6, QF: 11, SF: 20, F: 33, W: 50},
             {Description: 'W35 (32M, 64/48/32/24Q)', R32: 0, R16: 4, QF: 8, SF: 14, F: 23, W: 35},
+            {Description: 'W15 (32M, 64/48/32/24Q)', R32: 0, R16: 1, QF: 3, SF: 5, F: 10, W: 15},
         ]};
         Object.assign(context, context.WTARG_DATA);
         for (const file of ['roadtogs.js', 'ranking-projections.js']) {
             vm.runInContext(fs.readFileSync('web/js/tabs/' + file, 'utf8'), context);
         }
+    """ + check
+    completed = subprocess.run([NODE, "-e", script], cwd=PROJECT_ROOT, text=True, capture_output=True, timeout=20)
+    assert completed.returncode == 0, completed.stderr
+
+
+def test_official_correction_expirations_and_live_win_scenarios_share_the_ledger():
+    run_ranking_check("""
         vm.runInContext(`
             const player = {key: 'wta:318480', name: 'Victoria Bosio', wtaIds: ['318480'],
                 aliases: [], country: 'ARG'};
@@ -79,6 +87,80 @@ def test_official_correction_expirations_and_live_win_scenarios_share_the_ledger
         assert.equal(row.max, 376);
         assert.equal(future.rows[0].expired, -20);
         assert.equal(future.rows[0].pts, 340);
-    """
-    completed = subprocess.run([NODE, "-e", script], cwd=PROJECT_ROOT, text=True, capture_output=True, timeout=20)
-    assert completed.returncode == 0, completed.stderr
+    """)
+
+
+def test_calendar_freezes_defer_publication_and_drops_without_a_published_draw():
+    run_ranking_check("""
+        for (const [level, startDate, endDate, first, frozen, resumes] of [
+            ['Grand Slam', '2027-01-17', '2027-01-31', '2027-01-18', '2027-01-25', '2027-02-01'],
+            ['WTA 1000', '2027-03-03', '2027-03-14', '2027-03-01', '2027-03-08', '2027-03-15'],
+        ]) {
+            context.WTARG_DATA.planner = {events: [{level, startDate, endDate, name: 'Australian Open'}]};
+            const shift = context._rtgsShiftDays;
+            for (const week of [first, frozen]) {
+                const main = context.rankingProjectionDates(week, shift(week, 2));
+                assert.equal(main.live, resumes);
+                assert.deepEqual([...main.notices], [
+                    `Next ranking update is ${resumes} because of a 2-week event that freezes the rankings.`,
+                ]);
+            }
+            const qualifying = context.rankingProjectionDates(shift(first, -7), shift(first, -4));
+            const qualifyingNotice = 'Points earned from Australian Open Qualifying are added ' +
+                `when the Main Draw is over on the ranking of ${resumes}.`;
+            assert.deepEqual([...qualifying.notices], level === 'Grand Slam' ? [qualifyingNotice] : []);
+            assert.ok(!context.rankingProjectionDates(shift(first, -7), shift(first, -4)).future.includes(frozen));
+            const oldPublication = shift(frozen, -364);
+            const results = context.rankingResultDates([
+                {key: 'simultaneous', end: shift(first, 6), category: 'W75', type: 'ITF'},
+                {key: 'expiring', end: shift(oldPublication, -1), category: 'W75', type: 'ITF'},
+            ]);
+            assert.equal(results.get('simultaneous').publish, resumes);
+            assert.equal(results.get('expiring').drop, resumes);
+        }
+        context.WTARG_DATA.planner = {events: [
+            {level: 'WTA 1000', startDate: '2027-02-08', endDate: '2027-02-14'},
+        ]};
+        assert.equal(context.rankingProjectionDates('2027-02-08', '2027-02-10').live, '2027-02-15');
+    """)
+
+
+def test_live_scenarios_follow_the_result_publication_week():
+    run_ranking_check("""
+        const player = {key: 'wta:1', name: 'Test Player', country: 'ARG', wtaIds: ['1']};
+        const official = [{n: player.name, c: player.country, r: 1, id: '1', pts: 100}];
+        const slam = {key: 'slam', id: '901', name: 'Australian Open', type: 'GS', category: 'GS',
+            start: '2027-01-17', end: '2027-01-31', week: '2027-01-18'};
+        context.WTARG_DATA.planner = {events: [{name: slam.name, level: 'Grand Slam',
+            startDate: slam.start, endDate: slam.end}]};
+        context._rtgsPrepareArchive({players: [player], events: [slam], matches: []});
+        function rowAt(week, category, includeSlamQualifying = false) {
+            const shift = context._rtgsShiftDays;
+            const days = context.rankingProjectionDates(week, shift(week, 2));
+            const event = {key: category, id: category, name: category, type: 'ITF', category,
+                week, start: week, end: shift(week, 6), main: 32};
+            const input = {
+                ids: new Map([['1', player]]), names: new Map(), players: new Map([[player.key, player]]),
+                events: new Map([[event.key, event], [slam.key, slam]]), tournaments: new Map(), matches: new Map(),
+                progress: new Map([[event.key, {player, event, qualifying: false, number: 1,
+                    translateRound: () => '1st Round'}]]),
+            };
+            if (includeSlamQualifying) input.progress.set(slam.key, {
+                player, event: slam, qualifying: true, number: 1, translateRound: () => 'QR1',
+            });
+            return context.rankingBuildProjection(official, week, days.live, days, input,
+                {highs: {}, adjustments: {}}, true).rows[0];
+        }
+        for (const [category, next, max] of [['W15', 101, 115], ['W35', 104, 135]]) {
+            for (const week of ['2027-01-04', '2027-01-11', '2027-01-25']) {
+                const row = rowAt(week, category);
+                assert.deepEqual([row.next, row.max], [null, null]);
+            }
+            const first = rowAt('2027-01-18', category);
+            assert.deepEqual([first.next, first.max], [next, max]);
+        }
+        const beforeSlam = rowAt('2027-01-11', 'W50');
+        assert.deepEqual([beforeSlam.next, beforeSlam.max], [106, 150]);
+        const qualifier = rowAt('2027-01-11', 'W50', true);
+        assert.deepEqual([qualifier.next, qualifier.max], [null, null]);
+    """)

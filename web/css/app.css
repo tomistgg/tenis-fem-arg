@@ -453,8 +453,8 @@
             }
             .roadtogs-controls { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; }
             #roadtogs-points-total { color: var(--c-text-primary); }
-            #roadtogs-ranking-note { padding: 0 0 8px; text-align: left; }
-            #roadtogs-ranking-note > span {
+            .ranking-notice { padding: 0 0 8px; text-align: left; }
+            .ranking-notice > span {
                 display: block;
                 padding: 8px 12px;
                 border: 1px solid var(--c-border);
@@ -464,14 +464,15 @@
                 font-size: 12px;
                 line-height: 1.4;
             }
-            #roadtogs-ranking-note > span::before { content: "!"; margin-inline-end: 0.45em; }
-            #roadtogs-ranking-note > span::before,
+            .ranking-notice > span + span { margin-top: 5px; }
+            .ranking-notice > span::before { content: "!"; margin-inline-end: 0.45em; }
+            .ranking-notice > span::before,
             .rtgs-ranking-flag { color: var(--c-error-strong); font-weight: 800; }
-            [data-theme="dark"] #roadtogs-ranking-note > span::before,
+            [data-theme="dark"] .ranking-notice > span::before,
             [data-theme="dark"] .rtgs-ranking-flag { color: #fca5a5; }
             @media (max-width: 767px) {
-                #roadtogs-ranking-note { padding-bottom: 5px; }
-                #roadtogs-ranking-note > span { padding: 5px 8px; font-size: 10px; }
+                .ranking-notice { padding-bottom: 5px; }
+                .ranking-notice > span { padding: 5px 8px; font-size: 10px; }
             }
             :is(#roadtogs-table, #op-breakdown-table) { width: 100%; }
             #view-roadtogs .content-card { max-width: 900px; margin: 0 auto; }

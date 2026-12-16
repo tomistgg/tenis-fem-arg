@@ -2116,6 +2116,8 @@
                 _rankingsMode = ['old', 'live', 'future'].includes(requestedMode) ? requestedMode : 'current';
                 const projected = ['live', 'future'].includes(_rankingsMode);
                 const view = document.getElementById('view-rankings');
+                const notice = document.getElementById('rankings-live-notice');
+                notice.hidden = true;
                 view.dataset.rankingView = _rankingsMode;
                 for (const button of view.querySelectorAll('[data-ranking-mode]')) {
                     const selected = button.dataset.rankingMode === _rankingsMode;
@@ -2149,6 +2151,14 @@
                 if (!projected) return switchRankingWeek(official);
                 const days = rankingProjectionDates(official);
                 const target = _rankingsMode === 'live' ? days.live : days.future.includes(date) ? date : days.future[0];
+                if (_rankingsMode === 'live' && days.notices.length) {
+                    notice.replaceChildren(...days.notices.map(message => {
+                        const line = document.createElement('span');
+                        line.textContent = message;
+                        return line;
+                    }));
+                    notice.hidden = false;
+                }
                 if (_rankingsMode === 'future') {
                     _rankingsFutureDate = target;
                     dateLabel.textContent = target;
