@@ -16,7 +16,7 @@ from unittest.mock import patch
 import requests
 
 from cloudflare.assess_import import ROOT, fingerprints, read_json
-from cloudflare.collector_client import PUBLIC_DRAW_READ, CollectorClient, CollectorError
+from cloudflare.collector_client import PUBLIC_DRAW_READ, CollectorClient, CollectorError, fetch_source_blob
 from cloudflare.prepare_read_release import digest, encoded, resources_from_site
 from cloudflare.source_checkpoint import unpack_sources, validate_manifest
 from cloudflare.verify_import_views import _instant
@@ -161,7 +161,7 @@ def prepare(output: Path | None = None, client=None, *, renderer=None) -> dict:
     instant = _instant(source["capturedAt"]).isoformat()
     work.mkdir(parents=True, exist_ok=False)
     data, staged = work / "data", work / "rendered"
-    unpack_sources(source, data, lambda checksum: client.call("GET", "/source/blobs/" + checksum))
+    unpack_sources(source, data, lambda checksum: fetch_source_blob(client, checksum))
     before = fingerprints(data)
     flags = ROOT / "data/flags"
     if flags.is_dir():

@@ -7,6 +7,7 @@ import sqlite3
 from contextlib import closing
 from datetime import date, datetime
 from pathlib import Path
+from unittest.mock import Mock, call
 
 import pytest
 import requests
@@ -19,7 +20,14 @@ from cloudflare import source_checkpoint as checkpoint
 from cloudflare import tournament_strength_backfill
 from cloudflare import wtn_recovery as wtn
 from cloudflare.assess_import import ROOT, json_text
-from cloudflare.collector_client import CollectorClient, CollectorError, Heartbeat, LeaseLost
+from cloudflare.collector_client import (
+    CollectorClient,
+    CollectorError,
+    CollectorTransportError,
+    Heartbeat,
+    LeaseLost,
+    fetch_source_blob,
+)
 from cloudflare.import_rankings import prepare_rankings
 
 STAMP = "2026-11-14T02:22:42+00:00"
@@ -135,6 +143,37 @@ def test_pacing_recovers_from_one_timeout_and_waits_for_an_explicit_grant():
     assert calls == [("POST", "https://example.workers.dev/wtarg/internal/v1/pace", {
         "provider": "itf", "kind": "browser", "jobId": "job", "leaseToken": "private-lease",
     })] * 3
+
+
+def test_source_blob_download_recovers_from_transport_failures():
+    checksum = "a" * 64
+    blob = {"sha256": checksum}
+    requester = Mock(side_effect=[requests.ConnectionError(), requests.ReadTimeout(), Response(blob)])
+    client = CollectorClient("https://example.workers.dev", "s" * 40, requester=requester)
+    sleeper = Mock()
+
+    assert fetch_source_blob(client, checksum, sleeper=sleeper) == blob
+
+    assert sleeper.call_args_list == [call(1), call(2)]
+    assert [request.args for request in requester.call_args_list] == [
+        ("GET", "https://example.workers.dev/wtarg/internal/v1/source/blobs/" + checksum),
+    ] * 3
+
+
+@pytest.mark.parametrize(("response", "error", "reason", "attempts"), [
+    (requests.ConnectionError(), CollectorTransportError, "could not reach Cloudflare", 3),
+    (Response({"error": "Forbidden"}, 403), LeaseLost, "HTTP 403", 1),
+])
+def test_source_blob_download_stops_on_persistent_or_authorization_failure(response, error, reason, attempts):
+    requester = Mock(side_effect=[response] * attempts)
+    client = CollectorClient("https://example.workers.dev", "s" * 40, requester=requester)
+    sleeper = Mock()
+
+    with pytest.raises(error, match=reason):
+        fetch_source_blob(client, "a" * 64, sleeper=sleeper)
+
+    assert requester.call_count == attempts
+    assert sleeper.call_count == attempts - 1
 
 
 def test_heartbeat_failure_prevents_continued_provider_work():
