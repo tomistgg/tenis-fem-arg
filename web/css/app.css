@@ -364,9 +364,8 @@
                 }
                 #view-draws .draw-bracket {
                     box-sizing: border-box;
-                    width: auto;
-                    min-width: max-content;
-                    justify-content: normal;
+                    width: max-content;
+                    margin-inline: auto;
                     padding: 6px;
                 }
                 #view-draws .draw-round {
