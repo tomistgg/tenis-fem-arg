@@ -5,8 +5,9 @@ import os
 import re
 import tempfile
 import unicodedata
+from urllib.parse import urlsplit
 
-from config import CITY_CASE_FIXES, COUNTRY_TO_CONTINENT, TOURNAMENT_NAME_OVERRIDES
+from config import CITY_CASE_FIXES, COUNTRY_TO_CONTINENT, ITF_PUBLIC_HOST, TOURNAMENT_NAME_OVERRIDES
 from runtime_logging import get_logger
 from runtime_paths import DATA_DIR
 from time_utils import utc_timestamp
@@ -22,6 +23,19 @@ _BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 _CACHE_STATE_FILE = os.path.join(DATA_DIR, "cache_state.json")
 _DRAWS_STORE_CACHE_FILE = os.path.join(DATA_DIR, "draws_store_cache.json")
 _CACHE_STATE_CACHE = None
+
+
+def canonical_itf_url(url: str) -> str:
+    """Use the current origin when making a request from a saved public ITF URL."""
+    try:
+        parts = urlsplit(url)
+    except ValueError:
+        return url
+    if parts.scheme in {"http", "https"} and parts.netloc.lower() in {
+        "itftennis.com", "www.itftennis.com", "world.tennis", ITF_PUBLIC_HOST,
+    }:
+        return parts._replace(scheme="https", netloc=ITF_PUBLIC_HOST).geturl()
+    return url
 
 
 def format_player_name(text):

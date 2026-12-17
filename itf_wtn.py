@@ -15,16 +15,17 @@ import requests
 from cloudflare.collector_client import CollectorError
 from cloudflare.provider_pacing import collector_client, report_provider_backoff, wait_for_provider
 from cloudflare.wtn_recovery import load_pending, merge_observations, save_pending
+from config import ITF_BASE_URL
 from runtime_logging import get_logger
 from time_utils import madrid_today
-from utils import save_json_file
+from utils import canonical_itf_url, save_json_file
 
 logger = get_logger("itf-wtn")
 ITF_WTN_CACHE_FILENAME = "itf_wtn_cache.json"
 WTN_DRAW_HISTORY_FILENAME = "wtn_singles_draw_history.json"
-PROFILE_URL = "https://www.itftennis.com/en/players/{slug}/{player_id}/{country}/wt/s/overview/"
+PROFILE_URL = ITF_BASE_URL + "/en/players/{slug}/{player_id}/{country}/wt/s/overview/"
 PROFILE_BASE_OVERRIDES = {
-    "800757258": "https://www.world.tennis/en/players/julia-farias-lima/800757258/bra/wt/s/",
+    "800757258": f"{ITF_BASE_URL}/en/players/julia-farias-lima/800757258/bra/wt/s/",
 }
 REQUEST_INTERVAL_SECONDS = 2.0
 PROFILE_BATCH_SIZE = 8
@@ -64,7 +65,7 @@ def player_profile_urls(player, preferred_url=""):
     urls = (preferred_url, api_url) if "/wt/" in preferred_url else (
         preferred_url, api_url, women_url, junior_url
     )
-    return list(dict.fromkeys(url for url in urls if url))
+    return list(dict.fromkeys(canonical_itf_url(url) for url in urls if url))
 
 
 def player_profile_alert_url(player_id, fallback):

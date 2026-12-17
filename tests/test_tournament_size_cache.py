@@ -223,6 +223,22 @@ def test_itf_drawsheet_skips_request_for_legacy_none_id(monkeypatch):
     assert tournament_sizes_update.itf_fetch_drawsheet("None", "M") is None
 
 
+def test_draw_size_refresh_requests_the_current_itf_host_directly(monkeypatch):
+    payload = {"koGroups": []}
+
+    def fetch(url, *, headers, **kwargs):
+        assert url == "https://www.world.tennis/tennis/api/TournamentApi/GetDrawsheet"
+        assert headers["Origin"] == "https://www.world.tennis"
+        assert headers["Referer"].startswith("https://www.world.tennis/en/tournament/")
+        return SimpleNamespace(json=lambda: payload)
+
+    monkeypatch.setattr(tournament_sizes_update, "get_cached_drawsheet", lambda *args, **kwargs: None)
+    monkeypatch.setattr(tournament_sizes_update, "get_with_retry", fetch)
+    monkeypatch.setattr(tournament_sizes_update, "save_drawsheet", lambda *args: None)
+
+    assert tournament_sizes_update.itf_fetch_drawsheet("123", "M") == payload
+
+
 def test_new_itf_tournament_is_fetched_while_saved_neighbor_is_skipped(monkeypatch):
     known_key = "w-itf-bra-2026-001"
     new_key = "w-itf-arg-2026-002"

@@ -34,11 +34,16 @@ def test_verified_womens_profile_does_not_fall_back_to_juniors():
     preferred = "https://www.itftennis.com/en/players/yexin-ma/800439388/chn/wt/s/overview/"
 
     urls = player_profile_urls(
-        {"player_id": "800439388", "name": "Ye-Xin MA", "country": "CHN"},
+        {
+            "player_id": "800439388",
+            "name": "Ye-Xin MA",
+            "country": "CHN",
+            "profile_url": "https://www.world.tennis/en/players/yexin-ma/800439388/chn/wt/",
+        },
         preferred,
     )
 
-    assert urls == [preferred]
+    assert urls == ["https://www.world.tennis/en/players/yexin-ma/800439388/chn/wt/s/overview/"]
 
 
 def test_profile_wtn_cache_is_shared_and_refetched_after_five_days(tmp_path):
@@ -116,7 +121,7 @@ def test_stale_profile_reuses_last_verified_url_across_ranking_weeks(tmp_path):
         resolve_itf_player=lambda player: {**player, "player_id": "800336598"},
     )
 
-    assert fetched == [preferred_url]
+    assert fetched == ["https://www.world.tennis/en/players/anna-blinkova/800336598/fra/wt/s/overview/"]
 
 
 def test_wta_player_uses_unique_recent_itf_entry_identity(tmp_path):
