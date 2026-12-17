@@ -7,7 +7,7 @@ const DAY = 86400000;
 const HOUR = 3600000;
 const PAGE_SIZE = 125;
 const CALENDAR_HOURS = [7, 9, 11, 19];
-const ENTRIES = "wtarg:itf_entries_live";
+export const ITF_LIVE_ENTRIES = "wtarg:itf_entries_live";
 const ITF_API = "https://www.world.tennis/tennis/api/TournamentApi/";
 const madrid = new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Madrid",
     year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", hourCycle: "h23" });
@@ -275,7 +275,7 @@ async function advanceEntries(db, fetcher, job, slot, now, env) {
     const [event, ...remaining] = queue;
     try {
         const data = await providerJson(db, fetcher, now, "GetAcceptanceList", { tournamentKey: event.key, circuitCode: "WT" });
-        const accepted = normalizeItfAcceptance(data, event, await snapshot(db, ENTRIES, event.key), slot.day);
+        const accepted = normalizeItfAcceptance(data, event, await snapshot(db, ITF_LIVE_ENTRIES, event.key), slot.day);
         const week = await readSeedingWeek(env, monday(event.startDate), slot.day).catch(() => null);
         if (week) {
             const ids = await wtaIdsForItfPlayers(db, accepted.players.map(player => player.player_id)).catch(() => null);
@@ -290,7 +290,7 @@ async function advanceEntries(db, fetcher, job, slot, now, env) {
             }
         }
         return { job: remaining.length ? remaining : null, growth: storageCharge(payloadBytes(accepted)),
-            publish: upsert(db, ENTRIES, event.key, accepted, now, Date.parse(event.endDate) + 2 * DAY) };
+            publish: upsert(db, ITF_LIVE_ENTRIES, event.key, accepted, now, Date.parse(event.endDate) + 2 * DAY) };
     } catch (error) {
         return { job: remaining.length ? remaining : null, error: error.message };
     }
@@ -302,11 +302,16 @@ export async function scheduledItfCalendarEntries(env, {
     const db = env.ENTRY_LISTS_DB;
     if (!db) return;
     const calendarSlot = itfCalendarEnabled(env) && madridSlot(now, refreshCalendar ? null : CALENDAR_HOURS);
-    const entriesSlot = itfEntriesEnabled(env) && madridSlot(now, [6, 8, 10]);
-    if (!calendarSlot && !entriesSlot) return;
-    const kind = calendarSlot ? CALENDAR : ENTRIES, slot = calendarSlot || entriesSlot;
+    const entriesEnabled = itfEntriesEnabled(env);
+    if (!calendarSlot && !entriesEnabled) return;
+    const kind = calendarSlot ? CALENDAR : ITF_LIVE_ENTRIES;
     const current = await db.prepare("SELECT * FROM wta_refresh_state WHERE kind=? AND scope='global'").bind(kind).first();
     const stored = current?.job_json ? JSON.parse(current.job_json) : null;
+    const entriesSlot = entriesEnabled && madridSlot(now, [6, 8, 10]);
+    // Warm up the feed once on activation. Later passes use the Madrid slots.
+    const bootstrap = !current || stored?.slot?.endsWith("-manual") && stored.queue;
+    const slot = calendarSlot || entriesSlot || (bootstrap && madridSlot(now, null));
+    if (!slot) return;
     if (current?.lease_until > now || (stored?.slot === slot.id && !stored.queue) || current?.next_refresh_at > now) return;
     if (await db.prepare("SELECT 1 FROM wta_snapshots WHERE kind='wtarg:admin_lock' AND scope='global'").first()) return;
     const reservation = await reserveItf(db, now);
@@ -343,8 +348,9 @@ export async function itfCalendarEntriesResponse(request, env, headers) {
     if (!db || !(calendar ? itfCalendarEnabled(env) : itfEntriesEnabled(env))) return Response.json({ snapshot: null }, { headers });
     if (calendar) return Response.json({ snapshot: await snapshot(db, CALENDAR) }, { headers });
     const { results } = await db.prepare("SELECT payload_json,fetched_at FROM wta_snapshots WHERE kind=? AND expires_at>? LIMIT 96")
-        .bind(ENTRIES, Date.now()).all();
+        .bind(ITF_LIVE_ENTRIES, Date.now()).all();
     const saved_at = results.map(row => row.fetched_at).sort().at(-1);
-    return Response.json({ snapshot: { schema_version: 1, models: results.map(row => JSON.parse(row.payload_json)),
+    return Response.json({ snapshot: { schema_version: 1,
+        models: results.map(row => ({ ...JSON.parse(row.payload_json), fetched_at: row.fetched_at })),
         saved_at: saved_at || "" } }, { headers });
 }

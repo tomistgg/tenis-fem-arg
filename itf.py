@@ -13,7 +13,13 @@ from selenium.common.exceptions import InvalidSessionIdException, WebDriverExcep
 from urllib3.exceptions import HTTPError as Urllib3HTTPError
 
 from calendar_builder import get_next_monday
-from cloudflare.provider_pacing import install_request_pacing, report_provider_backoff, wait_for_provider
+from cloudflare.collector_client import CollectorError
+from cloudflare.provider_pacing import (
+    collector_client,
+    install_request_pacing,
+    report_provider_backoff,
+    wait_for_provider,
+)
 from cloudflare.tournament_result_retries import defer_tournament_result
 from config import (
     ITF_BASE_URL,
@@ -1085,6 +1091,42 @@ def get_full_itf_calendar(driver):
     # Only return future tournaments
     today_str = today.strftime("%Y-%m-%d")
     return [t for t in tournaments if (t.get("endDate") or t.get("startDate") or "") >= today_str]
+
+
+def read_cloudflare_itf_entries(now: datetime) -> dict[str, tuple[datetime, dict]]:
+    """Read the Worker's accepted singles lists once for the current collector run."""
+    try:
+        response = collector_client().call("GET", "/wtarg/v1/itf-entries", public=True)
+        snapshot = response.get("snapshot")
+        if not isinstance(snapshot, dict) or snapshot.get("schema_version") != 1:
+            raise ValueError("Cloudflare has no accepted ITF acceptance-list snapshot.")
+        models = snapshot.get("models")
+        if not isinstance(models, list):
+            raise ValueError("Cloudflare returned an invalid ITF acceptance-list snapshot.")
+    except (CollectorError, ValueError) as exc:
+        report_run_issue("itf-entry-lists", "read Cloudflare acceptance lists", exc)
+        return {}
+
+    entries = {}
+    for model in models:
+        if not isinstance(model, dict) or not re.fullmatch(r"w-itf-[a-z]{3}-\d{4}-\d{1,6}", str(model.get("key"))):
+            continue
+        try:
+            fetched_at = parse_utc_timestamp(model.get("fetched_at"))
+        except ValueError:
+            continue
+        sections = model.get("sections")
+        players = model.get("players")
+        withdrawals = model.get("withdrawals")
+        if (fetched_at > now or not isinstance(sections, list) or not isinstance(players, list)
+                or not isinstance(withdrawals, list)):
+            continue
+        if not all(isinstance(player, dict) and isinstance(player.get("name"), str) for player in players):
+            continue
+        if not any(player.get("player_id") and player.get("type") in sections for player in players):
+            continue
+        entries[model["key"]] = (fetched_at, model)
+    return entries
 
 
 def get_itf_players(tournament_key, driver, *, has_saved_list=False):

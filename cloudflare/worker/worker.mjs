@@ -4200,7 +4200,7 @@ var DAY9 = 864e5;
 var HOUR4 = 36e5;
 var PAGE_SIZE2 = 125;
 var CALENDAR_HOURS = [7, 9, 11, 19];
-var ENTRIES = "wtarg:itf_entries_live";
+var ITF_LIVE_ENTRIES = "wtarg:itf_entries_live";
 var ITF_API = "https://www.world.tennis/tennis/api/TournamentApi/";
 var madrid6 = new Intl.DateTimeFormat("en-CA", {
   timeZone: "Europe/Madrid",
@@ -4514,7 +4514,7 @@ async function advanceEntries(db, fetcher, job, slot, now, env) {
   const [event, ...remaining] = queue;
   try {
     const data = await providerJson(db, fetcher, now, "GetAcceptanceList", { tournamentKey: event.key, circuitCode: "WT" });
-    const accepted = normalizeItfAcceptance(data, event, await snapshot(db, ENTRIES, event.key), slot.day);
+    const accepted = normalizeItfAcceptance(data, event, await snapshot(db, ITF_LIVE_ENTRIES, event.key), slot.day);
     const week = await readSeedingWeek(env, monday(event.startDate), slot.day).catch(() => null);
     if (week) {
       const ids = await wtaIdsForItfPlayers(db, accepted.players.map((player2) => player2.player_id)).catch(() => null);
@@ -4531,7 +4531,7 @@ async function advanceEntries(db, fetcher, job, slot, now, env) {
     return {
       job: remaining.length ? remaining : null,
       growth: storageCharge(payloadBytes(accepted)),
-      publish: upsert(db, ENTRIES, event.key, accepted, now, Date.parse(event.endDate) + 2 * DAY9)
+      publish: upsert(db, ITF_LIVE_ENTRIES, event.key, accepted, now, Date.parse(event.endDate) + 2 * DAY9)
     };
   } catch (error) {
     return { job: remaining.length ? remaining : null, error: error.message };
@@ -4546,11 +4546,15 @@ async function scheduledItfCalendarEntries(env, {
   const db = env.ENTRY_LISTS_DB;
   if (!db) return;
   const calendarSlot = itfCalendarEnabled(env) && madridSlot(now, refreshCalendar ? null : CALENDAR_HOURS);
-  const entriesSlot = itfEntriesEnabled(env) && madridSlot(now, [6, 8, 10]);
-  if (!calendarSlot && !entriesSlot) return;
-  const kind = calendarSlot ? ITF_LIVE_CALENDAR : ENTRIES, slot = calendarSlot || entriesSlot;
+  const entriesEnabled = itfEntriesEnabled(env);
+  if (!calendarSlot && !entriesEnabled) return;
+  const kind = calendarSlot ? ITF_LIVE_CALENDAR : ITF_LIVE_ENTRIES;
   const current = await db.prepare("SELECT * FROM wta_refresh_state WHERE kind=? AND scope='global'").bind(kind).first();
   const stored = current?.job_json ? JSON.parse(current.job_json) : null;
+  const entriesSlot = entriesEnabled && madridSlot(now, [6, 8, 10]);
+  const bootstrap = !current || stored?.slot?.endsWith("-manual") && stored.queue;
+  const slot = calendarSlot || entriesSlot || bootstrap && madridSlot(now, null);
+  if (!slot) return;
   if (current?.lease_until > now || stored?.slot === slot.id && !stored.queue || current?.next_refresh_at > now) return;
   if (await db.prepare("SELECT 1 FROM wta_snapshots WHERE kind='wtarg:admin_lock' AND scope='global'").first()) return;
   const reservation = await reserveItf(db, now);
@@ -4592,11 +4596,11 @@ async function itfCalendarEntriesResponse(request, env, headers) {
   const calendar = new URL(request.url).pathname.endsWith("/itf-calendar");
   if (!db || !(calendar ? itfCalendarEnabled(env) : itfEntriesEnabled(env))) return Response.json({ snapshot: null }, { headers });
   if (calendar) return Response.json({ snapshot: await snapshot(db, ITF_LIVE_CALENDAR) }, { headers });
-  const { results } = await db.prepare("SELECT payload_json,fetched_at FROM wta_snapshots WHERE kind=? AND expires_at>? LIMIT 96").bind(ENTRIES, Date.now()).all();
+  const { results } = await db.prepare("SELECT payload_json,fetched_at FROM wta_snapshots WHERE kind=? AND expires_at>? LIMIT 96").bind(ITF_LIVE_ENTRIES, Date.now()).all();
   const saved_at = results.map((row) => row.fetched_at).sort().at(-1);
   return Response.json({ snapshot: {
     schema_version: 1,
-    models: results.map((row) => JSON.parse(row.payload_json)),
+    models: results.map((row) => ({ ...JSON.parse(row.payload_json), fetched_at: row.fetched_at })),
     saved_at: saved_at || ""
   } }, { headers });
 }
@@ -6009,6 +6013,10 @@ async function claim(db, env, body, now) {
   if (startsFullCollection && gate.not_before > now) {
     return { jobId: null, nextCollectionAt: gate.not_before, sourceManifest: null };
   }
+  const itfEntriesManaged = itfEntriesEnabled(env) && Boolean(await db.prepare(
+    `SELECT last_success_at FROM wta_refresh_state WHERE kind=? AND scope='global'
+         AND (json_extract(job_json,'$.queue') IS NULL OR json_extract(job_json,'$.slot') NOT LIKE '%-manual')`
+  ).bind(ITF_LIVE_ENTRIES).first("last_success_at"));
   const jobId = repairing ? old.jobId : row.status === "queued" && old.jobId ? old.jobId : crypto.randomUUID();
   const token = crypto.randomUUID();
   const next = repairing ? { ...old, phase: "repairing", progress: "Restoring an interrupted normalized update." } : {
@@ -6038,6 +6046,7 @@ async function claim(db, env, body, now) {
     staticHistorySupported: true,
     itfEntrySummariesSupported: true,
     itfDrawSourceEnabled: itfDrawSourceEnabled(env),
+    itfEntriesManaged,
     wtaHistoryManaged: env.WTARG_WTA_HISTORY_MANAGED === "true",
     bjkcSourceEnabled: env.WTARG_BJKC_SOURCE_ENABLED === "true",
     wtaDrawSourceEnabled: env.WTARG_WTA_DRAW_SOURCE_ENABLED === "true",

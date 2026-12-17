@@ -301,6 +301,53 @@ def test_scheduled_itf_entries_keep_their_slot_when_the_runner_is_delayed(monkey
     assert state[key]["last_cloudflare_poll_slot"] == "2026-12-06T10:00"
 
 
+def test_managed_itf_entries_reuse_worker_lists_and_keep_saved_data_on_failure(monkeypatch):
+    now = datetime(2026, 12, 17, 11, 30, tzinfo=UTC)
+    key = "w-itf-arg-2026-004"
+    start = "2026-12-21"
+    groups = {"Week": {key: {"name": "W15 Example", "level": "W15", "startDate": start}}}
+    prior = {"player_id": "8001", "name": "Ana Uno", "country": "ARG", "type": "MAIN", "pos": "1", "pos_num": 1}
+    qualifier = {**prior, "player_id": "8002", "name": "Ana Dos", "type": "QUAL"}
+    model = {
+        "key": key,
+        "fetched_at": "2026-12-17T10:00:00.000Z",
+        "sections": ["MAIN"],
+        "players": [{**prior, "player_id": "8003", "name": "Ana Tres"}],
+        "withdrawals": [{**prior, "date": "2026-12-16"}],
+    }
+    snapshot = {"snapshot": {"schema_version": 1, "models": [model]}}
+    state = {}
+    requests = []
+
+    def read_feed(method, path, *, public):
+        requests.append((method, path, public))
+        return snapshot
+
+    monkeypatch.setenv("WTARG_CLOUDFLARE_PACING", "1")
+    monkeypatch.setenv("WTARG_ITF_ENTRIES_MANAGED", "1")
+    monkeypatch.setattr(itf, "collector_client", lambda: SimpleNamespace(call=read_feed))
+    monkeypatch.setattr(main, "utc_now", lambda: now)
+    monkeypatch.setattr(main, "_load_acceptance_state", lambda: state)
+    monkeypatch.setattr(main, "_save_acceptance_state", lambda state: None)
+    monkeypatch.setattr(main, "get_wta_rankings_cached", lambda *args, **kwargs: [])
+    monkeypatch.setattr(main, "get_itf_players", lambda *args, **kwargs: pytest.fail("GitHub fetched World Tennis"))
+
+    _, updated = main.process_tournaments(None, groups, {start: "Week"}, {key: [prior, qualifier]},
+                                          use_saved_itf_entries=True)
+    assert requests == [("GET", "/wtarg/v1/itf-entries", True)]
+    assert [row["player_id"] for row in updated[key]] == ["8003", "8002"]
+    withdrawals = json.loads(main.Path(main.ENTRY_WITHDRAWALS_FILE).read_text(encoding="utf-8"))[key]["withdrawals"]
+    assert [(row["player_id"], row["pos"], row["date"]) for row in withdrawals] == [("8001", "1", "2026-12-16")]
+
+    model["players"] = [prior]
+    _, repeated = main.process_tournaments(None, groups, {start: "Week"}, updated, scheduled_itf_entry_hour=10)
+    assert [row["player_id"] for row in repeated[key]] == ["8003", "8002"]
+
+    snapshot["snapshot"] = None
+    _, unavailable = main.process_tournaments(None, groups, {start: "Week"}, updated, force_itf_acceptance=True)
+    assert [row["player_id"] for row in unavailable[key]] == ["8003", "8002"]
+
+
 def test_current_week_acceptance_is_refetched_and_withdrawal_removed(monkeypatch):
     tournament_key = "w-itf-bra-2026-010"
     week = "Week of August 10"

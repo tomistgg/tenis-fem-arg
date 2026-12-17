@@ -205,7 +205,27 @@ def _itf_entry_rank(player):
     return f"ITF {itf_rank}" if itf_rank else "-"
 
 
-def record_itf_withdrawals(state, key, previous, current, classifications, start_date, observed_date):
+def _official_itf_withdrawals(classifications):
+    for classification in classifications:
+        if classification.get("entryClassificationCode") != "W":
+            continue
+        for entry in classification.get("entries") or []:
+            withdrawn = _itf_withdrawal_date(entry.get("information"))
+            if withdrawn is None:
+                continue
+            for player in entry.get("players") or []:
+                if not player.get("hiddenPlayer"):
+                    yield {
+                        "player_id": str(player.get("playerId") or ""),
+                        "name": f"{player.get('givenName') or ''} {player.get('familyName') or ''}".strip(),
+                        "country": player.get("nationalityCode") or "-",
+                        "rank": _itf_entry_rank(player),
+                        "date": withdrawn.isoformat(),
+                    }
+
+
+def record_itf_withdrawals(state, key, previous, current, classifications, start_date, observed_date, *,
+                           worker_withdrawals=None):
     """Use ITF's dated W entries; W-list numbering is never a former draw position."""
     deadline = withdrawal_deadline(start_date)
     if deadline is None:
@@ -220,45 +240,37 @@ def record_itf_withdrawals(state, key, previous, current, classifications, start
         for p in tournament["withdrawals"]
         if p["date"] >= deadline.isoformat()
     }
-    if observed_date >= deadline.isoformat():
-        for classification in classifications:
-            if classification.get("entryClassificationCode") != "W":
-                continue
-            for entry in classification.get("entries") or []:
-                withdrawn = _itf_withdrawal_date(entry.get("information"))
-                if withdrawn is None or withdrawn < deadline or withdrawn.isoformat() > observed_date:
-                    continue
-                for player in entry.get("players") or []:
-                    if player.get("hiddenPlayer"):
-                        continue
-                    identifier = str(player.get("playerId") or "")
-                    name = resolve_player_presentation_name(
-                        "itf",
-                        player_id=identifier,
-                        name=f"{player.get('givenName') or ''} {player.get('familyName') or ''}".strip(),
-                    )
-                    if not name:
-                        continue
-                    record = {"player_id": identifier, "name": name, "country": player.get("nationalityCode") or "-"}
-                    identity = _player_key(record)
-                    previous_record = records.get(identity)
-                    position = last_seen.get(identity, {})
-                    if previous_record and previous_record["date"] == withdrawn.isoformat():
-                        position = previous_record
-                    rank = str(position.get("rank") or "").strip()
-                    if not rank or rank == "-":
-                        rank = _itf_entry_rank(player)
-                    record.update(
-                        pos=position.get("pos", ""),
-                        type=position.get("type", ""),
-                        rank=rank,
-                        date=withdrawn.isoformat(),
-                    )
-                    records[identity] = record
+    observations = _official_itf_withdrawals(classifications) if worker_withdrawals is None else worker_withdrawals
+    for player in observations:
+        if not isinstance(player, dict):
+            continue
+        withdrawn = str(player.get("date") or "")
+        if not deadline.isoformat() <= withdrawn <= observed_date:
+            continue
+        identifier = str(player.get("player_id") or "")
+        name = resolve_player_presentation_name("itf", player_id=identifier, name=player.get("name") or "")
+        if not name:
+            continue
+        record = {"player_id": identifier, "name": name, "country": player.get("country") or "-"}
+        identity = _player_key(record)
+        previous_record = records.get(identity)
+        position = last_seen.get(identity, {})
+        if previous_record and previous_record["date"] == withdrawn:
+            position = previous_record
+        rank = str(position.get("rank") or "").strip()
+        if not rank or rank == "-":
+            rank = player.get("rank") or "-"
+        record.update(
+            pos=position.get("pos") or player.get("pos") or "",
+            type=position.get("type") or player.get("type") or "",
+            rank=rank,
+            date=withdrawn,
+        )
+        records[identity] = record
     for player in _real_players(current):
         last_seen[_player_key(player)] = _snapshot(player)
     tournament["withdrawals"] = list(records.values())
-    if classifications:
+    if classifications or worker_withdrawals is not None:
         tournament["last_checked_date"] = observed_date
 
 
