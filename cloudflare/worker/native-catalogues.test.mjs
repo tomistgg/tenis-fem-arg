@@ -82,7 +82,7 @@ test("native Order of Play publishes both providers and retains the catalogue af
     const itfMatch = { matchDescription: "WSQ", schedule: "Starting at 12:00", roundGroupDesc: "2nd Round",
         teams: [{ entryStatus: "WC", players: [{ playerId: 800123, givenName: "Ana", familyName: "Ejemplo", nationality: "ARG" }] },
             { players: [null] }] };
-    let timestamp = now, failed = false, rankingPages = 0, closed = 0;
+    let timestamp = now, failed = false, wrongEdition = false, rankingPages = 0, closed = 0, wtaPageRequests = 0;
     env.ITF_BROWSER = {
         async script(code, options) {
             assert.match(code, /www\.world\.tennis\/en\/tournament\/w35-example\/arg\/2026\/w-itf-arg-2026-004/);
@@ -103,8 +103,13 @@ test("native Order of Play publishes both providers and retains the catalogue af
         if (failed) return new Response(null, { status: 403 });
         const url = new URL(input);
         if (url.hostname === "www.wtatennis.com") {
+            wtaPageRequests++;
             return new Response(`<script>console.log( 'tennisTournamentOop:', ${JSON.stringify(wtaData)} );\n</script>`,
                 { headers: { "Content-Type": "text/html" } });
+        }
+        if (url.href === "https://api.wtatennis.com/tennis/tournaments/10/2026/oop") {
+            return Response.json({ tournament: { tournamentGroup: { id: 10 }, year: wrongEdition ? 2025 : 2026 },
+                orderOfPlay: [JSON.stringify(wtaData[0])] });
         }
         if (url.hostname === "api.wtatennis.com") {
             const page = Number(url.searchParams.get("page"));
@@ -131,7 +136,10 @@ test("native Order of Play publishes both providers and retains the catalogue af
         teams: [[{ name: "Ana Ejemplo", flag: "ar", tag: "1", rank: 120 }],
             [{ name: "Otra Jugadora", flag: "pe" }, { name: "Last Qualifier", flag: "fr", alternative: true }]] });
     assert.equal(wtaCourt.matches[1].teams[0][0].rank, 123);
+    assert.equal(wtaPageRequests, 0);
+    wrongEdition = true;
     assert.deepEqual(await refresh(now + 60000), { checked: 2, failed: 0, changed: false });
+    assert.equal(wtaPageRequests, 1);
     assert.equal(rankingPages, 7);
     assert.equal(closed, 2);
     failed = true;

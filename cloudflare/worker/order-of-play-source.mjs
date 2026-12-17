@@ -6,12 +6,11 @@ import { readOrderOfPlay, saveOrderOfPlay } from "./order-of-play-store.mjs";
 import { readWtaBrackets, wtaDrawSourceEnabled } from "./wta-draw-source.mjs";
 import { madridRankingWeek, readRankingWeek } from "./wta-ranking-weeks.mjs";
 import { readItfIndex } from "./wtarg-live-draws.mjs";
-import { projectItfDay, projectWtaDays, schedulePlayers } from "./order-of-play-provider.mjs";
+import { projectItfDay, projectWtaApiDays, projectWtaDays, schedulePlayers } from "./order-of-play-provider.mjs";
 import flags from "./order-of-play-flags.json" with { type: "json" };
 
 export const ORDER_OF_PLAY_CRON = "19 */2 * * *";
 const ITF = "https://www.world.tennis";
-const WTA = "https://www.wtatennis.com";
 const ITF_KEY = /^w-itf-[a-z]{3}-\d{4}-\d{1,6}$/;
 const ITF_PATH = /^\/en\/tournament\/[\w-]+\/[a-z]{3}\/\d{4}\/(w-itf-[\w-]+)\/?$/;
 const WTA_KEY = /^https:\/\/www\.wtatennis\.com\/tournaments\/(\d{1,10})\/[\w-]+\/(\d{4})\/player-list$/;
@@ -68,6 +67,23 @@ async function fromItf(db, browser, attempts, clock, tournament, today) {
         if (attempt < 3) await sleep(ITF_REQUEST_GAP);
     }
     throw new Error("ITF schedule pacing did not grant a browser session.");
+}
+
+async function fromWta(fetcher, tournament, id, year, today) {
+    const tomorrow = addDays(today, 1);
+    try {
+        const url = `https://api.wtatennis.com/tennis/tournaments/${id}/${year}/oop`;
+        const json = await readUpstream(fetcher, url, "application/json", 3000000);
+        return projectWtaApiDays(JSON.parse(json), tournament, id, year, today, tomorrow);
+    } catch (apiError) {
+        try {
+            const url = tournament.key.replace(/player-list$/, "order-of-play");
+            const html = await readUpstream(fetcher, url, "text/html", 3000000);
+            return projectWtaDays(html, tournament, id, today, tomorrow);
+        } catch (pageError) {
+            throw new Error(`WTA schedule API: ${apiError.message} WTA schedule page: ${pageError.message}`);
+        }
+    }
 }
 
 async function findTargets(env, now) {
@@ -144,8 +160,7 @@ export async function refreshOrderOfPlay(env, { now = Date.now(), fetcher = fetc
                 let days;
                 if (wta) {
                     next.source = `https://wtafiles.wtatennis.com/pdf/draws/${wta[2]}/${wta[1]}/OP.pdf`;
-                    const html = await readUpstream(fetcher, key.replace(/player-list$/, "order-of-play"), "text/html", 3000000);
-                    days = projectWtaDays(html, next, wta[1], today, addDays(today, 1));
+                    days = await fromWta(fetcher, next, wta[1], wta[2], today);
                 } else {
                     const path = event.path || saved[key]?.source?.slice(ITF.length).replace(/order-of-play\/$/, "");
                     if (ITF_PATH.exec(path)?.[1] !== key) throw new Error("Official ITF schedule link unavailable.");
