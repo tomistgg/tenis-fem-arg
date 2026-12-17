@@ -114,6 +114,8 @@ The scheduled GitHub collector supplies the accepted baseline for the legacy col
 The Worker warms up acceptance lists once when enabled. After it publishes a valid list and finishes
 the initial queue, GitHub imports the saved Worker observations for the native entry lists, withdrawals,
 and seeding. An unavailable or unchanged Worker observation keeps the existing native list.
+An unexpected HTML response gets one Browser Run retry after the shared cooldown. Explicit HTTP 403
+and 429 responses use the existing backoff.
 
 When the Worker enables the WTA draw source, the native collector reuses its verified saved brackets
 before requesting a PDF. Keep the PDF fallback until the live Worker matches qualifying and main

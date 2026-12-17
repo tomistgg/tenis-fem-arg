@@ -174,14 +174,18 @@ export async function fetchItfData(db, fetcher, now, url) {
     const contentType = response.headers.get("content-type") || "";
     if (response.status === 403 || response.status === 429 || contentType.includes("text/html")) {
         await response.body?.cancel();
-        await db.prepare("UPDATE wtarg_source_state SET backoff_until=max(backoff_until,?) WHERE source='wtarg:pace' AND scope='itf'")
-            .bind(now + 60000).run();
-        throw Object.assign(new Error("ITF blocked the request."), { blocked: true });
+        await pauseItf(db, now);
+        throw Object.assign(new Error("ITF blocked the request."), { blocked: true, retryInBrowser: response.ok });
     }
     if (!response.ok || !contentType.includes("json")) throw new Error("ITF did not return JSON.");
     const value = await response.text();
     if (value.length > 1500000) throw new Error("The ITF response exceeded its size limit.");
     return JSON.parse(value);
+}
+
+async function pauseItf(db, now) {
+    await db.prepare("UPDATE wtarg_source_state SET backoff_until=max(backoff_until,?) WHERE source='wtarg:pace' AND scope='itf'")
+        .bind(now + 60000).run();
 }
 
 async function snapshot(db, kind, key = "global") {
@@ -207,27 +211,28 @@ const CALENDAR_BROWSER_SCRIPT = String.raw`async ({ page }, path) => {
     }, path);
 }`;
 
-async function browserCalendarPage(browser, parameters, now, attempts) {
-    const path = "/tennis/api/TournamentApi/GetCalendar";
+async function browserTournamentData(browser, operation, parameters, now, attempts) {
+    const path = `/tennis/api/TournamentApi/${operation}`;
     const request = path + "?" + new URLSearchParams(parameters);
     const code = `async (context) => (${CALENDAR_BROWSER_SCRIPT})(context, ${JSON.stringify(request)})`;
     const response = await browser.script(code, { library: "playwright", timeout: 18000, keepAlive: 10000 });
     const sessionId = response.headers.get("cf-browser-session-id");
     try {
-        if (!response.ok) throw new Error(`ITF calendar browser session returned HTTP ${response.status}.`);
+        if (!response.ok) throw new Error(`ITF browser session returned HTTP ${response.status}.`);
         const result = (await response.json()).result;
-        if (!result) throw new Error("ITF calendar browser did not reach the official site.");
+        if (!result) throw new Error("ITF browser did not reach the official site.");
         const { status, contentType, data } = result;
         const outcome = status === 403 || status === 429 ? `http_${status}` : status >= 400 ? "other_http_errors"
             : contentType.includes("html") ? "html_blocks" : data ? "http_success" : "incomplete";
-        const { circuitCode, skip, take, dateFrom, dateTo } = parameters;
+        const auditParameters = Object.fromEntries(["circuitCode", "tournamentKey", "skip", "take", "dateFrom", "dateTo"]
+            .filter(key => Object.hasOwn(parameters, key)).map(key => [key, String(parameters[key])]));
         attempts.push({ timestamp: iso(now), source: "worker", transport: "browser", method: "GET",
-            host: "www.world.tennis", path, operation: "GetCalendar", http_status: status, outcome,
-            parameters: { circuitCode, skip: String(skip), take: String(take), dateFrom, dateTo } });
-        if (!data) throw new Error(`Official ITF calendar did not return JSON (HTTP ${status}).`);
+            host: "www.world.tennis", path, operation, http_status: status, outcome, parameters: auditParameters });
+        if (!data) throw Object.assign(new Error(`Official ITF ${operation} did not return JSON (HTTP ${status}).`),
+            { blocked: status === 403 || status === 429 || outcome === "html_blocks" });
         return data;
     } finally {
-        if (sessionId) await browser.closeSession(sessionId).catch(() => console.warn("ITF calendar browser did not close."));
+        if (sessionId) await browser.closeSession(sessionId).catch(() => console.warn("ITF browser did not close."));
     }
 }
 
@@ -236,7 +241,7 @@ async function advanceCalendar(db, fetcher, job, slot, now, env, attempts) {
     const state = job || { from: `${year}-01-01`, to: `${year + 1}-12-31`, offset: 0, items: [] };
     const parameters = { circuitCode: "WT", searchString: "", skip: state.offset, take: PAGE_SIZE,
         dateFrom: state.from, dateTo: state.to, isOrderAscending: "true", orderField: "startDate" };
-    const page = env.ITF_BROWSER ? await browserCalendarPage(env.ITF_BROWSER, parameters, now, attempts)
+    const page = env.ITF_BROWSER ? await browserTournamentData(env.ITF_BROWSER, "GetCalendar", parameters, now, attempts)
         : await providerJson(db, fetcher, now, "GetCalendar", parameters);
     const next = normalizeItfCalendarPage(page, state);
     if (next.offset !== next.total) return { job: next };
@@ -269,12 +274,15 @@ async function acceptanceQueue(db, slot) {
     return events.filter(event => !closed.has(event.key)).slice(0, 52);
 }
 
-async function advanceEntries(db, fetcher, job, slot, now, env) {
+async function advanceEntries(db, fetcher, job, slot, now, env, attempts) {
     const queue = job || await acceptanceQueue(db, slot);
     if (!queue.length) return {};
-    const [event, ...remaining] = queue;
+    const [{ retryInBrowser, ...event }, ...remaining] = queue;
+    const parameters = { tournamentKey: event.key, circuitCode: "WT" };
     try {
-        const data = await providerJson(db, fetcher, now, "GetAcceptanceList", { tournamentKey: event.key, circuitCode: "WT" });
+        const data = retryInBrowser && env.ITF_BROWSER
+            ? await browserTournamentData(env.ITF_BROWSER, "GetAcceptanceList", parameters, now, attempts)
+            : await providerJson(db, fetcher, now, "GetAcceptanceList", parameters);
         const accepted = normalizeItfAcceptance(data, event, await snapshot(db, ITF_LIVE_ENTRIES, event.key), slot.day);
         const week = await readSeedingWeek(env, monday(event.startDate), slot.day).catch(() => null);
         if (week) {
@@ -292,6 +300,11 @@ async function advanceEntries(db, fetcher, job, slot, now, env) {
         return { job: remaining.length ? remaining : null, growth: storageCharge(payloadBytes(accepted)),
             publish: upsert(db, ITF_LIVE_ENTRIES, event.key, accepted, now, Date.parse(event.endDate) + 2 * DAY) };
     } catch (error) {
+        const reason = attempts.at(-1)?.reason;
+        if (!retryInBrowser && env.ITF_BROWSER && error.retryInBrowser && (!reason || reason === "unexpected_html")) {
+            return { job: [{ ...event, retryInBrowser: true }, ...remaining], error: error.message, retry: now + 60000 };
+        }
+        if (retryInBrowser && error.blocked) await pauseItf(db, now);
         return { job: remaining.length ? remaining : null, error: error.message };
     }
 }
