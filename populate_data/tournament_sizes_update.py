@@ -30,6 +30,7 @@ if _REPO_ROOT not in sys.path:
 
 from cloudflare.itf_request_audit import audit_itf_browser, enable_itf_browser_audit
 from config import ITF_CALENDAR_CACHE_FILE
+from draws import fetch_cloudflare_wta_draw
 from http_client import get_with_retry
 from itf import ITF_BASE_URL, ITF_CALENDAR_PAGE_URL, _is_cancelled_itf_calendar_item, get_itf_level
 from itf_drawsheet_cache import get_cached_drawsheet, save_drawsheet
@@ -192,6 +193,27 @@ WTA_HEADERS = {
 }
 
 
+def _saved_wta_qualifying_size(tournament_id, year, start_date) -> int | None:
+    draw = fetch_cloudflare_wta_draw(tournament_id, year, start_date, "QS")
+    # A full first round proves every listed player entered the completed-matches count.
+    if not draw or draw.get("complete") is not True or draw.get("byes") or draw.get("qualifiers"):
+        return None
+    size = draw.get("draw_size")
+    players = draw.get("players")
+    if type(size) is not int or not 2 <= size <= 128 or size % 2 or not isinstance(players, list):
+        return None
+    try:
+        ids = {str(player["wta_id"]) for player in players}
+        positions = {player["pos"] for player in players}
+        first_round = {match["match_num"] for match in draw["matches"] if match["round"] == 1}
+    except (KeyError, TypeError):
+        return None
+    if (len(players) == len(ids) == size and all(player_id.isdigit() for player_id in ids)
+            and positions == set(range(1, size + 1)) and first_round == set(range(size // 2))):
+        return size
+    return None
+
+
 def wta_count_qualifying_players(tournament_id, year) -> int | None:
     url = f"https://api.wtatennis.com/tennis/tournaments/{tournament_id}/{year}/matches?states=C"
     try:
@@ -293,8 +315,10 @@ def fetch_wta_updates(from_date, to_date, desc_set, saved_size_aliases=None):
 
         qual_size = 0
         if level == "WTA 125" and t_id:
-            qual_size = wta_count_qualifying_players(t_id, year)
-            time.sleep(0.3)
+            qual_size = _saved_wta_qualifying_size(t_id, year, start_date)
+            if qual_size is None:
+                qual_size = wta_count_qualifying_players(t_id, year)
+                time.sleep(0.3)
             if qual_size is None:
                 continue
 
