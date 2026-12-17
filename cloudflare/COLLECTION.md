@@ -162,8 +162,8 @@ tie requests returned valid JSON, including the match's venue-local date.
 The collector uses the Worker's advertised BJK Cup setting to stop the native seasonal fetch. For
 ITF profile details, set the GitHub repository variable `WTARG_ITF_PROFILES_ENABLED` to `true` after
 that feed is verified in production.
-The draw-size updater reuses fresh Worker ITF drawsheets and uses its existing source for missing
-sheets, including later multi-week draws. It stores sizes in the same archive with the same counting rules.
+The draw-size updater reuses accepted Worker ITF drawsheets with filled rosters and uses its existing
+source for missing sheets, including later multi-week draws. It preserves the archive and counting rules.
 `WTARG_DRAW_SIZES_FROM_CLOUDFLARE=true` on GitHub skips the native draw-size updater after saved
 and live draw-size coverage has been checked. The settings currently default to the existing
 collector. The tournament-feed rollout above is required to exercise the complete live path.

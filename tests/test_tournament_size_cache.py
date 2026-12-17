@@ -281,25 +281,25 @@ def test_draw_size_refresh_requests_the_current_itf_host_directly(monkeypatch):
     assert tournament_sizes_update.itf_fetch_drawsheet("123", "M") == payload
 
 
-@pytest.mark.parametrize("variant", ["complete", "incomplete", "stale"])
-def test_draw_size_refresh_reuses_a_fresh_filled_worker_drawsheet(monkeypatch, variant):
+@pytest.mark.parametrize("variant", ["complete", "incomplete", "retry"])
+def test_draw_size_refresh_reuses_an_accepted_filled_worker_drawsheet(monkeypatch, variant):
     use_worker = variant == "complete"
     payload = _published_draw("800000001")
     teams = payload["koGroups"][0]["rounds"][0]["matches"][0]["teams"]
     if variant != "incomplete":
         teams.append({"players": [{"playerId": "800000002"}]})
     monkeypatch.setattr(tournament_sizes_update, "get_cached_drawsheet", lambda *args, **kwargs: None)
-    fresh_only_lookup = tournament_sizes_update.cloudflare_drawsheet.__wrapped__
-    monkeypatch.setattr(tournament_sizes_update, "cloudflare_drawsheet", fresh_only_lookup)
+    worker_lookup = tournament_sizes_update.cloudflare_drawsheet.__wrapped__
+    monkeypatch.setattr(tournament_sizes_update, "cloudflare_drawsheet", worker_lookup)
     monkeypatch.setenv("WTARG_ITF_DRAW_SOURCE_ENABLED", "1")
     monkeypatch.setattr(
         "itf_drawsheet_cache.save_drawsheet", lambda *a, **k: pytest.fail("Worker size lookup cached data"),
     )
-    stamp = utc_now() - timedelta(days=1 if variant == "stale" else 0)
+    stamp = (utc_now() - timedelta(hours=2)).isoformat()
 
     def saved_draw(method, path):
         assert (method, path) == ("GET", "/itf-drawsheet/123_Q_2")
-        return {"enabled": True, "retry": False, "data": payload, "fetched_at": stamp.isoformat()}
+        return {"enabled": True, "retry": variant == "retry", "data": payload, "fetched_at": stamp}
 
     monkeypatch.setattr("cloudflare.provider_pacing.collector_client", lambda: SimpleNamespace(call=saved_draw))
     official = {"koGroups": []}

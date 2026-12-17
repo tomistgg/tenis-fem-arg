@@ -313,8 +313,8 @@ def tournament_ids_with_definitive_no_nationality(
 
 
 @lru_cache(maxsize=256)
-def cloudflare_drawsheet(tournament_id, classification, week_number, *, fresh_only=False):
-    """Read the Worker's drawsheet. Fresh-only callers validate it before using it as a size source."""
+def cloudflare_drawsheet(tournament_id, classification, week_number, *, accepted_only=False):
+    """Read the Worker's drawsheet. Accepted-only callers can validate it without caching it locally."""
     if os.getenv("WTARG_ITF_DRAW_SOURCE_ENABLED") != "1":
         return None, True
     key = _cache_key(tournament_id, classification, week_number)
@@ -328,19 +328,17 @@ def cloudflare_drawsheet(tournament_id, classification, week_number, *, fresh_on
     except CollectorError as exc:
         if exc.status == 404:
             return None, True
-        if fresh_only:
+        if accepted_only:
             return None, False
         return get_cached_drawsheet(tournament_id, classification, week_number, allow_stale=True), False
     if shared.get("enabled") is not True:
         return None, True
     data = shared.get("data")
     stamp = _parse_ts(shared.get("fetched_at"))
-    now = utc_now()
-    valid = stamp and stamp <= now and isinstance(data, dict) and data.get("koGroups")
-    if fresh_only:
+    valid = stamp and stamp <= utc_now() and isinstance(data, dict) and data.get("koGroups")
+    if accepted_only:
         retry = shared.get("retry") is True
-        fresh = valid and (now - stamp).total_seconds() <= _CACHE_TTL_SECONDS
-        return (data if fresh and not retry else None), retry
+        return (data if valid and not retry else None), retry
     if valid:
         cache = _load_raw_cache()
         local_stamp = _parse_ts(get_cache_timestamp(_CACHE_FILE, key, cache.get(key, {})))

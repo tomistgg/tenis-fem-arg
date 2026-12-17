@@ -373,7 +373,7 @@ def itf_fetch_drawsheet(t_id, classification, week_number=0):
     cached = get_cached_drawsheet(t_id, classification, week_number)
     if cached is not None:
         return cached
-    shared, _ = cloudflare_drawsheet(t_id, classification, week_number, fresh_only=True)
+    shared, _ = cloudflare_drawsheet(t_id, classification, week_number, accepted_only=True)
     if _has_complete_itf_roster(shared):
         return shared
     stale_cached = get_cached_drawsheet(
