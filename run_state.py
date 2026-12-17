@@ -13,7 +13,7 @@ from pipeline_errors import PipelineError
 from time_utils import madrid_today, parse_utc_timestamp, utc_timestamp
 
 RunStatus = Literal["running", "success", "degraded", "partial", "failed"]
-IssueSeverity = Literal["degraded", "partial"]
+IssueSeverity = Literal["notice", "degraded", "partial"]
 
 
 def _status_path() -> Path | None:
@@ -88,10 +88,12 @@ def record_run_issue(
     }
     details["severity"] = severity
     details["recorded_at"] = utc_timestamp()
-    state.setdefault("issues", []).append(details)
-    current = state.get("status", "running")
-    if current not in {"failed", "partial"}:
-        state["status"] = severity
+    if severity == "notice":
+        state.setdefault("notices", []).append(details)
+    else:
+        state.setdefault("issues", []).append(details)
+        if state.get("status", "running") not in {"failed", "partial"}:
+            state["status"] = severity
     _atomic_json(path, state)
 
 

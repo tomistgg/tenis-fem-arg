@@ -299,7 +299,7 @@ def _run_hourly_preflight(*, scheduled_itf=False, match_history_only=False):
         except subprocess.TimeoutExpired as exc:
             if not draw_sizes:
                 raise
-            report_run_issue("draw-sizes", "refresh draw sizes", exc)
+            report_run_issue("draw-sizes", "refresh draw sizes", exc, severity="notice")
         finally:
             if draw_sizes:
                 for path in set(Path(DATA_DIR).glob(".*.tmp")) - existing_temps:

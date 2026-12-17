@@ -69,7 +69,7 @@ def request_with_retry(
     backoff_base: float = 0.75,
     backoff_cap: float = 8.0,
     jitter_ratio: float = 0.35,
-    failure_status: IssueSeverity = "partial",
+    failure_status: IssueSeverity | None = "partial",
     before_attempt: Callable[[], None] | None = None,
     requester: Callable[..., requests.Response] = requests.request,
     **kwargs: Any,
@@ -110,7 +110,8 @@ def request_with_retry(
         context={"url": url, "attempts": attempts_used, "cause": str(last_error or "unknown")},
         retryable=True,
     )
-    record_run_issue(component, error, severity=failure_status)
+    if failure_status is not None:
+        record_run_issue(component, error, severity=failure_status)
     raise error from last_error
 
 

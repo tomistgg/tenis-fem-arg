@@ -97,14 +97,15 @@ def test_draw_size_preflight_timeout_leaves_the_other_steps_running(monkeypatch,
             raise TimeoutExpired(command, timeout)
 
     monkeypatch.setattr(main.subprocess, "run", run)
-    monkeypatch.setattr(main, "report_run_issue", lambda *args: issues.append(args))
+    monkeypatch.setattr(main, "report_run_issue", lambda *args, **kwargs: issues.append((*args, kwargs["severity"])))
 
     main._run_hourly_preflight(scheduled_itf=True)
 
     assert calls == [("tournament_sizes_update.py", 300), ("other_update.py", 1500)]
     assert len(issues) == 1
-    component, operation, error = issues[0]
+    component, operation, error, severity = issues[0]
     assert (component, operation) == ("draw-sizes", "refresh draw sizes")
+    assert severity == "notice"
     assert isinstance(error, TimeoutExpired)
     assert saved.read_text(encoding="utf-8") == "[]"
     assert unrelated.exists()

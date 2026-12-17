@@ -12,7 +12,7 @@ import wta
 import wta_calendar_cache
 from cloudflare.tournament_result_retries import RETRIES_ENV, load_result_retries
 from http_client import request_with_retry
-from populate_data import tournament_sizes_update, wta_load_new
+from populate_data import wta_load_new
 from run_state import initialize_run_state, load_run_state
 
 
@@ -88,20 +88,6 @@ def test_wta_results_retry_uses_the_saved_edition_after_it_leaves_the_calendar(m
     wta_load_new.main()
     assert load_result_retries() == {}
     assert [row["tournamentName"] for row in saved] == ["Available Event", "Retry Event"]
-
-
-def test_wta_draw_size_requests_completed_matches_only(monkeypatch):
-    requested = []
-
-    def fake_get(url, **_kwargs):
-        requested.append(url)
-        return _MatchesResponse()
-
-    monkeypatch.setattr(tournament_sizes_update, "get_with_retry", fake_get)
-
-    tournament_sizes_update.wta_count_qualifying_players(1166, 2026)
-
-    assert requested == ["https://api.wtatennis.com/tennis/tournaments/1166/2026/matches?states=C"]
 
 
 def test_tournament_strength_requests_completed_matches_only(monkeypatch):

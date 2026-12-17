@@ -32,12 +32,18 @@ if _REPO_ROOT not in sys.path:
 
 from cloudflare.itf_request_audit import audit_itf_browser, enable_itf_browser_audit
 from config import ITF_CALENDAR_CACHE_FILE
-from draws import _parse_itf_draw, fetch_cloudflare_wta_draw
+from draws import (
+    _parse_itf_draw,
+    fetch_cloudflare_wta_draw,
+    fetch_draw_pdf_bytes,
+    parse_draw_pdf,
+    wta_draw_polling_open,
+)
 from http_client import get_with_retry
 from itf import ITF_BASE_URL, ITF_CALENDAR_PAGE_URL, _is_cancelled_itf_calendar_item, get_itf_level
 from itf_drawsheet_cache import cloudflare_drawsheet, get_cached_drawsheet, save_drawsheet
 from lazy_browser import LazyBrowserSession
-from pipeline_errors import SourceRequestError
+from pipeline_errors import DataValidationError
 from run_state import report_run_issue
 from runtime_logging import get_logger
 from runtime_paths import DATA_DIR as RUNTIME_DATA_DIR
@@ -211,72 +217,49 @@ def _merge_draw_size_updates(existing, updates):
     return added, updated
 
 
+def _note_unverified_size(identity, draw):
+    report_run_issue(
+        "draw-sizes", "defer draw size", DrawSizeLookupDeferred("Draw size is awaiting verification."),
+        severity="notice", context={**identity, "draw": draw},
+    )
+
+
 # ── WTA ────────────────────────────────────────────────────────────────────────
 
-WTA_HEADERS = {
-    "accept": "*/*",
-    "accept-language": "es-ES,es;q=0.9,en;q=0.8",
-    "account": "wta",
-    "origin": "https://www.wtatennis.com",
-    "referer": "https://www.wtatennis.com/",
-    "user-agent": (
-        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
-        "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/145.0.0.0 Safari/537.36"
-    ),
-}
 
-
-def _saved_wta_qualifying_size(tournament_id, year, start_date) -> int | None:
-    draw = fetch_cloudflare_wta_draw(tournament_id, year, start_date, "QS")
-    # A full first round proves every listed player entered the completed-matches count.
-    if not draw or draw.get("complete") is not True or draw.get("byes") or draw.get("qualifiers"):
+def _wta_qualifying_bracket_size(draw) -> int | None:
+    if not draw or draw.get("qualifiers"):
         return None
     size = draw.get("draw_size")
     players = draw.get("players")
-    if type(size) is not int or not 2 <= size <= 128 or size % 2 or not isinstance(players, list):
+    if type(size) is not int or size not in {8, 16, 24, 32} or not isinstance(players, list) or not players:
         return None
     try:
-        ids = {str(player["wta_id"]) for player in players}
-        positions = {player["pos"] for player in players}
-        first_round = {match["match_num"] for match in draw["matches"] if match["round"] == 1}
+        slots = [player["pos"] for player in players] + list(draw.get("byes") or [])
+        if sorted(slots) == list(range(1, size + 1)):
+            return size
     except (KeyError, TypeError):
-        return None
-    if (len(players) == len(ids) == size and all(player_id.isdigit() for player_id in ids)
-            and positions == set(range(1, size + 1)) and first_round == set(range(size // 2))):
-        return size
+        pass
     return None
 
 
-def wta_count_qualifying_players(tournament_id, year) -> int | None:
-    url = f"https://api.wtatennis.com/tennis/tournaments/{tournament_id}/{year}/matches?states=C"
+def wta_qualifying_draw_size(tournament_id, year, start_date) -> int | None:
+    draw = fetch_cloudflare_wta_draw(tournament_id, year, start_date, "QS")
+    if (size := _wta_qualifying_bracket_size(draw)) is not None:
+        return size
+    if not wta_draw_polling_open(start_date):
+        return None
+    pdf = fetch_draw_pdf_bytes(tournament_id, year, "QS")
+    if pdf is None:
+        return None
     try:
-        r = get_with_retry(
-            url,
-            component="draw-sizes-wta-matches",
-            headers=WTA_HEADERS,
-            failure_status="degraded",
-        )
-        matches = r.json()["matches"]
-        if not isinstance(matches, list):
-            raise ValueError("Expected a list of completed WTA matches.")
-        players = set()
-        for match in matches:
-            if match.get("DrawLevelType") == "Q" and match.get("DrawMatchType") == "S":
-                for key in ("PlayerIDA", "PlayerIDB"):
-                    player_id = match.get(key)
-                    if player_id:
-                        players.add(player_id)
-    except SourceRequestError:
+        draw = parse_draw_pdf(pdf)
+    except (RuntimeError, OSError, ValueError, TypeError, IndexError) as exc:
+        logger.debug("WTA qualifying draw PDF could not be parsed for %s/%s: %s", tournament_id, year, exc)
         return None
-    except (AttributeError, KeyError, TypeError, ValueError, RequestException) as exc:
-        report_run_issue(
-            "draw-sizes-wta-matches",
-            "read qualifying matches",
-            exc,
-            context={"tournament_id": tournament_id, "year": year},
-        )
+    if "QUALIFYING" not in draw.get("draw_type", "").upper():
         return None
-    return len(players)
+    return _wta_qualifying_bracket_size(draw)
 
 
 def wta_get_description(level, main_draw_size, qual_size):
@@ -308,13 +291,14 @@ def wta_build_tournament_name(tournament):
 
 
 def _load_wta_calendar_cache(from_date, to_date):
-    """Return this consumer's window from the one shared WTA calendar."""
-    return get_shared_wta_calendar(
-        from_date,
-        to_date,
-        exclude_levels={"Grand Slam"},
-        component="draw-sizes-wta-calendar",
-    )
+    """Read the calendar already accepted for publication."""
+    try:
+        return get_shared_wta_calendar(
+            from_date, to_date, exclude_levels={"Grand Slam"}, component="draw-sizes-wta-calendar", cached_only=True,
+        )
+    except DataValidationError as exc:
+        report_run_issue("draw-sizes", "read WTA calendar for draw sizes", exc, severity="notice")
+        return []
 
 
 def fetch_wta_updates(from_date, to_date, desc_set, saved_size_aliases=None, *, deadline=float("inf")):
@@ -346,13 +330,15 @@ def fetch_wta_updates(from_date, to_date, desc_set, saved_size_aliases=None, *, 
             logger.debug(f"  {name}: using permanently saved draw size")
             continue
 
+        if type(main_draw_size) is not int or not 2 <= main_draw_size <= 128:
+            _note_unverified_size(identity, "main")
+            continue
         qual_size = 0
-        if level == "WTA 125" and t_id:
-            qual_size = _saved_wta_qualifying_size(t_id, year, start_date)
+        if level == "WTA 125":
+            qual_size = wta_qualifying_draw_size(t_id, year, start_date) if t_id else None
             if qual_size is None:
-                qual_size = wta_count_qualifying_players(t_id, year)
-                time.sleep(0.3)
-            if qual_size is None:
+                if start_date[:10] <= today.isoformat():
+                    _note_unverified_size(identity, "qualifying")
                 continue
 
         desc = wta_get_description(level, main_draw_size, qual_size)
@@ -376,20 +362,29 @@ def fetch_wta_updates(from_date, to_date, desc_set, saved_size_aliases=None, *, 
 # ── ITF ────────────────────────────────────────────────────────────────────────
 
 
-def _has_complete_itf_roster(data):
+def itf_count_draw_size(data) -> int | None:
+    """Count verified entrants in the opening draw, including all qualifying groups."""
     groups = data.get("koGroups") if isinstance(data, dict) else None
-    if not groups:
-        return False
+    if not isinstance(groups, list):
+        return None
+    entrants = set()
     try:
         for group in groups:
             draw = _parse_itf_draw({"koGroups": [group]}, include_all_players=True)
-            if not draw or not draw["players"] or len(draw["players"]) + len(draw["byes"]) != draw["draw_size"]:
-                return False
-            if any(not player["itf_id"].isdigit() for player in draw["players"]):
-                return False
+            if not draw or not draw["players"]:
+                return None
+            players = draw["players"]
+            slots = [player["pos"] for player in players] + draw["byes"]
+            if sorted(slots) != list(range(1, draw["draw_size"] + 1)):
+                return None
+            for player in players:
+                player_id = player["itf_id"]
+                if not player_id.isdigit() or player_id in entrants:
+                    return None
+                entrants.add(player_id)
     except (AttributeError, KeyError, TypeError, ValueError):
-        return False
-    return True
+        return None
+    return len(entrants)
 
 
 def itf_fetch_drawsheet(t_id, classification, week_number=0):
@@ -399,10 +394,10 @@ def itf_fetch_drawsheet(t_id, classification, week_number=0):
         return None
 
     cached = get_cached_drawsheet(t_id, classification, week_number)
-    if cached is not None:
+    if itf_count_draw_size(cached):
         return cached
     shared, _ = cloudflare_drawsheet(t_id, classification, week_number, accepted_only=True)
-    if _has_complete_itf_roster(shared):
+    if itf_count_draw_size(shared):
         return shared
     stale_cached = get_cached_drawsheet(
         t_id,
@@ -428,41 +423,26 @@ def itf_fetch_drawsheet(t_id, classification, week_number=0):
         "tournamentId": str(t_id),
         "weekNumber": week_number,
     }
+    data = None
     try:
         r = get_with_retry(
             url,
             component="draw-sizes-itf",
-            failure_status="degraded",
+            attempts=1,
+            failure_status=None,
             params=params,
             headers=headers,
         )
         data = r.json()
-        if isinstance(data, dict):
-            save_drawsheet(t_id, classification, week_number, data)
-        return data
-    except (RuntimeError, json.JSONDecodeError, TypeError, ValueError) as exc:
+    except (RuntimeError, RequestException, TypeError, ValueError) as exc:
         logger.debug(f"  ITF drawsheet fetch failed for {t_id}: {exc}")
+    size = itf_count_draw_size(data)
+    if not size and itf_count_draw_size(stale_cached):
         return stale_cached
-
-
-def itf_count_draw_size(data):
-    if not data or not isinstance(data, dict):
-        return 0
-    ko_groups = data.get("koGroups", [])
-    if not ko_groups:
-        return 0
-    player_ids = set()
-    for group in ko_groups:
-        for rnd in group.get("rounds", []):
-            for match in rnd.get("matches", []):
-                for team in match.get("teams", []):
-                    for player in team.get("players", []):
-                        if not player:
-                            continue
-                        pid = player.get("playerId")
-                        if pid:
-                            player_ids.add(pid)
-    return len(player_ids)
+    if size is not None:
+        save_drawsheet(t_id, classification, week_number, data)
+        return data
+    return None
 
 
 def itf_parse_descriptions(points_dist):
@@ -518,7 +498,7 @@ def itf_find_description(category, actual_main, actual_qual, descriptions):
 
 
 ITF_EVENT_FILTERS_CACHE_FILE = os.path.join(DATA_DIR, "itf_event_filters_cache.json")
-ITF_BROWSER_ERRORS = (WebDriverException, HTTPError, OSError)
+ITF_BROWSER_ERRORS = (WebDriverException, HTTPError, OSError, RequestException)
 
 
 def _load_itf_calendar_cache(from_date, to_date):
@@ -604,7 +584,14 @@ def _read_itf_ids(driver, tournaments, deadline):
             tournament["tournamentId"] = _normalize_itf_tournament_id(json.loads(raw).get("tournamentId"))
         except (*ITF_BROWSER_ERRORS, AttributeError, KeyError, TypeError, ValueError) as exc:
             tournament["tournamentId"] = None
-            report_run_issue("draw-sizes", "refresh draw sizes", exc, context={"tournament_key": key})
+            logger.debug("ITF draw-size ID lookup failed for %s: %s", key, exc)
+
+
+def _close_itf_driver(driver):
+    try:
+        driver.quit()
+    except ITF_BROWSER_ERRORS as exc:
+        logger.debug("Could not close the draw-size browser: %s", exc)
 
 
 def _fill_ids_via_selenium(tournaments, deadline):
@@ -615,9 +602,9 @@ def _fill_ids_via_selenium(tournaments, deadline):
         time.sleep(5)
         _read_itf_ids(driver, tournaments, deadline)
     except ITF_BROWSER_ERRORS as exc:
-        report_run_issue("draw-sizes", "refresh draw sizes", exc)
+        logger.debug("Could not open the calendar for ITF draw-size IDs: %s", exc)
     finally:
-        driver.quit()
+        _close_itf_driver(driver)
 
 
 def _fetch_itf_via_selenium(from_date, to_date, deadline):
@@ -665,10 +652,10 @@ def _fetch_itf_via_selenium(from_date, to_date, deadline):
         _read_itf_ids(driver, tournaments, deadline)
         return tournaments
     except (*ITF_BROWSER_ERRORS, AttributeError, KeyError, TypeError, ValueError) as exc:
-        report_run_issue("draw-sizes", "refresh draw sizes", exc)
+        report_run_issue("draw-sizes", "read ITF calendar for draw sizes", exc, severity="notice")
         return None
     finally:
-        driver.quit()
+        _close_itf_driver(driver)
 
 
 def fetch_itf_updates(from_date, to_date, itf_descs, saved_size_aliases=None, *, deadline=float("inf")):
@@ -745,93 +732,59 @@ def fetch_itf_updates(from_date, to_date, itf_descs, saved_size_aliases=None, *,
             _fill_ids_via_selenium(missing_ids, deadline)
 
     # Fetch drawsheets for each tournament
+    today = madrid_today().isoformat()
     for t in tournaments:
-        _check_lookup_deadline(deadline)
         t_id = t.get("tournamentId")
+        name = t["tournamentName"]
+        key = t["tournamentKey"]
+        start = str(t.get("startDate") or "")[:10]
+        monday = get_monday(start)
+        identity = {"source": "ITF", "date": monday, "tournamentName": name, "tournamentId": key, "tournamentKey": key}
         if not t_id:
-            logger.debug(f"  Skipping {t['tournamentName']} (no ID)")
+            if start and start <= today:
+                _note_unverified_size(identity, "tournament ID")
             continue
 
-        name = t["tournamentName"]
         cat = get_itf_level(name)
-
-        if t.get("isMultiweek"):
-            for week in range(1, 11):
-                _check_lookup_deadline(deadline)
-                base_date = t["startDate"]
-                if base_date and "T" in base_date:
-                    base_date = base_date.split("T")[0]
-                if base_date:
-                    dt = datetime.strptime(base_date, "%Y-%m-%d")
-                    week_date = dt + timedelta(days=7 * (week - 1))
-                    date = get_monday(week_date.strftime("%Y-%m-%d"))
-                else:
-                    date = None
-
-                week_name = f"{name} (Week {week})"
-                identity = {
-                    "source": "ITF",
-                    "date": date,
-                    "tournamentName": week_name,
-                    "tournamentId": t["tournamentKey"],
-                    "tournamentKey": t["tournamentKey"],
-                }
+        weeks = range(1, 11) if t.get("isMultiweek") else (0,)
+        for week in weeks:
+            _check_lookup_deadline(deadline)
+            week_start = start
+            if week:
+                if start:
+                    week_start = (datetime.strptime(start, "%Y-%m-%d") + timedelta(weeks=week - 1)).date().isoformat()
+                identity = {**identity, "date": get_monday(week_start), "tournamentName": f"{name} (Week {week})"}
                 if _draw_size_is_saved(identity, saved_size_aliases):
-                    logger.debug(f"  {week_name}: using permanently saved draw size")
                     continue
 
-                m_data = itf_fetch_drawsheet(t_id, "M", week_number=week)
-                main_size = itf_count_draw_size(m_data)
-                if not main_size:
-                    break
-                time.sleep(0.2)
-                q_data = itf_fetch_drawsheet(t_id, "Q", week_number=week)
-                if not isinstance(q_data, dict) or not isinstance(q_data.get("koGroups"), list):
-                    continue
-                qual_size = itf_count_draw_size(q_data)
-                time.sleep(0.2)
-
-                desc = itf_find_description(cat, main_size, qual_size, itf_descs)
-
-                yield {
-                    "source": "ITF",
-                    "date": date,
-                    "tournamentName": week_name,
-                    "tournamentId": t["tournamentKey"],
-                    "tournamentKey": t["tournamentKey"],
-                    "category": cat,
-                    "mainDrawSize": main_size,
-                    "qualifyingSize": qual_size,
-                    "description": desc,
-                }
-                logger.debug(f"  {week_name}: {main_size}M, {qual_size}Q -> {desc or 'NO MATCH'}")
-        else:
-            m_data = itf_fetch_drawsheet(t_id, "M")
+            m_data = itf_fetch_drawsheet(t_id, "M", week_number=week)
             main_size = itf_count_draw_size(m_data)
             if not main_size:
-                continue
+                if week_start and week_start <= today:
+                    _note_unverified_size(identity, "main")
+                break
             time.sleep(0.2)
-            q_data = itf_fetch_drawsheet(t_id, "Q")
-            if not isinstance(q_data, dict) or not isinstance(q_data.get("koGroups"), list):
-                continue
+            q_data = itf_fetch_drawsheet(t_id, "Q", week_number=week)
             qual_size = itf_count_draw_size(q_data)
-            time.sleep(0.2)
+            if qual_size == 0:
+                main = _parse_itf_draw(m_data, include_all_players=True)
+                if not main["matches"] or any(player["entry"] in {"Q", "LL"} for player in main["players"]):
+                    qual_size = None
+            if qual_size is None:
+                if week_start and week_start <= today:
+                    _note_unverified_size(identity, "qualifying")
+                continue
 
-            date = get_monday(t["startDate"])
             desc = itf_find_description(cat, main_size, qual_size, itf_descs)
-
             yield {
-                "source": "ITF",
-                "date": date,
-                "tournamentName": name,
-                "tournamentId": t["tournamentKey"],
-                "tournamentKey": t["tournamentKey"],
+                **identity,
                 "category": cat,
                 "mainDrawSize": main_size,
                 "qualifyingSize": qual_size,
                 "description": desc,
             }
-            logger.debug(f"  {name}: {main_size}M, {qual_size}Q -> {desc or 'NO MATCH'}")
+            logger.debug(f"  {identity['tournamentName']}: {main_size}M, {qual_size}Q -> {desc or 'NO MATCH'}")
+            time.sleep(0.2)
 
 # ── Main ───────────────────────────────────────────────────────────────────────
 
@@ -885,7 +838,7 @@ def main():
     if deferred is not None:
         report_run_issue(
             "draw-sizes", "refresh draw sizes", deferred,
-            context={"lookup_budget_seconds": lookup_seconds, "saved_sizes": added + updated},
+            severity="notice", context={"lookup_budget_seconds": lookup_seconds, "saved_sizes": added + updated},
         )
 
     logger.info(f"Added {added} new entries")

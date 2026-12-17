@@ -1058,7 +1058,9 @@ def test_stale_draw_fallback_does_not_navigate_tournament_page(monkeypatch):
 
 
 def test_draw_size_fetch_uses_stale_cache_when_optional_api_is_blocked(monkeypatch):
-    stale_draw = {"koGroups": [{"rounds": []}]}
+    stale_draw = _published_draw(["ARG", "ESP"])
+    for player_id, team in enumerate(stale_draw["koGroups"][0]["rounds"][0]["matches"][0]["teams"], start=800000001):
+        team["players"][0]["playerId"] = str(player_id)
     cache_calls = []
     request_kwargs = {}
 
@@ -1085,7 +1087,8 @@ def test_draw_size_fetch_uses_stale_cache_when_optional_api_is_blocked(monkeypat
 
     assert result == stale_draw
     assert cache_calls == [False, True]
-    assert request_kwargs["failure_status"] == "degraded"
+    assert request_kwargs["failure_status"] is None
+    assert request_kwargs["attempts"] == 1
     assert request_kwargs["params"] == {
         "eventClassificationCode": "M",
         "matchTypeCode": "S",
