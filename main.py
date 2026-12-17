@@ -85,6 +85,7 @@ from itf import (
     get_itf_players,
     parse_itf_entry_list,
     read_cloudflare_itf_entries,
+    refresh_cloudflare_itf_calendar,
 )
 from itf_drawsheet_cache import (
     tournament_draw_codes_with_definitive_no_nationality,
@@ -141,6 +142,8 @@ from wta import (
     get_draws_tournament_list,
     get_full_wta_calendar,
     get_wta_rankings_cached,
+    import_cloudflare_wta_entries,
+    read_cloudflare_wta_entries,
     scrape_tournament_players,
 )
 
@@ -1299,6 +1302,11 @@ def process_tournaments(
         if cloudflare_collection and os.getenv("WTARG_ITF_ENTRIES_MANAGED") == "1"
         else None
     )
+    worker_wta_entries = (
+        read_cloudflare_wta_entries(_utc_now)
+        if os.getenv("WTARG_SHARED_WTA_ENTRIES_ONLY") == "1" and scheduled_itf_entry_hour is None
+        else None
+    )
     itf_poll_slot = None
     if scheduled_itf_entry_hour is not None:
         itf_poll_slot = f"{today_str}T{scheduled_itf_entry_hour:02d}:00"
@@ -1398,19 +1406,31 @@ def process_tournaments(
                     )
                 else:
                     observation = {}
-                    t_list = scrape_tournament_players(
-                        key,
-                        ranking_cache[md_date],
-                        ranking_cache[q_date],
-                        cached_players,
-                        observation=observation,
-                    )
+                    observed_date = today_str
+                    if worker_wta_entries is None:
+                        t_list = scrape_tournament_players(
+                            key, ranking_cache[md_date], ranking_cache[q_date], cached_players, observation=observation,
+                        )
+                    else:
+                        fetched_at, models = worker_wta_entries
+                        version = fetched_at.isoformat() if fetched_at else ""
+                        last_version = state_entry.get("last_worker_fetch") or ""
+                        t_list = []
+                        if fetched_at and version >= last_version:
+                            observed_date = madrid_today(fetched_at).isoformat()
+                            t_list = import_cloudflare_wta_entries(
+                                key, week_monday, models, ranking_cache[md_date], ranking_cache[q_date], cached_players,
+                                observation=observation,
+                            )
+                            if observation.get("complete_sections") and version > last_version:
+                                acceptance_state.setdefault(store_key, {})["last_worker_fetch"] = version
+                                acceptance_state_dirty = True
                     t_list = _promote_wta_entries_for_draws(
                         key, cached_players, t_list, published_draws, withdrawal_state,
                         state_entry.get("qualifying_draw_available_date") or today_str,
                     )
                     record_wta_withdrawals(
-                        withdrawal_state, key, cached_players, t_list, observation, today_str,
+                        withdrawal_state, key, cached_players, t_list, observation, observed_date,
                         qualifying_draw_date=(
                             state_entry.get("qualifying_draw_available_date")
                             or (today_str if (published_draws.get("QS") or {}).get("players") else None)
@@ -2425,7 +2445,10 @@ def _run_scheduled_itf_job(job):
     driver = LazyBrowserSession(create_driver)
     try:
         if job == "calendar":
-            _publish_calendar(get_full_wta_calendar(cached_only=True), get_full_itf_calendar(driver))
+            _publish_calendar(
+                get_full_wta_calendar(cached_only=os.getenv("WTARG_SHARED_CALENDARS_ONLY") != "1"),
+                get_full_itf_calendar(driver),
+            )
         elif job == "draws":
             _collect_scheduled_itf_draws(driver)
         else:
@@ -2465,6 +2488,9 @@ def main():
         os.environ["WTARG_VERBOSE"] = "1"
     configure_logging(verbose=True if args.verbose else None)
 
+    shared_calendars = os.getenv("WTARG_SHARED_CALENDARS_ONLY") == "1"
+    if shared_calendars and args.scheduled_itf_job in {None, "full", "calendar"}:
+        refresh_cloudflare_itf_calendar()
     if args.scheduled_itf_job:
         os.environ["WTARG_ITF_CALENDAR_MODE"] = "refresh" if args.scheduled_itf_job == "calendar" else "saved"
         if args.scheduled_itf_job != "full":

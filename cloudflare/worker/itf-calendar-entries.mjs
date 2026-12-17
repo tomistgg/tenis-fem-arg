@@ -47,10 +47,12 @@ export function normalizeItfCalendarPage(page, job) {
             item.tourStatusCode, item.tourStatusDesc, name].join(" ");
         return { key: `itf:${key}`, name, level, startDate, endDate,
             surface: text(item.surfaceDesc || item.surface, 30), country: text(item.hostNationCode || item.countryCode, 3).toUpperCase(),
+            ...(item.category ? { category: text(item.category) } : {}),
+            ...(item.hostNation ? { hostNation: text(item.hostNation) } : {}),
             ...(typeof item.tournamentLink === "string" && item.tournamentLink.startsWith("/en/tournament/")
                 ? { tournamentLink: item.tournamentLink } : {}),
             ...(item.indoorOrOutDoor === "Indoor" ? { indoor: true } : {}),
-            ...(/\bCN\b|cancel/i.test(status) ? { cancelled: true } : {}),
+            ...(/\bCN\b|cancel|postponed/i.test(status) ? { cancelled: true } : {}),
             ...(/multi[- ]week/i.test(`${item.category || ""} ${name}`) ? { multiweek: true } : {}),
         };
     });
@@ -238,7 +240,7 @@ async function browserTournamentData(browser, operation, parameters, now, attemp
 
 async function advanceCalendar(db, fetcher, job, slot, now, env, attempts) {
     const year = Number(slot.day.slice(0, 4));
-    const state = job || { from: `${year}-01-01`, to: `${year + 1}-12-31`, offset: 0, items: [] };
+    const state = job || { from: addDays(`${year}-01-01`, -45), to: `${year + 1}-12-31`, offset: 0, items: [] };
     const parameters = { circuitCode: "WT", searchString: "", skip: state.offset, take: PAGE_SIZE,
         dateFrom: state.from, dateTo: state.to, isOrderAscending: "true", orderField: "startDate" };
     const page = env.ITF_BROWSER ? await browserTournamentData(env.ITF_BROWSER, "GetCalendar", parameters, now, attempts)

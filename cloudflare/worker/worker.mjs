@@ -654,12 +654,12 @@ function createEntryJob(nowMs = Date.now()) {
     day: "2-digit"
   }).formatToParts(new Date(nowMs)).map((part) => [part.type, part.value]));
   const today2 = `${parts.year}-${parts.month}-${parts.day}`;
-  const start = addDays(monday(today2), 7);
+  const currentWeek = monday(today2), start = today2 === currentWeek ? currentWeek : addDays(currentWeek, 7);
   return {
     started_at: new Date(nowMs).toISOString(),
     today: today2,
     window_start: start,
-    window_end: addDays(start, 28),
+    window_end: addDays(currentWeek, 35),
     stage: "calendar",
     progress: "Loading WTA calendar\u2026",
     calendar_page: 0,
@@ -751,17 +751,24 @@ async function parseWorkerEntryList(html, tournament2) {
   const start = String(event?.startDate || tournament2.startDate).slice(0, 10);
   if (!validDate(start)) throw new Error("WTA returned an invalid tournament date.");
   const listed = events2.find((item) => String(item["@id"]).includes("player-list") && Array.isArray(item.subEvent));
-  const verified = {};
-  for (const [tab, key] of [["Singles", "main"], ["Qualifying", "qualifying"]]) {
+  const count = (tab) => {
     const section2 = listed?.subEvent.find((item) => String(item?.name || "").toLowerCase().includes(tab.toLowerCase()));
-    if (lists[tab].size && Array.isArray(section2?.performer) && section2.performer.length === lists[tab].size) verified[key] = true;
+    return Array.isArray(section2?.performer) ? section2.performer.length : null;
+  };
+  const verified = {}, complete = {};
+  const singlesCount = count("Singles"), qualCount = count("Qualifying");
+  const combined = lists.Qualifying.size && qualCount === null && singlesCount === lists.Singles.size + lists.Qualifying.size;
+  for (const [size, expected, key] of [[lists.Singles.size, singlesCount, "main"], [lists.Qualifying.size, qualCount, "qualifying"]]) {
+    if (size && expected === size) verified[key] = true;
+    if (size && (expected === size || expected === null || combined)) complete[key] = true;
   }
   return {
     main: [...lists.Singles.values()],
     qualifying: [...lists.Qualifying.values()],
     start,
     name: event?.name || tournament2.title || tournament2.tournamentGroup.name,
-    verified
+    verified,
+    complete
   };
 }
 function calendarTournament(tournament2, job) {
@@ -875,7 +882,14 @@ async function advanceEntryJob(job, io) {
         continue;
       }
       const path = `/site/tournaments/${group.id}/${slug(group.name)}/${tournament2.year}/player-list`;
-      const parsed2 = await parseWorkerEntryList(await io.fetchHTML(path), tournament2);
+      let parsed2;
+      try {
+        parsed2 = await parseWorkerEntryList(await io.fetchHTML(path), tournament2);
+      } catch (error) {
+        if (tournament2.week !== job.today) throw error;
+        job.entry_index++;
+        return { job, done: false };
+      }
       requests++;
       const edition2 = /#\s*(\S+)/.exec(group.name)?.[1];
       const label = tournament2.level + " " + titleCase(tournament2.city || group.name) + (edition2 ? " " + edition2 : "");
@@ -892,6 +906,7 @@ async function advanceEntryJob(job, io) {
         ...tournament2.countryCode ? { countryCode: tournament2.countryCode } : {},
         player_list_path: path.slice(5),
         verified: parsed2.verified,
+        complete: parsed2.complete,
         dates: rankingDates(parsed2.start, job.today),
         main: parsed2.main,
         qualifying: parsed2.qualifying
@@ -1343,7 +1358,7 @@ async function pruneExpiredEntryData(db, now = Date.now()) {
     delete snapshot3.hidden_models;
   }
   const job = row.job ? JSON.parse(row.job) : null;
-  const keepJob = job && row.job_expires_at > now && job.window_start === window.window_start;
+  const keepJob = job && row.job_expires_at > now && job.window_start === window.window_start && job.window_end === window.window_end;
   const nextSnapshot = snapshot3 ? storedJSON(snapshot3) : null;
   const nextJob = keepJob ? row.job : null;
   const nextExpiry = keepJob ? row.job_expires_at : 0;
@@ -1425,10 +1440,11 @@ function validateCompleteModels(models, job) {
   if (!Array.isArray(models)) throw new Error("Incomplete entry-list snapshot.");
   const ids = /* @__PURE__ */ new Set();
   for (const model of models) {
-    if (typeof model.id !== "string" || !model.id || ids.has(model.id) || model.week < job.window_start || model.week >= job.window_end || !Array.isArray(model.main) || !Array.isArray(model.qualifying)) {
+    const key = model.id + ":" + model.week;
+    if (typeof model.id !== "string" || !model.id || ids.has(key) || model.week < job.window_start || model.week >= job.window_end || !Array.isArray(model.main) || !Array.isArray(model.qualifying)) {
       throw new Error("Invalid entry-list snapshot.");
     }
-    ids.add(model.id);
+    ids.add(key);
   }
 }
 async function advanceStoredRefresh(env) {
@@ -1440,7 +1456,7 @@ async function advanceStoredRefresh(env) {
   try {
     const fresh = createEntryJob(now);
     let job = claimed.job && claimed.job_expires_at > now ? JSON.parse(claimed.job) : fresh;
-    if (job.window_start !== fresh.window_start) job = fresh;
+    if (job.window_start !== fresh.window_start || job.window_end !== fresh.window_end) job = fresh;
     const result = await advanceEntryJob(job, collectionIO(env));
     if (result.done) {
       validateCompleteModels(result.models, result.job);
@@ -1470,7 +1486,21 @@ async function advanceStoredRefresh(env) {
 async function entryListResponse(request, env, headers) {
   const json3 = (data, status = 200) => Response.json(data, { status, headers });
   if (!env.ENTRY_LISTS_DB) return json3({ error: "Shared saving is not configured. Add the ENTRY_LISTS_DB D1 binding." }, 503);
-  const responseState = (state) => new URL(request.url).searchParams.get("history") === "1" ? includeLegacyHistory(env.ENTRY_LISTS_DB, state) : state;
+  const params = new URL(request.url).searchParams;
+  const responseState = (state) => {
+    const snapshot3 = state.snapshot;
+    if (params.get("current") !== "1" && snapshot3?.window_start && snapshot3.window_end) {
+      const start = addDays(snapshot3.window_end, -28);
+      if (start > snapshot3.window_start) {
+        state = { ...state, snapshot: {
+          ...snapshot3,
+          window_start: start,
+          models: snapshot3.models.filter((model) => model.week >= start)
+        } };
+      }
+    }
+    return params.get("history") === "1" ? includeLegacyHistory(env.ENTRY_LISTS_DB, state) : state;
+  };
   try {
     if (request.method === "GET") return json3(await responseState(publicState(await readState(env.ENTRY_LISTS_DB))));
     const result = await advanceStoredRefresh(env);
@@ -1487,7 +1517,8 @@ async function scheduledEntryRefresh(env) {
   try {
     const row = await pruneExpiredEntryData(env.ENTRY_LISTS_DB);
     const snapshot3 = row.snapshot ? JSON.parse(row.snapshot) : null;
-    if (row.job || (!snapshot3 || createEntryJob(Date.parse(snapshot3.fetched_at)).window_start !== createEntryJob().window_start || Date.now() - Date.parse(snapshot3.fetched_at || snapshot3.saved_at) >= AUTO_REFRESH)) {
+    const current = createEntryJob(), collected = snapshot3 ? createEntryJob(Date.parse(snapshot3.fetched_at)) : null;
+    if (row.job || (!collected || collected.window_start !== current.window_start || collected.window_end !== current.window_end || Date.now() - Date.parse(snapshot3.fetched_at || snapshot3.saved_at) >= AUTO_REFRESH)) {
       if (row.next_refresh_at <= Date.now() || row.job) await advanceStoredRefresh(env);
     }
   } catch {
@@ -2123,6 +2154,7 @@ function tournament(item) {
     city: item.city || "",
     surface: item.surface || item.surfaceType || item.surfaceCode || "",
     ...item.inOutdoor ? { inOutdoor: item.inOutdoor } : {},
+    ...typeof item.status === "string" && item.status ? { status: item.status } : {},
     country: item.country || "",
     countryCode: item.countryCode || item.hostCountryCode || "",
     singlesDrawSize: item.singlesDrawSize ?? 0
@@ -4254,9 +4286,11 @@ function normalizeItfCalendarPage(page, job) {
       endDate,
       surface: text2(item.surfaceDesc || item.surface, 30),
       country: text2(item.hostNationCode || item.countryCode, 3).toUpperCase(),
+      ...item.category ? { category: text2(item.category) } : {},
+      ...item.hostNation ? { hostNation: text2(item.hostNation) } : {},
       ...typeof item.tournamentLink === "string" && item.tournamentLink.startsWith("/en/tournament/") ? { tournamentLink: item.tournamentLink } : {},
       ...item.indoorOrOutDoor === "Indoor" ? { indoor: true } : {},
-      .../\bCN\b|cancel/i.test(status) ? { cancelled: true } : {},
+      .../\bCN\b|cancel|postponed/i.test(status) ? { cancelled: true } : {},
       .../multi[- ]week/i.test(`${item.category || ""} ${name}`) ? { multiweek: true } : {}
     };
   });
@@ -4470,7 +4504,7 @@ async function browserTournamentData(browser, operation, parameters, now, attemp
 }
 async function advanceCalendar(db, fetcher, job, slot, now, env, attempts) {
   const year = Number(slot.day.slice(0, 4));
-  const state = job || { from: `${year}-01-01`, to: `${year + 1}-12-31`, offset: 0, items: [] };
+  const state = job || { from: addDays(`${year}-01-01`, -45), to: `${year + 1}-12-31`, offset: 0, items: [] };
   const parameters = {
     circuitCode: "WT",
     searchString: "",

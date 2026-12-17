@@ -13,7 +13,9 @@ def shared_wta_snapshot(resource: str, *, week: str | None = None) -> dict:
     origin = os.environ.get("WTARG_SHARED_WTA_ORIGIN", "").rstrip("/")
     if not origin:
         return {}
-    endpoint = {"calendar": "/data/wta-calendar", "rankings": "/data/rankings"}[resource]
+    endpoint = {
+        "calendar": "/data/wta-calendar", "rankings": "/data/rankings", "entries": "/entry-lists?current=1",
+    }[resource]
     if week is not None:
         endpoint += "/" + week
     try:

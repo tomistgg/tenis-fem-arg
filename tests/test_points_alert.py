@@ -1,16 +1,42 @@
 import csv
 import json
 import shutil
+import sqlite3
+from contextlib import closing
 from datetime import date
 
 import pytest
 
 from cloudflare.collector_client import CollectorClient
 from cloudflare.points_alert import accepted_points_alert, compare_points
+from cloudflare.points_matches import refresh_matches
 from cloudflare.points_publication import prepare_points
 from generate_run_report import render_email_markdown
 
 pytestmark = pytest.mark.skipif(shutil.which("node") is None, reason="Node.js unavailable")
+
+
+def test_points_archive_calendar_reads_only_cloudflare(monkeypatch, tmp_path):
+    seen = []
+
+    class Client:
+        def call(self, method, path, *, public):
+            assert (method, public) == ("GET", True)
+            seen.append(path)
+            version = 2 if path == "/data/wta-calendar" else 1
+            return {"snapshot": {"schema_version": version, "from": "2025-11-17", "to": "2027-12-31", "items": [
+                {"key": "itf:w-itf-arg-2027-001", "tournamentGroup": {"id": 100, "name": "EXAMPLE"},
+                 "year": 2027, "startDate": "2027-01-04", "endDate": "2027-01-10"},
+            ]}}
+
+    monkeypatch.setattr("requests.Session.get", lambda *args, **kwargs: pytest.fail("The WTA calendar was fetched"))
+    monkeypatch.setattr("selenium.webdriver.Chrome", lambda *args, **kwargs: pytest.fail("ITF was fetched"))
+    archive = tmp_path / "matches.sqlite"
+    with closing(sqlite3.connect(archive)) as db:
+        db.execute("CREATE TABLE wtarg_match_archive (end_date TEXT)")
+    assert refresh_matches(archive, date(2026, 12, 14), date(2026, 12, 21), Client(),
+                           retain_from=date(2025, 11, 17)) == []
+    assert seen == ["/data/wta-calendar", "/wtarg/v1/itf-calendar"]
 
 
 def test_accepted_rankings_report_all_differences_and_new_rule_adjustments(tmp_path, monkeypatch):

@@ -228,6 +228,7 @@ def get_shared_wta_calendar(
     attempt is also recorded by run ID so the pipeline does not hammer the same
     endpoint repeatedly during that execution.
     """
+    shared_only = os.getenv("WTARG_SHARED_CALENDARS_ONLY") == "1"
     default_from, default_to = canonical_wta_calendar_range()
     requested_from = str(from_date or default_from)[:10]
     requested_to = str(to_date or default_to)[:10]
@@ -274,11 +275,13 @@ def get_shared_wta_calendar(
         shared_items = [item for item in shared["items"] if isinstance(item, dict)
                         and fetch_from <= str(item.get("startDate") or "")[:10] <= fetch_to]
     try:
+        if shared_items is None and shared_only:
+            raise ValueError("The saved Cloudflare WTA calendar does not cover the requested date range.")
         items = shared_items if shared_items is not None else _fetch_calendar_once(fetch_from, fetch_to, component)
     except Exception as exc:
         payload = _record_failed_attempt(payload, fetch_from, fetch_to)
         cached_items = payload.get("items") if isinstance(payload.get("items"), list) else []
-        if cached_items:
+        if cached_items and (not shared_only or _payload_covers(payload, requested_from, requested_to)):
             if not isinstance(exc, PipelineError):
                 report_run_issue(
                     component,

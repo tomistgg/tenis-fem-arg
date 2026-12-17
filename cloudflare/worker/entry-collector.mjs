@@ -13,8 +13,8 @@ export function createEntryJob(nowMs = Date.now()) {
         timeZone: "Europe/Madrid", year: "numeric", month: "2-digit", day: "2-digit",
     }).formatToParts(new Date(nowMs)).map(part => [part.type, part.value]));
     const today = `${parts.year}-${parts.month}-${parts.day}`;
-    const start = addDays(monday(today), 7);
-    return { started_at: new Date(nowMs).toISOString(), today, window_start: start, window_end: addDays(start, 28),
+    const currentWeek = monday(today), start = today === currentWeek ? currentWeek : addDays(currentWeek, 7);
+    return { started_at: new Date(nowMs).toISOString(), today, window_start: start, window_end: addDays(currentWeek, 35),
         stage: "calendar", progress: "Loading WTA calendar…", calendar_page: 0, calendar_count: 0,
         calendar_total: null, tournaments: [], entry_index: 0, models: [], ranking_dates: [], ranking_index: 0,
         ranking_page: 0, ranking_rows: [], ranking_total: null };
@@ -87,13 +87,19 @@ export async function parseWorkerEntryList(html, tournament) {
     const start = String(event?.startDate || tournament.startDate).slice(0, 10);
     if (!validDate(start)) throw new Error("WTA returned an invalid tournament date.");
     const listed = events.find(item => String(item["@id"]).includes("player-list") && Array.isArray(item.subEvent));
-    const verified = {};
-    for (const [tab, key] of [["Singles", "main"], ["Qualifying", "qualifying"]]) {
+    const count = tab => {
         const section = listed?.subEvent.find(item => String(item?.name || "").toLowerCase().includes(tab.toLowerCase()));
-        if (lists[tab].size && Array.isArray(section?.performer) && section.performer.length === lists[tab].size) verified[key] = true;
+        return Array.isArray(section?.performer) ? section.performer.length : null;
+    };
+    const verified = {}, complete = {};
+    const singlesCount = count("Singles"), qualCount = count("Qualifying");
+    const combined = lists.Qualifying.size && qualCount === null && singlesCount === lists.Singles.size + lists.Qualifying.size;
+    for (const [size, expected, key] of [[lists.Singles.size, singlesCount, "main"], [lists.Qualifying.size, qualCount, "qualifying"]]) {
+        if (size && expected === size) verified[key] = true;
+        if (size && (expected === size || expected === null || combined)) complete[key] = true;
     }
     return { main: [...lists.Singles.values()], qualifying: [...lists.Qualifying.values()], start,
-        name: event?.name || tournament.title || tournament.tournamentGroup.name, verified };
+        name: event?.name || tournament.title || tournament.tournamentGroup.name, verified, complete };
 }
 
 function calendarTournament(tournament, job) {
@@ -144,7 +150,7 @@ function applyRankings(job, date, rows) {
 
 async function applyProjectedSeeds(job, io) {
     if (!job.models.some(model => model.main.length || model.qualifying.length)) return;
-    // The entry-list window begins next week, so its projected seeds share one accepted ranking.
+    // Projected seeds for the entry-list window share one accepted ranking.
     const week = monday(job.today);
     const rows = await io.loadRankings(week) || await io.loadRankings(addDays(week, -7));
     if (!rows) return;
@@ -204,7 +210,15 @@ export async function advanceEntryJob(job, io) {
                 continue;
             }
             const path = `/site/tournaments/${group.id}/${slug(group.name)}/${tournament.year}/player-list`;
-            const parsed = await parseWorkerEntryList(await io.fetchHTML(path), tournament);
+            let parsed;
+            try {
+                parsed = await parseWorkerEntryList(await io.fetchHTML(path), tournament);
+            } catch (error) {
+                if (tournament.week !== job.today) throw error;
+                // A missing Monday roster must not delay the four upcoming weeks.
+                job.entry_index++;
+                return { job, done: false };
+            }
             requests++;
             const edition = /#\s*(\S+)/.exec(group.name)?.[1];
             const label = tournament.level + " " + titleCase(tournament.city || group.name) + (edition ? " " + edition : "");
@@ -212,7 +226,7 @@ export async function advanceEntryJob(job, io) {
                 wta_id: String(group.id), year: Number(tournament.year), level: tournament.level, country: tournament.country || "",
                 ...(tournament.surface ? { surface: tournament.surface } : {}),
                 ...(tournament.countryCode ? { countryCode: tournament.countryCode } : {}),
-                player_list_path: path.slice(5), verified: parsed.verified,
+                player_list_path: path.slice(5), verified: parsed.verified, complete: parsed.complete,
                 dates: rankingDates(parsed.start, job.today), main: parsed.main, qualifying: parsed.qualifying });
             job.entry_index++;
             job.progress = `Loading WTA entry lists (${job.entry_index}/${job.tournaments.length})…`;

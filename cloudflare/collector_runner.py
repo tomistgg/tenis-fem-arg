@@ -266,6 +266,8 @@ def run_pipeline(
         "WTARG_WTN_SCORES_MANAGED": "1" if client.wtn_scores_managed else "0",
         "WTARG_RANKING_STRENGTH_ENABLED": "1" if client.ranking_strength_enabled else "0",
         "WTARG_SHARED_WTA_ORIGIN": client.origin,
+        "WTARG_SHARED_CALENDARS_ONLY": "1",
+        "WTARG_SHARED_WTA_ENTRIES_ONLY": "1",
         "WTARG_SHARED_RANKINGS_ONLY": "1" if repair_keys is None else "0",
         RETRIES_ENV: str(work / RETRIES_FILENAME),
         "WTARG_RUN_TIMEOUT_SECONDS": "6000", "WTARG_SITE_BUILD_TIMEOUT_SECONDS": "900",

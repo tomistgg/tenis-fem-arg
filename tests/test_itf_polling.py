@@ -13,6 +13,7 @@ import itf_drawsheet_cache
 import main
 import site_renderer
 import utils
+import wta
 from cloudflare.tournament_result_retries import RETRIES_ENV, load_result_retries
 from data_quality import QualityPolicyModel, _validate_freshness
 from lazy_browser import LazyBrowserSession
@@ -346,6 +347,50 @@ def test_managed_itf_entries_reuse_worker_lists_and_keep_saved_data_on_failure(m
     snapshot["snapshot"] = None
     _, unavailable = main.process_tournaments(None, groups, {start: "Week"}, updated, force_itf_acceptance=True)
     assert [row["player_id"] for row in unavailable[key]] == ["8003", "8002"]
+
+
+def test_cloudflare_wta_entries_report_withdrawals_without_scraping(monkeypatch, tmp_path):
+    from generate_run_report import compute_report
+
+    start = "2026-08-03"
+    key = "https://www.wtatennis.com/tournaments/123/example/2026/player-list"
+    old = {"player_id": "1", "name": "Ana Uno", "country": "ARG", "type": "MAIN", "pos": "1", "rank": "100"}
+    qualifier = {**old, "player_id": "3", "name": "Ana Tres", "type": "QUAL"}
+    feed = {"schema_version": 1, "fetched_at": "2026-08-03T08:00:00Z", "models": [{
+        "wta_id": "123", "year": 2026, "week": start, "complete": {"main": True},
+        "main": [{"id": "2", "name": "Ana Dos", "country": "ARG", "rank": 90}],
+        "qualifying": [{"id": "4", "name": "Ana Cuatro", "country": "ARG", "rank": 110}],
+    }]}
+    monkeypatch.setenv("WTARG_SHARED_WTA_ENTRIES_ONLY", "1")
+    monkeypatch.setattr(wta, "shared_wta_snapshot", lambda resource: feed)
+    monkeypatch.setattr(main, "utc_now", lambda: datetime(2026, 8, 3, 10, tzinfo=UTC))
+    state = {}
+    monkeypatch.setattr(main, "_load_acceptance_state", lambda: state)
+    monkeypatch.setattr(main, "_save_acceptance_state", lambda state: None)
+    monkeypatch.setattr(main, "get_wta_rankings_cached", lambda *args, **kwargs: [])
+    monkeypatch.setattr(main, "scrape_tournament_players", lambda *args, **kwargs: pytest.fail("WTA was fetched again"))
+    groups = {"Week": {key: {"name": "WTA 125 Example", "startDate": start, "endDate": "2026-08-09"}}}
+    before = {key: [old, qualifier]}
+    _, after = main.process_tournaments(None, groups, {start: "Week"}, before.copy())
+    assert [row["player_id"] for row in after[key]] == ["2", "3"]
+    withdrawals = json.loads(main.Path(main.ENTRY_WITHDRAWALS_FILE).read_text(encoding="utf-8"))[key]["withdrawals"]
+    assert [(row["player_id"], row["date"]) for row in withdrawals] == [("1", start)]
+
+    for label, cache in (("before", before), ("after", after)):
+        directory = tmp_path / label
+        directory.mkdir()
+        (directory / "entry_lists_cache.json").write_text(json.dumps(cache), encoding="utf-8")
+    report = compute_report(tmp_path / "before", tmp_path / "after", sync_identities=False, today=date(2026, 8, 3))
+    assert report["withdrawals"][0]["players"] == ["ANA UNO"]
+
+    feed["fetched_at"] = "2026-08-03T07:00:00Z"
+    feed["models"][0]["main"] = [{"id": "1", "name": "Ana Uno", "country": "ARG", "rank": 100}]
+    _, older = main.process_tournaments(None, groups, {start: "Week"}, after.copy())
+    assert [row["player_id"] for row in older[key]] == ["2", "3"]
+
+    feed["models"] = []
+    _, unavailable = main.process_tournaments(None, groups, {start: "Week"}, after.copy())
+    assert [row["player_id"] for row in unavailable[key]] == ["2", "3"]
 
 
 def test_current_week_acceptance_is_refetched_and_withdrawal_removed(monkeypatch):
@@ -1711,6 +1756,40 @@ def test_itf_calendar_fallback_does_not_renew_release_freshness(monkeypatch, tmp
     assert len(itf._fetch_itf_calendar_raw(None)) == 2
     assert utils.get_cache_file_meta(cache_path)["fetchedAt"] == clock["now"]
     assert "cache:itf_calendar_cache.json" in _validate_freshness(tmp_path, policy, date(2026, 8, 22))
+
+
+def test_cloudflare_itf_calendar_import_keeps_dates_and_rejects_partial_updates(monkeypatch, tmp_path):
+    cache_path = tmp_path / "itf_calendar_cache.json"
+    monkeypatch.setattr(itf, "ITF_CALENDAR_CACHE_FILE", str(cache_path))
+    monkeypatch.setattr(itf, "madrid_today", lambda: date(2026, 12, 17))
+    monkeypatch.setattr(itf, "utc_now", lambda: datetime(2026, 12, 17, 12, tzinfo=UTC))
+    monkeypatch.setattr(itf, "_itf_calendar_raw", None)
+    monkeypatch.setenv("WTARG_SHARED_CALENDARS_ONLY", "1")
+    monkeypatch.setattr(itf, "_fetch_itf_calendar_range", lambda *args, **kwargs: pytest.fail("ITF was fetched again"))
+    event = {"key": "itf:w-itf-arg-2027-001", "name": "W35 Buenos Aires", "level": "W35", "country": "ARG",
+             "startDate": "2027-04-05", "endDate": "2027-04-11", "surface": "Clay", "multiweek": True}
+    snapshot = {"schema_version": 1, "from": "2026-01-01", "to": "2027-12-31",
+                "fetched_at": "2026-12-17T10:00:00Z", "items": [event]}
+
+    def worker_get(method, path, *, public):
+        assert (method, path, public) == ("GET", "/wtarg/v1/itf-calendar", True)
+        return {"snapshot": snapshot}
+
+    meta = {}
+    monkeypatch.setattr(itf, "get_cache_file_meta", lambda path: meta)
+    monkeypatch.setattr(itf, "set_cache_file_meta", lambda path, **fields: meta.update(fields))
+    monkeypatch.setattr(itf, "collector_client", lambda: SimpleNamespace(call=worker_get))
+    itf.refresh_cloudflare_itf_calendar()
+    assert itf.get_full_itf_calendar(None)[0]["calendarKey"] == event["key"]
+    assert meta["fetchedAt"] == snapshot["fetched_at"]
+    saved = cache_path.read_bytes()
+    assert itf._load_itf_calendar_disk_cache()[0]["category"] == "ITF Womens Multi-Week Circuit"
+
+    snapshot["to"] = "2027-06-30"
+    snapshot["items"] = [{**event, "cancelled": True}]
+    itf.refresh_cloudflare_itf_calendar()
+    assert itf.get_full_itf_calendar(None)
+    assert cache_path.read_bytes() == saved
 
 
 def test_itf_calendar_missing_total_requires_a_finished_page(monkeypatch):

@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { decodeHTML } from "entities";
-import { monday } from "./entry-utils.mjs";
+import { addDays, monday } from "./entry-utils.mjs";
 import { createEntryJob } from "./entry-collector.mjs";
 
 const quoteSQL = value => "'" + value.replaceAll("'", "''") + "'";
@@ -12,6 +12,7 @@ const validDate = value => typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.te
 export function normalizeLegacyHistory(source, nowMs = Date.now()) {
     if (!Array.isArray(source)) throw new Error("Active history must be an array of tournament editions.");
     const window = createEntryJob(nowMs);
+    const publicStart = addDays(window.window_end, -28);
     const editions = new Set();
     return source.flatMap(record => {
         const tournamentId = record?.tournament_id;
@@ -21,7 +22,7 @@ export function normalizeLegacyHistory(source, nowMs = Date.now()) {
         const key = tournamentId + ":" + record.week;
         if (editions.has(key)) throw new Error("Repeated tournament edition: " + key);
         editions.add(key);
-        if (record.week < window.window_start || record.week >= window.window_end) return [];
+        if (record.week < publicStart || record.week >= window.window_end) return [];
         const occurrences = new Map();
         const events = record.rows.flatMap((row, index) => {
             const invalid = () => new Error(`Invalid active history row: ${key}[${index}]`);
