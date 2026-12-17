@@ -869,8 +869,8 @@ def test_deploy_promotion_falls_back_when_live_directory_is_locked(monkeypatch, 
     assert not (deploy_target / "obsolete.html").exists()
 
 
-@pytest.mark.parametrize("freshness_warning", [False, True])
-def test_degraded_refresh_validates_builds_and_promotes(tmp_path, monkeypatch, freshness_warning):
+@pytest.mark.parametrize("warning", ["provider", "freshness", "draw-size"])
+def test_refresh_validates_builds_and_promotes_with_nonblocking_status(tmp_path, monkeypatch, warning):
     project = tmp_path / "project"
     production = project / "data"
     production.mkdir(parents=True)
@@ -891,14 +891,16 @@ def test_degraded_refresh_validates_builds_and_promotes(tmp_path, monkeypatch, f
 
     def run_child(*args, **kwargs):
         calls.append("extract-transform")
-        if not freshness_warning:
-            monkeypatch.setenv("WTARG_RUN_STATUS_PATH", kwargs["env"]["WTARG_RUN_STATUS_PATH"])
+        monkeypatch.setenv("WTARG_RUN_STATUS_PATH", kwargs["env"]["WTARG_RUN_STATUS_PATH"])
+        if warning == "provider":
             record_run_issue("itf-loader", RuntimeError("draw unavailable"), severity="degraded")
+        elif warning == "draw-size":
+            record_run_issue("draw-sizes", RuntimeError("size unavailable"), severity="notice")
         return SimpleNamespace(returncode=0)
 
     def validate_dataset(path):
         calls.append("validate-data")
-        if freshness_warning:
+        if warning == "freshness":
             return {"quality_gate": {"freshness_warnings": ["Saved WTA rankings are over 14 days old"]}}
         return {"valid": True}
 
@@ -927,8 +929,13 @@ def test_degraded_refresh_validates_builds_and_promotes(tmp_path, monkeypatch, f
 
     assert result == 0
     latest_state = load_run_state(project / ".run_state" / "latest.json")
-    assert latest_state["status"] == "degraded"
-    assert latest_state["issues"][0]["component"] == ("wta-saved-data" if freshness_warning else "itf-loader")
+    if warning == "draw-size":
+        assert latest_state["status"] == "success"
+        assert latest_state["issues"] == []
+        assert latest_state["notices"][0]["component"] == "draw-sizes"
+    else:
+        assert latest_state["status"] == "degraded"
+        assert latest_state["issues"][0]["component"] == ("wta-saved-data" if warning == "freshness" else "itf-loader")
     assert latest_state["staging_retained"] is False
     assert not (project / ".run_staging" / "test-run").exists()
     assert [path.name for path in (project / ".run_state").iterdir()] == ["latest.json"]
