@@ -11,7 +11,7 @@ import requests
 from config import ITF_BASE_URL
 from itf_drawsheet_cache import cloudflare_drawsheet, get_cached_drawsheet, save_drawsheet
 from runtime_logging import get_logger
-from time_utils import madrid_today
+from time_utils import madrid_today, utc_now
 from utils import normalize_player_name
 
 logger = get_logger("draws")
@@ -918,6 +918,12 @@ def fetch_cloudflare_wta_draw(tournament_id, year, start_date, draw_type):
     return None
 
 
+def _record_wta_draw_source(tournament_id, year, start_date, draw_type, source):
+    if start_date and os.getenv("WTARG_CLOUDFLARE_PACING") == "1":
+        logger.info("WTA draw source %s/%s %s %s %s %s", tournament_id, year, str(start_date)[:10],
+                    draw_type, source, utc_now().isoformat(timespec="seconds"))
+
+
 def fetch_tournament_draws(tournament_url, year, start_date=None, draw_types=None, *, poll_early=False):
     tid = _extract_tournament_id(tournament_url)
     if not tid:
@@ -936,12 +942,15 @@ def fetch_tournament_draws(tournament_url, year, start_date=None, draw_types=Non
         draw = fetch_cloudflare_wta_draw(tid, year, start_date, dtype_code)
         if draw:
             draws[dtype_code] = draw
+            _record_wta_draw_source(tid, year, start_date, dtype_code, "cloudflare")
             continue
         pdf_bytes = fetch_draw_pdf_bytes(tid, year, dtype_code)
         if pdf_bytes:
             try:
                 draw_data = parse_draw_pdf(pdf_bytes)
                 draws[dtype_code] = draw_data
+                if draw_data and draw_data.get("players"):
+                    _record_wta_draw_source(tid, year, start_date, dtype_code, "pdf")
             except Exception as e:
                 logger.error(f"Error parsing {dtype_label} draw for {tid}: {e}")
 
@@ -959,6 +968,7 @@ def fetch_tournament_draws(tournament_url, year, start_date=None, draw_types=Non
                 f"({api_draw['draw_size']}-draw, {len(api_draw['matches'])} results)"
             )
             draws["MDS"] = api_draw
+            _record_wta_draw_source(tid, year, start_date, "MDS", "matches")
     elif "MDS" in requested_types and not draws.get("MDS", {}).get("players"):
         logger.debug(f"  [WTA API] Skipping matches fallback for {tid} before tournament start ({start_date})")
 

@@ -218,13 +218,15 @@ export async function scheduledWtaDrawSource(env, { now = Date.now(), fetcher = 
         return;
     }
     const saved = JSON.parse(row);
+    const first_seen_at = saved.first_seen_at || {};
     for (const [type, draw] of Object.entries(draws)) {
+        if (!Object.hasOwn(saved.draws, type)) first_seen_at[type] = fetchedAt;
         if (draw.matches.length >= (saved.draws[type]?.matches.length || 0)) saved.draws[type] = draw;
     }
     // Keep checking for newly published draw types until the edition ends.
     const complete = (Object.keys(saved.draws).length === Object.keys(TYPES).length || end < today) &&
         Object.values(saved.draws).every(draw => draw.complete);
-    const payload = JSON.stringify({ ...initial, draws: saved.draws, complete, saved_at: fetchedAt });
+    const payload = JSON.stringify({ ...initial, draws: saved.draws, complete, saved_at: fetchedAt, first_seen_at });
     await requireWtargStorage(db, env, storageCharge(Math.max(0, payloadBytes(payload) - payloadBytes(row))));
     await db.prepare("UPDATE wta_snapshots SET payload_json=?,expires_at=? WHERE kind=? AND scope=? AND fetched_at=?")
         .bind(payload, expires, KIND, key, fetchedAt).run();

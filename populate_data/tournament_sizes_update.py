@@ -30,10 +30,10 @@ if _REPO_ROOT not in sys.path:
 
 from cloudflare.itf_request_audit import audit_itf_browser, enable_itf_browser_audit
 from config import ITF_CALENDAR_CACHE_FILE
-from draws import fetch_cloudflare_wta_draw
+from draws import _parse_itf_draw, fetch_cloudflare_wta_draw
 from http_client import get_with_retry
 from itf import ITF_BASE_URL, ITF_CALENDAR_PAGE_URL, _is_cancelled_itf_calendar_item, get_itf_level
-from itf_drawsheet_cache import get_cached_drawsheet, save_drawsheet
+from itf_drawsheet_cache import cloudflare_drawsheet, get_cached_drawsheet, save_drawsheet
 from lazy_browser import LazyBrowserSession
 from pipeline_errors import SourceRequestError
 from run_state import report_run_issue
@@ -348,6 +348,22 @@ def fetch_wta_updates(from_date, to_date, desc_set, saved_size_aliases=None):
 # ── ITF ────────────────────────────────────────────────────────────────────────
 
 
+def _has_complete_itf_roster(data):
+    groups = data.get("koGroups") if isinstance(data, dict) else None
+    if not groups:
+        return False
+    try:
+        for group in groups:
+            draw = _parse_itf_draw({"koGroups": [group]}, include_all_players=True)
+            if not draw or not draw["players"] or len(draw["players"]) + len(draw["byes"]) != draw["draw_size"]:
+                return False
+            if any(not player["itf_id"].isdigit() for player in draw["players"]):
+                return False
+    except (AttributeError, KeyError, TypeError, ValueError):
+        return False
+    return True
+
+
 def itf_fetch_drawsheet(t_id, classification, week_number=0):
     t_id = _normalize_itf_tournament_id(t_id)
     if t_id is None:
@@ -357,6 +373,9 @@ def itf_fetch_drawsheet(t_id, classification, week_number=0):
     cached = get_cached_drawsheet(t_id, classification, week_number)
     if cached is not None:
         return cached
+    shared, _ = cloudflare_drawsheet(t_id, classification, week_number, fresh_only=True)
+    if _has_complete_itf_roster(shared):
+        return shared
     stale_cached = get_cached_drawsheet(
         t_id,
         classification,

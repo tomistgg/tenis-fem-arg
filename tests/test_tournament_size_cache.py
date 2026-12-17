@@ -11,6 +11,7 @@ from cloudflare.collector_runner import next_match_history_since
 from http_client import request_with_retry
 from populate_data import tournament_sizes_update
 from run_state import initialize_run_state, load_run_state
+from time_utils import utc_now
 
 
 def test_draw_lookup_range_is_last_and_current_week_on_monday():
@@ -278,6 +279,40 @@ def test_draw_size_refresh_requests_the_current_itf_host_directly(monkeypatch):
     monkeypatch.setattr(tournament_sizes_update, "save_drawsheet", lambda *args: None)
 
     assert tournament_sizes_update.itf_fetch_drawsheet("123", "M") == payload
+
+
+@pytest.mark.parametrize("variant", ["complete", "incomplete", "stale"])
+def test_draw_size_refresh_reuses_a_fresh_filled_worker_drawsheet(monkeypatch, variant):
+    use_worker = variant == "complete"
+    payload = _published_draw("800000001")
+    teams = payload["koGroups"][0]["rounds"][0]["matches"][0]["teams"]
+    if variant != "incomplete":
+        teams.append({"players": [{"playerId": "800000002"}]})
+    monkeypatch.setattr(tournament_sizes_update, "get_cached_drawsheet", lambda *args, **kwargs: None)
+    fresh_only_lookup = tournament_sizes_update.cloudflare_drawsheet.__wrapped__
+    monkeypatch.setattr(tournament_sizes_update, "cloudflare_drawsheet", fresh_only_lookup)
+    monkeypatch.setenv("WTARG_ITF_DRAW_SOURCE_ENABLED", "1")
+    monkeypatch.setattr(
+        "itf_drawsheet_cache.save_drawsheet", lambda *a, **k: pytest.fail("Worker size lookup cached data"),
+    )
+    stamp = utc_now() - timedelta(days=1 if variant == "stale" else 0)
+
+    def saved_draw(method, path):
+        assert (method, path) == ("GET", "/itf-drawsheet/123_Q_2")
+        return {"enabled": True, "retry": False, "data": payload, "fetched_at": stamp.isoformat()}
+
+    monkeypatch.setattr("cloudflare.provider_pacing.collector_client", lambda: SimpleNamespace(call=saved_draw))
+    official = {"koGroups": []}
+    calls = []
+
+    def direct_draw(url, **kwargs):
+        calls.append(kwargs["params"]["weekNumber"])
+        return SimpleNamespace(json=lambda: official)
+
+    monkeypatch.setattr(tournament_sizes_update, "get_with_retry", direct_draw)
+    monkeypatch.setattr(tournament_sizes_update, "save_drawsheet", lambda *_: None)
+    assert tournament_sizes_update.itf_fetch_drawsheet("123", "Q", 2) == (payload if use_worker else official)
+    assert calls == ([] if use_worker else [2])
 
 
 def test_new_itf_tournament_is_fetched_while_saved_neighbor_is_skipped(monkeypatch):
