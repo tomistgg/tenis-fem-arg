@@ -9,6 +9,7 @@ import { scheduledBjkcSource } from "./bjkc-source.mjs";
 import { scheduledItfProfiles } from "./itf-profile-source.mjs";
 import { refreshOrderOfPlay } from "./order-of-play-source.mjs";
 import { pruneSharedData } from "./shared-store.mjs";
+import { wtaIdsForItfPlayers } from "./wta-ranking-weeks.mjs";
 import worker from "./worker-source.mjs";
 
 const event = { tournamentName: "W35 Nuevo", tournamentKey: "W-ITF-ARG-2026-004", category: "W35",
@@ -204,6 +205,29 @@ test("the Browser Run calendar survives cleanup and checks three Madrid morning 
     assert.equal(attempts.length, calls.length);
     assert.ok(attempts.every(record => record.transport === "browser" && record.outcome === "http_success"));
     assert.equal((await read("itf-calendar", env)).fetched_at, "2026-11-08T11:01:00.000Z");
+});
+
+test("ITF-to-WTA identity mapping reads only the requested players", async t => {
+    const { db } = await setup(t);
+    await db.prepare(`WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<256)
+        INSERT INTO wtarg_players(player_key,display_name,name_key,updated_at)
+        SELECT i,'Player '||i,'player '||i,'2026-11-01' FROM n`).run();
+    await db.prepare(`INSERT INTO wtarg_player_ids(source,source_id,player_key,is_primary)
+        SELECT 'itf','800'||player_key,player_key,1 FROM wtarg_players
+        UNION ALL SELECT 'wta',player_key,player_key,1 FROM wtarg_players WHERE player_key<>'3'
+        UNION ALL SELECT 'wta','9001','1',0`).run();
+    let rowsRead;
+    const metered = { prepare: query => ({ bind: (...params) => ({
+        async all() {
+            const result = await db.prepare(query).bind(...params).all();
+            rowsRead = result.meta.rows_read;
+            return result;
+        },
+    }) }) };
+
+    const mapped = await wtaIdsForItfPlayers(metered, ["8001", "8002", "8001", "8003", "8009000"]);
+    assert.deepEqual(mapped, new Map([["8001", "1"], ["8002", "2"]]));
+    assert.ok(rowsRead <= 12, `read ${rowsRead} rows for four distinct IDs`);
 });
 
 test("acceptance lists warm up once, then use Madrid slots and the Wednesday withdrawals boundary", async t => {
