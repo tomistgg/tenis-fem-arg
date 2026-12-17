@@ -285,6 +285,29 @@ test("scheduled claims adopt a legacy queue and enforce a two-hour provider-star
     assert.notEqual((await f.claim(now + 2 * 60 * 60 * 1000)).jobId, lease.jobId);
 });
 
+test("GitHub hands off ITF entries after the Worker's first accepted queue finishes", async t => {
+    const f = await setup(t);
+    f.env.WTARG_ITF_ENTRIES_ENABLED = "true";
+    const first = await f.call("claim", { itfOnly: true });
+    assert.equal(first.status, 200);
+    assert.equal(first.data.itfEntriesManaged, false);
+    await f.call("finish", { ...first.data, state: "failed" }, now + 1000);
+
+    await f.db.prepare(`INSERT INTO wta_refresh_state(kind,scope,last_success_at,job_json)
+        VALUES('wtarg:itf_entries_live','global',?,?)`)
+        .bind(new Date(now).toISOString(), json({ slot: "2026-11-08-manual", queue: [{}] })).run();
+    const warmup = await f.call("claim", { itfOnly: true }, now + 2000);
+    assert.equal(warmup.status, 200);
+    assert.equal(warmup.data.itfEntriesManaged, false);
+    await f.call("finish", { ...warmup.data, state: "failed" }, now + 3000);
+
+    await f.db.prepare(`UPDATE wta_refresh_state SET job_json=json_set(job_json,'$.queue',NULL)
+        WHERE kind='wtarg:itf_entries_live'`).run();
+    const ready = await f.call("claim", { itfOnly: true }, now + 4000);
+    assert.equal(ready.status, 200);
+    assert.equal(ready.data.itfEntriesManaged, true);
+});
+
 test("a website-only publication keeps the provider schedule and cannot reserve a provider call", async t => {
     const f = await setup(t), earlier = await f.claim();
     assert.equal((await f.call("claim", { websiteOnly: true }, now + 500)).data.jobId, null);

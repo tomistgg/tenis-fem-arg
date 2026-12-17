@@ -56,7 +56,7 @@ using the existing Pages archive for older weeks.
 | WTA entry lists and changes | Shared Cloudflare refresh every 30 minutes. WTARG can show verified pre-draw withdrawals from that snapshot alongside its saved records. |
 | WTA calendar and changes | Cloudflare refreshes at 10:00 and 20:00 Madrid time. The native collector combines it with WTARG's ITF and manual calendar data. |
 | ITF match history and singles draws | The Cloudflare queue starts at :15 and :45 every Madrid hour when enabled. Each valid drawsheet stays fresh for one hour, including unchanged responses. The native collector reuses the same saved drawsheet for history and brackets. |
-| ITF acceptance lists and withdrawals | Native collector at 06:00, 08:00 and 10:00 Madrid time, with the existing Wednesday withdrawal boundary. |
+| ITF acceptance lists and withdrawals | Cloudflare Worker at 06:00, 08:00 and 10:00 Madrid time, with the existing Wednesday withdrawal boundary. The native collector imports accepted Worker lists into its saved data. |
 | ITF calendar and changes | Cloudflare Worker at 07:00, 09:00, 11:00, and 19:00 Madrid time. Publish the live calendar after validating every provider page. |
 | ITF player details | Native collector at 02:00 Madrid time with the existing profile retry rules. |
 | Singles WTN profiles | Part of the two-hour full cycle at :15 of even Madrid hours. Entry-list jobs can reuse published singles WTN values without requesting player profiles. |
@@ -110,6 +110,12 @@ The scheduled GitHub collector supplies the accepted baseline for the legacy col
 | `WTARG_ITF_CALENDAR_ENABLED=true` | Collect the official ITF calendar at **07:00, 09:00, 11:00, and 19:00 Madrid**. The Worker reads one page per invocation through Browser Run and publishes the calendar and three days of changes together. Eligible new tournaments can resolve their event IDs and enter the existing ITF draw queue. |
 | `WTARG_ITF_ENTRIES_ENABLED=true` | Collect eligible ITF entries at **06:00, 08:00, and 10:00 Madrid**. Share the existing ITF pacing gate, stop at draw publication, and use the official dated withdrawals and existing Wednesday cutoff. |
 | `WTARG_WTA_DRAW_SOURCE_ENABLED=true` | Check official WTA draw pages every **30 minutes**. Serve qualifying, main singles and doubles brackets directly once the published draw structure validates. The saved PDF bracket is available when a live draw cannot be validated. |
+
+The Worker warms up acceptance lists once when enabled. After it publishes a valid list and finishes
+the initial queue, GitHub imports the saved Worker observations for the native entry lists, withdrawals,
+and seeding. An unavailable or unchanged Worker observation keeps the existing native list.
+An unexpected HTML response gets one Browser Run retry after the shared cooldown. Explicit HTTP 403
+and 429 responses use the existing backoff.
 
 When the Worker enables the WTA draw source, the native collector reuses its verified saved brackets
 before requesting a PDF. Keep the PDF fallback until the live Worker matches qualifying and main

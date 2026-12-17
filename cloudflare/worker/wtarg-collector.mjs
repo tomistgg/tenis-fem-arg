@@ -2,6 +2,7 @@ import { acceptedWtargManifest, validWtargManifest, validateWtargResourceBacking
 import { applyDelta, rollbackDelta, deltaJournal, deltaSummary } from "./wtarg-delta.mjs";
 import { payloadBytes, storageCharge, wtargStorage, requireWtargStorage } from "./wtarg-storage.mjs";
 import { itfDrawSourceEnabled, readItfDrawSource } from "./itf-draw-source.mjs";
+import { ITF_LIVE_ENTRIES, itfEntriesEnabled } from "./itf-calendar-entries.mjs";
 import { saveNativeItfAudit } from "./itf-request-audit.mjs";
 import { readOrderOfPlay, saveOrderOfPlay } from "./order-of-play-store.mjs";
 import { rankingStrengthEnabled } from "./tournament-strength-store.mjs";
@@ -262,6 +263,10 @@ async function claim(db, env, body, now) {
     if (startsFullCollection && gate.not_before > now) {
         return { jobId: null, nextCollectionAt: gate.not_before, sourceManifest: null };
     }
+    const itfEntriesManaged = itfEntriesEnabled(env) && Boolean(await db.prepare(
+        `SELECT last_success_at FROM wta_refresh_state WHERE kind=? AND scope='global'
+         AND (json_extract(job_json,'$.queue') IS NULL OR json_extract(job_json,'$.slot') NOT LIKE '%-manual')`
+    ).bind(ITF_LIVE_ENTRIES).first("last_success_at"));
     const jobId = repairing ? old.jobId : row.status === "queued" && old.jobId ? old.jobId : crypto.randomUUID();
     const token = crypto.randomUUID();
     const next = repairing ? { ...old, phase: "repairing", progress: "Restoring an interrupted normalized update." }
@@ -286,6 +291,7 @@ async function claim(db, env, body, now) {
         staticHistorySupported: true,
         itfEntrySummariesSupported: true,
         itfDrawSourceEnabled: itfDrawSourceEnabled(env),
+        itfEntriesManaged,
         wtaHistoryManaged: env.WTARG_WTA_HISTORY_MANAGED === "true",
         bjkcSourceEnabled: env.WTARG_BJKC_SOURCE_ENABLED === "true",
         wtaDrawSourceEnabled: env.WTARG_WTA_DRAW_SOURCE_ENABLED === "true",

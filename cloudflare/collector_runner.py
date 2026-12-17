@@ -260,6 +260,7 @@ def run_pipeline(
         "WTARG_COLLECTOR_JOB_ID": client.job_id, "WTARG_COLLECTOR_LEASE_TOKEN": client.lease_token,
         "WTARG_WTN_PENDING_PATH": str(PENDING), "WTARG_CLOUDFLARE_PACING": "1",
         "WTARG_ITF_DRAW_SOURCE_ENABLED": "1" if client.itf_draw_source_enabled else "0",
+        "WTARG_ITF_ENTRIES_MANAGED": "1" if client.itf_entries_managed else "0",
         "WTARG_WTA_HISTORY_MANAGED": "1" if client.wta_history_managed else "0",
         "WTARG_WTA_DRAW_SOURCE_ENABLED": "1" if client.wta_draw_source_enabled else "0",
         "WTARG_WTN_SCORES_MANAGED": "1" if client.wtn_scores_managed else "0",

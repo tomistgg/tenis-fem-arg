@@ -84,6 +84,7 @@ from itf import (
     get_itf_level,
     get_itf_players,
     parse_itf_entry_list,
+    read_cloudflare_itf_entries,
 )
 from itf_drawsheet_cache import (
     tournament_draw_codes_with_definitive_no_nationality,
@@ -1293,6 +1294,11 @@ def process_tournaments(
     today_str = _now.strftime("%Y-%m-%d")
     _past_noon_spain = _now.hour >= 12
     cloudflare_collection = os.getenv("WTARG_CLOUDFLARE_PACING") == "1"
+    worker_entries = (
+        read_cloudflare_itf_entries(_utc_now)
+        if cloudflare_collection and os.getenv("WTARG_ITF_ENTRIES_MANAGED") == "1"
+        else None
+    )
     itf_poll_slot = None
     if scheduled_itf_entry_hour is not None:
         itf_poll_slot = f"{today_str}T{scheduled_itf_entry_hour:02d}:00"
@@ -1517,7 +1523,22 @@ def process_tournaments(
                     deadline is not None and today_str >= deadline.isoformat()
                     and withdrawal_state.get(key, {}).get("last_checked_date") != today_str
                 )
-                if use_saved_itf_entries:
+                worker_model = None
+                observed_date = today_str
+                worker_withdrawals = None
+                if worker_entries is not None:
+                    poll_due = False
+                    if observation := worker_entries.get(store_key):
+                        fetched_at, worker_model = observation
+                        worker_day = fetched_at.astimezone(MADRID).date().isoformat()
+                        version = fetched_at.isoformat()
+                        last_version = state_entry.get("last_worker_fetch") or ""
+                        if force_itf_acceptance:
+                            poll_due = worker_day == today_str and version >= last_version
+                        else:
+                            last_day = state_entry.get("last_fetched_date") or ""
+                            poll_due = worker_day >= last_day and version > last_version
+                elif use_saved_itf_entries:
                     poll_due = False
                 elif cloudflare_collection or scheduled_itf_entry_hour is not None:
                     last_poll_slot = state_entry.get("last_cloudflare_poll_slot") or ""
@@ -1543,31 +1564,47 @@ def process_tournaments(
                     tourney_players_list = list(cached_players)
                 elif argless_entry_closed:
                     tourney_players_list = list(cached_players)
-                elif not force_itf_acceptance and not poll_due:
+                elif not poll_due and (worker_entries is not None or not force_itf_acceptance):
                     logger.debug(f"  Using saved ITF acceptance list outside its next polling window: {t_name}")
                     tourney_players_list = list(cached_players)
                 elif not list_available:
                     # Entry list not published yet (before Friday 3 weeks prior)
                     tourney_players_list = list(cached_players)
                 else:
-                    itf_entries = get_itf_players(key, driver, has_saved_list=bool(cached_players))
-                    try:
-                        fresh_players = parse_itf_entry_list(itf_entries)
-                    except (AttributeError, KeyError, TypeError, ValueError) as exc:
-                        logger.error(f"Error parsing ITF acceptance list for {key}: {exc}")
-                        itf_entries = []
+                    if worker_model is not None:
+                        observed_date = worker_day
+                        profile_urls = {
+                            p.get("player_id"): p["profile_url"] for p in cached_players if p.get("profile_url")
+                        }
+                        for player in worker_model["players"]:
+                            if player.get("type") in worker_model["sections"]:
+                                accepted = dict(player)
+                                if profile_url := profile_urls.get(player.get("player_id")):
+                                    accepted["profile_url"] = profile_url
+                                fresh_players.append(accepted)
+                        worker_withdrawals = worker_model["withdrawals"]
+                    else:
+                        itf_entries = get_itf_players(key, driver, has_saved_list=bool(cached_players))
+                        try:
+                            fresh_players = parse_itf_entry_list(itf_entries)
+                        except (AttributeError, KeyError, TypeError, ValueError) as exc:
+                            logger.error(f"Error parsing ITF acceptance list for {key}: {exc}")
+                            itf_entries = []
                     if fresh_players and fresh_itf_entry_lists is not None:
                         fresh_itf_entry_lists[key] = copy.deepcopy(fresh_players)
                     # Record attempts so each daily polling window runs once, even without changes.
                     state_entry = acceptance_state.setdefault(store_key, {})
-                    if itf_poll_slot and state_entry.get("last_cloudflare_poll_slot") != itf_poll_slot:
+                    if worker_model is not None:
+                        state_entry["last_worker_fetch"] = fetched_at.isoformat()
+                        acceptance_state_dirty = True
+                    elif itf_poll_slot and state_entry.get("last_cloudflare_poll_slot") != itf_poll_slot:
                         state_entry["last_cloudflare_poll_slot"] = itf_poll_slot
                         acceptance_state_dirty = True
-                    if state_entry.get("last_fetched_date") != today_str:
-                        state_entry["last_fetched_date"] = today_str
+                    if state_entry.get("last_fetched_date") != observed_date:
+                        state_entry["last_fetched_date"] = observed_date
                         acceptance_state_dirty = True
                     if (
-                        _past_noon_spain
+                        worker_model is None and _past_noon_spain
                         and state_entry.get("last_fetched_midday_date") != today_str
                     ):
                         state_entry["last_fetched_midday_date"] = today_str
@@ -1586,7 +1623,7 @@ def process_tournaments(
 
                 record_itf_withdrawals(
                     withdrawal_state, key, cached_players, fresh_players, itf_entries,
-                    start_date_str, today_str,
+                    start_date_str, observed_date, worker_withdrawals=worker_withdrawals,
                 )
 
                 # Preserve the saved cache when ITF returns nothing. We still

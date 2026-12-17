@@ -206,21 +206,24 @@ test("the Browser Run calendar survives cleanup and checks three Madrid morning 
     assert.equal((await read("itf-calendar", env)).fetched_at, "2026-11-08T11:01:00.000Z");
 });
 
-test("acceptance lists use Madrid slots and the existing Wednesday withdrawals boundary", async t => {
+test("acceptance lists warm up once, then use Madrid slots and the Wednesday withdrawals boundary", async t => {
     const { env, db } = await setup(t);
     await db.prepare(`INSERT INTO wtarg_tournaments(tournament_key,source,name,start_date,end_date,category,updated_at)
         VALUES('test','itf','W35 Nuevo','2026-11-09','2026-11-15','W35','2026-11-01')`).run();
     await db.prepare("INSERT INTO wtarg_tournament_sources(source,source_event_key,tournament_key) VALUES('itf',?,'test')")
         .bind("w-itf-arg-2026-004").run();
     t.mock.method(Date, "now", () => Date.parse("2026-11-08T07:00:00Z"));
-    const advance = (when, fetcher) => scheduledItfCalendarEntries(env, { now: Date.parse(when), fetcher });
+    const attempts = [];
+    const advance = (when, fetcher) => scheduledItfCalendarEntries(env, { now: Date.parse(when), fetcher, attempts });
+    await advance("2026-11-08T04:50:00Z", async () => acceptance("27 Oct 2026"));
     await advance("2026-11-08T04:59:00Z", () => assert.fail("Before the Madrid slot"));
     await advance("2026-11-08T05:00:00Z", async url => {
         assert.equal(url.pathname.split("/").at(-1), "GetAcceptanceList");
         return acceptance("27 Oct 2026");
     });
-    const [{ deadline, withdrawals, players }] = (await read("itf-entries", env)).models;
+    const [{ deadline, withdrawals, players, fetched_at }] = (await read("itf-entries", env)).models;
     assert.equal(deadline, "2026-10-28");
+    assert.equal(fetched_at, "2026-11-08T05:00:00.000Z");
     assert.deepEqual(withdrawals, []);
     assert.equal(players[0].player_id, "800");
     assert.equal(players[1].name, "(Special Exempt)");
@@ -228,8 +231,24 @@ test("acceptance lists use Madrid slots and the existing Wednesday withdrawals b
     await advance("2026-11-08T07:00:00Z", async () => acceptance());
     assert.equal((await read("itf-entries", env)).models[0].withdrawals[0].date, "2026-11-04");
     const prior = await read("itf-entries", env);
+    let browserCalls = 0;
+    env.ITF_BROWSER = { async script(code) {
+        browserCalls++;
+        assert.match(code, /GetAcceptanceList\?tournamentKey=w-itf-arg-2026-004/);
+        return Response.json({ result: { status: 200, contentType: "application/json", data: await acceptance().json() } });
+    } };
     await advance("2026-11-08T09:00:00Z", async () => blocked());
     assert.deepEqual(await read("itf-entries", env), prior);
+    await advance("2026-11-08T09:00:30Z", () => assert.fail("Wait for the shared cooldown"));
+    assert.equal(browserCalls, 0);
+    await advance("2026-11-08T09:01:00Z", () => assert.fail("Use Browser Run for the single retry"));
+    assert.equal(browserCalls, 1);
+    assert.equal(attempts.at(-1).operation, "GetAcceptanceList");
+    assert.equal(attempts.at(-1).transport, "browser");
+    assert.equal((await read("itf-entries", env)).models[0].fetched_at, "2026-11-08T09:01:00.000Z");
+    await advance("2026-11-09T05:00:00Z", async () => new Response(null, { status: 429 }));
+    await advance("2026-11-09T05:01:00Z", () => assert.fail("An HTTP 429 gets no browser retry"));
+    assert.equal(browserCalls, 1);
 });
 
 test("an ITF tournament can reach the draw picker before the native collector knows its ID", async t => {

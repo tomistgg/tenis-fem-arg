@@ -4200,7 +4200,7 @@ var DAY9 = 864e5;
 var HOUR4 = 36e5;
 var PAGE_SIZE2 = 125;
 var CALENDAR_HOURS = [7, 9, 11, 19];
-var ENTRIES = "wtarg:itf_entries_live";
+var ITF_LIVE_ENTRIES = "wtarg:itf_entries_live";
 var ITF_API = "https://www.world.tennis/tennis/api/TournamentApi/";
 var madrid6 = new Intl.DateTimeFormat("en-CA", {
   timeZone: "Europe/Madrid",
@@ -4403,13 +4403,16 @@ async function fetchItfData(db, fetcher, now, url) {
   const contentType = response.headers.get("content-type") || "";
   if (response.status === 403 || response.status === 429 || contentType.includes("text/html")) {
     await response.body?.cancel();
-    await db.prepare("UPDATE wtarg_source_state SET backoff_until=max(backoff_until,?) WHERE source='wtarg:pace' AND scope='itf'").bind(now + 6e4).run();
-    throw Object.assign(new Error("ITF blocked the request."), { blocked: true });
+    await pauseItf(db, now);
+    throw Object.assign(new Error("ITF blocked the request."), { blocked: true, retryInBrowser: response.ok });
   }
   if (!response.ok || !contentType.includes("json")) throw new Error("ITF did not return JSON.");
   const value = await response.text();
   if (value.length > 15e5) throw new Error("The ITF response exceeded its size limit.");
   return JSON.parse(value);
+}
+async function pauseItf(db, now) {
+  await db.prepare("UPDATE wtarg_source_state SET backoff_until=max(backoff_until,?) WHERE source='wtarg:pace' AND scope='itf'").bind(now + 6e4).run();
 }
 async function snapshot(db, kind, key = "global") {
   const value = await db.prepare("SELECT payload_json FROM wta_snapshots WHERE kind=? AND scope=?").bind(kind, key).first("payload_json");
@@ -4431,19 +4434,19 @@ var CALENDAR_BROWSER_SCRIPT = String.raw`async ({ page }, path) => {
         return { status: response.status, contentType, data };
     }, path);
 }`;
-async function browserCalendarPage(browser, parameters, now, attempts) {
-  const path = "/tennis/api/TournamentApi/GetCalendar";
+async function browserTournamentData(browser, operation, parameters, now, attempts) {
+  const path = `/tennis/api/TournamentApi/${operation}`;
   const request = path + "?" + new URLSearchParams(parameters);
   const code = `async (context) => (${CALENDAR_BROWSER_SCRIPT})(context, ${JSON.stringify(request)})`;
   const response = await browser.script(code, { library: "playwright", timeout: 18e3, keepAlive: 1e4 });
   const sessionId = response.headers.get("cf-browser-session-id");
   try {
-    if (!response.ok) throw new Error(`ITF calendar browser session returned HTTP ${response.status}.`);
+    if (!response.ok) throw new Error(`ITF browser session returned HTTP ${response.status}.`);
     const result = (await response.json()).result;
-    if (!result) throw new Error("ITF calendar browser did not reach the official site.");
+    if (!result) throw new Error("ITF browser did not reach the official site.");
     const { status, contentType, data } = result;
     const outcome = status === 403 || status === 429 ? `http_${status}` : status >= 400 ? "other_http_errors" : contentType.includes("html") ? "html_blocks" : data ? "http_success" : "incomplete";
-    const { circuitCode, skip, take, dateFrom, dateTo } = parameters;
+    const auditParameters = Object.fromEntries(["circuitCode", "tournamentKey", "skip", "take", "dateFrom", "dateTo"].filter((key) => Object.hasOwn(parameters, key)).map((key) => [key, String(parameters[key])]));
     attempts.push({
       timestamp: iso3(now),
       source: "worker",
@@ -4451,15 +4454,18 @@ async function browserCalendarPage(browser, parameters, now, attempts) {
       method: "GET",
       host: "www.world.tennis",
       path,
-      operation: "GetCalendar",
+      operation,
       http_status: status,
       outcome,
-      parameters: { circuitCode, skip: String(skip), take: String(take), dateFrom, dateTo }
+      parameters: auditParameters
     });
-    if (!data) throw new Error(`Official ITF calendar did not return JSON (HTTP ${status}).`);
+    if (!data) throw Object.assign(
+      new Error(`Official ITF ${operation} did not return JSON (HTTP ${status}).`),
+      { blocked: status === 403 || status === 429 || outcome === "html_blocks" }
+    );
     return data;
   } finally {
-    if (sessionId) await browser.closeSession(sessionId).catch(() => console.warn("ITF calendar browser did not close."));
+    if (sessionId) await browser.closeSession(sessionId).catch(() => console.warn("ITF browser did not close."));
   }
 }
 async function advanceCalendar(db, fetcher, job, slot, now, env, attempts) {
@@ -4475,7 +4481,7 @@ async function advanceCalendar(db, fetcher, job, slot, now, env, attempts) {
     isOrderAscending: "true",
     orderField: "startDate"
   };
-  const page = env.ITF_BROWSER ? await browserCalendarPage(env.ITF_BROWSER, parameters, now, attempts) : await providerJson(db, fetcher, now, "GetCalendar", parameters);
+  const page = env.ITF_BROWSER ? await browserTournamentData(env.ITF_BROWSER, "GetCalendar", parameters, now, attempts) : await providerJson(db, fetcher, now, "GetCalendar", parameters);
   const next = normalizeItfCalendarPage(page, state);
   if (next.offset !== next.total) return { job: next };
   const previous = await snapshot(db, ITF_LIVE_CALENDAR);
@@ -4508,13 +4514,14 @@ async function acceptanceQueue(db, slot) {
   const closed = new Set(draws.map((draw) => draw.key));
   return events2.filter((event) => !closed.has(event.key)).slice(0, 52);
 }
-async function advanceEntries(db, fetcher, job, slot, now, env) {
+async function advanceEntries(db, fetcher, job, slot, now, env, attempts) {
   const queue = job || await acceptanceQueue(db, slot);
   if (!queue.length) return {};
-  const [event, ...remaining] = queue;
+  const [{ retryInBrowser, ...event }, ...remaining] = queue;
+  const parameters = { tournamentKey: event.key, circuitCode: "WT" };
   try {
-    const data = await providerJson(db, fetcher, now, "GetAcceptanceList", { tournamentKey: event.key, circuitCode: "WT" });
-    const accepted = normalizeItfAcceptance(data, event, await snapshot(db, ENTRIES, event.key), slot.day);
+    const data = retryInBrowser && env.ITF_BROWSER ? await browserTournamentData(env.ITF_BROWSER, "GetAcceptanceList", parameters, now, attempts) : await providerJson(db, fetcher, now, "GetAcceptanceList", parameters);
+    const accepted = normalizeItfAcceptance(data, event, await snapshot(db, ITF_LIVE_ENTRIES, event.key), slot.day);
     const week = await readSeedingWeek(env, monday(event.startDate), slot.day).catch(() => null);
     if (week) {
       const ids = await wtaIdsForItfPlayers(db, accepted.players.map((player2) => player2.player_id)).catch(() => null);
@@ -4531,9 +4538,14 @@ async function advanceEntries(db, fetcher, job, slot, now, env) {
     return {
       job: remaining.length ? remaining : null,
       growth: storageCharge(payloadBytes(accepted)),
-      publish: upsert(db, ENTRIES, event.key, accepted, now, Date.parse(event.endDate) + 2 * DAY9)
+      publish: upsert(db, ITF_LIVE_ENTRIES, event.key, accepted, now, Date.parse(event.endDate) + 2 * DAY9)
     };
   } catch (error) {
+    const reason = attempts.at(-1)?.reason;
+    if (!retryInBrowser && env.ITF_BROWSER && error.retryInBrowser && (!reason || reason === "unexpected_html")) {
+      return { job: [{ ...event, retryInBrowser: true }, ...remaining], error: error.message, retry: now + 6e4 };
+    }
+    if (retryInBrowser && error.blocked) await pauseItf(db, now);
     return { job: remaining.length ? remaining : null, error: error.message };
   }
 }
@@ -4546,11 +4558,15 @@ async function scheduledItfCalendarEntries(env, {
   const db = env.ENTRY_LISTS_DB;
   if (!db) return;
   const calendarSlot = itfCalendarEnabled(env) && madridSlot(now, refreshCalendar ? null : CALENDAR_HOURS);
-  const entriesSlot = itfEntriesEnabled(env) && madridSlot(now, [6, 8, 10]);
-  if (!calendarSlot && !entriesSlot) return;
-  const kind = calendarSlot ? ITF_LIVE_CALENDAR : ENTRIES, slot = calendarSlot || entriesSlot;
+  const entriesEnabled = itfEntriesEnabled(env);
+  if (!calendarSlot && !entriesEnabled) return;
+  const kind = calendarSlot ? ITF_LIVE_CALENDAR : ITF_LIVE_ENTRIES;
   const current = await db.prepare("SELECT * FROM wta_refresh_state WHERE kind=? AND scope='global'").bind(kind).first();
   const stored = current?.job_json ? JSON.parse(current.job_json) : null;
+  const entriesSlot = entriesEnabled && madridSlot(now, [6, 8, 10]);
+  const bootstrap = !current || stored?.slot?.endsWith("-manual") && stored.queue;
+  const slot = calendarSlot || entriesSlot || bootstrap && madridSlot(now, null);
+  if (!slot) return;
   if (current?.lease_until > now || stored?.slot === slot.id && !stored.queue || current?.next_refresh_at > now) return;
   if (await db.prepare("SELECT 1 FROM wta_snapshots WHERE kind='wtarg:admin_lock' AND scope='global'").first()) return;
   const reservation = await reserveItf(db, now);
@@ -4592,11 +4608,11 @@ async function itfCalendarEntriesResponse(request, env, headers) {
   const calendar = new URL(request.url).pathname.endsWith("/itf-calendar");
   if (!db || !(calendar ? itfCalendarEnabled(env) : itfEntriesEnabled(env))) return Response.json({ snapshot: null }, { headers });
   if (calendar) return Response.json({ snapshot: await snapshot(db, ITF_LIVE_CALENDAR) }, { headers });
-  const { results } = await db.prepare("SELECT payload_json,fetched_at FROM wta_snapshots WHERE kind=? AND expires_at>? LIMIT 96").bind(ENTRIES, Date.now()).all();
+  const { results } = await db.prepare("SELECT payload_json,fetched_at FROM wta_snapshots WHERE kind=? AND expires_at>? LIMIT 96").bind(ITF_LIVE_ENTRIES, Date.now()).all();
   const saved_at = results.map((row) => row.fetched_at).sort().at(-1);
   return Response.json({ snapshot: {
     schema_version: 1,
-    models: results.map((row) => JSON.parse(row.payload_json)),
+    models: results.map((row) => ({ ...JSON.parse(row.payload_json), fetched_at: row.fetched_at })),
     saved_at: saved_at || ""
   } }, { headers });
 }
@@ -6009,6 +6025,10 @@ async function claim(db, env, body, now) {
   if (startsFullCollection && gate.not_before > now) {
     return { jobId: null, nextCollectionAt: gate.not_before, sourceManifest: null };
   }
+  const itfEntriesManaged = itfEntriesEnabled(env) && Boolean(await db.prepare(
+    `SELECT last_success_at FROM wta_refresh_state WHERE kind=? AND scope='global'
+         AND (json_extract(job_json,'$.queue') IS NULL OR json_extract(job_json,'$.slot') NOT LIKE '%-manual')`
+  ).bind(ITF_LIVE_ENTRIES).first("last_success_at"));
   const jobId = repairing ? old.jobId : row.status === "queued" && old.jobId ? old.jobId : crypto.randomUUID();
   const token = crypto.randomUUID();
   const next = repairing ? { ...old, phase: "repairing", progress: "Restoring an interrupted normalized update." } : {
@@ -6038,6 +6058,7 @@ async function claim(db, env, body, now) {
     staticHistorySupported: true,
     itfEntrySummariesSupported: true,
     itfDrawSourceEnabled: itfDrawSourceEnabled(env),
+    itfEntriesManaged,
     wtaHistoryManaged: env.WTARG_WTA_HISTORY_MANAGED === "true",
     bjkcSourceEnabled: env.WTARG_BJKC_SOURCE_ENABLED === "true",
     wtaDrawSourceEnabled: env.WTARG_WTA_DRAW_SOURCE_ENABLED === "true",

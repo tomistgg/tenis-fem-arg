@@ -87,6 +87,7 @@ class CollectorClient:
         self._requester = requester or requests.request
         self.job_id = self.lease_token = None
         self.itf_draw_source_enabled = False
+        self.itf_entries_managed = False
         self.wta_history_managed = False
         self.bjkc_source_enabled = False
         self.wta_draw_source_enabled = False
@@ -169,6 +170,7 @@ class CollectorClient:
                 raise CollectorError("Collector service returned an invalid lease.")
             self.job_id, self.lease_token = result["jobId"], result["leaseToken"]
             self.itf_draw_source_enabled = result.get("itfDrawSourceEnabled") is True
+            self.itf_entries_managed = result.get("itfEntriesManaged") is True
             self.wta_history_managed = result.get("wtaHistoryManaged") is True
             self.bjkc_source_enabled = result.get("bjkcSourceEnabled") is True
             self.wta_draw_source_enabled = result.get("wtaDrawSourceEnabled") is True
