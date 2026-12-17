@@ -1791,6 +1791,15 @@ def test_cloudflare_itf_calendar_import_keeps_dates_and_rejects_partial_updates(
     assert itf.get_full_itf_calendar(None)
     assert cache_path.read_bytes() == saved
 
+    snapshot.update(to="2027-12-31", fetched_at="2026-12-17T11:00:00Z")
+    snapshot["items"] = [{**event, "name": "W35 Buenos Aires (Postponed)", "cancelled": True}]
+    itf.refresh_cloudflare_itf_calendar()
+    cancelled = itf._load_itf_calendar_disk_cache()[0]
+    assert cancelled["tournamentKey"] == event["key"].removeprefix("itf:")
+    assert cancelled["tournamentName"] == event["name"]
+    assert itf._is_cancelled_itf_calendar_item(cancelled)
+    assert itf.get_full_itf_calendar(None) == []
+
 
 def test_itf_calendar_missing_total_requires_a_finished_page(monkeypatch):
     item = {"tournamentKey": "one"}

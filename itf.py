@@ -969,15 +969,20 @@ def refresh_cloudflare_itf_calendar():
         seen = set()
         for item in snapshot["items"]:
             key = str(item["key"]).removeprefix("itf:")
+            name = item["name"]
             start, end = date.fromisoformat(item["startDate"]), date.fromisoformat(item["endDate"])
             if (not re.fullmatch(r"w-itf-[a-z]{3}-\d{4}-\d{1,6}", key) or key in seen
-                    or not isinstance(item["name"], str) or not item["name"].strip() or start > end):
+                    or not isinstance(name, str) or not name.strip() or start > end):
                 raise ValueError("Cloudflare returned an invalid ITF tournament.")
             seen.add(key)
             saved = previous.get(key) or {}
             country = item.get("country") or ""
+            cancelled = item.get("cancelled")
+            if cancelled:
+                # The catalog derives tournament keys from names, and status is saved separately.
+                name = re.sub(r"\s+\((?:postponed|cancelled|canceled)\)\s*$", "", name, flags=re.I) or name
             items.append({
-                "tournamentKey": key, "tournamentName": item["name"],
+                "tournamentKey": key, "tournamentName": name,
                 "startDate": start.isoformat(), "endDate": end.isoformat(),
                 "hostNationCode": country, "hostNation": item.get("hostNation")
                 or (saved.get("hostNation") if saved.get("hostNationCode") in ("", None, country) else "") or country,
@@ -986,7 +991,7 @@ def refresh_cloudflare_itf_calendar():
                 "category": "ITF Womens Multi-Week Circuit" if item.get("multiweek")
                 else (item.get("category") or saved.get("category") or item.get("level") or ""),
                 "tournamentLink": item.get("tournamentLink") or saved.get("tournamentLink") or "",
-                "status": "CN" if item.get("cancelled") else "",
+                "status": "CN" if cancelled else "",
             })
     except (AttributeError, CollectorError, KeyError, TypeError, ValueError) as exc:
         if not cached:
