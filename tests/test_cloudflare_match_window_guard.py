@@ -89,9 +89,10 @@ def test_draw_size_preflight_timeout_leaves_the_other_steps_running(monkeypatch,
     unrelated = tmp_path / ".existing.tmp"
     unrelated.touch()
 
-    def run(command, *, timeout, **_kwargs):
+    def run(command, *, env, timeout, **_kwargs):
         calls.append((command[1], timeout))
         if command[1] == "tournament_sizes_update.py":
+            assert 0 < int(env["WTARG_DRAW_SIZE_LOOKUP_SECONDS"]) < timeout
             unfinished.write_text("[", encoding="utf-8")
             raise TimeoutExpired(command, timeout)
 
