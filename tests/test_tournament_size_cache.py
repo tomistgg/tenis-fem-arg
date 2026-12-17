@@ -1,4 +1,6 @@
 import json
+import signal
+import time
 from datetime import date, datetime, timedelta
 from functools import partial
 from types import SimpleNamespace
@@ -92,12 +94,12 @@ def test_saved_wta_size_skips_qualifying_matches_endpoint(monkeypatch):
         lambda *_args: (_ for _ in ()).throw(AssertionError("saved WTA size was refetched")),
     )
 
-    result = tournament_sizes_update.fetch_wta_updates(
+    result = list(tournament_sizes_update.fetch_wta_updates(
         "2026-08-10",
         "2026-08-30",
         set(),
         tournament_sizes_update._valid_draw_size_aliases([saved]),
-    )
+    ))
 
     assert result == []
 
@@ -134,7 +136,7 @@ def test_wta_qualifying_size_failure_keeps_other_updates_and_retries(monkeypatch
     monkeypatch.setattr(
         tournament_sizes_update, "get_with_retry", partial(request_with_retry, "GET", requester=request),
     )
-    first = tournament_sizes_update.fetch_wta_updates("2026-08-17", "2026-08-23", set())
+    first = list(tournament_sizes_update.fetch_wta_updates("2026-08-17", "2026-08-23", set()))
     assert [(row["tournamentId"], row["qualifyingSize"]) for row in first] == [("1167", 0)]
     state = load_run_state(status_path)
     assert state["status"] == "degraded"
@@ -146,9 +148,9 @@ def test_wta_qualifying_size_failure_keeps_other_updates_and_retries(monkeypatch
 
     available = True
     initialize_run_state(status_path, "retry", tmp_path)
-    retried = tournament_sizes_update.fetch_wta_updates(
+    retried = list(tournament_sizes_update.fetch_wta_updates(
         "2026-08-17", "2026-08-23", set(), tournament_sizes_update._valid_draw_size_aliases(first),
-    )
+    ))
     assert [(row["tournamentId"], row["qualifyingSize"]) for row in retried] == [("1166", 2)]
     assert requested == ["1166", "1167", "1166"]
     assert load_run_state(status_path)["issues"] == []
@@ -190,7 +192,7 @@ def test_wta_size_prefers_the_saved_qualifying_draw_when_it_covers_all_players(m
 
     monkeypatch.setattr("draws.requests.get", saved_draw)
     monkeypatch.setattr(tournament_sizes_update, "wta_count_qualifying_players", official_count)
-    result = tournament_sizes_update.fetch_wta_updates("2026-08-17", "2026-08-23", set())
+    result = list(tournament_sizes_update.fetch_wta_updates("2026-08-17", "2026-08-23", set()))
     assert result[0]["qualifyingSize"] == (4 if variant == "complete" else 2)
     assert fetched == ([] if variant == "complete" else [(1072, 2026)])
 
@@ -220,12 +222,12 @@ def test_saved_legacy_itf_size_skips_id_and_drawsheet_endpoints(monkeypatch):
         lambda *_args, **_kwargs: (_ for _ in ()).throw(AssertionError("saved ITF draw was refetched")),
     )
 
-    result = tournament_sizes_update.fetch_itf_updates(
+    result = list(tournament_sizes_update.fetch_itf_updates(
         "2026-08-10",
         "2026-08-30",
         [],
         tournament_sizes_update._valid_draw_size_aliases([saved]),
-    )
+    ))
 
     assert result == []
 
@@ -346,12 +348,12 @@ def test_new_itf_tournament_is_fetched_while_saved_neighbor_is_skipped(monkeypat
 
     monkeypatch.setattr(tournament_sizes_update, "itf_fetch_drawsheet", fetch_draw)
 
-    result = tournament_sizes_update.fetch_itf_updates(
+    result = list(tournament_sizes_update.fetch_itf_updates(
         "2026-08-10",
         "2026-08-30",
         [],
         tournament_sizes_update._valid_draw_size_aliases([saved]),
-    )
+    ))
 
     assert draw_calls == [
         ("1100209999", "M", 0),
@@ -394,7 +396,7 @@ def test_itf_id_timeout_skips_one_tournament_and_keeps_collecting(monkeypatch):
 
     monkeypatch.setattr(tournament_sizes_update, "itf_fetch_drawsheet", fetch_drawsheet)
 
-    result = tournament_sizes_update.fetch_itf_updates("2026-08-10", "2026-08-30", [])
+    result = list(tournament_sizes_update.fetch_itf_updates("2026-08-10", "2026-08-30", []))
 
     assert draw_calls == [("1100209999", "M"), ("1100209999", "Q")]
     assert [entry["tournamentId"] for entry in result] == [ready_key]
@@ -466,12 +468,12 @@ def test_main_still_scans_calendar_when_next_week_has_a_saved_tournament(monkeyp
     monkeypatch.setattr(
         tournament_sizes_update,
         "fetch_wta_updates",
-        lambda *args: calls.append(("WTA", args)) or [late_event],
+        lambda *args, **kwargs: calls.append(("WTA", args)) or [late_event],
     )
     monkeypatch.setattr(
         tournament_sizes_update,
         "fetch_itf_updates",
-        lambda *args: calls.append(("ITF", args)) or [],
+        lambda *args, **kwargs: calls.append(("ITF", args)) or [],
     )
     monkeypatch.setattr(
         tournament_sizes_update,
@@ -483,3 +485,67 @@ def test_main_still_scans_calendar_when_next_week_has_a_saved_tournament(monkeyp
 
     assert [source for source, _args in calls] == ["WTA", "ITF"]
     assert [row["tournamentId"] for row in saved_rows] == ["100", "101"]
+
+
+def test_itf_keeps_unavailable_draws_out_of_the_permanent_archive(monkeypatch):
+    keys = [f"w-itf-arg-2026-00{index}" for index in range(1, 4)]
+    monkeypatch.setattr(tournament_sizes_update, "_load_itf_calendar_cache", lambda *_: [
+        _itf_calendar_item("W35 Buenos Aires", key) for key in keys
+    ])
+    monkeypatch.setattr(tournament_sizes_update, "_load_itf_id_cache", lambda: dict(zip(keys, "123", strict=True)))
+    monkeypatch.setattr(tournament_sizes_update.time, "sleep", lambda _: None)
+    calls = []
+
+    def fetch(tournament_id, classification):
+        calls.append((tournament_id, classification))
+        if tournament_id == "1" or (tournament_id, classification) == ("2", "Q"):
+            return None
+        return {"koGroups": []} if classification == "Q" else _published_draw("800000001")
+
+    monkeypatch.setattr(tournament_sizes_update, "itf_fetch_drawsheet", fetch)
+    updates = list(tournament_sizes_update.fetch_itf_updates("2026-08-17", "2026-08-23", []))
+
+    assert calls == [("1", "M"), ("2", "M"), ("2", "Q"), ("3", "M"), ("3", "Q")]
+    assert [(row["tournamentKey"], row["qualifyingSize"]) for row in updates] == [(keys[2], 0)]
+
+
+@pytest.mark.skipif(not hasattr(signal, "setitimer"), reason="The GitHub runner uses a POSIX interval timer")
+def test_pacing_deadline_saves_the_completed_sizes_and_retries_the_rest(monkeypatch, tmp_path):
+    points = tmp_path / "points_distribution.json"
+    points.write_text("[]", encoding="utf-8")
+    archive = tmp_path / "tournament_draw_sizes.json"
+    status = tmp_path / "run-status.json"
+    initialize_run_state(status, "draw-size-budget", tmp_path)
+    monkeypatch.setenv("WTARG_RUN_STATUS_PATH", str(status))
+    monkeypatch.setenv("WTARG_DRAW_SIZE_LOOKUP_SECONDS", "1")
+    monkeypatch.setattr(tournament_sizes_update, "POINTS_DIST_PATH", str(points))
+    monkeypatch.setattr(tournament_sizes_update, "OUTPUT_PATH", str(archive))
+    monkeypatch.setattr(tournament_sizes_update, "madrid_today", lambda: date(2026, 8, 19))
+    monkeypatch.setattr(tournament_sizes_update, "_load_wta_calendar_cache", lambda *_: [])
+    done_key = "w-itf-arg-2026-001"
+    slow_key = "w-itf-arg-2026-002"
+    monkeypatch.setattr(tournament_sizes_update, "_load_itf_calendar_cache", lambda *_: [
+        _itf_calendar_item("W35 Buenos Aires", done_key), _itf_calendar_item("W35 Cordoba", slow_key),
+    ])
+    monkeypatch.setattr(tournament_sizes_update, "_load_itf_id_cache", lambda: {done_key: "101", slow_key: "102"})
+    calls = []
+    paced = True
+
+    def fetch(tournament_id, classification):
+        calls.append((tournament_id, classification))
+        if paced and tournament_id == "102":
+            time.sleep(8)
+            pytest.fail("The collector waited past its lookup budget")
+        return _published_draw("800000001")
+
+    monkeypatch.setattr(tournament_sizes_update, "itf_fetch_drawsheet", fetch)
+    tournament_sizes_update.main()
+    assert [row["tournamentId"] for row in tournament_sizes_update.load_existing()] == [done_key]
+    issues = load_run_state(status)["issues"]
+    assert [(issue["component"], issue["operation"]) for issue in issues] == [("draw-sizes", "refresh draw sizes")]
+
+    paced = False
+    calls.clear()
+    tournament_sizes_update.main()
+    assert calls == [("102", "M"), ("102", "Q")]
+    assert [row["tournamentId"] for row in tournament_sizes_update.load_existing()] == [done_key, slow_key]

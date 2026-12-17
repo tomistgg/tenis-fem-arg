@@ -285,20 +285,25 @@ def _run_hourly_preflight(*, scheduled_itf=False, match_history_only=False):
         if retry_wta_only:
             environment["WTARG_WTA_RESULTS_RETRY_ONLY"] = "1"
         draw_sizes = label == "draw sizes updater"
+        script_timeout = min(timeout_seconds, 300) if draw_sizes else timeout_seconds
+        if draw_sizes:
+            environment["WTARG_DRAW_SIZE_LOOKUP_SECONDS"] = str(script_timeout * 7 // 10)
         existing_temps = set(Path(DATA_DIR).glob(".*.tmp")) if draw_sizes else set()
         try:
             subprocess.run(
                 [sys.executable, script_path],
                 check=True,
                 env=environment,
-                timeout=min(timeout_seconds, 300) if draw_sizes else timeout_seconds,
+                timeout=script_timeout,
             )
         except subprocess.TimeoutExpired as exc:
             if not draw_sizes:
                 raise
-            for path in set(Path(DATA_DIR).glob(".*.tmp")) - existing_temps:
-                path.unlink(missing_ok=True)
             report_run_issue("draw-sizes", "refresh draw sizes", exc)
+        finally:
+            if draw_sizes:
+                for path in set(Path(DATA_DIR).glob(".*.tmp")) - existing_temps:
+                    path.unlink(missing_ok=True)
     if (not match_history_only and run_madrid_date().month in {4, 11}
             and os.getenv("WTARG_BJKC_SOURCE_ENABLED") != "true"):
         subprocess.run(

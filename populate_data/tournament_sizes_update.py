@@ -10,9 +10,11 @@ Incremental update for tournament draw sizes.
 import json
 import os
 import re
+import signal
 import sys
 import time
 import unicodedata
+from contextlib import contextmanager
 from datetime import datetime, timedelta
 
 from requests import RequestException
@@ -54,6 +56,37 @@ from wta_calendar_cache import get_shared_wta_calendar
 logger = get_logger("draw-sizes")
 POINTS_DIST_PATH = os.path.join(DATA_DIR, "points_distribution.json")
 OUTPUT_PATH = os.path.join(DATA_DIR, "tournament_draw_sizes.json")
+
+
+class DrawSizeLookupDeferred(Exception):
+    pass
+
+
+def _stop_lookups(*_signal_args):
+    raise DrawSizeLookupDeferred("Draw-size lookup budget reached. Pending editions will be retried on later runs.")
+
+
+def _check_lookup_deadline(deadline):
+    if time.monotonic() >= deadline:
+        _stop_lookups()
+
+
+@contextmanager
+def _lookup_budget(seconds):
+    deadline = time.monotonic() + seconds
+    _check_lookup_deadline(deadline)
+    if not hasattr(signal, "setitimer"):
+        yield deadline
+        return
+
+    # On the Linux runner, interrupt a pacing sleep or network call before the parent kills the subprocess.
+    previous = signal.signal(signal.SIGALRM, _stop_lookups)
+    try:
+        signal.setitimer(signal.ITIMER_REAL, seconds)
+        yield deadline
+    finally:
+        signal.setitimer(signal.ITIMER_REAL, 0)
+        signal.signal(signal.SIGALRM, previous)
 
 # ── Shared ─────────────────────────────────────────────────────────────────────
 
@@ -284,7 +317,7 @@ def _load_wta_calendar_cache(from_date, to_date):
     )
 
 
-def fetch_wta_updates(from_date, to_date, desc_set, saved_size_aliases=None):
+def fetch_wta_updates(from_date, to_date, desc_set, saved_size_aliases=None, *, deadline=float("inf")):
     logger.info("Fetching WTA tournaments...")
     saved_size_aliases = saved_size_aliases or set()
     tournaments = _load_wta_calendar_cache(from_date, to_date)
@@ -292,8 +325,8 @@ def fetch_wta_updates(from_date, to_date, desc_set, saved_size_aliases=None):
     logger.info(f"  Found {len(tournaments)} WTA tournaments in range")
 
     today = madrid_today()
-    results = []
     for t in tournaments:
+        _check_lookup_deadline(deadline)
         t_id = t.get("tournamentGroup", {}).get("id")
         level = t.get("level", "")
         start_date = t.get("startDate", "")
@@ -326,24 +359,19 @@ def fetch_wta_updates(from_date, to_date, desc_set, saved_size_aliases=None):
         if desc and desc not in desc_set:
             desc = None
 
-        results.append(
-            {
-                "source": "WTA",
-                "date": date,
-                "tournamentName": name,
-                "tournamentId": str(t_id) if t_id else "",
-                "category": level,
-                "mainDrawSize": main_draw_size,
-                "qualifyingSize": qual_size,
-                "description": desc,
-            }
-        )
+        yield {
+            "source": "WTA",
+            "date": date,
+            "tournamentName": name,
+            "tournamentId": str(t_id) if t_id else "",
+            "category": level,
+            "mainDrawSize": main_draw_size,
+            "qualifyingSize": qual_size,
+            "description": desc,
+        }
 
         q_info = f", {qual_size}Q" if qual_size else ""
         logger.debug(f"  {name}: {level}, {main_draw_size}M{q_info} -> {desc or 'NO MATCH'}")
-
-    return results
-
 
 # ── ITF ────────────────────────────────────────────────────────────────────────
 
@@ -564,8 +592,9 @@ def _make_itf_driver():
     return audit_itf_browser(driver)
 
 
-def _read_itf_ids(driver, tournaments):
+def _read_itf_ids(driver, tournaments, deadline):
     for tournament in tournaments:
+        _check_lookup_deadline(deadline)
         key = tournament["tournamentKey"]
         url = f"{ITF_BASE_URL}/tennis/api/TournamentApi/GetEventFilters?tournamentKey={key}"
         try:
@@ -578,20 +607,20 @@ def _read_itf_ids(driver, tournaments):
             report_run_issue("draw-sizes", "refresh draw sizes", exc, context={"tournament_key": key})
 
 
-def _fill_ids_via_selenium(tournaments):
+def _fill_ids_via_selenium(tournaments, deadline):
     """Fill missing tournamentId fields in-place using a short-lived Selenium session."""
     driver = LazyBrowserSession(_make_itf_driver)
     try:
         driver.get(ITF_CALENDAR_PAGE_URL)
         time.sleep(5)
-        _read_itf_ids(driver, tournaments)
+        _read_itf_ids(driver, tournaments, deadline)
     except ITF_BROWSER_ERRORS as exc:
         report_run_issue("draw-sizes", "refresh draw sizes", exc)
     finally:
         driver.quit()
 
 
-def _fetch_itf_via_selenium(from_date, to_date):
+def _fetch_itf_via_selenium(from_date, to_date, deadline):
     """Full Selenium fallback: GetCalendar + GetEventFilters. Returns tournament list or None."""
     driver = LazyBrowserSession(_make_itf_driver)
     try:
@@ -633,7 +662,7 @@ def _fetch_itf_via_selenium(from_date, to_date):
                 }
             )
 
-        _read_itf_ids(driver, tournaments)
+        _read_itf_ids(driver, tournaments, deadline)
         return tournaments
     except (*ITF_BROWSER_ERRORS, AttributeError, KeyError, TypeError, ValueError) as exc:
         report_run_issue("draw-sizes", "refresh draw sizes", exc)
@@ -642,7 +671,7 @@ def _fetch_itf_via_selenium(from_date, to_date):
         driver.quit()
 
 
-def fetch_itf_updates(from_date, to_date, itf_descs, saved_size_aliases=None):
+def fetch_itf_updates(from_date, to_date, itf_descs, saved_size_aliases=None, *, deadline=float("inf")):
     """Fetch ITF tournaments for the given date range, preferring persistent caches."""
     logger.info("Fetching ITF tournaments...")
     saved_size_aliases = saved_size_aliases or set()
@@ -650,8 +679,6 @@ def fetch_itf_updates(from_date, to_date, itf_descs, saved_size_aliases=None):
     # Try calendar cache first — year-wide cache written by main.py is authoritative.
     cached_items = _load_itf_calendar_cache(from_date, to_date)
     id_cache = _load_itf_id_cache()
-
-    results = []
 
     if cached_items is not None:
         logger.debug(f"  Using calendar cache ({len(cached_items)} items in range).")
@@ -681,12 +708,12 @@ def fetch_itf_updates(from_date, to_date, itf_descs, saved_size_aliases=None):
                 }
             )
     elif os.getenv("WTARG_SHARED_CALENDARS_ONLY") == "1":
-        return results
+        return
     else:
         logger.warning("  No calendar cache found; falling back to live Selenium fetch.")
-        tournaments = _fetch_itf_via_selenium(from_date, to_date)
+        tournaments = _fetch_itf_via_selenium(from_date, to_date, deadline)
         if tournaments is None:
-            return results
+            return
 
     pending_tournaments = []
     saved_count = 0
@@ -715,10 +742,11 @@ def fetch_itf_updates(from_date, to_date, itf_descs, saved_size_aliases=None):
         missing_ids = [t for t in tournaments if not t["tournamentId"]]
         if missing_ids:
             logger.warning(f"  {len(missing_ids)} tournament(s) missing IDs from cache; fetching via Selenium.")
-            _fill_ids_via_selenium(missing_ids)
+            _fill_ids_via_selenium(missing_ids, deadline)
 
     # Fetch drawsheets for each tournament
     for t in tournaments:
+        _check_lookup_deadline(deadline)
         t_id = t.get("tournamentId")
         if not t_id:
             logger.debug(f"  Skipping {t['tournamentName']} (no ID)")
@@ -729,6 +757,7 @@ def fetch_itf_updates(from_date, to_date, itf_descs, saved_size_aliases=None):
 
         if t.get("isMultiweek"):
             for week in range(1, 11):
+                _check_lookup_deadline(deadline)
                 base_date = t["startDate"]
                 if base_date and "T" in base_date:
                     base_date = base_date.split("T")[0]
@@ -752,47 +781,22 @@ def fetch_itf_updates(from_date, to_date, itf_descs, saved_size_aliases=None):
                     continue
 
                 m_data = itf_fetch_drawsheet(t_id, "M", week_number=week)
-                if not m_data or not m_data.get("koGroups"):
-                    break
-
                 main_size = itf_count_draw_size(m_data)
+                if not main_size:
+                    break
                 time.sleep(0.2)
                 q_data = itf_fetch_drawsheet(t_id, "Q", week_number=week)
+                if not isinstance(q_data, dict) or not isinstance(q_data.get("koGroups"), list):
+                    continue
                 qual_size = itf_count_draw_size(q_data)
                 time.sleep(0.2)
 
                 desc = itf_find_description(cat, main_size, qual_size, itf_descs)
 
-                results.append(
-                    {
-                        "source": "ITF",
-                        "date": date,
-                        "tournamentName": week_name,
-                        "tournamentId": t["tournamentKey"],
-                        "tournamentKey": t["tournamentKey"],
-                        "category": cat,
-                        "mainDrawSize": main_size,
-                        "qualifyingSize": qual_size,
-                        "description": desc,
-                    }
-                )
-                logger.debug(f"  {week_name}: {main_size}M, {qual_size}Q -> {desc or 'NO MATCH'}")
-        else:
-            m_data = itf_fetch_drawsheet(t_id, "M")
-            main_size = itf_count_draw_size(m_data)
-            time.sleep(0.2)
-            q_data = itf_fetch_drawsheet(t_id, "Q")
-            qual_size = itf_count_draw_size(q_data)
-            time.sleep(0.2)
-
-            date = get_monday(t["startDate"])
-            desc = itf_find_description(cat, main_size, qual_size, itf_descs)
-
-            results.append(
-                {
+                yield {
                     "source": "ITF",
                     "date": date,
-                    "tournamentName": name,
+                    "tournamentName": week_name,
                     "tournamentId": t["tournamentKey"],
                     "tournamentKey": t["tournamentKey"],
                     "category": cat,
@@ -800,11 +804,34 @@ def fetch_itf_updates(from_date, to_date, itf_descs, saved_size_aliases=None):
                     "qualifyingSize": qual_size,
                     "description": desc,
                 }
-            )
+                logger.debug(f"  {week_name}: {main_size}M, {qual_size}Q -> {desc or 'NO MATCH'}")
+        else:
+            m_data = itf_fetch_drawsheet(t_id, "M")
+            main_size = itf_count_draw_size(m_data)
+            if not main_size:
+                continue
+            time.sleep(0.2)
+            q_data = itf_fetch_drawsheet(t_id, "Q")
+            if not isinstance(q_data, dict) or not isinstance(q_data.get("koGroups"), list):
+                continue
+            qual_size = itf_count_draw_size(q_data)
+            time.sleep(0.2)
+
+            date = get_monday(t["startDate"])
+            desc = itf_find_description(cat, main_size, qual_size, itf_descs)
+
+            yield {
+                "source": "ITF",
+                "date": date,
+                "tournamentName": name,
+                "tournamentId": t["tournamentKey"],
+                "tournamentKey": t["tournamentKey"],
+                "category": cat,
+                "mainDrawSize": main_size,
+                "qualifyingSize": qual_size,
+                "description": desc,
+            }
             logger.debug(f"  {name}: {main_size}M, {qual_size}Q -> {desc or 'NO MATCH'}")
-
-    return results
-
 
 # ── Main ───────────────────────────────────────────────────────────────────────
 
@@ -837,18 +864,29 @@ def main():
     # the short-lived response caches so later runs only poll missing events.
     saved_size_aliases = _valid_draw_size_aliases(existing)
 
-    # Fetch new WTA tournaments
-    wta_new = fetch_wta_updates(from_date, to_date, desc_set, saved_size_aliases)
-
-    # Fetch new ITF tournaments
-    itf_new = fetch_itf_updates(from_date, to_date, itf_descs, saved_size_aliases)
+    updates = []
+    deferred = None
+    lookup_seconds = int(os.getenv("WTARG_DRAW_SIZE_LOOKUP_SECONDS", "210"))
+    try:
+        with _lookup_budget(lookup_seconds) as deadline:
+            updates.extend(fetch_wta_updates(from_date, to_date, desc_set, saved_size_aliases, deadline=deadline))
+            _check_lookup_deadline(deadline)
+            updates.extend(fetch_itf_updates(from_date, to_date, itf_descs, saved_size_aliases, deadline=deadline))
+            _check_lookup_deadline(deadline)
+    except DrawSizeLookupDeferred as exc:
+        deferred = exc
 
     # Merge only valid sizes. A newly published size replaces an unresolved
     # zero-size row instead of creating another entry for the same tournament.
-    added, updated = _merge_draw_size_updates(existing, wta_new + itf_new)
+    added, updated = _merge_draw_size_updates(existing, updates)
 
     # Save
     save_results(existing)
+    if deferred is not None:
+        report_run_issue(
+            "draw-sizes", "refresh draw sizes", deferred,
+            context={"lookup_budget_seconds": lookup_seconds, "saved_sizes": added + updated},
+        )
 
     logger.info(f"Added {added} new entries")
     if updated:
