@@ -38,10 +38,11 @@ export function projectSeeds(players, limit) {
 export async function wtaIdsForItfPlayers(db, ids) {
     const requested = [...new Set(ids.filter(playerId))];
     if (!requested.length) return new Map();
+    // Keep the requested IDs as the outer loop so both identity joins use point lookups.
     const { results } = await db.prepare(`SELECT requested.source_id AS itf, wta.source_id AS wta
         FROM json_each(?) ids
-        JOIN wtarg_player_ids requested ON requested.source='itf' AND requested.source_id=ids.value
-        JOIN wtarg_player_ids wta INDEXED BY wtarg_player_primary_id
+        CROSS JOIN wtarg_player_ids requested ON requested.source='itf' AND requested.source_id=ids.value
+        CROSS JOIN wtarg_player_ids wta INDEXED BY wtarg_player_primary_id
             ON wta.player_key=requested.player_key AND wta.source='wta' AND wta.is_primary=1`)
         .bind(JSON.stringify(requested)).all();
     return new Map(results.map(row => [row.itf, row.wta]));
