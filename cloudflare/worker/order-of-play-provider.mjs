@@ -103,6 +103,20 @@ export function projectWtaDays(html, event, tournamentId, from, through) {
     } catch {
         throw new Error("Invalid WTA schedule data.");
     }
+    return projectWtaSchedule(schedule, event, tournamentId, from, through);
+}
+
+export function projectWtaApiDays(payload, event, tournamentId, year, from, through) {
+    const edition = payload?.tournament;
+    if (String(edition?.tournamentGroup?.id) !== tournamentId || String(edition?.year) !== year ||
+        !Array.isArray(payload.orderOfPlay)) throw new Error("Invalid WTA schedule API edition.");
+    return payload.orderOfPlay.flatMap(item => {
+        const data = typeof item === "string" ? JSON.parse(item) : item;
+        return projectWtaSchedule(data?.OOP?.Schedule, event, tournamentId, from, through);
+    });
+}
+
+function projectWtaSchedule(schedule, event, tournamentId, from, through) {
     if (String(schedule?.WtaEventCode) !== tournamentId) throw new Error("WTA schedule edition did not match.");
     return list(schedule.Day).filter(day => /^\d{4}-\d{2}-\d{2}$/.test(day.ISODate) &&
         from <= day.ISODate && day.ISODate <= through && event.start <= day.ISODate && day.ISODate <= event.end)

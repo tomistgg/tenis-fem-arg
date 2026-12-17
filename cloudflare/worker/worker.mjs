@@ -7207,6 +7207,17 @@ function projectWtaDays(html, event, tournamentId, from, through) {
   } catch {
     throw new Error("Invalid WTA schedule data.");
   }
+  return projectWtaSchedule(schedule, event, tournamentId, from, through);
+}
+function projectWtaApiDays(payload, event, tournamentId, year, from, through) {
+  const edition2 = payload?.tournament;
+  if (String(edition2?.tournamentGroup?.id) !== tournamentId || String(edition2?.year) !== year || !Array.isArray(payload.orderOfPlay)) throw new Error("Invalid WTA schedule API edition.");
+  return payload.orderOfPlay.flatMap((item) => {
+    const data = typeof item === "string" ? JSON.parse(item) : item;
+    return projectWtaSchedule(data?.OOP?.Schedule, event, tournamentId, from, through);
+  });
+}
+function projectWtaSchedule(schedule, event, tournamentId, from, through) {
   if (String(schedule?.WtaEventCode) !== tournamentId) throw new Error("WTA schedule edition did not match.");
   return list(schedule.Day).filter((day6) => /^\d{4}-\d{2}-\d{2}$/.test(day6.ISODate) && from <= day6.ISODate && day6.ISODate <= through && event.start <= day6.ISODate && day6.ISODate <= event.end).map((day6) => ({
     date: day6.ISODate,
@@ -7346,6 +7357,22 @@ async function fromItf(db, browser, attempts, clock, tournament2, today2) {
   }
   throw new Error("ITF schedule pacing did not grant a browser session.");
 }
+async function fromWta(fetcher, tournament2, id, year, today2) {
+  const tomorrow = addDays(today2, 1);
+  try {
+    const url = `https://api.wtatennis.com/tennis/tournaments/${id}/${year}/oop`;
+    const json3 = await readUpstream(fetcher, url, "application/json", 3e6);
+    return projectWtaApiDays(JSON.parse(json3), tournament2, id, year, today2, tomorrow);
+  } catch (apiError) {
+    try {
+      const url = tournament2.key.replace(/player-list$/, "order-of-play");
+      const html = await readUpstream(fetcher, url, "text/html", 3e6);
+      return projectWtaDays(html, tournament2, id, today2, tomorrow);
+    } catch (pageError) {
+      throw new Error(`WTA schedule API: ${apiError.message} WTA schedule page: ${pageError.message}`);
+    }
+  }
+}
 async function findTargets(env, now) {
   const db = env.ENTRY_LISTS_DB, { day: day6 } = localWindow(now, "Europe/Madrid");
   const start = addDays(day6, -1), end = addDays(day6, 1);
@@ -7427,8 +7454,7 @@ async function refreshOrderOfPlay(env, { now = Date.now(), fetcher = fetch, cloc
         let days;
         if (wta) {
           next.source = `https://wtafiles.wtatennis.com/pdf/draws/${wta[2]}/${wta[1]}/OP.pdf`;
-          const html = await readUpstream(fetcher, key.replace(/player-list$/, "order-of-play"), "text/html", 3e6);
-          days = projectWtaDays(html, next, wta[1], today2, addDays(today2, 1));
+          days = await fromWta(fetcher, next, wta[1], wta[2], today2);
         } else {
           const path = event.path || saved[key]?.source?.slice(ITF.length).replace(/order-of-play\/$/, "");
           if (ITF_PATH.exec(path)?.[1] !== key) throw new Error("Official ITF schedule link unavailable.");
