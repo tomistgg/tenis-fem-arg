@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import os
+import re
 import shutil
 import signal
 import subprocess
@@ -58,6 +59,10 @@ SUMMARY = ROOT / ".run_state/cloudflare-latest.json"
 PENDING = ROOT / ".run_state/cloudflare-wtn-pending.json"
 EMAIL = ROOT / ".run_snapshot/cloudflare_email_report.md"
 WORK_ROOT = ROOT / "cloudflare/.local/collector-runs"
+WTA_DRAW_SOURCE_LINE = re.compile(
+    r"WTA draw source (\d{1,10}/\d{4}) (\d{4}-\d{2}-\d{2}) (MDS|QS|MDD) (cloudflare|pdf|matches) "
+    r"(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\+00:00)$"
+)
 INDEPENDENT_COLLECTION_WARNINGS = (
     ("draw-sizes", "refresh draw sizes"),
     ("draw-sizes-wta-matches", "HTTP GET"),
@@ -240,6 +245,13 @@ def render_saved_website(work: Path, client: CollectorClient, heartbeat: Heartbe
     return {"status": "success", "finished_at": timestamp(), "promotion": {"deploy_site_promoted": True}}
 
 
+def read_wta_draw_sources(path: Path) -> list[dict[str, str]]:
+    fields = ("edition", "start_date", "draw", "source", "observed_at")
+    with path.open(encoding="utf-8", errors="replace") as log:
+        observations = {match.groups() for line in log if (match := WTA_DRAW_SOURCE_LINE.search(line.rstrip()))}
+    return [dict(zip(fields, observation, strict=True)) for observation in sorted(observations)]
+
+
 def run_pipeline(
     work: Path, client: CollectorClient, heartbeat: Heartbeat, *, repair_keys: list[str] | None = None,
     scheduled_itf_job: str | None = None, itf_history_start: str | None = None, identity_only: bool = False,
@@ -317,6 +329,8 @@ def run_pipeline(
         raise CollectorError("The transactional collector did not finish safely.")
     if process.returncode != 0 and status["status"] in {"success", "degraded"}:
         raise CollectorError("The collector process failed despite its saved success status.")
+    if sources := read_wta_draw_sources(work / "collector.log"):
+        status["wta_draw_sources"] = sources
     return status
 
 

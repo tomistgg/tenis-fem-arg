@@ -1,6 +1,7 @@
 import json
 import sys
 from datetime import UTC, datetime, timedelta
+from unittest.mock import Mock
 
 import pytest
 
@@ -118,3 +119,32 @@ def test_failed_profile_retries_back_off_up_to_seven_days():
         assert datetime.fromisoformat(previous["retryAfter"]) == now + timedelta(days=days)
         assert not update_itf_player_details._retry_due(previous, now)
         assert update_itf_player_details._retry_due(previous, now + timedelta(days=days))
+
+
+def test_worker_profile_import_reuses_verified_details_and_fills_gaps_natively(monkeypatch, tmp_path):
+    output = tmp_path / "itf_player_details.json"
+    current = {"playerId": "800000001", "displayName": "Saved", "birthYear": 2000}
+    profile = {"playerId": "800000002", "displayName": "Worker Player", "birthYear": 2001,
+               "playHand": "Right-Handed", "backHandStyle": "Two-Handed"}
+    output.write_text(json.dumps([current]), encoding="utf-8")
+    monkeypatch.setattr(update_itf_player_details, "OUTPUT_PATH", output)
+    monkeypatch.setenv("WTARG_CLOUDFLARE_PACING", "1")
+    monkeypatch.setattr(update_itf_player_details, "players_with_recent_matches",
+                        lambda: [("Saved", "800000001"), ("Worker", "800000002"), ("Missing", "800000003")])
+    client = Mock()
+    client.call.return_value = {"profiles": [profile, {**profile, "playerId": "800000001"},
+                                             {**profile, "playerId": "800000004"}]}
+    monkeypatch.setattr(update_itf_player_details.CollectorClient, "from_environment", lambda: client)
+    native = {"playerId": "800000003", "displayName": "Missing", "birthYear": 2002}
+    fetch = Mock(return_value=native)
+    monkeypatch.setattr(update_itf_player_details, "_profile_row", fetch)
+    monkeypatch.setattr(sys, "argv", ["update_itf_player_details.py", "--delay", "0"])
+
+    update_itf_player_details.main()
+
+    assert fetch.call_args.args[1:] == ("800000003", "Missing")
+    assert fetch.call_count == 1
+    client.call.assert_called_once_with("GET", "/itf-player-details")
+    assert {row["playerId"]: row for row in json.loads(output.read_text(encoding="utf-8"))} == {
+        row["playerId"]: row for row in [current, profile, native]
+    }

@@ -17,6 +17,7 @@ if _REPO_ROOT not in sys.path:
     sys.path.insert(0, _REPO_ROOT)
 
 import itf  # noqa: E402
+from cloudflare.collector_client import CollectorClient, CollectorError  # noqa: E402
 from lazy_browser import LazyBrowserSession  # noqa: E402
 from populate_data.itf_load_new import create_driver  # noqa: E402
 from runtime_paths import DATA_DIR as RUNTIME_DATA_DIR  # noqa: E402
@@ -104,6 +105,38 @@ def players_with_recent_matches() -> list[tuple[str, str]]:
 def _save_profiles(existing: dict[str, dict[str, Any]]) -> None:
     rows = sorted(existing.values(), key=lambda row: normalize_player_name(str(row.get("displayName", ""))))
     save_json_array_one_line_per_item(OUTPUT_PATH, rows)
+
+
+def _import_worker_profiles(existing: dict[str, dict[str, Any]], roster_ids: set[str]) -> int:
+    if os.getenv("WTARG_CLOUDFLARE_PACING") != "1":
+        return 0
+    try:
+        rows = CollectorClient.from_environment().call("GET", "/itf-player-details").get("profiles")
+    except (CollectorError, ValueError):
+        print("Cloudflare player details are unavailable. Using the scheduled ITF profile job.", flush=True)
+        return 0
+    if not isinstance(rows, list) or len(rows) > 1000:
+        return 0
+
+    imported = 0
+    current_year = utc_now().year
+    lengths = {"displayName": 100, "playHand": 30, "backHandStyle": 30}
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        player_id, year = row.get("playerId"), row.get("birthYear")
+        if not isinstance(player_id, str) or player_id not in roster_ids or type(year) is not int:
+            continue
+        if player_id in existing and existing[player_id].get("fetchStatus") != "unavailable":
+            continue
+        if not 1900 <= year < current_year or any(
+            not isinstance(row.get(field), str) or len(row[field]) > limit for field, limit in lengths.items()
+        ) or not row["displayName"].strip():
+            continue
+        existing[player_id] = {"playerId": player_id, "birthYear": year,
+                               **{field: row[field].strip() for field in lengths}}
+        imported += 1
+    return imported
 
 
 def _profile_row(browser: LazyBrowserSession, player_id: str, fallback_name: str) -> dict[str, Any]:
@@ -209,6 +242,10 @@ def main() -> None:
     roster_ids = {player_id for _, player_id in roster}
     existing = {player_id: row for player_id, row in existing.items() if player_id in roster_ids}
     print(f"Targeting {len(roster)} ARG players with matches on or after {MATCH_START_DATE}.", flush=True)
+    if not args.refresh and not args.record_missing_unavailable:
+        imported = _import_worker_profiles(existing, roster_ids)
+        if imported:
+            print(f"Imported {imported} verified ITF profiles from Cloudflare.", flush=True)
 
     now = utc_now()
     targets = [

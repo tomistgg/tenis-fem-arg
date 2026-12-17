@@ -58,7 +58,7 @@ using the existing Pages archive for older weeks.
 | ITF match history and singles draws | The Cloudflare queue starts at :15 and :45 every Madrid hour when enabled. Each valid drawsheet stays fresh for one hour, including unchanged responses. The native collector reuses the same saved drawsheet for history and brackets. |
 | ITF acceptance lists and withdrawals | Cloudflare Worker at 06:00, 08:00 and 10:00 Madrid time, with the existing Wednesday withdrawal boundary. The native collector imports accepted Worker lists into its saved data. |
 | ITF calendar and changes | Cloudflare Worker at 07:00, 09:00, 11:00, and 19:00 Madrid time. The GitHub collector imports the complete Worker calendar for publishing, change emails and its other jobs. |
-| ITF player details | Native collector at 02:00 Madrid time with the existing profile retry rules. |
+| ITF player details | The Worker pilot checks at 02:00 and 02:30 Madrid time. The native collector imports verified new details and fetches the remaining profiles at 02:00 with its existing retry rules. |
 | Singles WTN profiles | Part of the two-hour full cycle at :15 of even Madrid hours. Entry-list jobs can reuse published singles WTN values without requesting player profiles. |
 | WTA Ranking Strength | With `WTARG_RANKING_STRENGTH_ENABLED=true`, the Worker checks one completed singles draw at :07, :22, :37 and :52. It uses shared WTA results and accepted ranking weeks. WTARG reads new scores directly and retains the verified archive. The GitHub collector defers to the Worker when its claim confirms that the job is enabled. |
 | Main-draw WTN averages and draw sizes | The Worker can score recent saved singles rosters from D1. Schedule and points views use verified sizes from the saved brackets and live history. The native draw-size updater covers gaps during verification. |
@@ -126,6 +126,11 @@ draw coverage at the start of a tournament week. The separate `WTARG_WTA_HISTORY
 allows the native runner to use the Worker for new tour matches while retaining the accepted historical
 files and reviewed date corrections.
 
+New Worker brackets record when each draw type first became available. The private collector report
+records successful Cloudflare, PDF, and WTA matches reads in `run_status.wta_draw_sources` for the
+same tournament edition. Use these observations to compare qualifying, main draw and doubles timing
+over the next tournament opening days.
+
 All three reuse the existing database and storage reserve. A blocked or incomplete provider response
 keeps the previous accepted data. Use the existing [Worker dry run](worker/DEPLOY.md) before enabling a
 flag. Verify provider reachability, pre-event WTA bracket parity, and actual production CPU and D1
@@ -147,14 +152,18 @@ Madrid day, one provider response per invocation. New debuts use the provider's 
 date and start time. Players who debut in the same doubles match receive consecutive numbers in
 surname order. Existing reviewed rows keep their numbers.
 
-`WTARG_ITF_PROFILES_ENABLED=true` makes eligible singles profile details due at **02:00 Madrid**.
-The Worker uses the existing ITF pacing gate and reads the saved profile if the provider is blocked.
+`WTARG_ITF_PROFILES_ENABLED=true` on the Worker enables the **02:00 and 02:30 Madrid** singles profile pilot.
+The Worker uses the existing ITF pacing gate and retains saved profiles if the provider is blocked.
+When no profile is due, the pilot can compare one saved singles profile against the official response.
+The comparison is saved separately from the verified profiles imported by GitHub.
 The December 8 official player-details check returned block HTML. The official BJK Cup series and
 tie requests returned valid JSON, including the match's venue-local date.
 
 The collector uses the Worker's advertised BJK Cup setting to stop the native seasonal fetch. For
 ITF profile details, set the GitHub repository variable `WTARG_ITF_PROFILES_ENABLED` to `true` after
 that feed is verified in production.
+The draw-size updater reuses accepted Worker ITF drawsheets with filled rosters and uses its existing
+source for missing sheets, including later multi-week draws. It preserves the archive and counting rules.
 `WTARG_DRAW_SIZES_FROM_CLOUDFLARE=true` on GitHub skips the native draw-size updater after saved
 and live draw-size coverage has been checked. The settings currently default to the existing
 collector. The tournament-feed rollout above is required to exercise the complete live path.

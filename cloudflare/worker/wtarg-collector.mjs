@@ -2,6 +2,7 @@ import { acceptedWtargManifest, validWtargManifest, validateWtargResourceBacking
 import { applyDelta, rollbackDelta, deltaJournal, deltaSummary } from "./wtarg-delta.mjs";
 import { payloadBytes, storageCharge, wtargStorage, requireWtargStorage } from "./wtarg-storage.mjs";
 import { itfDrawSourceEnabled, readItfDrawSource } from "./itf-draw-source.mjs";
+import { readCollectedItfProfiles } from "./itf-profile-source.mjs";
 import { ITF_LIVE_ENTRIES, itfEntriesEnabled } from "./itf-calendar-entries.mjs";
 import { saveNativeItfAudit } from "./itf-request-audit.mjs";
 import { readOrderOfPlay, saveOrderOfPlay } from "./order-of-play-store.mjs";
@@ -102,6 +103,7 @@ export function getWtargCollectorRoute(pathname) {
     if (pathname === "/wtarg/v1/status") return { operation: "status", method: "GET", public: true };
     if (pathname === "/wtarg/internal/v1/write-budget") return { operation: "write-budget", method: "GET", public: false };
     if (pathname === "/wtarg/internal/v1/itf-request-audit") return { operation: "itf-request-audit", method: "POST", public: false };
+    if (pathname === "/wtarg/internal/v1/itf-player-details") return { operation: "itf-player-details", method: "GET", public: false };
     if (pathname === "/wtarg/internal/v1/order-of-play") return { operation: "order-of-play", method: "GET, POST", public: false };
     if (pathname === "/wtarg/internal/v1/tournament-source-baselines") {
         return { operation: "tournament-source-baselines", method: "POST", public: false };
@@ -976,6 +978,7 @@ export async function wtargCollectorResponse(request, env, headers = {}, now = D
         if (route.operation === "storage") return reply(await wtargStorage(db, env));
         if (route.operation === "write-budget") return reply(await writeBudgetStatus(db, env, now));
         if (route.operation === "itf-drawsheet") return reply(await readItfDrawSource(db, env, route.key, now));
+        if (route.operation === "itf-player-details") return reply(await readCollectedItfProfiles(db));
         if (route.operation === "order-of-play" && request.method === "GET") return reply(await readOrderOfPlay(db));
         if (route.operation === "source" && request.method === "GET") return reply(await privateSource(db, env, route, request));
         const body = await readBody(request);

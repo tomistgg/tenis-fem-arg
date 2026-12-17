@@ -49,6 +49,22 @@ def small_sources(tmp_path, monkeypatch):
     return data, manifest, blobs
 
 
+def test_wta_draw_coverage_records_only_valid_source_observations(tmp_path):
+    log = tmp_path / "collector.log"
+    log.write_text(
+        "INFO wtarg.draws: WTA draw source 1072/2026 2026-12-14 QS cloudflare 2026-12-12T09:00:00+00:00\n"
+        "INFO wtarg.draws: WTA draw source 1072/2026 2026-12-14 MDD pdf 2026-12-13T09:00:00+00:00\n"
+        "WARNING WTA draw source invalid private diagnostic\n",
+        encoding="utf-8",
+    )
+    assert runner.read_wta_draw_sources(log) == [
+        {"edition": "1072/2026", "start_date": "2026-12-14", "draw": "MDD", "source": "pdf",
+         "observed_at": "2026-12-13T09:00:00+00:00"},
+        {"edition": "1072/2026", "start_date": "2026-12-14", "draw": "QS", "source": "cloudflare",
+         "observed_at": "2026-12-12T09:00:00+00:00"},
+    ]
+
+
 def test_source_checkpoint_retains_every_byte_and_reuses_unchanged_blobs(small_sources, tmp_path):
     data, manifest, blobs = small_sources
     checkpoint.unpack_sources(manifest, tmp_path / "restored", blobs.__getitem__)

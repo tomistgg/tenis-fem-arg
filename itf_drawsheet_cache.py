@@ -313,8 +313,8 @@ def tournament_ids_with_definitive_no_nationality(
 
 
 @lru_cache(maxsize=256)
-def cloudflare_drawsheet(tournament_id, classification, week_number):
-    """Use the Worker's result first and fall back only after a failed scheduled attempt."""
+def cloudflare_drawsheet(tournament_id, classification, week_number, *, accepted_only=False):
+    """Read the Worker's drawsheet. Accepted-only callers can validate it without caching it locally."""
     if os.getenv("WTARG_ITF_DRAW_SOURCE_ENABLED") != "1":
         return None, True
     key = _cache_key(tournament_id, classification, week_number)
@@ -328,12 +328,18 @@ def cloudflare_drawsheet(tournament_id, classification, week_number):
     except CollectorError as exc:
         if exc.status == 404:
             return None, True
+        if accepted_only:
+            return None, False
         return get_cached_drawsheet(tournament_id, classification, week_number, allow_stale=True), False
     if shared.get("enabled") is not True:
         return None, True
     data = shared.get("data")
     stamp = _parse_ts(shared.get("fetched_at"))
-    if stamp and stamp <= utc_now() and isinstance(data, dict) and data.get("koGroups"):
+    valid = stamp and stamp <= utc_now() and isinstance(data, dict) and data.get("koGroups")
+    if accepted_only:
+        retry = shared.get("retry") is True
+        return (data if valid and not retry else None), retry
+    if valid:
         cache = _load_raw_cache()
         local_stamp = _parse_ts(get_cache_timestamp(_CACHE_FILE, key, cache.get(key, {})))
         if local_stamp is None or stamp > local_stamp:

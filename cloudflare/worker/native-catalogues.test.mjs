@@ -350,6 +350,8 @@ test("the official WTA draw page supplies new qualifying and main brackets witho
     assert.equal(post.status, 204, await post.text());
     const menu = await (await mf.dispatchFetch("https://relay.example/wtarg/v1/wta-draws")).json();
     assert.deepEqual(menu.snapshot.tournaments[0].types, ["MDS", "QS"]);
+    assert.deepEqual(menu.snapshot.tournaments[0].first_seen_at,
+        { MDS: new Date(now).toISOString(), QS: new Date(now).toISOString() });
     const result = await (await mf.dispatchFetch("https://relay.example/wtarg/v1/draw-results/wta/10/2026/QS")).json();
     assert.equal(result.snapshot.draw.matches[0].score, "64");
     assert.equal(result.snapshot.draw.matches[0].winner_pos, 2);
@@ -427,9 +429,10 @@ test("the BJK Cup job waits for April or November and publishes verified ties on
     assert.deepEqual(await read("bjkc-results", env), published);
 });
 
-test("ITF profiles at 02:00 Madrid select singles players and a provider block pauses the job", async t => {
+test("the ITF profile pilot reads singles in its Madrid slots and keeps failed attempts out of the import", async t => {
     const { db, env } = await setup(t);
     env.WTARG_ITF_PROFILES_ENABLED = "true";
+    env.WTARG_COLLECTOR_TOKEN = "test-profile-collector-secret-32-characters";
     await db.prepare("INSERT INTO wtarg_tournaments(tournament_key,source,name,updated_at) VALUES('t','itf','W15 Test','2026-11-20')").run();
     for (const [index, discipline] of [[1, "D"], [2, "S"], [3, "S"], [4, "S"]]) {
         const key = String(index);
@@ -446,12 +449,33 @@ test("ITF profiles at 02:00 Madrid select singles players and a provider block p
     await run("2026-11-21T00:59:00Z", () => assert.fail("Before the Madrid slot"));
     await run("2026-11-21T01:00:00Z", async url => {
         assert.equal(url.searchParams.get("playerId"), "800000002");
-        return Response.json({ playerId: 800000002, FullName: "Player Two", birthYear: 2005, playHand: "R" });
+        return Response.json({ playerId: 800000002, FullName: "Player Two", birthYear: 2005,
+            playHand: "R", backHandStyle: "2H" });
     });
-    await run("2026-11-21T01:01:00Z", async url => {
+    await run("2026-11-21T01:01:00Z", () => assert.fail("Between the Madrid pilot slots"));
+    await run("2026-11-21T01:30:00Z", async url => {
         assert.equal(url.searchParams.get("playerId"), "800000003");
         return blocked();
     });
-    await run("2026-11-21T01:03:00Z", () => assert.fail("Provider is blocked for the rest of the slot"));
-    assert.deepEqual((await read("itf-profiles", env)).profiles, { "800000002": { year: 2005, name: "Player Two" } });
+    await run("2026-11-21T01:31:00Z", () => assert.fail("After the Madrid pilot slots"));
+    await db.prepare("INSERT INTO wtarg_source_state(source,scope,payload_json) VALUES('itf_player_details',?,?)")
+        .bind("800000004", JSON.stringify({ profile: { displayName: "Saved Four", birthYear: "2001",
+            playHand: "L", backHandStyle: "2H" } })).run();
+    await run("2026-11-22T01:00:00Z", async url => {
+        assert.equal(url.searchParams.get("playerId"), "800000004");
+        return Response.json({ playerId: 800000004, FullName: "Player Four", birthYear: 2001,
+            playHand: "L", backHandStyle: "2H" });
+    });
+    const comparison = await db.prepare("SELECT payload_json FROM wta_snapshots WHERE kind=? AND scope=?")
+        .bind("wtarg:itf_profile", "800000004").first("payload_json");
+    assert.deepEqual(JSON.parse(comparison), { comparison: { birthYear: true, playHand: true, backHandStyle: true } });
+    assert.deepEqual((await read("itf-profiles", env)).profiles,
+        { "800000002": { year: 2005, name: "Player Two" }, "800000004": { year: 2001, name: "Saved Four" } });
+    const url = "https://relay.example/wtarg/internal/v1/itf-player-details";
+    assert.equal((await worker.fetch(new Request(url), env)).status, 401);
+    const headers = { Authorization: `Bearer ${env.WTARG_COLLECTOR_TOKEN}` };
+    const response = await worker.fetch(new Request(url, { headers }), env);
+    assert.equal(response.status, 200);
+    assert.deepEqual(await response.json(), { profiles: [{ playerId: "800000002", displayName: "Player Two",
+        birthYear: 2005, playHand: "R", backHandStyle: "2H" }] });
 });

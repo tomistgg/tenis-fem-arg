@@ -5,11 +5,11 @@ import { LIVE_HISTORY } from "./wtarg-live-history.mjs";
 const KIND = "wtarg:itf_profile";
 const DAY = 86400000;
 const madrid = new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Madrid",
-    year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", hourCycle: "h23" });
+    hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
 const iso = now => new Date(now).toISOString();
 const isId = value => /^800\d{1,12}$/.test(value);
 
-async function findPlayer(db, now) {
+async function findPlayer(db, now, compareSaved) {
     return db.prepare(`WITH candidates(id,name) AS (
         SELECT i.source_id, coalesce(nullif(p.presentation_name,''),p.display_name)
         FROM wtarg_player_ids i JOIN wtarg_players p ON p.player_key=i.player_key
@@ -28,25 +28,31 @@ async function findPlayer(db, now) {
         WHERE h.kind=? AND h.scope>=? AND json_extract(m.value,'$.MATCH_TYPE')='ITF'
         AND json_extract(m.value,'$._loserCountry')='ARG'
     )
-    SELECT c.id,c.name,json_extract(n.payload_json,'$.failures') AS failures
+    SELECT c.id,c.name,json_extract(n.payload_json,'$.failures') AS failures,
+        CASE WHEN coalesce(json_extract(s.payload_json,'$.profile.fetchStatus'),'')<>'unavailable'
+            THEN json_extract(s.payload_json,'$.profile') END AS baseline
     FROM candidates c
     LEFT JOIN wtarg_source_state s ON s.source='itf_player_details' AND s.scope=c.id
     LEFT JOIN wta_snapshots n ON n.kind=? AND n.scope=c.id
     WHERE c.id GLOB '800[0-9]*' AND c.id NOT GLOB '*[^0-9]*'
     AND (s.payload_json IS NULL OR (json_extract(s.payload_json,'$.profile.fetchStatus')='unavailable'
-        AND coalesce(json_extract(s.payload_json,'$.profile.retryAfter'),'')<=?))
+        AND coalesce(json_extract(s.payload_json,'$.profile.retryAfter'),'')<=?)
+        OR (? AND coalesce(json_extract(s.payload_json,'$.profile.fetchStatus'),'')<>'unavailable'
+            AND CAST(json_extract(s.payload_json,'$.profile.birthYear') AS INTEGER) BETWEEN 1900 AND 2100))
     AND (n.payload_json IS NULL OR json_extract(n.payload_json,'$.retryAt')<=?)
-    ORDER BY n.fetched_at,c.id LIMIT 1`).bind(LIVE_HISTORY, iso(now - 45 * DAY).slice(0, 10),
-        LIVE_HISTORY, iso(now - 45 * DAY).slice(0, 10), KIND, iso(now), iso(now)).first();
+    ORDER BY baseline IS NOT NULL,n.fetched_at,c.id LIMIT 1`).bind(LIVE_HISTORY, iso(now - 45 * DAY).slice(0, 10),
+        LIVE_HISTORY, iso(now - 45 * DAY).slice(0, 10), KIND, iso(now), Number(compareSaved), iso(now)).first();
 }
 
 export async function scheduledItfProfiles(env, { now = Date.now(), fetcher = fetch } = {}) {
     const db = env.ENTRY_LISTS_DB;
-    if (!db || env.WTARG_ITF_PROFILES_ENABLED !== "true" || !madrid.format(now).endsWith("02")) return;
+    if (!db || env.WTARG_ITF_PROFILES_ENABLED !== "true" || !["02:00", "02:30"].includes(madrid.format(now))) return;
     if (await db.prepare("SELECT 1 FROM wta_snapshots WHERE kind='wtarg:admin_lock' AND scope='global'").first()) return;
     if (await db.prepare("SELECT 1 FROM wta_snapshots WHERE kind=? AND scope='paused' AND expires_at>?")
         .bind(KIND, now).first()) return;
-    const player = await findPlayer(db, now);
+    const compared = await db.prepare("SELECT 1 FROM wta_snapshots WHERE kind=? AND json_type(payload_json,'$.comparison')='object' LIMIT 1")
+        .bind(KIND).first();
+    const player = await findPlayer(db, now, !compared);
     if (!player || !isId(player.id)) return;
     const reservation = await reserveItf(db, now);
     if (!reservation) return;
@@ -60,6 +66,12 @@ export async function scheduledItfProfiles(env, { now = Date.now(), fetcher = fe
         profile = { birthYear: Number.isInteger(year) && year >= 1900 && year < Number(iso(now).slice(0, 4)) ? year : null,
             name: String(data.FullName || player.name).trim().slice(0, 100),
             playHand: String(data.playHand || "").trim().slice(0, 30), backHandStyle: String(data.backHandStyle || "").trim().slice(0, 30) };
+        if (player.baseline) {
+            const saved = JSON.parse(player.baseline);
+            profile = { comparison: { birthYear: Number(saved.birthYear) === profile.birthYear,
+                playHand: String(saved.playHand || "").trim() === profile.playHand,
+                backHandStyle: String(saved.backHandStyle || "").trim() === profile.backHandStyle } };
+        }
     } catch (error) {
         const failures = (player.failures || 0) + 1;
         profile = { failures, retryAt: iso(now + Math.min(7, 2 ** Math.min(failures - 1, 3)) * DAY), error: error.message };
@@ -72,6 +84,15 @@ export async function scheduledItfProfiles(env, { now = Date.now(), fetcher = fe
         WHERE wta_snapshots.fetched_at<excluded.fetched_at`)
         .bind(KIND, player.id, JSON.stringify(profile), iso(now)).run();
     return reservation.not_before;
+}
+
+export async function readCollectedItfProfiles(db) {
+    const { results } = await db.prepare(`SELECT scope, payload_json FROM wta_snapshots WHERE kind=?
+        AND json_type(payload_json,'$.birthYear')='integer' ORDER BY fetched_at DESC,scope LIMIT 1000`).bind(KIND).all();
+    return { profiles: results.filter(row => isId(row.scope)).map(row => {
+        const { name, birthYear, playHand, backHandStyle } = JSON.parse(row.payload_json);
+        return { playerId: row.scope, displayName: name, birthYear, playHand, backHandStyle };
+    }) };
 }
 
 export async function itfProfileResponse(env, headers) {
