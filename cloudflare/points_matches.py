@@ -19,21 +19,13 @@ ITF_API = "https://www.world.tennis/tennis/api/TournamentApi/"
 SINGLES = {"M": "MDS", "Q": "QS"}
 
 
-def provider_pages(read, items_key, total_for, page_size):
-    rows = []
-    total = None
-    while True:
-        page = read(len(rows), page_size)
-        expected = int(total_for(page))
-        items = page[items_key]
-        if (total is not None and total != expected) or not isinstance(items, list):
-            raise ValueError("The official calendar changed during pagination.")
-        if len(rows) + len(items) > expected or (not items and len(rows) < expected):
-            raise ValueError("The official calendar omitted a page.")
-        rows.extend(items)
-        if len(rows) == expected:
-            return rows
-        total = expected
+def saved_calendar(client, path, version, start, cutoff):
+    snapshot = client.call("GET", path, public=True)["snapshot"] or {}
+    if (snapshot.get("schema_version") != version or snapshot.get("from", "") > start.isoformat()
+            or snapshot.get("to", "") < cutoff.isoformat() or not isinstance(snapshot.get("items"), list)
+            or not snapshot["items"]):
+        raise ValueError("The saved Cloudflare calendar does not cover the points verification window.")
+    return snapshot["items"]
 
 
 def text(value):
@@ -93,15 +85,15 @@ def wta_singles(event, document):
 
 
 def itf_singles(event, details, read_draw):
-    key = event["tournamentKey"].lower()
+    key = event["key"].removeprefix("itf:")
     number = str(details["tournamentId"])
     edition = ("itf", key, event["startDate"][:10], event["endDate"][:10], number,
-               event["tournamentName"], text(event.get("category")), text(event.get("surfaceDesc")))
+               event["name"], text(event.get("category") or event.get("level")), text(event.get("surface")))
     draws = {draw["valueCode"] for kind in details["filters"] if kind.get("valueCode") == "S"
              for draw in kind.get("subFilter", ()) if draw.get("valueCode") in SINGLES}
     if "M" not in draws:
         raise ValueError("The ITF singles main draw is missing.")
-    weeks = (1, 2) if "multi" in edition[6].casefold() else (0,)
+    weeks = (1, 2) if event.get("multiweek") else (0,)
     rows = []
     for classification in sorted(draws):
         for week in weeks:
@@ -136,20 +128,16 @@ def itf_singles(event, details, read_draw):
     return rows
 
 
-def _refresh_wta(db, start, cutoff, errors, client=None):
+def _refresh_wta(db, start, cutoff, errors, client):
+    events = saved_calendar(client, "/data/wta-calendar", 2, start - timedelta(days=14), cutoff)
     with requests.Session() as session:
-        def read(path, params=None):
-            if client:
-                client.pace("wta", "api")
-            response = session.get("https://api.wtatennis.com/tennis/" + path, params=params,
+        def read(path):
+            client.pace("wta", "api")
+            response = session.get("https://api.wtatennis.com/tennis/" + path,
                                    headers=WTA_HEADERS, timeout=(8, 24))
             response.raise_for_status()
             return response.json()
 
-        events = provider_pages(lambda offset, size: read("tournaments/", {
-            "from": (start - timedelta(days=14)).isoformat(), "to": cutoff.isoformat(), "excludeLevels": "ITF",
-            "page": offset // size, "pageSize": size,
-        }), "content", lambda page: page["pageInfo"]["numEntries"], 100)
         for event in events:
             edition = wta_edition(event)
             group = event["tournamentGroup"]
@@ -179,6 +167,11 @@ def _refresh_itf(db, start, cutoff, client, errors):
 
     from itf import _ensure_itf_session, _fetch_itf_json
 
+    events = saved_calendar(client, "/wtarg/v1/itf-calendar", 1, start - timedelta(days=14), cutoff)
+    finished = [event for event in events
+                if not event.get("cancelled") and start.isoformat() <= event["endDate"] < cutoff.isoformat()]
+    if not finished:
+        return
     options = webdriver.ChromeOptions()
     enable_itf_browser_audit(options)
     options.add_argument("--headless=new")
@@ -213,19 +206,8 @@ def _refresh_itf(db, start, cutoff, client, errors):
             return read("GetDrawsheet", {"eventClassificationCode": classification, "matchTypeCode": "S",
                                          "tourType": "N", "tournamentId": number, "weekNumber": week})
 
-        events = provider_pages(lambda offset, size: read("GetCalendar", {
-            "circuitCode": "WT", "searchString": "", "skip": offset, "take": size,
-            "dateFrom": (start - timedelta(days=14)).isoformat(), "dateTo": cutoff.isoformat(),
-            "isOrderAscending": "true", "orderField": "startDate",
-        }), "items", lambda page: page["totalItems"], 125)
-        for event in events:
-            key = event["tournamentKey"].lower()
-            status = " ".join(text(event.get(field)) for field in ("tournamentName", "status", "tourStatusCode",
-                                                                  "tournamentStatusDesc", "statusDesc"))
-            if (not key.startswith("w-itf-") or event["endDate"][:10] < start.isoformat()
-                    or event["endDate"][:10] >= cutoff.isoformat() or "cancel" in status.casefold()
-                    or "CN" in status.split()):
-                continue
+        for event in finished:
+            key = event["key"].removeprefix("itf:")
             try:
                 details = read("GetEventFilters", {"tournamentKey": key})
                 _replace(db, itf_singles(event, details, read_draw))

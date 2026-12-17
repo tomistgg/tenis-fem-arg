@@ -3,7 +3,7 @@ import test from "node:test";
 import { readFile } from "node:fs/promises";
 import { Miniflare } from "miniflare";
 import { createEntryJob } from "./entry-collector.mjs";
-import { pruneExpiredEntryData, retainPreviousMain, saveEntrySnapshot, scheduledEntryRefresh } from "./entry-store.mjs";
+import { entryListResponse, pruneExpiredEntryData, retainPreviousMain, saveEntrySnapshot, scheduledEntryRefresh } from "./entry-store.mjs";
 
 const origin = "https://tomistgg.github.io";
 const request = (path, options = {}) => new Request("https://example.workers.dev" + path,
@@ -289,6 +289,17 @@ test("publication atomically deletes retired history and rejects an expired writ
     assert.equal((await db.prepare("SELECT count(*) AS count FROM sqlite_master WHERE name = 'entry_tournament_archive'").first()).count, 0);
 });
 
+test("the Monday collection is available to the importer without widening the public entry-list window", async () => {
+    const snapshot = { window_start: "2026-11-23", window_end: "2026-12-28",
+        models: [{ week: "2026-11-23" }, { week: "2026-11-30" }] };
+    const env = { ENTRY_LISTS_DB: { prepare: () => ({ first: async () => ({ snapshot: JSON.stringify(snapshot) }) }) } };
+    const normal = await (await entryListResponse(request("/entry-lists"), env, {})).json();
+    const imported = await (await entryListResponse(request("/entry-lists?current=1"), env, {})).json();
+    assert.equal(normal.snapshot.window_start, "2026-11-30");
+    assert.deepEqual(normal.snapshot.models, [snapshot.models[1]]);
+    assert.deepEqual(imported.snapshot, snapshot);
+});
+
 test("scheduled cleanup removes expired data despite WTA failure and preserves active history", async t => {
     const mf = new Miniflare({ script: "export default { fetch() { return new Response('ok'); } }", modules: true,
         compatibilityDate: "2026-07-30", d1Databases: { ENTRY_LISTS_DB: "rollover-test" } });
@@ -296,7 +307,7 @@ test("scheduled cleanup removes expired data despite WTA failure and preserves a
     const db = await mf.getD1Database("ENTRY_LISTS_DB");
     const schema = await readFile(new URL("schema.sql", import.meta.url), "utf8");
     for (const sql of schema.split(";").filter(part => part.trim())) await db.prepare(sql).run();
-    const now = Date.parse("2026-11-22T23:00:00Z");
+    const now = Date.parse("2026-11-23T23:00:00Z");
     const expired = { id: "EXPIRED", week: "2026-11-23", main: [{ name: "Expired player" }], qualifying: [], changes: [{ name: "Expired change" }] };
     const active = { id: "ACTIVE", week: "2026-11-30", main: [{ name: "Active player" }], qualifying: [], changes: [{ name: "Active change" }] };
     const original = { fetched_at: "2026-11-22T22:50:00.000Z", saved_at: "2026-11-22T22:55:00.000Z",
@@ -403,7 +414,7 @@ test("unchanged cleanup writes no state while expired records and abandoned work
     const released = await pruneExpiredEntryData(measuredDB, now);
     assert.equal(released.lease_token, null);
     assert.equal(released.lease_until, 0);
-    const job = JSON.stringify({ window_start: window.window_start, stage: "entries" });
+    const job = JSON.stringify({ window_start: window.window_start, window_end: window.window_end, stage: "entries" });
     await db.prepare("UPDATE entry_list_state SET job = ?, job_expires_at = ? WHERE id = 1")
         .bind(job, now - 1).run();
     const expired = await pruneExpiredEntryData(measuredDB, now);

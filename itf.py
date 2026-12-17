@@ -3,7 +3,7 @@ import os
 import random
 import re
 import time
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from html import unescape
 from time import monotonic
 from typing import Any
@@ -349,7 +349,7 @@ def _load_itf_calendar_disk_cache(target_year=None, max_age_seconds=None):
     return items
 
 
-def _save_itf_calendar_disk_cache(items, year, *, complete=False):
+def _save_itf_calendar_disk_cache(items, year, *, complete=False, fetched_at=None):
     if not isinstance(items, list) or not items:
         return
     payload = {
@@ -368,7 +368,7 @@ def _save_itf_calendar_disk_cache(items, year, *, complete=False):
             endYear=int(year) + 1 if complete else None,
             count=len(items),
             lastAttemptAt=attempted_at,
-            fetchedAt=attempted_at if complete else None,
+            fetchedAt=(fetched_at or attempted_at) if complete else None,
         )
 
 
@@ -951,6 +951,58 @@ def _fetch_itf_calendar_range(
     return all_items, expected_total, fetch_complete
 
 
+def refresh_cloudflare_itf_calendar():
+    """Translate a complete saved Worker calendar into the existing collector cache."""
+    global _itf_calendar_raw
+    year = madrid_today().year
+    cached = _load_itf_calendar_disk_cache(target_year=year)
+    try:
+        snapshot = collector_client().call("GET", "/wtarg/v1/itf-calendar", public=True).get("snapshot") or {}
+        if (snapshot.get("schema_version") != 1 or date.fromisoformat(snapshot["from"]) > date(year, 1, 1)
+                or date.fromisoformat(snapshot["to"]) < date(year + 1, 12, 31)):
+            raise ValueError("Cloudflare has no complete ITF calendar for the current and next season.")
+        fetched_at = parse_utc_timestamp(snapshot.get("fetched_at", ""))
+        if fetched_at > utc_now() or not isinstance(snapshot.get("items"), list) or not snapshot["items"]:
+            raise ValueError("Cloudflare returned an invalid ITF calendar.")
+        previous = {item.get("tournamentKey"): item for item in cached if isinstance(item, dict)}
+        items = []
+        seen = set()
+        for item in snapshot["items"]:
+            key = str(item["key"]).removeprefix("itf:")
+            start, end = date.fromisoformat(item["startDate"]), date.fromisoformat(item["endDate"])
+            if (not re.fullmatch(r"w-itf-[a-z]{3}-\d{4}-\d{1,6}", key) or key in seen
+                    or not isinstance(item["name"], str) or not item["name"].strip() or start > end):
+                raise ValueError("Cloudflare returned an invalid ITF tournament.")
+            seen.add(key)
+            saved = previous.get(key) or {}
+            country = item.get("country") or ""
+            items.append({
+                "tournamentKey": key, "tournamentName": item["name"],
+                "startDate": start.isoformat(), "endDate": end.isoformat(),
+                "hostNationCode": country, "hostNation": item.get("hostNation")
+                or (saved.get("hostNation") if saved.get("hostNationCode") in ("", None, country) else "") or country,
+                "surfaceDesc": item.get("surface") or "",
+                "indoorOrOutDoor": "Indoor" if item.get("indoor") else "Outdoor",
+                "category": "ITF Womens Multi-Week Circuit" if item.get("multiweek")
+                else (item.get("category") or saved.get("category") or item.get("level") or ""),
+                "tournamentLink": item.get("tournamentLink") or saved.get("tournamentLink") or "",
+                "status": "CN" if item.get("cancelled") else "",
+            })
+    except (AttributeError, CollectorError, KeyError, TypeError, ValueError) as exc:
+        if not cached:
+            raise DataValidationError("itf", "read Cloudflare calendar", str(exc)) from exc
+        report_run_issue("itf", "read Cloudflare calendar", exc, severity="degraded")
+        _itf_calendar_raw = cached
+        return
+
+    saved_fetched_at = get_cache_file_meta(ITF_CALENDAR_CACHE_FILE).get("fetchedAt")
+    if cached and saved_fetched_at and parse_utc_timestamp(saved_fetched_at) >= fetched_at:
+        _itf_calendar_raw = cached
+        return
+    _save_itf_calendar_disk_cache(items, year, complete=True, fetched_at=snapshot["fetched_at"])
+    _itf_calendar_raw = items
+
+
 def _fetch_itf_calendar_raw(driver):
     """Fetch raw ITF calendar items for this season and the next (cached)."""
     global _itf_calendar_raw
@@ -963,7 +1015,7 @@ def _fetch_itf_calendar_raw(driver):
     date_to = f"{current_year + 1}-12-31"
     cached_items = _load_itf_calendar_disk_cache(target_year=current_year)
     scheduled_calendar_mode = os.getenv("WTARG_ITF_CALENDAR_MODE")
-    if scheduled_calendar_mode == "saved":
+    if scheduled_calendar_mode == "saved" or os.getenv("WTARG_SHARED_CALENDARS_ONLY") == "1":
         if not cached_items:
             raise DataValidationError("itf", "reuse scheduled calendar", "An accepted ITF calendar is required.")
         _itf_calendar_raw = cached_items

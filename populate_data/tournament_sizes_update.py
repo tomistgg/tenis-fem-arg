@@ -576,7 +576,7 @@ def _fetch_itf_via_selenium(from_date, to_date):
             if category and category.strip().startswith("Tier"):
                 continue
             link = item.get("tournamentLink", "")
-            key = link.rstrip("/").split("/")[-1] if link else None
+            key = item.get("tournamentKey") or link.rstrip("/").split("/")[-1]
             if not key or key in seen_keys:
                 continue
             seen_keys.add(key)
@@ -622,7 +622,7 @@ def fetch_itf_updates(from_date, to_date, itf_descs, saved_size_aliases=None):
             if category and category.strip().startswith("Tier"):
                 continue
             link = item.get("tournamentLink", "")
-            key = link.rstrip("/").split("/")[-1] if link else None
+            key = item.get("tournamentKey") or link.rstrip("/").split("/")[-1]
             if not key or key in seen_keys:
                 continue
             seen_keys.add(key)
@@ -637,6 +637,8 @@ def fetch_itf_updates(from_date, to_date, itf_descs, saved_size_aliases=None):
                     "tournamentId": t_id,
                 }
             )
+    elif os.getenv("WTARG_SHARED_CALENDARS_ONLY") == "1":
+        return results
     else:
         logger.warning("  No calendar cache found; falling back to live Selenium fetch.")
         tournaments = _fetch_itf_via_selenium(from_date, to_date)

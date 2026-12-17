@@ -154,6 +154,20 @@ def test_native_collector_reuses_covered_cloudflare_calendar_with_original_times
     assert saved["lastAttemptAt"] == "2026-08-19T16:00:00Z"
 
 
+def test_managed_calendar_keeps_accepted_data_if_worker_coverage_is_incomplete(monkeypatch, tmp_path):
+    cache_file = _isolate_cache(monkeypatch, tmp_path)
+    expected = [_tournament(10, "2026-09-07")]
+    wta_calendar_cache._save_calendar_payload({"from": "2026-07-01", "to": "2027-12-31", "items": expected})
+    monkeypatch.setenv("WTARG_SHARED_CALENDARS_ONLY", "1")
+    monkeypatch.setattr(wta_calendar_cache, "shared_wta_snapshot", lambda _resource: {
+        "schema_version": 2, "from": "2026-08-19", "to": "2027-12-31", "items": [_tournament(11, "2026-09-07")],
+    })
+    monkeypatch.setattr(wta_calendar_cache, "_fetch_calendar_once", lambda *_args: pytest.fail("WTA was fetched again"))
+
+    assert wta_calendar_cache.get_shared_wta_calendar(force_refresh=True) == expected
+    assert expand_wta_calendar_cache(json.loads(cache_file.read_text(encoding="utf-8")))["items"] == expected
+
+
 @pytest.mark.parametrize(("fetched_at", "should_refresh"), [
     ("2026-08-13T16:01:00Z", False),
     ("2026-08-13T16:00:00Z", True),

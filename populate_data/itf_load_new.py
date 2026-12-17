@@ -1232,7 +1232,8 @@ def main():
         # first run on a fresh checkout).
         logger.info(f"  ITF calendar window: {window_start} -> {window_end}")
         cached_items = _load_cached_calendar_tournaments(window_start, window_end, required=bool(required_start))
-        if not cached_items and os.getenv("WTARG_ITF_CALENDAR_MODE") != "saved":
+        if (not cached_items and os.getenv("WTARG_ITF_CALENDAR_MODE") != "saved"
+                and os.getenv("WTARG_SHARED_CALENDARS_ONLY") != "1"):
             logger.warning("[!] No cached calendar available; falling back to live GetCalendar fetch.")
             live_items = get_itf_calendar_for_range(
                 window_start.strftime("%Y-%m-%d"), window_end.strftime("%Y-%m-%d"), driver=driver

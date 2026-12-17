@@ -27,6 +27,7 @@ function tournament(item) {
         year: Number(item.year), level: item.level, startDate: start, endDate: end,
         title: item.title || group.name, city: item.city || "", surface: item.surface || item.surfaceType || item.surfaceCode || "",
         ...(item.inOutdoor ? { inOutdoor: item.inOutdoor } : {}),
+        ...(typeof item.status === "string" && item.status ? { status: item.status } : {}),
         country: item.country || "", countryCode: item.countryCode || item.hostCountryCode || "",
         singlesDrawSize: item.singlesDrawSize ?? 0 };
 }

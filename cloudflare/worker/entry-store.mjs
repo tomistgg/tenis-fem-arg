@@ -1,5 +1,6 @@
 import { createEntryJob, advanceEntryJob } from "./entry-collector.mjs";
 import { previousEntryModels, withEntryHistory, withLegacyHistory } from "./entry-history.mjs";
+import { addDays } from "./entry-utils.mjs";
 import { createSharedIO } from "./shared-io.mjs";
 
 const COOLDOWN = 120000;
@@ -69,7 +70,8 @@ export async function pruneExpiredEntryData(db, now = Date.now()) {
         delete snapshot.hidden_models;
     }
     const job = row.job ? JSON.parse(row.job) : null;
-    const keepJob = job && row.job_expires_at > now && job.window_start === window.window_start;
+    const keepJob = job && row.job_expires_at > now &&
+        job.window_start === window.window_start && job.window_end === window.window_end;
     const nextSnapshot = snapshot ? storedJSON(snapshot) : null;
     const nextJob = keepJob ? row.job : null;
     const nextExpiry = keepJob ? row.job_expires_at : 0;
@@ -148,12 +150,13 @@ function validateCompleteModels(models, job) {
     if (!Array.isArray(models)) throw new Error("Incomplete entry-list snapshot.");
     const ids = new Set();
     for (const model of models) {
-        if (typeof model.id !== "string" || !model.id || ids.has(model.id) ||
+        const key = model.id + ":" + model.week;
+        if (typeof model.id !== "string" || !model.id || ids.has(key) ||
             model.week < job.window_start || model.week >= job.window_end ||
             !Array.isArray(model.main) || !Array.isArray(model.qualifying)) {
             throw new Error("Invalid entry-list snapshot.");
         }
-        ids.add(model.id);
+        ids.add(key);
     }
 }
 
@@ -169,7 +172,7 @@ async function advanceStoredRefresh(env) {
     try {
         const fresh = createEntryJob(now);
         let job = claimed.job && claimed.job_expires_at > now ? JSON.parse(claimed.job) : fresh;
-        if (job.window_start !== fresh.window_start) job = fresh;
+        if (job.window_start !== fresh.window_start || job.window_end !== fresh.window_end) job = fresh;
         const result = await advanceEntryJob(job, collectionIO(env));
         if (result.done) {
             validateCompleteModels(result.models, result.job);
@@ -199,8 +202,18 @@ export async function entryListResponse(request, env, headers) {
     const json = (data, status = 200) => Response.json(data, { status, headers });
     if (!env.ENTRY_LISTS_DB) return json({ error: "Shared saving is not configured. Add the ENTRY_LISTS_DB D1 binding." }, 503);
     // Cached clients require numeric player IDs; imported date-only history is opt-in.
-    const responseState = state => new URL(request.url).searchParams.get("history") === "1"
-        ? includeLegacyHistory(env.ENTRY_LISTS_DB, state) : state;
+    const params = new URL(request.url).searchParams;
+    const responseState = state => {
+        const snapshot = state.snapshot;
+        if (params.get("current") !== "1" && snapshot?.window_start && snapshot.window_end) {
+            const start = addDays(snapshot.window_end, -28);
+            if (start > snapshot.window_start) {
+                state = { ...state, snapshot: { ...snapshot, window_start: start,
+                    models: snapshot.models.filter(model => model.week >= start) } };
+            }
+        }
+        return params.get("history") === "1" ? includeLegacyHistory(env.ENTRY_LISTS_DB, state) : state;
+    };
     try {
         if (request.method === "GET") return json(await responseState(publicState(await readState(env.ENTRY_LISTS_DB))));
         const result = await advanceStoredRefresh(env);
@@ -216,7 +229,8 @@ export async function scheduledEntryRefresh(env) {
     try {
         const row = await pruneExpiredEntryData(env.ENTRY_LISTS_DB);
         const snapshot = row.snapshot ? JSON.parse(row.snapshot) : null;
-        if (row.job || (!snapshot || createEntryJob(Date.parse(snapshot.fetched_at)).window_start !== createEntryJob().window_start ||
+        const current = createEntryJob(), collected = snapshot ? createEntryJob(Date.parse(snapshot.fetched_at)) : null;
+        if (row.job || (!collected || collected.window_start !== current.window_start || collected.window_end !== current.window_end ||
             Date.now() - Date.parse(snapshot.fetched_at || snapshot.saved_at) >= AUTO_REFRESH)) {
             if (row.next_refresh_at <= Date.now() || row.job) await advanceStoredRefresh(env);
         }

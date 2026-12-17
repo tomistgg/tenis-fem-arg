@@ -53,11 +53,11 @@ using the existing Pages archive for older weeks.
 | --- | --- |
 | WTA singles rankings | Cloudflare starts Monday at 10:00 Madrid time and retries hourly until a complete ranking is accepted. Thursday at 20:00 is a single correction check. The native collector can use the accepted snapshot for WTARG history. |
 | WTA results, draws and titles | The shared live feed keeps its five-minute cadence. Completed singles results from observed WTA editions go to a separate durable archive. WTARG history and draw projections that require the native parser keep their existing collector. |
-| WTA entry lists and changes | Shared Cloudflare refresh every 30 minutes. WTARG can show verified pre-draw withdrawals from that snapshot alongside its saved records. |
-| WTA calendar and changes | Cloudflare refreshes at 10:00 and 20:00 Madrid time. The native collector combines it with WTARG's ITF and manual calendar data. |
+| WTA entry lists and changes | Cloudflare refreshes every 30 minutes. The GitHub collector imports complete sections for saved entries and withdrawals. The Worker also collects current-week events on Mondays for WTARG. |
+| WTA calendar and changes | Cloudflare refreshes at 10:00 and 20:00 Madrid time. The GitHub collector combines the saved Worker calendar with ITF and manual calendar data. |
 | ITF match history and singles draws | The Cloudflare queue starts at :15 and :45 every Madrid hour when enabled. Each valid drawsheet stays fresh for one hour, including unchanged responses. The native collector reuses the same saved drawsheet for history and brackets. |
 | ITF acceptance lists and withdrawals | Cloudflare Worker at 06:00, 08:00 and 10:00 Madrid time, with the existing Wednesday withdrawal boundary. The native collector imports accepted Worker lists into its saved data. |
-| ITF calendar and changes | Cloudflare Worker at 07:00, 09:00, 11:00, and 19:00 Madrid time. Publish the live calendar after validating every provider page. |
+| ITF calendar and changes | Cloudflare Worker at 07:00, 09:00, 11:00, and 19:00 Madrid time. The GitHub collector imports the complete Worker calendar for publishing, change emails and its other jobs. |
 | ITF player details | Native collector at 02:00 Madrid time with the existing profile retry rules. |
 | Singles WTN profiles | Part of the two-hour full cycle at :15 of even Madrid hours. Entry-list jobs can reuse published singles WTN values without requesting player profiles. |
 | WTA Ranking Strength | With `WTARG_RANKING_STRENGTH_ENABLED=true`, the Worker checks one completed singles draw at :07, :22, :37 and :52. It uses shared WTA results and accepted ranking weeks. WTARG reads new scores directly and retains the verified archive. The GitHub collector defers to the Worker when its claim confirms that the job is enabled. |
@@ -103,7 +103,10 @@ matches the native baseline.
 ### Cloudflare previews for tournament data
 
 The Worker uses the existing D1 binding for the live ITF calendar, ITF entry lists, and WTA draws.
-The scheduled GitHub collector supplies the accepted baseline for the legacy collection pipeline.
+The scheduled GitHub collector imports saved Worker calendars and WTA entry lists into the accepted
+baseline. Deploy the Worker before cutting over the GitHub collector so the WTA snapshot includes
+the current-week Monday lists and section completeness. Points Breakdown uses the saved calendars
+for its verification window and retains the prior verified cutoff when coverage is unavailable.
 
 | Worker variable | Cloudflare source and site behavior |
 | --- | --- |

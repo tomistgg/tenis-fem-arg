@@ -67,6 +67,7 @@ test("native Worker parser isolates Singles and Qualifying, preserves accents an
     assert.equal(result.status, 200);
     assert.deepEqual(result.main, [{ id: "1", name: "Léolia Jeanjean", country: "ARG" }]);
     assert.deepEqual(result.qualifying, [{ id: "2", name: "Qualifier", country: "ARG" }]);
+    assert.deepEqual(result.complete, { main: true, qualifying: true });
     assert.equal(result.name, "Actual Event");
     assert.equal(result.start, "2026-11-07");
 });
@@ -112,10 +113,10 @@ test("impossible calendar and page dates fail instead of silently moving an even
     assert.equal(leapDay.start, "2024-02-29");
 });
 
-test("Madrid date boundaries and weekend tournament weeks use the same four-week window", async () => {
+test("the Monday collection also covers the current week without shortening the future window", async () => {
     const job = createEntryJob(Date.parse("2026-11-08T23:15:00Z"));
     assert.equal(job.today, "2026-11-09");
-    assert.equal(job.window_start, "2026-11-16");
+    assert.equal(job.window_start, "2026-11-09");
     assert.equal(job.window_end, "2026-12-14");
     const result = await run({ job, html: '<div class="tournament-player-list__tab" data-ui-tab="Singles"></div>',
         calendarPages: [page([{ ...tournament, startDate: "2026-11-15" },
@@ -124,12 +125,25 @@ test("Madrid date boundaries and weekend tournament weeks use the same four-week
             { ...tournament, tournamentGroup: { id: 4, name: "ITF" }, level: "ITF W75", startDate: "2026-11-16" },
             { ...tournament, tournamentGroup: { id: 2084, name: "UNITED CUP" }, level: "WTA 500", startDate: "2026-11-16" }])] });
     assert.equal(result.status, 200);
-    const completed = await run({ job: result.job });
+    const current = await run({ job: result.job, html: '<div class="tournament-player-list__tab" data-ui-tab="Singles"></div>' });
+    assert.equal(current.job.models.length, 2);
+    const completed = await run({ job: current.job });
     assert.equal(completed.done, true);
     assert.deepEqual(completed.calls, [], "a resumed job skips the United Cup team event without requesting its page");
-    assert.equal(completed.models.length, 1);
-    assert.equal(completed.models[0].week, "2026-11-16");
-    assert.equal(completed.models[0].dates.main, "2026-10-19");
+    assert.deepEqual(completed.models.map(model => model.week), ["2026-11-09", "2026-11-16"]);
+    assert.equal(completed.models[1].dates.main, "2026-10-19");
+    assert.equal(createEntryJob(Date.parse("2026-11-10T12:00:00Z")).window_start, "2026-11-16");
+});
+
+test("an unavailable Monday player list still allows upcoming lists to publish", async () => {
+    const job = createEntryJob(Date.parse("2026-11-09T08:00:00Z"));
+    const nextTournament = { ...tournament, tournamentGroup: { id: 2, name: "NEXT" }, startDate: "2026-11-16" };
+    const unavailable = await run({ job, html: "<html></html>", calendarPages: [page([tournament, nextTournament])] });
+    assert.equal(unavailable.status, 200);
+    assert.equal(unavailable.job.entry_index, 1);
+    const next = await run({ job: unavailable.job, html: '<div class="tournament-player-list__tab" data-ui-tab="Singles"></div>' });
+    const completed = await run({ job: next.job });
+    assert.deepEqual(completed.models.map(model => model.wta_id), ["2"]);
 });
 
 test("full collection reuses cached deadline dates and saves only complete rankings", async () => {

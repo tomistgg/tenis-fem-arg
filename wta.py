@@ -38,7 +38,7 @@ from ranking_publication import (
 )
 from run_state import report_run_issue
 from runtime_logging import get_logger
-from time_utils import madrid_today, new_york_now
+from time_utils import madrid_today, new_york_now, parse_utc_timestamp
 from transactional_io import atomic_write_csv
 from utils import (
     fix_display_name,
@@ -802,6 +802,63 @@ def fetch_player_info(player_id):
             context={"player_id": str(player_id)},
         )
     return None
+
+
+def read_cloudflare_wta_entries(now):
+    snapshot = shared_wta_snapshot("entries")
+    try:
+        fetched_at = parse_utc_timestamp(snapshot.get("fetched_at"))
+        if snapshot.get("schema_version") != 1 or fetched_at > now or not isinstance(snapshot.get("models"), list):
+            raise ValueError("Cloudflare has no accepted WTA entry-list snapshot.")
+    except ValueError as exc:
+        report_run_issue("wta", "read Cloudflare entry lists", exc, severity="degraded")
+        return None, {}
+    return fetched_at, {
+        (str(model.get("wta_id")), str(model.get("year")), model.get("week")): model
+        for model in snapshot["models"] if isinstance(model, dict) and isinstance(model.get("week"), str)
+    }
+
+
+def import_cloudflare_wta_entries(url, week, models, md_rankings, qual_rankings, cached_entries, *, observation):
+    match = re.fullmatch(r"https://www\.wtatennis\.com/tournaments/(\d+)/[^/]+/(\d{4})/player-list", url)
+    model = models.get((*match.groups(), week), {}) if match else {}
+    complete = model.get("complete") or model.get("verified") or {}
+    if not isinstance(complete, dict):
+        return []
+    saved_countries = {str(p.get("player_id")): p.get("country") for p in cached_entries}
+    observation.update(complete_sections=[], section_player_ids={})
+    entries = []
+    for side, section, rankings in (("main", "MAIN", md_rankings), ("qualifying", "QUAL", qual_rankings)):
+        players = model.get(side)
+        if not isinstance(players, list) or not players or not all(
+            isinstance(p, dict) and re.fullmatch(r"\d+", str(p.get("id"))) and isinstance(p.get("name"), str)
+            and p["name"].strip() for p in players
+        ):
+            continue
+        ids = [str(player["id"]) for player in players]
+        if len(set(ids)) != len(ids):
+            continue
+        observation["section_player_ids"][section] = ids
+        if complete.get(side) is not True or (side == "main" and model.get("main_retained")):
+            continue
+        observation["complete_sections"].append(section)
+        by_name = {row["Player"].strip().upper(): row for row in rankings}
+        rows = []
+        for player, player_id in zip(players, ids, strict=True):
+            name = resolve_player_display_name("wta", player_id=player_id, name=player["name"])
+            ranked = by_name.get(name.upper(), {})
+            rank = ranked.get("Rank") or player.get("rank")
+            rank = rank if isinstance(rank, int) and 0 < rank < 9999 else 9999
+            country = next(
+                (code for value in (ranked.get("Country"), player.get("country"), saved_countries.get(player_id))
+                 if (code := _normalize_country_code(value)) and code != "-"),
+                "-",
+            )
+            rows.append({"player_id": player_id, "name": format_player_name(name), "country": country,
+                         "rank": str(rank) if rank < 9999 else "-", "rank_num": rank, "type": section})
+        for position, row in enumerate(sorted(rows, key=lambda row: (row["rank_num"], row["name"])), 1):
+            entries.append({**row, "pos": str(position), "pos_num": position})
+    return entries
 
 
 def scrape_tournament_players(url, md_rankings, qual_rankings, cached_entries=None, *, observation=None):
