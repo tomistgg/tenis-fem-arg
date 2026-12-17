@@ -153,6 +153,47 @@ def test_wta_qualifying_size_failure_keeps_other_updates_and_retries(monkeypatch
     assert load_run_state(status_path)["issues"] == []
 
 
+@pytest.mark.parametrize("variant", ["complete", "wrong-edition", "bye", "unfinished", "missing-result"])
+def test_wta_size_prefers_the_saved_qualifying_draw_when_it_covers_all_players(monkeypatch, variant):
+    monkeypatch.setenv("WTARG_WTA_DRAW_SOURCE_ENABLED", "1")
+    monkeypatch.setenv("WTARG_SHARED_WTA_ORIGIN", "https://worker.example")
+    monkeypatch.setattr(tournament_sizes_update, "_load_wta_calendar_cache", lambda *_: [_wta_tournament(1072, "Open")])
+    monkeypatch.setattr(tournament_sizes_update.time, "sleep", lambda _: None)
+    draw = {
+        "complete": variant != "unfinished",
+        "draw_size": 4,
+        "players": [{"pos": i, "wta_id": str(100 + i)} for i in range(1, 5)],
+        "byes": [],
+        "qualifiers": [],
+        "matches": [{"round": 1, "match_num": slot} for slot in range(2)],
+    }
+    if variant == "bye":
+        draw["players"].pop()
+        draw["byes"].append(4)
+    if variant == "missing-result":
+        draw["matches"].pop()
+    snapshot = {"start_date": "2026-08-24" if variant == "wrong-edition" else "2026-08-17", "draw": draw}
+
+    def saved_draw(url, **_kwargs):
+        assert url == "https://worker.example/wtarg/v1/draw-results/wta/1072/2026/QS"
+        response = Response()
+        response.status_code = 200
+        response._content = json.dumps({"snapshot": snapshot}).encode()
+        return response
+
+    fetched = []
+
+    def official_count(tournament_id, year):
+        fetched.append((tournament_id, year))
+        return 2
+
+    monkeypatch.setattr("draws.requests.get", saved_draw)
+    monkeypatch.setattr(tournament_sizes_update, "wta_count_qualifying_players", official_count)
+    result = tournament_sizes_update.fetch_wta_updates("2026-08-17", "2026-08-23", set())
+    assert result[0]["qualifyingSize"] == (4 if variant == "complete" else 2)
+    assert fetched == ([] if variant == "complete" else [(1072, 2026)])
+
+
 def test_saved_legacy_itf_size_skips_id_and_drawsheet_endpoints(monkeypatch):
     saved = {
         "source": "ITF",
