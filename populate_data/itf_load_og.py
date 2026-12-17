@@ -18,6 +18,7 @@ if _REPO_ROOT not in sys.path:
     sys.path.insert(0, _REPO_ROOT)
 
 from canonical_data import source_match_key, sync_itf_players
+from config import ITF_BASE_URL, ITF_CALENDAR_PAGE_URL
 from http_client import get_with_retry
 from pipeline_errors import DataValidationError, PipelineError
 from run_state import report_run_issue
@@ -65,11 +66,11 @@ def fetch_itf_ids_to_json(keys_list):
 
     results = []
     try:
-        driver.get("https://www.itftennis.com/en/tournament-calendar/womens-world-tennis-tour-calendar/")
+        driver.get(ITF_CALENDAR_PAGE_URL)
         time.sleep(5)
 
         for key in keys_list:
-            api_url = f"https://www.itftennis.com/tennis/api/TournamentApi/GetEventFilters?tournamentKey={key}"
+            api_url = f"{ITF_BASE_URL}/tennis/api/TournamentApi/GetEventFilters?tournamentKey={key}"
             logger.debug(f"Fetching ID for {key}...")
             last_error = None
             for attempt in range(3):
@@ -116,15 +117,15 @@ def merge_ids_with_pandas(calendar_df, json_ids_string):
 
 
 def fetch_api_data(tId, classification, week_number=0):
-    url = "https://www.itftennis.com/tennis/api/TournamentApi/GetDrawsheet"
+    url = f"{ITF_BASE_URL}/tennis/api/TournamentApi/GetDrawsheet"
 
     headers = {
         "User-Agent": (
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
             "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/114.0.0.0 Safari/537.36"
         ),
-        "Referer": f"https://www.itftennis.com/en/tournament/draws-and-results/print/?tournamentId={tId}&circuitCode=WT",
-        "Origin": "https://www.itftennis.com",
+        "Referer": f"{ITF_BASE_URL}/en/tournament/draws-and-results/print/?tournamentId={tId}&circuitCode=WT",
+        "Origin": ITF_BASE_URL,
         "Accept": "application/json, text/plain, */*",
     }
 

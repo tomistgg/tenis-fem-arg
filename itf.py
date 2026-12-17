@@ -16,7 +16,9 @@ from calendar_builder import get_next_monday
 from cloudflare.provider_pacing import install_request_pacing, report_provider_backoff, wait_for_provider
 from cloudflare.tournament_result_retries import defer_tournament_result
 from config import (
+    ITF_BASE_URL,
     ITF_CALENDAR_CACHE_FILE,
+    ITF_CALENDAR_PAGE_URL,
     PLAYER_IDENTITY_INDEX,
     resolve_player_display_name,
 )
@@ -27,6 +29,7 @@ from run_state import IssueSeverity, report_run_issue
 from runtime_logging import get_logger
 from time_utils import madrid_today, parse_utc_timestamp, utc_now
 from utils import (
+    canonical_itf_url,
     dumps_itf_calendar_cache,
     expand_itf_calendar_cache,
     get_cache_file_meta,
@@ -39,10 +42,7 @@ from utils import (
 logger = get_logger("itf")
 install_request_pacing()
 
-ITF_BASE_URL = "https://www.itftennis.com"
-ITF_CALENDAR_ORIGIN = "https://www.world.tennis"
-ITF_CALENDAR_PAGE_URL = f"{ITF_CALENDAR_ORIGIN}/en/tournament-calendar/womens-world-tennis-tour-calendar/"
-ITF_CALENDAR_API_URL = f"{ITF_CALENDAR_ORIGIN}/tennis/api/TournamentApi/GetCalendar"
+ITF_CALENDAR_API_URL = f"{ITF_BASE_URL}/tennis/api/TournamentApi/GetCalendar"
 
 # ITF rate limiting / anti-block pacing.
 # Defaults are deliberately slow — Incapsula rate-limits aggressively on
@@ -725,7 +725,7 @@ def _lookup_acceptance_url_from_calendar(tournament_key):
         link_key = item_link.rstrip("/").split("/")[-1].lower() if item_link else ""
         if key_norm not in {item_key, link_key}:
             continue
-        base = item_link if item_link.startswith("http") else f"{ITF_BASE_URL}{item_link}"
+        base = canonical_itf_url(item_link) if item_link.startswith("http") else f"{ITF_BASE_URL}{item_link}"
         return base.rstrip("/") + "/acceptance-list"
     return None
 

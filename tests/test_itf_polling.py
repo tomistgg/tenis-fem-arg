@@ -1176,7 +1176,7 @@ def test_itf_acceptance_reports_only_unrecovered_failure(
     monkeypatch.setenv("WTARG_RUN_STATUS_PATH", str(status_path))
     monkeypatch.setattr(itf, "_itf_calendar_raw", [{
         "tournamentKey": "w-test",
-        "tournamentLink": "/en/tournament/w-test",
+        "tournamentLink": "https://www.itftennis.com/en/tournament/w-test",
     }])
     monkeypatch.setattr(itf, "_itf_session_warmed", True)
     monkeypatch.setattr(itf, "_itf_browser_unavailable", False)
@@ -1188,6 +1188,7 @@ def test_itf_acceptance_reports_only_unrecovered_failure(
         text="<html>blocked</html>",
         headers={"content-type": "text/html"},
     ))
+    navigated_urls = []
 
     class AcceptanceDriver:
         page_source = (
@@ -1199,7 +1200,7 @@ def test_itf_acceptance_reports_only_unrecovered_failure(
         )
 
         def get(self, url):
-            pass
+            navigated_urls.append(url)
 
         def execute_async_script(self, *args):
             if json_payload is not None:
@@ -1214,6 +1215,7 @@ def test_itf_acceptance_reports_only_unrecovered_failure(
 
     entries = itf.get_itf_players("w-test", AcceptanceDriver(), has_saved_list=has_saved_list)
 
+    assert navigated_urls[-1] == "https://www.world.tennis/en/tournament/w-test/acceptance-list"
     assert bool(entries) is html_recovered
     state = load_run_state(status_path)
     assert state["status"] == expected_status
@@ -1910,7 +1912,10 @@ def test_website_drawsheet_direct_get_uses_query_parameters(monkeypatch):
     result = draws._fetch_itf_drawsheet(1100204032, "M", 0)
 
     assert result == payload
-    assert captured["url"] == draws._ITF_DRAWSHEET_URL
+    assert captured["url"] == "https://www.world.tennis/tennis/api/TournamentApi/GetDrawsheet"
+    headers = captured["kwargs"]["headers"]
+    assert headers["Origin"] == "https://www.world.tennis"
+    assert headers["Referer"].startswith("https://www.world.tennis/en/tournament/")
     assert captured["kwargs"]["params"] == {
         "eventClassificationCode": "M",
         "matchTypeCode": "S",

@@ -95,7 +95,7 @@ def test_missing_player_prevents_partial_gm_and_retries_then_clears_email_errors
     email = render_email_markdown(report)
     assert "Singles Players Missing Current WTN" in email
     assert "Bea B" in email and "no valid singles WTN" in email
-    assert "itftennis.com/en/players/" in email
+    assert "www.world.tennis/en/players/" in email
     assert len(report["main_draw_players_missing_wtn"][0]["players"]) == 1
     profiles = json.loads((tmp_path / "profiles.json").read_text())
     assert profiles["800000002"]["no_wtn_checked_at"] == "2026-10-04"

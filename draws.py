@@ -8,6 +8,7 @@ from datetime import date, timedelta
 import fitz  # type: ignore[import-untyped]
 import requests
 
+from config import ITF_BASE_URL
 from itf_drawsheet_cache import cloudflare_drawsheet, get_cached_drawsheet, save_drawsheet
 from runtime_logging import get_logger
 from time_utils import madrid_today
@@ -965,7 +966,7 @@ _ITF_DRAW_TYPES = [
     ("Q", "QS", "Qualifying"),
 ]
 
-_ITF_DRAWSHEET_URL = "https://www.itftennis.com/tennis/api/TournamentApi/GetDrawsheet"
+_ITF_DRAWSHEET_URL = f"{ITF_BASE_URL}/tennis/api/TournamentApi/GetDrawsheet"
 _ITF_DRAWSHEET_REQUEST_INTERVAL_SECONDS = 13.0
 _ITF_DRAWSHEET_BLOCK_COOLDOWN_SECONDS = 30.0
 _LAST_ITF_DRAWSHEET_REQUEST_AT = 0.0
@@ -1007,8 +1008,8 @@ def _fetch_itf_drawsheet(tournament_id, classification, week_number=0):
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
             "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/114.0.0.0 Safari/537.36"
         ),
-        "Referer": f"https://www.itftennis.com/en/tournament/draws-and-results/print/?tournamentId={tournament_id}&circuitCode=WT",
-        "Origin": "https://www.itftennis.com",
+        "Referer": f"{ITF_BASE_URL}/en/tournament/draws-and-results/print/?tournamentId={tournament_id}&circuitCode=WT",
+        "Origin": ITF_BASE_URL,
         "Accept": "application/json, text/plain, */*",
     }
     params = {

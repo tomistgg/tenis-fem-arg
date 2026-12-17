@@ -12,7 +12,11 @@ from time_utils import utc_now
 def test_optional_profile_fetch_is_configured_as_a_degraded_warning(monkeypatch):
     request_options = {}
 
-    def unavailable_profile(_browser, _url, **kwargs):
+    def unavailable_profile(_browser, url, **kwargs):
+        assert url == (
+            "https://www.world.tennis/tennis/api/PlayerApi/"
+            "GetHeadToHeadPlayerDetails?circuitCode=WT&playerId=800789876"
+        )
         request_options.update(kwargs)
         return None
 
