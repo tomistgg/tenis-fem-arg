@@ -213,6 +213,50 @@ def test_playing_badges_follow_remaining_singles_players():
     """)
 
 
+def test_wta_main_draw_without_entry_codes_uses_completed_qualifying_wins():
+    run_ranking_check("""
+        const key = 'https://www.wtatennis.com/tournaments/1072/limoges/2026/player-list';
+        const week = '2026-12-14';
+        const today = '2026-12-18';
+        const players = Array.from({length: 10}, (_, index) => {
+            const id = String(index + 1);
+            return {key: `wta:${id}`, name: `Player ${id}`, country: 'FRA', wtaIds: [id]};
+        });
+        const official = players.map(({name, country, wtaIds}, index) =>
+            ({n: name, c: country, id: wtaIds[0], r: index + 1, pts: 100}));
+        context.WTARG_DATA.pointsDistribution.push({Description: 'WTA 125 (32M, 16Q)',
+            R32: 1, R16: 15, QF: 27, SF: 49, F: 81, W: 125, QR1: 1, QR2: 4, QLFR: 6});
+        context._rtgsPrepareArchive({players, events: [], matches: []});
+        const draw = (size, ids) => ({draw_size: size, players: ids.map((id, index) =>
+            ({pos: index + 1, name: players[id - 1].name, wta_id: String(id), entry: ''}))});
+        const main = draw(32, [1, 7, 5, 9, 3, 2]);
+        main.players[4].entry = 'LL';
+        const qualifying = draw(16, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+        const scored = ([node, winner, loser]) =>
+            ({node, winner: String(winner), loser: String(loser), score: '64 64'});
+        context.readLiveDrawCatalogue = async source => source === 'wta' ? [{key, name: 'Limoges',
+            level: 'WTA 125', start_date: week, end_date: '2026-12-20', types: ['MDS', 'QS']}] : [];
+        context.readSharedWtaSnapshot = async () => null;
+        context.readLiveDrawResults = async (_, type) => type === 'MDS'
+            ? {draw: main, matches: [[16, 1, 7], [17, 9, 5], [18, 2, 3]].map(scored)}
+            : {draw: qualifying, matches: [[8, 1, 2], [9, 3, 4], [10, 5, 6], [11, 7, 8],
+                [12, 9, 10], [4, 1, 3], [5, 5, 7]].map(scored)};
+
+        (async () => {
+            const input = await context.rankingLoadProjectionInputs(week, today);
+            const days = context.rankingProjectionDates(week, today);
+            const {rows} = context.rankingBuildProjection(official, week, days.live, days, input,
+                {highs: {}, adjustments: {}}, true);
+            const standings = Object.fromEntries(rows.map(row => [row.n, [row.pts, row.next, row.max]]));
+            assert.deepEqual(standings['Player 1'], [121, 133, 231]);
+            assert.deepEqual(standings['Player 5'], [106, null, null]);
+            assert.equal(standings['Player 7'][0], 101);
+            assert.equal(standings['Player 9'][0], 115);
+            assert.equal(standings['Player 3'][0], 104);
+        })().catch(error => { console.error(error); process.exitCode = 1; });
+    """)
+
+
 def test_non_arg_itf_singles_supply_live_points_and_max_for_existing_ranking_rows():
     run_ranking_check("""
         const key = 'w-itf-fra-2026-001';

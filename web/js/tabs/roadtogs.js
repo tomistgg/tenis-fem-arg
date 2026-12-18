@@ -544,6 +544,7 @@
                         e.itfQualifier ||= archivePlayer?.itfQualifiers?.includes(archiveEvent.index) || row._entry === 'Q';
                         e.wtaDirectEntry ||= archivePlayer?.wtaDirectEntries?.includes(archiveEvent.index)
                             || row._entry === 'DIRECT';
+                        e.wtaUnmarkedEntry ||= row._entry === 'UNMARKED';
                         if (isUC || e.wtaFinals) e.displayName = tName;
                         if (e.wtaFinals && res === 'W') {
                             const points = { 'Round Robin': 200, 'Semi-finals': 400, Final: 500 };
@@ -614,6 +615,11 @@
                     } else {
                         const { description, drawSize } = _rtgsDrawInfo(t);
                         const pt=_rtgs_pointsLookup[description]; t.points=0;
+                        const finalQualRound = pt ? (pt.QR3 != null ? 'QR3' : pt.QR2 != null ? 'QR2' : 'QR1') : null;
+                        // Live WTA main draws may omit the qualifier entry code.
+                        if (t.wtaUnmarkedEntry && !(t.bestQualRound === finalQualRound && t.bestQualResult === 'W')) {
+                            t.wtaDirectEntry = true;
+                        }
                         if (pt) {
                             const qualKey = _rtgsQualPointsKey(t, pt);
                             const mainKey = _rtgsMainPointsKey(t, drawSize, !!qualKey);
@@ -630,7 +636,6 @@
                                 && (t.isGS || t.category === 'WTA 1000')) t.commitmentZero = true;
                         }
 
-                        const finalQualRound=pt?(pt['QR3']!=null?'QR3':(pt['QR2']!=null?'QR2':'QR1')):null;
                         const wonFinalQualRound = t.bestQualResult === 'W' && !t.bestMainRound
                             && (t.itfQualifier || t.bestQualRound === finalQualRound);
                         const qualified = (t.bestQualRound && t.bestMainRound && t.bestQualResult !== 'L')
