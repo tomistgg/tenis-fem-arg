@@ -18,6 +18,7 @@ window.WTARG_TRANSLATIONS = {
         "Live ranking": "En vivo",
         "Future": "Futuro",
         "CHR": "MRH",
+        "GAIN": "DIF.",
         "NEXT": "SIG.",
         "MAX": "MÁX.",
         "EXPIRED": "VENCIDOS",

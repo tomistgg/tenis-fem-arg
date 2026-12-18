@@ -371,6 +371,7 @@
                 const output = [];
                 for (const key of new Set([...officialPlayers.keys(), ...input.players.keys()])) {
                     const row = officialPlayers.get(key);
+                    const officialPts = row?.pts || 0;
                     const player = input.players.get(key);
                     const events = progressByPlayer.get(key) || [];
                     const matches = input.matches.get(key) || [];
@@ -382,12 +383,14 @@
                     const ledger = recorded(target, days.today, matches);
                     const eligible = result => result.totalPoints >= 10
                         || [...result.countable, ...result.nonCountable].filter(row => row.points > 0).length >= 3;
-                    const carried = target < _rtgsShiftDays(officialDate, 364) ? (row?.pts || 0) - baseline.totalPoints : 0;
+                    const carried = target < _rtgsShiftDays(officialDate, 364) ? officialPts - baseline.totalPoints : 0;
                     const pts = Math.max(0, ledger.totalPoints + carried);
                     if (!pts || !row && (!eligible(ledger) || eligible(baseline)) ||
                         row && !eligible(ledger) && carried <= 0) continue;
-                    const expired = baseline.countable.filter(result => result.dropDate <= target)
+                    const dropping = baseline.countable.filter(result => result.dropDate <= target)
                         .reduce((sum, result) => sum + result.points, 0);
+                    const expired = -Math.min(officialPts, dropping) || 0;
+                    const gain = live ? pts - officialPts : null;
                     const name = player?.name || row.n;
                     const country = row?.c || player?.country || '';
                     const high = metadata.highs;
@@ -397,6 +400,10 @@
                         [birth, country].filter(Boolean).map(suffix => high[`${name.toLowerCase()}|${suffix}`] ?? Infinity)));
                     const remaining = live ? events.filter(({done, number, event}) =>
                         !done && number && event.end >= days.today) : [];
+                    const showGain = gain !== 0 || remaining.length > 0
+                        || events.some(({played, event}) => played && event.end >= officialDate)
+                        || player?.matches?.some(([, , day, , , , walkover]) =>
+                            !walkover && day >= officialDate && day <= days.today);
                     const slamQualifier = events.some(({qualifying, event}) =>
                         qualifying && event.type === 'GS' && rankingQualifyingWeek(event.start) === days.week);
                     const active = !slamQualifier ? remaining.filter(({event}) => dates.get(event.key)?.publish <= target
@@ -406,15 +413,18 @@
                             const extra = rankingPointsScenario(player, progress, final, days.today);
                             return Math.max(pts, recorded(target, days.today, matches.concat(extra)).totalPoints + carried);
                         }));
-                    output.push({n: name, c: country, pts, chr: Number.isFinite(chr) ? chr : null,
-                        playing: remaining.map(({event}) => {
+                    output.push({n: name, c: country, pts, gain: showGain ? gain : null, chr: Number.isFinite(chr) ? chr : null,
+                        playing: remaining.map(({event, number, rounds, translateRound}) => {
                             const {country, surface} = input.tournaments.get(rankingEditionId(event)) || {};
+                            const nextRound = translateRound(number);
+                            const round = rankingOrdinals.includes(nextRound) ? `R${2 ** (rounds - number + 1)}`
+                                : abbrevRound(nextRound);
                             return {name: event.name, surface, level: event.category === 'GS' ? 'Grand Slam' : event.category,
-                                country: country || /^itf:w-itf-([a-z]{3})-/.exec(event.key)?.[1]?.toUpperCase()};
+                                round, country: country || /^itf:w-itf-([a-z]{3})-/.exec(event.key)?.[1]?.toUpperCase()};
                         }),
                         next: live && totals.length ? Math.max(...totals.map(([next]) => next)) : null,
                         max: live && totals.length ? Math.max(...totals.map(([, max]) => max)) : null,
-                        expired: -Math.min(row?.pts || 0, expired), official: row?.r || Infinity,
+                        expired, official: row?.r || Infinity,
                         ties: rankingTieData(ledger), carried});
                 }
                 const tiebreak = (a, b) => rankingCompareTies(a.ties, b.ties)
