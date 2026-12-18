@@ -146,6 +146,16 @@ def build_tournament_groups():
     is_monday = today.weekday() == 0
 
     raw_tournaments = _fetch_wta_tournaments_raw()
+    finals_end = {
+        int(item["year"]): str(item["endDate"])[:10]
+        for item in raw_tournaments
+        if str(item["tournamentGroup"]["id"]) == "808" and item.get("endDate")
+    }
+    australian_open_start = {
+        int(item["year"]): item["startDate"][:10]
+        for item in raw_tournaments
+        if str(item["tournamentGroup"]["id"]) == "901"
+    }
 
     tournament_groups: dict[str, dict[str, dict[str, Any]]] = {}
 
@@ -187,7 +197,7 @@ def build_tournament_groups():
         if week_label not in tournament_groups:
             tournament_groups[week_label] = {}
 
-        tournament_groups[week_label][t_url] = {
+        info = {
             "name": display_name,
             "level": level,
             "surface": surface,
@@ -195,6 +205,15 @@ def build_tournament_groups():
             "startDate": start_date,
             "endDate": end_date,
         }
+        season = int(year)
+        if (
+            season >= 2027
+            and f"{season}-01-01" <= start_date[:10] <= australian_open_start.get(season, "")
+            and (finals := finals_end.get(season - 1))
+        ):
+            last_day = date.fromisoformat(finals)
+            info["entryRankDate"] = (last_day + timedelta(days=7 - last_day.weekday())).isoformat()
+        tournament_groups[week_label][t_url] = info
 
     return tournament_groups
 
@@ -819,13 +838,17 @@ def read_cloudflare_wta_entries(now):
     }
 
 
-def import_cloudflare_wta_entries(url, week, models, md_rankings, qual_rankings, cached_entries, *, observation):
+def import_cloudflare_wta_entries(
+    url, week, models, md_rankings, qual_rankings, cached_entries, *, observation, entry_rank_date=None,
+):
     match = re.fullmatch(r"https://www\.wtatennis\.com/tournaments/(\d+)/[^/]+/(\d{4})/player-list", url)
     model = models.get((*match.groups(), week), {}) if match else {}
     complete = model.get("complete") or model.get("verified") or {}
     if not isinstance(complete, dict):
         return []
     saved_countries = {str(p.get("player_id")): p.get("country") for p in cached_entries}
+    entry_rank_date = model.get("entry_rank_date") or entry_rank_date
+    ranking_dates = model.get("dates") or {}
     observation.update(complete_sections=[], section_player_ids={})
     entries = []
     for side, section, rankings in (("main", "MAIN", md_rankings), ("qualifying", "QUAL", qual_rankings)):
@@ -847,7 +870,11 @@ def import_cloudflare_wta_entries(url, week, models, md_rankings, qual_rankings,
         for player, player_id in zip(players, ids, strict=True):
             name = resolve_player_display_name("wta", player_id=player_id, name=player["name"])
             ranked = by_name.get(name.upper(), {})
-            rank = ranked.get("Rank") or player.get("rank")
+            rank = ranked.get("Rank")
+            if not entry_rank_date:
+                rank = rank or player.get("rank")
+            elif ranking_dates.get(side) == entry_rank_date and "rank" in player:
+                rank = player["rank"]
             rank = rank if isinstance(rank, int) and 0 < rank < 9999 else 9999
             country = next(
                 (code for value in (ranked.get("Country"), player.get("country"), saved_countries.get(player_id))

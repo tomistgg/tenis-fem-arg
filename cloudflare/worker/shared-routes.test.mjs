@@ -51,8 +51,8 @@ async function setup(t, shared = true) {
         { method, headers, ...(body === undefined ? {} : { body }) });
     if (shared) {
         await db.prepare("INSERT INTO wta_snapshots VALUES ('calendar_source','global',?,?,?)")
-            .bind(JSON.stringify({ from: isoDate(Date.UTC(current.year, 0, 1) - 30 * DAY),
-                to: isoDate(now + 50 * DAY), items: [current, future] }),
+            .bind(JSON.stringify({ from: `${current.year - 1}-10-01`,
+                to: `${current.year + 1}-12-31`, items: [current, future] }),
                 new Date(now).toISOString(), now + 1800000).run();
     }
     return { db, call, requests, match };

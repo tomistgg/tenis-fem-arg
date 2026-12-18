@@ -52,7 +52,9 @@ export function createSharedJob(kind, scope = "global", nowMs = Date.now(), titl
         stage: kind === "players" ? "rankings" : kind === "calendar" ? "calendar" : "calendar_lookup",
         progress: "Starting shared WTA refresh…" };
     if (kind === "players") return { ...job, ranking_date: monday(today), page: 0, total: null, rankings: [] };
-    const created = { ...job, from: kind === "calendar" ? isoDate(Date.UTC(year, 0, 1) - 45 * DAY) : isoDate(nowMs - 30 * DAY),
+    const calendarFrom = year >= 2027 && today < `${year}-03-01`
+        ? `${year - 1}-10-01` : isoDate(Date.UTC(year, 0, 1) - 45 * DAY);
+    const created = { ...job, from: kind === "calendar" ? calendarFrom : isoDate(nowMs - 30 * DAY),
         to: kind === "calendar" ? `${year + 1}-12-31` : isoDate(nowMs + 2 * DAY),
         page: 0, total: null, calendar_items: [], event_matches: [], index: 0,
         ...(kind === "player_form" ? { history: [], history_years: [new Date(nowMs).getUTCFullYear() - 1,

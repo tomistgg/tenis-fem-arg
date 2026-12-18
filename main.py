@@ -1296,6 +1296,7 @@ def process_tournaments(
     """Refresh WTA and ITF entry lists, seeds, and withdrawal state."""
     tournament_store = {}
     ranking_cache = {}
+    opening_rankings = {}
 
     _utc_now = utc_now()
     _now = _utc_now.astimezone(MADRID)
@@ -1369,10 +1370,6 @@ def process_tournaments(
         if q_datetime > today_date:
             q_date = (today_date - timedelta(days=today_date.weekday())).strftime("%Y-%m-%d")
 
-        if md_date not in ranking_cache:
-            ranking_cache[md_date] = get_wta_rankings_cached(md_date, nationality=None)
-        if q_date not in ranking_cache:
-            ranking_cache[q_date] = get_wta_rankings_cached(q_date, nationality=None)
         # WTA tournaments
         for key, t_info in list(tourneys.items()):
             t_name = t_info["name"]
@@ -1412,9 +1409,22 @@ def process_tournaments(
                 else:
                     observation = {}
                     observed_date = today_str
+                    entry_rank_date = t_info.get("entryRankDate")
+                    if entry_rank_date:
+                        if entry_rank_date not in opening_rankings:
+                            ranks, status = get_wta_rankings_cached(entry_rank_date, with_status=True)
+                            opening_rankings[entry_rank_date] = (
+                                ranks if status.get("effectiveDate") == entry_rank_date else []
+                            )
+                        md_rankings = qual_rankings = opening_rankings[entry_rank_date]
+                    else:
+                        for rank_date in (md_date, q_date):
+                            if rank_date not in ranking_cache:
+                                ranking_cache[rank_date] = get_wta_rankings_cached(rank_date, nationality=None)
+                        md_rankings, qual_rankings = ranking_cache[md_date], ranking_cache[q_date]
                     if worker_wta_entries is None:
                         t_list = scrape_tournament_players(
-                            key, ranking_cache[md_date], ranking_cache[q_date], cached_players, observation=observation,
+                            key, md_rankings, qual_rankings, cached_players, observation=observation,
                         )
                     else:
                         fetched_at, models = worker_wta_entries
@@ -1424,8 +1434,8 @@ def process_tournaments(
                         if fetched_at and version >= last_version:
                             observed_date = madrid_today(fetched_at).isoformat()
                             t_list = import_cloudflare_wta_entries(
-                                key, week_monday, models, ranking_cache[md_date], ranking_cache[q_date], cached_players,
-                                observation=observation,
+                                key, week_monday, models, md_rankings, qual_rankings, cached_players,
+                                observation=observation, entry_rank_date=entry_rank_date,
                             )
                             if observation.get("complete_sections") and version > last_version:
                                 acceptance_state.setdefault(store_key, {})["last_worker_fetch"] = version

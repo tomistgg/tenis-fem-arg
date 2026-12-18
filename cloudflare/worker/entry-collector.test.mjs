@@ -3,7 +3,7 @@ import test from "node:test";
 import { build } from "esbuild";
 import { Miniflare } from "miniflare";
 import { createEntryJob } from "./entry-collector.mjs";
-import { rankingDates, slug } from "./entry-utils.mjs";
+import { monday, rankingDates, slug } from "./entry-utils.mjs";
 
 const tournament = { tournamentGroup: { id: 1, name: "EXAMPLE" }, year: 2026, level: "WTA 125",
     startDate: "2026-11-09", endDate: "2026-11-15", city: "EXAMPLE" };
@@ -36,7 +36,7 @@ test.before(async () => {
                         async fetchHTML(path) { calls.push({path}); return input.html; },
                         async loadRankings(date) { return input.cache?.[date] || null; },
                         async saveRankings(date, rows) { saved[date] = rows; },
-                    });
+                    }, input.previousModels);
                     return Response.json({...result, calls, saved});
                 } catch (error) { return Response.json({error: error.message, calls, saved}, {status: 422}); }
             }};
@@ -164,6 +164,59 @@ test("full collection reuses cached deadline dates and saves only complete ranki
     assert.equal(ranked[0].params.at, "2026-10-19");
     assert.equal(ranked[0].params.metric, "SINGLES");
     assert.deepEqual(Object.keys(result.saved), ["2026-10-19"]);
+});
+
+test("the season opening uses one post-Finals ranking through the Australian Open in both draws", async () => {
+    for (const [season, today, finalsEnd, australianOpen, afterOpen, frozen] of [
+        [2027, "2026-12-21", "2026-11-15", "2027-01-17", "2027-01-18", "2026-11-16"],
+        [2028, "2027-12-27", "2027-11-14", "2028-01-23", "2028-01-24", "2027-11-15"],
+    ]) {
+        const event = (id, name, startDate, level = "WTA 125", year = season, endDate = startDate) =>
+            ({ tournamentGroup: { id, name }, year, level, city: name, startDate, endDate });
+        const cal = [
+            event(808, "FINALS", finalsEnd.slice(0, 4) + "-11-08", "Finals", season - 1, finalsEnd),
+            event(2096, "CANBERRA", `${season}-01-04`),
+            event(1049, "AUCKLAND", `${season}-01-04`, "WTA 250"),
+            event(800, "BRISBANE", `${season}-01-03`, "WTA 500"),
+            event(901, "AUSTRALIAN OPEN", australianOpen, "Grand Slam"),
+            event(14, "LATER", afterOpen),
+        ];
+        let job = createEntryJob(Date.parse(today + "T12:00:00Z"));
+        const previousModels = [
+            { id: "WTA_125_CANBERRA", week: monday(cal[1].startDate), main: [compact(1, 200)] },
+            { id: "WTA_250_AUCKLAND", week: monday(today), main: [compact(8, 201)] },
+        ];
+        const cache = { [monday(today)]: [compact(1, 30)] };
+        const rankPages = [page([ranking(1, 10), ranking(2, 20)])];
+        const rankingCalls = [];
+        for (let step = 0; step < cal.length; step++) {
+            const result = await run({ job, calendarPages: [page(cal)], cache, previousModels, rankPages,
+                html: step < 2 ? html.replace('data-ui-tab="Singles"', 'data-ui-tab="Other"') : html });
+            assert.equal(result.status, 200, result.error);
+            job = result.job;
+            rankingCalls.push(...result.calls.filter(call => call.path.endsWith("/ranked")));
+        }
+        assert.equal(job.stage, "complete");
+        const opening = job.models.filter(model => model.wta_id !== "14");
+        assert.deepEqual(opening.map(model => model.wta_id).sort(), ["1049", "2096", "800", "901"]);
+        for (const model of opening) {
+            assert.equal(model.entry_rank_date, frozen);
+            assert.equal(model.dates.main, frozen);
+            assert.equal(model.dates.qualifying, frozen);
+            assert.equal(model.qualifying[0].rank, 20);
+            if (model.wta_id === "1049") assert.deepEqual(model.main, []);
+            else {
+                assert.equal(model.main[0].rank, 10);
+                assert.equal(model.main[0].seed_rank, 30);
+            }
+        }
+        const retained = opening.find(model => model.wta_id === "2096");
+        assert.equal(retained.main_retained, true);
+        assert.equal(retained.dates.mainAvailable, rankingDates(cal[1].startDate, today).mainAvailable);
+        const later = job.models.find(model => model.wta_id === "14");
+        assert.deepEqual(later.dates, rankingDates(afterOpen, today));
+        assert.deepEqual(rankingCalls.map(call => [call.params.metric, call.params.at]), [["SINGLES", frozen]]);
+    }
 });
 
 function rankingJob() {

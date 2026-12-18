@@ -3,7 +3,7 @@ import test from "node:test";
 import { readFile } from "node:fs/promises";
 import { Miniflare } from "miniflare";
 import { createEntryJob } from "./entry-collector.mjs";
-import { entryListResponse, pruneExpiredEntryData, retainPreviousMain, saveEntrySnapshot, scheduledEntryRefresh } from "./entry-store.mjs";
+import { entryListResponse, pruneExpiredEntryData, saveEntrySnapshot, scheduledEntryRefresh } from "./entry-store.mjs";
 
 const origin = "https://tomistgg.github.io";
 const request = (path, options = {}) => new Request("https://example.workers.dev" + path,
@@ -246,12 +246,6 @@ test("D1 persists authoritative snapshots, coordinates visitors, and keeps the p
         fetchMock.mock.restore();
         clock.mock.restore();
     });
-});
-
-test("retained main draws cannot leak into a different tournament week", () => {
-    const old = { id: "same", week: "2026-01-05", main: [{ id: "1" }] };
-    const current = { id: "same", week: "2027-01-04", main: [], qualifying: [{ id: "2" }] };
-    assert.equal(retainPreviousMain([current], { models: [old] })[0].main.length, 0);
 });
 
 test("publication atomically deletes retired history and rejects an expired writer", async t => {
