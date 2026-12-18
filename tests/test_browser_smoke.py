@@ -387,6 +387,30 @@ def test_generated_site_loads_rankings_bundle_offline(offline_generated_site):
         assert malicious_name.lower() in ranking_body.get_attribute('textContent').lower()
         assert not ranking_body.find_elements(By.CSS_SELECTOR, 'img[src="x"]')
 
+        ranking_search = driver.execute_script("""
+            const search = document.getElementById('rankings-search');
+            _renderRankingRows([{n: 'Jazmín Ortenzi', c: 'ARG', r: 1, pts: 100},
+                {n: 'Other Player', c: 'ARG', r: 2, pts: 80}]);
+            const matches = term => {
+                search.value = term;
+                search.dispatchEvent(new Event('input'));
+                return [...document.querySelectorAll('#rankings-body tr:not(.hidden) .ranking-player')]
+                    .map(cell => cell.textContent.trim());
+            };
+            const results = ['Jazmin', 'JAZMÍN', 'Jazmín'.normalize('NFD')].map(matches);
+            matches('');
+            const history = document.getElementById('playerHistorySelect');
+            const option = new Option('Jazmín Ortenzi', 'accent-search-fixture');
+            history.append(option);
+            let dropdownMatch;
+            $(history).data('select2').dataAdapter.query({term: 'Jazmín'.normalize('NFD')}, ({results}) => {
+                dropdownMatch = results.find(item => item.id === option.value)?.text;
+            });
+            option.remove();
+            return {results, dropdownMatch};
+        """)
+        assert ranking_search == {"results": [["Jazmín Ortenzi"]] * 3, "dropdownMatch": "Jazmín Ortenzi"}
+
         assert driver.execute_script('''
             const menu = document.querySelector('#view-entrylists .entry-menu');
             const item = document.createElement('div');

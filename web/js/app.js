@@ -78,13 +78,12 @@
                 return location.pathname + location.search + (location.hash || '');
             }
 
+            function normalizeSearchText(value) {
+                return String(value ?? '').normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
+            }
+
             function slugStateValue(value) {
-                const raw = (value == null ? '' : String(value)).trim();
-                if (!raw) return '';
-                return raw
-                    .normalize('NFD')
-                    .replace(/[\u0300-\u036f]/g, '')
-                    .toLowerCase()
+                return normalizeSearchText(value).trim()
                     .replace(/&/g, ' and ')
                     .replace(/[^a-z0-9]+/g, '-')
                     .replace(/^-+|-+$/g, '')
@@ -1814,6 +1813,15 @@
                 return getDisplayName(value.toUpperCase()).toUpperCase();
             }
 
+            const selectSearchDefaults = $.fn.select2.defaults;
+            const defaultSelectMatch = selectSearchDefaults.defaults.matcher;
+            selectSearchDefaults.set('matcher', (params, option) => {
+                const match = defaultSelectMatch(params, option);
+                if (match || option.children?.length) return match;
+                const query = normalizeSearchText(params.term).trim();
+                return normalizeSearchText(option.text).includes(query) ? option : null;
+            });
+
             $(document).ready(function() {
                 // Initialize sidebar state for mobile
                 if (window.innerWidth <= 768) {
@@ -1849,9 +1857,9 @@
             });
 
             function filter() {
-                const q = document.getElementById('s').value.toLowerCase();
+                const q = normalizeSearchText(document.getElementById('s').value);
                 document.querySelectorAll('#tb tr').forEach(row => {
-                    const matches = row.getAttribute('data-name').includes(q);
+                    const matches = normalizeSearchText(row.dataset.name).includes(q);
                     row.classList.toggle('hidden', !matches);
                 });
                 syncUrlStateForTab('upcoming');
@@ -1875,13 +1883,13 @@
                 });
             }
             function filterRankings() {
-                const q = document.getElementById('rankings-search').value.toLowerCase();
+                const q = normalizeSearchText(document.getElementById('rankings-search').value);
                 document.querySelectorAll('#rankings-body tr').forEach(row => {
                     if (row.classList.contains('rankings-system-row')) {
                         row.classList.remove('hidden');
                         return;
                     }
-                    const text = (row.querySelector('.ranking-player')?.textContent || row.textContent).toLowerCase();
+                    const text = normalizeSearchText(row.querySelector('.ranking-player')?.textContent || row.textContent);
                     const nat = row.getAttribute('data-country') || (row.children[2] ? row.children[2].textContent.trim().toUpperCase() : '');
                     const matchesSearch = text.includes(q);
                     const matchesCountry = !showArgOnly || nat === 'ARG';
@@ -1985,8 +1993,13 @@
                 return `<td${className ? ` class="${className}"` : ''}>${value}</td>`;
             }
 
-            function rankingPlayerCell(name, country) {
-                return rankingCell(name ? `${countryFlag(country || '', false)} ${escapeHtml(name)}` : '', 'ranking-player');
+            function rankingPlayerCell(name, country, playing = false) {
+                if (!name) return rankingCell('');
+                const flag = countryFlag(country || '', false);
+                const label = escapeHtml(name);
+                const formatted = playing ? label.replace(/^(\S+)(\s+)/, '<span class="rankings-first-name">$1</span>$2') : label;
+                const prefix = flag ? `<span class="rankings-player-flag">${flag}</span> ` : '';
+                return rankingCell(`<span class="rankings-player-label">${prefix}<span>${formatted}</span></span>`, 'ranking-player');
             }
 
             function _renderRankingRows(players) {
@@ -2070,7 +2083,8 @@
             }
             const rankingColumns = {
                 current: [['RANK', 55], ['PLAYER'], ['POINTS', 70], ['DOB', 100]],
-                live: [['RANK', 55], ['CHR', 48], ['PLAYER'], ['PTS', 58], ['PLAYING'], ['NEXT', 58], ['MAX', 58]],
+                live: [['RANK', 55], ['CHR', 48], ['PLAYER'], ['PTS', 58], ['GAIN', 56], ['PLAYING'],
+                    ['RND', 44], ['NEXT', 58], ['MAX', 58]],
                 future: [['RANK', 55], ['CHR', 48], ['PLAYER'], ['PTS', 72], ['EXPIRED', 80]]
             };
             let _rankingLoadSeq = 0, _rankingsMode = 'current', _rankingsDisplayedDate = '', _rankingsOldDate = '';
@@ -2185,12 +2199,18 @@
                     document.getElementById('rankings-body').innerHTML = rows.map(row => {
                         const gap = mode === 'live' && row.chr !== null ? row.r - row.chr : null;
                         const chrClass = gap === 0 ? 'rankings-chr-match' : gap > 0 && gap <= 10 ? 'rankings-chr-near' : '';
+                        const chr = escapeHtml(row.chr);
                         const details = mode === 'live'
-                            ? rankingCell(row.playing.map(tournament => window.scheduleTournamentBadge(tournament).outerHTML).join(''),
-                                'rankings-playing') + rankingCell(escapeHtml(row.next)) + rankingCell(escapeHtml(row.max))
+                            ? rankingCell(escapeHtml(row.gain > 0 ? `+${row.gain}` : row.gain),
+                                row.gain > 0 ? 'rankings-gain-positive' : row.gain < 0 ? 'rankings-gain-negative' : '')
+                                + rankingCell(row.playing.map(tournament => window.scheduleTournamentBadge(tournament).outerHTML)
+                                    .join(''), 'rankings-playing')
+                                + rankingCell(row.playing.map(({round}) => `<span>${escapeHtml(round)}</span>`).join(''),
+                                    'rankings-round') + rankingCell(escapeHtml(row.next)) + rankingCell(escapeHtml(row.max))
                             : rankingCell(escapeHtml(row.expired), row.expired < 0 ? 'rankings-expired' : '');
                         return `<tr data-country="${escapeHtml(row.c.toUpperCase())}">${rankingCell(escapeHtml(row.r))}
-                            ${rankingCell(escapeHtml(row.chr), chrClass)}${rankingPlayerCell(row.n, row.c)}
+                            ${rankingCell(chrClass ? `<span class="rankings-chr-badge ${chrClass}">${chr}</span>` : chr)}
+                            ${rankingPlayerCell(row.n, row.c, row.playing.length > 0)}
                             ${rankingCell(escapeHtml(row.pts))}${details}</tr>`;
                     }).join('');
                     filterRankings();
@@ -2255,9 +2275,9 @@
             document.addEventListener('focusin', dismissRankingPicker);
             _populateRankingMonths(window.WTARG_DATA.rankingsLatestYear, window.WTARG_DATA.rankingsLatestMonth, window.WTARG_DATA.rankingsLatestDay);
             function filterNational() {
-                const q = document.getElementById('national-search').value.toLowerCase();
+                const q = normalizeSearchText(document.getElementById('national-search').value);
                 document.querySelectorAll('#national-body tr').forEach(row => {
-                    const text = row.textContent.toLowerCase();
+                    const text = normalizeSearchText(row.textContent);
                     row.classList.toggle('hidden', !text.includes(q));
                 });
             }

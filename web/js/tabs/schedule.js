@@ -233,7 +233,7 @@
             th.textContent = dateFormat.format(dateNumber(week));
             return th;
         }));
-        const selected = (document.getElementById('s')?.value || '').toLowerCase();
+        const selected = normalizeSearchText(document.getElementById('s')?.value);
         const rows = [];
         const ordered = [...players].sort(([, a], [, b]) => Number(b.ranked) - Number(a.ranked) ||
             (a.ranked && b.ranked ? 0 : a.name.localeCompare(b.name)));
@@ -242,7 +242,7 @@
             if (!player.ranked && !matches.some(entries => entries.length)) continue;
             const row = document.createElement('tr');
             row.dataset.name = player.name.toLowerCase();
-            row.classList.toggle('hidden', !row.dataset.name.includes(selected));
+            row.classList.toggle('hidden', !normalizeSearchText(row.dataset.name).includes(selected));
             const name = row.insertCell();
             name.className = 'sticky-col col-name';
             const desktop = document.createElement('span');
