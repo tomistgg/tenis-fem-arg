@@ -114,7 +114,7 @@
                     const player = entries.get(raw);
                     if (!player) continue;
                     const entry = raw.entry === 'Q' ? 'Q' : raw.entry === 'LL' ? 'LL'
-                        : !qualifying && event.type === 'WTA' ? 'DIRECT' : '';
+                        : !qualifying && event.type === 'WTA' ? (raw.entry ? 'DIRECT' : 'UNMARKED') : '';
                     const progress = {event, entry, qualifying, reached: 0, played: false, done: false,
                         rounds, translateRound};
                     for (let number = 1; number <= rounds; number++) {
