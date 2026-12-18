@@ -117,11 +117,13 @@ async function setup(t) {
     return { mf, db, env, save, call, claim, cleanup, preflight, stage, upload, source, texts, manifest, raw, gzip, part };
 }
 
-test("tournament source baselines read only the requested aliases under the active collector lease", async t => {
+test("tournament baselines read only the requested aliases or exact tournament keys under the active lease", async t => {
     const f = await setup(t), lease = await f.claim();
     const tournament = "wta:808:2025:wta-finals-riyadh";
+    const unaliased = "wta:001:2025:another-edition";
     await f.db.prepare("INSERT INTO wtarg_tournaments(tournament_key,source,name,updated_at) " +
-        "VALUES(?,'wta','WTA Finals Riyadh',?)").bind(tournament, new Date(now).toISOString()).run();
+        "VALUES(?,'wta','WTA Finals Riyadh',?),(?,'wta','Another edition',?)")
+        .bind(tournament, new Date(now).toISOString(), unaliased, new Date(now).toISOString()).run();
     await f.db.prepare("INSERT INTO wtarg_tournament_sources(source,source_event_key,tournament_key,payload_json) " +
         "VALUES('wta','wta:808:2025',?,'{\"records\":[]}'),('wta','other-alias',?,'{}')").bind(tournament, tournament).run();
     const operation = "tournament-source-baselines";
@@ -134,6 +136,20 @@ test("tournament source baselines read only the requested aliases under the acti
     assert.deepEqual(result.data.rows, [{ source: "wta", source_event_key: "wta:808:2025", tournament_key: tournament,
         event_id: null, source_url: null, payload_json: '{"records":[]}', updated_at: null }]);
     assert.deepEqual(result.data.tournaments.map(row => row.tournament_key), [tournament]);
+    const exact = { ...lease, tournamentKeys: [unaliased, "missing"] };
+    assert.equal((await f.call(operation, exact, now + 180001)).status, 409);
+    assert.equal((await f.call(operation, { ...exact, tournamentKeys: Array(33).fill(unaliased) })).status, 400);
+    const byKey = await f.call(operation, exact);
+    assert.equal(byKey.status, 200);
+    assert.deepEqual(byKey.data.tournaments.map(row => row.tournament_key), [unaliased]);
+    const [before] = byKey.data.tournaments;
+    const operations = [{ table: "wtarg_tournaments", key: { tournament_key: unaliased }, before,
+        after: { ...before, name: "Updated edition" } }];
+    await f.preflight(lease, operations);
+    assert.equal((await f.call("delta", { ...lease, batchId: 0, operations })).status, 200);
+    assert.equal((await f.call("finish", { ...lease, state: "failed" })).data.needsRollback, true);
+    assert.equal((await f.call("rollback", lease)).data.complete, true);
+    assert.deepEqual(await f.db.prepare("SELECT * FROM wtarg_tournaments WHERE tournament_key=?").bind(unaliased).first(), before);
 });
 
 test("a collector cannot discard the accepted ITF entry summary metadata", async t => {

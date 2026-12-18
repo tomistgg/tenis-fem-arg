@@ -191,7 +191,19 @@ async function activeJob(db, body, now, allowRepair = false) {
 
 async function tournamentSourceBaselines(db, body, now) {
     await activeJob(db, body, now);
-    const { keys } = body;
+    const { keys, tournamentKeys } = body;
+    if (tournamentKeys !== undefined) {
+        if (keys !== undefined || !Array.isArray(tournamentKeys) || tournamentKeys.length < 1 ||
+            tournamentKeys.length > 32 || tournamentKeys.some(key => typeof key !== "string" || !key)) {
+            fail("Invalid tournament keys.");
+        }
+        const { results: tournaments } = await db.prepare(
+            "SELECT * FROM wtarg_tournaments WHERE tournament_key IN (SELECT value FROM json_each(?))",
+        ).bind(json(tournamentKeys)).all();
+        const result = { tournaments };
+        if (payloadBytes(result) > BODY_LIMIT) fail("Tournament baselines exceed the bounded response size.", 413);
+        return result;
+    }
     if (!Array.isArray(keys) || keys.length < 1 || keys.length > 32 || keys.some(key =>
         !Array.isArray(key) || key.length !== 2 || key.some(value => typeof value !== "string" || !value))) {
         fail("Invalid tournament source keys.");
@@ -982,7 +994,7 @@ export async function wtargCollectorResponse(request, env, headers = {}, now = D
         if (route.operation === "order-of-play" && request.method === "GET") return reply(await readOrderOfPlay(db));
         if (route.operation === "source" && request.method === "GET") return reply(await privateSource(db, env, route, request));
         const body = await readBody(request);
-    if (route.operation === "tournament-source-baselines") return reply(await tournamentSourceBaselines(db, body, now));
+        if (route.operation === "tournament-source-baselines") return reply(await tournamentSourceBaselines(db, body, now));
         if (route.operation === "itf-request-audit") return reply(await saveNativeItfAudit(db, env, body, now));
         if (route.operation === "order-of-play") return reply(await saveOrderOfPlay(db, env, body, now));
         if (route.operation === "claim") return reply(await claim(db, env, body, now));

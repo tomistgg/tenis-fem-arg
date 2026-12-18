@@ -292,8 +292,15 @@ def new_tournament_source_keys(before_path: Path, after_path: Path) -> list[tupl
         return sorted(set(after.execute(query)) - set(before.execute(query)))
 
 
+def changed_tournament_keys(before_path: Path, after_path: Path) -> list[str]:
+    with closing(_readonly(before_path)) as before, closing(_readonly(after_path)) as after:
+        before.row_factory = after.row_factory = sqlite3.Row
+        return [operation["key"]["tournament_key"] for operation in _changes(before, after, "wtarg_tournaments")]
+
+
 def write_delta_plan(before_path: Path, after_path: Path, target: Path, *, max_writes: int = 60000,
-                     checkpoint_entry_baselines: bool = False) -> dict:
+                     checkpoint_entry_baselines: bool = False,
+                     tournament_baselines: dict[str, dict | None] | None = None) -> dict:
     """The planning ceiling includes indexes and journal overhead; actual billing is still measured separately."""
     if not 1 <= max_writes <= 60000:
         raise ValueError("The normalized-write planning allowance must be between 1 and 60000.")
@@ -307,6 +314,21 @@ def write_delta_plan(before_path: Path, after_path: Path, target: Path, *, max_w
             # The lossless source checkpoint already keeps every last-seen entry.
             continue
         table = operation["table"]
+        if table == "wtarg_tournaments" and tournament_baselines is not None:
+            key = operation["key"]["tournament_key"]
+            saved = tournament_baselines[key]
+            wanted = operation["after"]
+            if saved is not None:
+                expected = operation["before"] or wanted
+                if saved.keys() != wanted.keys() or not any(
+                    all(saved[field] == row[field] for field in ("source", "source_id", "season"))
+                    for row in (expected, wanted)
+                ):
+                    raise ValueError(f"Saved tournament {key} conflicts with its planned edition.")
+                if all(saved[field] == value for field, value in wanted.items() if field != "updated_at"):
+                    continue
+            # The journal must be able to restore the exact live row on rollback.
+            operation["before"] = saved
         changes[table] += 1
         estimated += write_cost[table]
         if estimated > max_writes:
