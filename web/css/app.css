@@ -1156,6 +1156,7 @@
                     min-height: 0 !important;
                     padding: 2px !important;
                     box-sizing: border-box;
+                    font-size: 8px;
                     line-height: 1.05;
                 }
                 #view-rankings tbody td { font-size: 8px !important; }
@@ -1165,7 +1166,6 @@
                 #view-rankings:is([data-ranking-view="live"], [data-ranking-view="future"]) #rankings-table :is(th, td):nth-child(2) {
                     width: calc(4ch + 4px) !important;
                     padding-inline: 1px !important;
-                    font-size: 8px !important;
                     text-align: center;
                     font-variant-numeric: tabular-nums;
                 }
@@ -1178,7 +1178,6 @@
                 #view-rankings[data-ranking-view="live"] #rankings-table :is(th, td):is(:nth-child(5), :nth-child(8), :nth-child(9)) {
                     width: calc(5ch + 4px) !important;
                     padding-inline: 1px !important;
-                    font-size: 8px !important;
                     font-variant-numeric: tabular-nums;
                 }
                 #view-rankings[data-ranking-view="live"] #rankings-table :is(th, td):nth-child(6) {
@@ -2086,7 +2085,6 @@
                 }
                 #view-rankings table { min-width: 100%; width: 100%; margin: 0; table-layout: fixed; }
                 #view-rankings th, #view-rankings td {
-                    font-size: 7px;
                     padding: 2px 2px;
                     white-space: nowrap;
                     overflow: hidden;
