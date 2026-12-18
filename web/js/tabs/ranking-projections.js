@@ -89,6 +89,9 @@
                     name: getDisplayNameForIdentity(source, id, name), wtaIds: raw.wta_id ? [id] : []};
                 lookup.players.set(player.key, player);
                 lookup.ids.add(String(id), player);
+                for (const displayName of new Set([name, player.name])) {
+                    lookup.liveNames.add(`${country}:${rankingProjectionName(displayName)}`, player);
+                }
                 return player;
             }
 
@@ -187,7 +190,7 @@
 
             async function rankingLoadProjectionInputs(week, today) {
                 const [itf, wta, calendarSnapshot] = await Promise.all([
-                    window.readLiveDrawCatalogue('itf'), window.readLiveDrawCatalogue('wta'),
+                    window.readLiveDrawCatalogue('itf', {forRankings: true}), window.readLiveDrawCatalogue('wta'),
                     window.readSharedWtaSnapshot('calendar')
                 ]);
                 const events = new Map(_rtgsArchive.events.map(event => [rankingEditionId(event), event]));
@@ -207,7 +210,7 @@
                 const input = {events, tournaments, calendar: calendarSnapshot?.items || [], progress: new Map(),
                     drawProgress: new Map(), matches: new Map(),
                     players: new Map(_rtgsArchive.players.map(player => [player.key, player])),
-                    ids: rankingUniqueIndex(), names: rankingUniqueIndex()};
+                    ids: rankingUniqueIndex(), names: rankingUniqueIndex(), liveNames: rankingUniqueIndex()};
                 for (const player of input.players.values()) {
                     for (const id of [...player.wtaIds, ...(player.itfIds || [])]) input.ids.add(String(id), player);
                     for (const name of [player.name, ...(player.aliases || [])]) {
@@ -248,7 +251,7 @@
                     loads.push({event, type, saved: data[item], key, info});
                 }
                 const snapshots = await Promise.all(loads.map(({key, type, info}) =>
-                    window.readLiveDrawResults(key, type, Boolean(info && key.startsWith('http')))));
+                    window.readLiveDrawResults(key, type, Boolean(info && key.startsWith('http')), {forRankings: true})));
                 for (const [index, {event, type, saved}] of loads.entries()) {
                     const snapshot = snapshots[index];
                     const draw = snapshot?.draw || saved;
@@ -353,23 +356,23 @@
                 for (const row of official) {
                     const folded = rankingProjectionName(row.n);
                     const player = input.ids.get(row.id) || input.names.get(`${row.c}:${folded}`)
-                        || input.names.get(folded);
+                        || input.liveNames?.get(`${row.c}:${folded}`) || input.names.get(folded);
                     if (!player || officialPlayers.has(player.key)) {
                         officialPlayers.set(`rank:${row.r}:${row.n}`, row);
                     } else {
                         officialPlayers.set(player.key, row);
                     }
                 }
-                const playing = new Map();
+                const progressByPlayer = new Map();
                 for (const progress of input.progress.values()) {
-                    if (!playing.has(progress.player.key)) playing.set(progress.player.key, []);
-                    playing.get(progress.player.key).push(progress);
+                    if (!progressByPlayer.has(progress.player.key)) progressByPlayer.set(progress.player.key, []);
+                    progressByPlayer.get(progress.player.key).push(progress);
                 }
                 const output = [];
                 for (const key of new Set([...officialPlayers.keys(), ...input.players.keys()])) {
                     const row = officialPlayers.get(key);
                     const player = input.players.get(key);
-                    const events = playing.get(key) || [];
+                    const events = progressByPlayer.get(key) || [];
                     const matches = input.matches.get(key) || [];
                     const adjustments = metadata.adjustments[key] || player?.wtaIds
                         .map(id => metadata.adjustments[`wta:${id}`]).find(Boolean);
@@ -392,20 +395,19 @@
                     const historyNames = [row?.n, player?.name, ...(player?.aliases || [])].filter(Boolean);
                     const chr = Math.min(row?.r || Infinity, ...historyNames.flatMap(name =>
                         [birth, country].filter(Boolean).map(suffix => high[`${name.toLowerCase()}|${suffix}`] ?? Infinity)));
+                    const remaining = live ? events.filter(({done, number, event}) =>
+                        !done && number && event.end >= days.today) : [];
                     const slamQualifier = events.some(({qualifying, event}) =>
                         qualifying && event.type === 'GS' && rankingQualifyingWeek(event.start) === days.week);
-                    const active = live && !slamQualifier ? events.filter(({done, number, event}) =>
-                        !done && number && event.end >= days.today && dates.get(event.key)?.publish <= target
+                    const active = !slamQualifier ? remaining.filter(({event}) => dates.get(event.key)?.publish <= target
                         && (!rankingDelayed.includes(event.category) || days.firstFreezeWeek)) : [];
                     const totals = active
                         .map(progress => [false, true].map(final => {
                             const extra = rankingPointsScenario(player, progress, final, days.today);
                             return Math.max(pts, recorded(target, days.today, matches.concat(extra)).totalPoints + carried);
                         }));
-                    const current = live ? [...new Set(events.map(progress => progress.event))]
-                        .filter(event => event.end >= days.week) : [];
                     output.push({n: name, c: country, pts, chr: Number.isFinite(chr) ? chr : null,
-                        playing: current.map(event => {
+                        playing: remaining.map(({event}) => {
                             const {country, surface} = input.tournaments.get(rankingEditionId(event)) || {};
                             return {name: event.name, surface, level: event.category === 'GS' ? 'Grand Slam' : event.category,
                                 country: country || /^itf:w-itf-([a-z]{3})-/.exec(event.key)?.[1]?.toUpperCase()};

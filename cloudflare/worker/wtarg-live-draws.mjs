@@ -1,5 +1,6 @@
-import { ITF_DRAW_INDEX, ITF_EVENT_ID, itfDrawSourceEnabled, readItfDrawSource } from "./itf-draw-source.mjs";
+import { ITF_DRAW_INDEX, ITF_RANKING_LOOKBACK_DAYS, itfDrawSourceEnabled, readItfDrawSource } from "./itf-draw-source.mjs";
 import { itfDrawRoster } from "./itf-draw-roster.mjs";
+import { ITF_ORDER_OF_PLAY } from "./order-of-play-store.mjs";
 import { readWtaBrackets, wtaDrawSourceEnabled } from "./wta-draw-source.mjs";
 import { parseMatch } from "./shared-models.mjs";
 
@@ -31,7 +32,7 @@ function formatSet(winner, loser, tiebreak) {
 function projectItfDraw(draw) {
     const rounds = draw?.koGroups?.[0]?.rounds;
     const roster = itfDrawRoster(rounds);
-    if (!roster?.players.some(player => player.country === "ARG")) return null;
+    if (!roster) return null;
     const matches = [];
     for (const [roundIndex, round] of rounds.entries()) {
         for (const [slot, match] of round.matches.entries()) {
@@ -58,56 +59,52 @@ function projectItfDraw(draw) {
 
 async function readItfResults(db, env, route, start, end, now) {
     if (!itfDrawSourceEnabled(env)) return null;
-    let event = await db.prepare(`SELECT s.event_id,
-        EXISTS(SELECT 1 FROM json_each(t.payload_json, '$.catalog_records')
-            WHERE instr(lower(json_extract(value, '$.category')), 'multi-week') > 0) AS multi_week
-        FROM wtarg_tournament_sources s JOIN wtarg_tournaments t ON s.tournament_key = t.tournament_key
-        WHERE s.source = 'itf' AND s.source_event_key = ? AND t.source = 'itf'
-        AND t.start_date <= ? AND t.end_date >= ? AND instr(lower(t.name), 'cancel') = 0`)
-        .bind(route.key, end, start).first();
-    if (!playerId.test(String(event?.event_id || "")) && env.WTARG_ITF_CALENDAR_ENABLED === "true") {
-        event = await db.prepare("SELECT json_extract(payload_json,'$.id') AS event_id," +
-            "json_extract(payload_json,'$.multiweek') AS multi_week FROM wta_snapshots WHERE kind=? AND scope=? AND expires_at>?")
-            .bind(ITF_EVENT_ID, route.key, now).first();
-    }
-    if (!playerId.test(String(event?.event_id || ""))) return null;
-    const code = route.type === "QS" ? "Q" : "M";
-    for (const week of event.multi_week ? [1, 2] : [0]) {
-        const key = `${event.event_id}_${code}_${week}`;
-        const saved = await readItfDrawSource(db, env, key, now, { checkFallback: false });
+    const { results } = await db.prepare(`SELECT scope FROM wta_snapshots WHERE kind=? AND expires_at>?
+        AND json_extract(payload_json,'$.key')=? AND json_extract(payload_json,'$.type')=?
+        AND json_extract(payload_json,'$.start_date')<=? AND json_extract(payload_json,'$.end_date')>=?
+        ORDER BY scope DESC`).bind(ITF_DRAW_INDEX, now, route.key, route.type, end, start).all();
+    for (const { scope } of results) {
+        const saved = await readItfDrawSource(db, env, scope, now, { checkFallback: false });
         const published = projectItfDraw(saved.data);
-        if (published) {
-            const index = await db.prepare("SELECT payload_json FROM wta_snapshots WHERE kind = ? AND scope = ? AND expires_at > ?")
-                .bind(ITF_DRAW_INDEX, key, now).first();
-            const sameEdition = index && JSON.parse(index.payload_json).key === route.key;
-            return { fetched_at: saved.fetched_at, matches: published.matches, draw: sameEdition ? published.draw : null };
-        }
+        if (published) return { fetched_at: saved.fetched_at, ...published };
     }
     return null;
 }
 
-export async function readItfIndex(db, env, start, end, now, schedule) {
+async function readItfIndex(db, env, start, end, now, schedule, forRankings) {
     if (!itfDrawSourceEnabled(env)) return null;
-    const { results } = await db.prepare("SELECT payload_json FROM wta_snapshots WHERE kind = ? AND expires_at > ? " +
-        "ORDER BY scope LIMIT 257").bind(ITF_DRAW_INDEX, now).all();
-    if (results.length > 256) return null;
+    const { results } = await db.prepare(`SELECT payload_json FROM wta_snapshots WHERE kind=? AND expires_at>?
+        AND json_extract(payload_json,'$.start_date')<=? AND json_extract(payload_json,'$.end_date')>=?
+        ORDER BY scope`).bind(ITF_DRAW_INDEX, now, end, start).all();
     const tournaments = new Map();
     const rosters = [];
     for (const row of results) {
         const { key, name, country, start_date, end_date, type, players, complete, surface, level,
             draw_size, event_id } = JSON.parse(row.payload_json);
-        if (!itfKey.test(key) || start_date > end || end_date < start) continue;
+        if (!itfKey.test(key)) continue;
         if (schedule) {
             if (Array.isArray(players)) rosters.push({ key, name, country, start_date, end_date, type, players, complete,
                 surface, level, draw_size, event_id });
             continue;
         }
-        if (Array.isArray(players) && !players.length) continue;
-        if (!tournaments.has(key)) tournaments.set(key, { key, name, country, start_date, end_date, types: [] });
+        if (!tournaments.has(key)) tournaments.set(key, { key, name, country, start_date, end_date, types: [],
+            ...(level && { level }), ...(surface && { surface }) });
         const { types } = tournaments.get(key);
         if (!types.includes(type)) types.push(type);
     }
     if (schedule) return { rosters };
+    if (!forRankings) {
+        const { results: schedules } = await db.prepare(`SELECT scope AS key,json_extract(payload_json,'$.name') AS name,
+            json_extract(payload_json,'$.start') AS start_date,json_extract(payload_json,'$.end') AS end_date
+            FROM wta_snapshots WHERE kind=? AND expires_at>?
+            AND json_extract(payload_json,'$.start')<=? AND json_extract(payload_json,'$.end')>=?`)
+            .bind(ITF_ORDER_OF_PLAY, now, end, start).all();
+        for (const event of schedules) {
+            if (!itfKey.test(event.key) || tournaments.has(event.key)) continue;
+            tournaments.set(event.key, { ...event, country: event.key.slice(6, 9).toUpperCase(),
+                types: [], has_order_of_play: true });
+        }
+    }
     return { tournaments: [...tournaments.values()].sort((a, b) => a.start_date.localeCompare(b.start_date) ||
         a.name.localeCompare(b.name) || a.key.localeCompare(b.key)) };
 }
@@ -204,15 +201,16 @@ async function readWtaDraw(db, env, route, start, end, now) {
 
 export async function liveDrawResponse(request, env, headers, route, ctx) {
     const url = new URL(request.url);
+    const forRankings = route.source === "itf" && !route.schedule && url.searchParams.get("rankings") === "1";
     const cache = globalThis.caches?.default;
-    const key = new Request(`${url.origin}${url.pathname}`);
+    const key = new Request(`${url.origin}${url.pathname}${forRankings ? "?rankings=1" : ""}`);
     const cached = await cache?.match(key).catch(() => undefined);
     if (cached) return new Response(cached.body, { headers: { ...headers, "Content-Type": "application/json" } });
     const now = Date.now(), today = Date.parse(madrid.format(new Date(now)) + "T00:00:00Z");
-    const start = day(today - DAY), end = day(today + 2 * DAY);
+    const start = day(today - (forRankings ? ITF_RANKING_LOOKBACK_DAYS : 1) * DAY), end = day(today + 2 * DAY);
     const db = env.ENTRY_LISTS_DB;
     const snapshot = route.source === "wta" ? await readWtaDraw(db, env, route, start, end, now)
-        : route.index ? await readItfIndex(db, env, start, end, now, route.schedule)
+        : route.index ? await readItfIndex(db, env, start, end, now, route.schedule, forRankings)
         : await readItfResults(db, env, route, start, end, now);
     const response = Response.json({ snapshot }, { headers });
     if (cache && ctx) {

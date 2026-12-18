@@ -8,11 +8,13 @@ const FAILED = "wtarg:itf_drawsheet_failed";
 export const ITF_DRAW_INDEX = "wtarg:itf_draw_index";
 export const ITF_LIVE_CALENDAR = "wtarg:itf_calendar_live";
 export const ITF_EVENT_ID = "wtarg:itf_event_id";
+export const ITF_RANKING_LOOKBACK_DAYS = 14;
 const JOB = "itf_drawsheet_source";
 const DAILY = "wtarg:itf_drawsheet_daily";
 const SLOT = 30 * 60 * 1000;
 const HOUR = 60 * 60 * 1000;
 const DAY = 24 * 60 * 60 * 1000;
+const DRAW_RETENTION = (ITF_RANKING_LOOKBACK_DAYS + 2) * DAY;
 export const ITF_REQUEST_GAP = 13000;
 const BACKOFF = 60000;
 const MAX_DRAW_BYTES = 500000;
@@ -132,31 +134,18 @@ async function buildQueue(db, now, includeLiveCalendar) {
         json_extract(t.payload_json,'$.catalog_records[0].indoorOrOutDoor')='Indoor' AS indoor,
         s.source_event_key, s.event_id,
         EXISTS(SELECT 1 FROM json_each(t.payload_json,'$.catalog_records')
-            WHERE instr(lower(json_extract(value,'$.category')),'multi-week')>0) AS multi_week,
-        EXISTS(SELECT 1 FROM wtarg_draws d WHERE d.tournament_key=t.tournament_key AND d.draw_code='MDS' AND d.is_complete=1)
-            AS main_complete,
-        EXISTS(SELECT 1 FROM wtarg_draws d WHERE d.tournament_key=t.tournament_key AND d.draw_code='QS' AND d.is_complete=1)
-            AS qual_complete
+            WHERE instr(lower(json_extract(value,'$.category')),'multi-week')>0) AS multi_week
         FROM wtarg_tournaments t INDEXED BY wtarg_tournaments_by_start
         CROSS JOIN wtarg_tournament_sources s INDEXED BY wtarg_tournament_source_lookup ON s.tournament_key=t.tournament_key
         WHERE t.source='itf' AND s.source='itf' AND s.source_event_key GLOB 'w-itf-*'
         AND s.event_id IS NOT NULL AND t.start_date<=? AND COALESCE(t.end_date,t.start_date)>=?
         AND t.start_date>=? AND instr(lower(t.name),'cancel')=0
-        AND NOT EXISTS(SELECT 1 FROM wtarg_entry_lists l WHERE l.tournament_key=t.tournament_key
-            AND l.source='itf' AND l.is_complete=1 AND l.discipline='S' AND l.is_open=1
-            AND CASE WHEN json_type(l.payload_json,'$.entrySummary')='object' THEN
-                json_extract(l.payload_json,'$.entrySummary.entryCount')>0
-                AND json_extract(l.payload_json,'$.entrySummary.hasArgOrUnknown')=0
-            ELSE EXISTS(SELECT 1 FROM wtarg_entries e WHERE e.list_key=l.list_key AND e.list_version=l.version)
-                AND NOT EXISTS(SELECT 1 FROM wtarg_entries e WHERE e.list_key=l.list_key AND e.list_version=l.version
-                    AND upper(e.country) IN ('ARG',''))
-            END)
-        ORDER BY t.start_date, s.event_id LIMIT 160`).bind(next, from, iso(date - 21 * DAY).slice(0, 10)).all();
+        ORDER BY t.start_date, s.event_id`).bind(next, from, iso(date - 21 * DAY).slice(0, 10)).all();
     const queue = new Map();
     for (const event of results) {
-        if (!/^\d{1,15}$/.test(event.event_id) || event.main_complete) continue;
+        if (!/^\d{1,15}$/.test(event.event_id)) continue;
         const weeks = event.multi_week ? [1, 2] : [0];
-        for (const week of weeks) for (const code of (event.qual_complete ? ["M"] : ["Q", "M"])) {
+        for (const week of weeks) for (const code of ["Q", "M"]) {
             const job = { id: event.event_id, code, week, event: { key: event.source_event_key, name: event.name,
                 start_date: event.start_date, end_date: event.end_date, category: event.category, surface: event.surface,
                 indoor: Boolean(event.indoor) } };
@@ -164,8 +153,7 @@ async function buildQueue(db, now, includeLiveCalendar) {
         }
     }
     const { results: finished } = await db.prepare(`SELECT scope FROM wta_snapshots WHERE kind=? AND expires_at>?
-        AND (json_extract(payload_json,'$.finished')=1 OR (json_extract(payload_json,'$.complete')=1
-        AND json_array_length(payload_json,'$.players')=0)) LIMIT 512`).bind(ITF_DRAW_INDEX, now).all();
+        AND json_extract(payload_json,'$.finished')=1`).bind(ITF_DRAW_INDEX, now).all();
     const complete = new Set(finished.map(row => row.scope));
     for (const key of complete) queue.delete(key);
     if (includeLiveCalendar) {
@@ -176,7 +164,8 @@ async function buildQueue(db, now, includeLiveCalendar) {
             AND json_extract(t.value,'$.startDate')<=? AND json_extract(t.value,'$.endDate')>=?
             AND NOT EXISTS(SELECT 1 FROM wtarg_tournament_sources s WHERE s.source='itf'
                 AND s.source_event_key=substr(json_extract(t.value,'$.key'),5) AND s.event_id IS NOT NULL)
-            LIMIT 48`).bind(ITF_EVENT_ID, ITF_LIVE_CALENDAR, next, from).all();
+            ORDER BY json_extract(t.value,'$.endDate')<?, json_extract(t.value,'$.startDate')`)
+            .bind(ITF_EVENT_ID, ITF_LIVE_CALENDAR, next, from, localDate).all();
         for (const row of events) {
             const event = JSON.parse(row.event);
             const key = event.key.slice(4);
@@ -184,7 +173,7 @@ async function buildQueue(db, now, includeLiveCalendar) {
             const info = { key, name: event.name, start_date: event.startDate, end_date: event.endDate,
                 category: event.level, surface: event.surface, indoor: Boolean(event.indoor) };
             const provider = row.provider ? JSON.parse(row.provider) : null;
-            if (!provider) queue.set(key, { resolve: true, event: info, multiweek: Boolean(event.multiweek) });
+            if (!provider?.codes?.length) queue.set(key, { resolve: true, event: info, multiweek: Boolean(event.multiweek) });
             else for (const job of discoveredDraws(provider, info)) {
                 if (!complete.has(drawKey(job))) queue.set(drawKey(job), job);
             }
@@ -218,12 +207,13 @@ async function resolveDrawEvent(db, queue, fetcher, now, slotEnd, attempts) {
     const data = JSON.parse(source);
     const id = String(data.tournamentId || "");
     const codes = data.filters?.find(filter => filter.valueCode === "S")?.subFilter
-        ?.map(filter => filter.valueCode).filter(code => code === "Q" || code === "M");
-    if (!/^\d{1,15}$/.test(id) || data.circuitCode !== "WT" || !codes?.length) return;
+        ?.map(filter => filter.valueCode).filter(code => code === "Q" || code === "M") || [];
+    if (!/^\d{1,15}$/.test(id) || data.circuitCode !== "WT") return;
     const provider = { id, codes: [...new Set(codes)], multiweek: job.multiweek };
     await db.prepare(`INSERT INTO wta_snapshots(kind,scope,payload_json,fetched_at,expires_at) VALUES(?,?,?,?,?)
         ON CONFLICT(kind,scope) DO UPDATE SET payload_json=excluded.payload_json,fetched_at=excluded.fetched_at,expires_at=excluded.expires_at`)
         .bind(ITF_EVENT_ID, job.event.key, JSON.stringify(provider), iso(now), Date.parse(job.event.end_date) + 2 * DAY).run();
+    if (!codes.length) return;
     const cachedUntil = await drawCacheExpiry(db, now);
     for (const attempt of attempts) {
         if (attempt.counts?.draws_unchanged) {
@@ -328,7 +318,6 @@ function drawIndexStatement(db, job, key, data, now, confirmedAt) {
     });
     const players = [...new Map(rosters.flatMap(roster => roster?.players || [])
         .filter(player => player.country === "ARG").map(({ itf_id, name }) => [itf_id, { id: itf_id, name }])).values()];
-    if (!players.length && !complete) return null;
     const saved = [KIND, key, confirmedAt];
     const fresh = "EXISTS (SELECT 1 FROM wta_snapshots WHERE kind = ? AND scope = ? AND fetched_at = ?)";
     const index = JSON.stringify({ key: event.key, name: event.name, start_date: event.start_date, end_date: event.end_date,
@@ -340,7 +329,7 @@ function drawIndexStatement(db, job, key, data, now, confirmedAt) {
         fetched_at=excluded.fetched_at,expires_at=excluded.expires_at
         WHERE (wta_snapshots.payload_json<>excluded.payload_json OR wta_snapshots.expires_at<>excluded.expires_at)
         AND (? OR coalesce(json_extract(wta_snapshots.payload_json, '$.complete'), 0)=0)`)
-        .bind(ITF_DRAW_INDEX, key, index, iso(now), ends + 2 * DAY, ...saved, Number(complete));
+        .bind(ITF_DRAW_INDEX, key, index, iso(now), ends + DRAW_RETENTION, ...saved, Number(complete));
     return { statement, charge: storageCharge(payloadBytes(index)) };
 }
 
@@ -367,14 +356,14 @@ async function collectDrawsheet(db, env, queue, fetcher, now, attempts) {
                 WHERE good.kind=? AND good.scope=? AND good.payload_json=? AND good.expires_at>?
                 AND NOT EXISTS(SELECT 1 FROM wta_snapshots failed WHERE failed.kind=? AND failed.scope=good.scope
                     AND failed.fetched_at>good.fetched_at AND failed.expires_at>?)`)
-                .bind(KIND, key, payload, now + 13 * DAY, FAILED, now).first("fetched_at");
+                .bind(KIND, key, payload, now + DRAW_RETENTION - DAY, FAILED, now).first("fetched_at");
             const confirmedAt = unchanged || stamp;
             const index = drawIndexStatement(db, job, key, result.data, now, confirmedAt);
             const statements = [];
             if (!unchanged) statements.push(db.prepare(`INSERT INTO wta_snapshots(kind,scope,payload_json,fetched_at,expires_at) VALUES(?,?,?,?,?)
                 ON CONFLICT(kind,scope) DO UPDATE SET payload_json=excluded.payload_json,
                 fetched_at=excluded.fetched_at,expires_at=excluded.expires_at WHERE fetched_at<=excluded.fetched_at`)
-                .bind(KIND, key, payload, stamp, now + 14 * DAY));
+                .bind(KIND, key, payload, stamp, now + DRAW_RETENTION));
             if (index) statements.push(index.statement);
             const [history] = await changedHistory(db, itfHistoryEvents(job, result.data, now));
             const growth = (unchanged ? 0 : storageCharge(payloadBytes(payload))) + (index?.charge || 0);

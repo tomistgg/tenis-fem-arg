@@ -238,9 +238,13 @@
         error = 'Loading page...';
         render();
         try {
-            const data = await loadCatalogue();
+            let schedule = key.startsWith('w-itf-') ? await window.readLiveOrderOfPlay?.(key) : null;
+            if (!schedule) {
+                const data = await loadCatalogue();
+                schedule = Object.hasOwn(data, key) ? data[key] : null;
+            }
             if (currentKey !== key) return;
-            tournament = Object.hasOwn(data, key) ? data[key] : null;
+            tournament = schedule;
             date = tournament?.days.at(-1)?.date || '';
             error = '';
         } catch (_) {

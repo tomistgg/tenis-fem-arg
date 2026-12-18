@@ -10,7 +10,7 @@ import { scheduledItfCalendarEntries } from "./itf-calendar-entries.mjs";
 import { scheduledItfProfiles } from "./itf-profile-source.mjs";
 import { attemptStatements, auditItfFetch } from "./itf-request-audit.mjs";
 import { scheduledBjkcSource } from "./bjkc-source.mjs";
-import { ORDER_OF_PLAY_CRON, refreshOrderOfPlay } from "./order-of-play-source.mjs";
+import { ORDER_OF_PLAY_CRON, refreshItfOrderOfPlay, refreshOrderOfPlay } from "./order-of-play-source.mjs";
 
 // Both GitHub Pages websites share this origin, even though their paths differ.
 const ALLOWED_ORIGIN = "https://tomistgg.github.io";
@@ -265,12 +265,17 @@ export default {
         ctx.waitUntil((async () => {
             const attempts = [];
             const options = { fetcher: auditItfFetch(attempts) };
-            const nextItfRequest = await (async () => await scheduledItfCalendarEntries(env, { ...options, attempts }) ||
+            let nextItfRequest = await (async () => await scheduledItfCalendarEntries(env, { ...options, attempts }) ||
                 await scheduledItfProfiles(env, options))()
                 .catch(() => { console.warn("The ITF calendar, acceptance-list or profile job could not advance."); });
             if (attempts.length) {
                 await env.ENTRY_LISTS_DB.batch(attemptStatements(env.ENTRY_LISTS_DB, attempts)).catch(() => {
                     console.warn("The ITF request audit could not be saved.");
+                });
+            }
+            if (!nextItfRequest && new Date(controller.scheduledTime).getUTCMinutes() % 2 === 0) {
+                nextItfRequest = await refreshItfOrderOfPlay(env).catch(() => {
+                    console.warn("The ITF Order of Play job could not advance.");
                 });
             }
             if (nextItfRequest > Date.now()) {

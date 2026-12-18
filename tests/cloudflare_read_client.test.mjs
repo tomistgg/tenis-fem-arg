@@ -109,6 +109,36 @@ test('disabled read API leaves the complete static baseline and performs no fetc
     assert.equal(result.context.WTARG_READ_API, undefined);
 });
 
+test('ITF schedule-only editions appear in Draws and ranking reads include recent singles results', async () => {
+    const {context} = await boot();
+    const key = 'w-itf-fra-2026-001';
+    const previous = {key, name: 'W50 Example', country: 'FRA',
+        start_date: '2026-11-09', end_date: '2026-11-15', types: ['MDS']};
+    const schedule = {name: previous.name, days: []};
+    const routes = new Map([
+        ['/wtarg/v1/itf-draws', {tournaments: [{...previous, start_date: '2026-11-18', end_date: '2026-11-22',
+            types: [], has_order_of_play: true}]}],
+        ['/wtarg/v1/itf-draws?rankings=1', {tournaments: [previous]}],
+        [`/wtarg/v1/draw-results/itf/${key}/MDS?rankings=1`, {fetched_at: '2026-11-15T12:00:00Z', matches: []}],
+        [`/wtarg/v1/order-of-play/${key}`, schedule],
+    ]);
+    context.Date = class extends Date {
+        constructor(...args) { super(...(args.length ? args : ['2026-11-18T12:00:00Z'])); }
+    };
+    context.fetch = async url => {
+        const {pathname, search} = new URL(url);
+        return Response.json({snapshot: routes.get(pathname + search)});
+    };
+    const [available] = await context.readLiveItfDraws();
+    assert.equal(available.has_order_of_play, true);
+    const [recent] = await context.readLiveDrawCatalogue('itf', {forRankings: true});
+    assert.equal(recent.key, key);
+    assert.equal(recent.end_date, '2026-11-15');
+    const result = await context.readLiveDrawResults(key, 'MDS', false, {forRankings: true});
+    assert.equal(result.fetched_at, '2026-11-15T12:00:00Z');
+    assert.equal((await context.readLiveOrderOfPlay(key)).name, schedule.name);
+});
+
 test('activation applies data, every fragment and identities together while preserving fixed children', async () => {
     const result = await boot({fixed: true});
     assert.equal(result.context.WTARG_READ_API.releaseId, release);

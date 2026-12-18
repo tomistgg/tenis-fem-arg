@@ -14,7 +14,8 @@ def run_ranking_check(check):
         const assert = require('node:assert/strict');
         const fs = require('node:fs');
         const vm = require('node:vm');
-        const context = vm.createContext({document: {addEventListener() {}}, console});
+        const document = {addEventListener() {}, getElementById() {}};
+        const context = vm.createContext({document, console, setInterval() {}});
         context.window = context;
         context.WTARG_DATA = {itfDrawSizes: [], wtaDrawSizes: [], pointsDistribution: [
             {Description: 'W50 (32M, 32Q)', R32: 1, R16: 6, QF: 11, SF: 20, F: 33, W: 50},
@@ -22,7 +23,7 @@ def run_ranking_check(check):
             {Description: 'W15 (32M, 64/48/32/24Q)', R32: 0, R16: 1, QF: 3, SF: 5, F: 10, W: 15},
         ]};
         Object.assign(context, context.WTARG_DATA);
-        for (const file of ['roadtogs.js', 'ranking-projections.js']) {
+        for (const file of ['roadtogs.js', 'ranking-projections.js', 'draws.js']) {
             vm.runInContext(fs.readFileSync('web/js/tabs/' + file, 'utf8'), context);
         }
     """ + check
@@ -154,6 +155,7 @@ def test_live_scenarios_follow_the_result_publication_week():
         for (const [category, next, max] of [['W15', 101, 115], ['W35', 104, 135]]) {
             for (const week of ['2027-01-04', '2027-01-11', '2027-01-25']) {
                 const row = rowAt(week, category);
+                assert.equal(row.playing[0].name, category);
                 assert.deepEqual([row.next, row.max], [null, null]);
             }
             const first = rowAt('2027-01-18', category);
@@ -163,4 +165,87 @@ def test_live_scenarios_follow_the_result_publication_week():
         assert.deepEqual([beforeSlam.next, beforeSlam.max], [106, 150]);
         const qualifier = rowAt('2027-01-11', 'W50', true);
         assert.deepEqual([qualifier.next, qualifier.max], [null, null]);
+    """)
+
+
+def test_playing_badges_follow_remaining_singles_players():
+    run_ranking_check("""
+        const tournament = 'https://www.wtatennis.com/tournaments/1072/limoges/2026/player-list';
+        const week = '2026-12-14';
+        const today = '2026-12-18';
+        const players = ['Player One', 'Player Two', 'Player Three', 'Player Four', 'Doubles Only']
+            .map((name, index) => {
+                const id = String(index + 1);
+                return {key: `wta:${id}`, name, country: 'FRA', wtaIds: [id]};
+            });
+        const official = players.map(({name, country, wtaIds}, index) =>
+            ({n: name, c: country, id: wtaIds[0], r: index + 1, pts: 100}));
+        const slot = ({name, country, wtaIds}, index) => ({pos: index + 1, name, country, wta_id: wtaIds[0]});
+        const singles = {draw_size: 4, players: players.slice(0, 4).map(slot)};
+        context._rtgsPrepareArchive({players, events: [], matches: []});
+        context.readLiveDrawCatalogue = async source => source === 'wta' ? [{key: tournament,
+            name: 'Limoges', level: 'WTA 125', start_date: week, end_date: '2026-12-20', types: ['MDS', 'MDD']}] : [];
+        context.readSharedWtaSnapshot = async () => null;
+        const matches = [
+            {node: 2, winner: '1', loser: '2', score: '64 64'},
+            {node: 3, winner: '3', loser: '4', score: '63 62'},
+        ];
+        context.readLiveDrawResults = async (key, type) => {
+            assert.equal(key, tournament);
+            assert.equal(type, 'MDS');
+            return {draw: singles, matches};
+        };
+
+        async function badges() {
+            const input = await context.rankingLoadProjectionInputs(week, today);
+            const days = context.rankingProjectionDates(week, today);
+            const {rows} = context.rankingBuildProjection(official, week, days.live, days, input,
+                {highs: {}, adjustments: {}}, true);
+            assert.equal(rows.length, players.length);
+            return [...rows].filter(row => row.playing.length).map(row => row.n).sort();
+        }
+
+        (async () => {
+            assert.deepEqual(await badges(), ['Player One', 'Player Three']);
+            matches.push({node: 1, winner: '1', loser: '3', score: '76(4) 62'});
+            assert.deepEqual(await badges(), []);
+        })().catch(error => { console.error(error); process.exitCode = 1; });
+    """)
+
+
+def test_non_arg_itf_singles_supply_live_points_and_max_for_existing_ranking_rows():
+    run_ranking_check("""
+        const key = 'w-itf-fra-2026-001';
+        const week = '2026-12-14';
+        const today = '2026-12-18';
+        const official = [{n: 'Anne Exemple', c: 'FRA', id: '90', r: 1, pts: 100}];
+        context._rtgsPrepareArchive({players: [], events: [], matches: []});
+        context.getDisplayNameForIdentity = (source, id, name) => name;
+        context.readSharedWtaSnapshot = async () => null;
+        context.readLiveDrawCatalogue = async (source, options) => {
+            if (source !== 'itf') return [];
+            assert.equal(options.forRankings, true);
+            return [{key, name: 'W50 Example', level: 'W50', country: 'FRA', start_date: week,
+                end_date: '2026-12-20', types: ['MDS']}];
+        };
+        context.readLiveDrawResults = async (tournament, type, hasLiveWtaDraw, options) => {
+            assert.equal(tournament, key);
+            assert.equal(type, 'MDS');
+            assert.equal(options.forRankings, true);
+            return {draw: {draw_size: 32, players: [
+                {pos: 1, name: 'Exemple, Anne', country: 'FRA', itf_id: '800001'},
+                {pos: 2, name: 'Other, Maria', country: 'ITA', itf_id: '800002'},
+            ]}, matches: [{round: 1, slot: 0, winner: '800001', loser: '800002', score: '64 64'}]};
+        };
+        (async () => {
+            const input = await context.rankingLoadProjectionInputs(week, today);
+            const days = context.rankingProjectionDates(week, today);
+            const {rows} = context.rankingBuildProjection(official, week, days.live, days, input,
+                {highs: {}, adjustments: {}}, true);
+            assert.equal(rows.length, 1);
+            const [row] = rows;
+            assert.equal(row.playing[0].name, 'W50 Example');
+            assert.equal(row.pts, 106);
+            assert.equal(row.max, 150);
+        })().catch(error => { console.error(error); process.exitCode = 1; });
     """)
