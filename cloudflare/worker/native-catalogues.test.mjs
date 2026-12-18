@@ -7,7 +7,7 @@ import { scheduledItfCalendarEntries } from "./itf-calendar-entries.mjs";
 import { scheduledItfDrawSource } from "./itf-draw-source.mjs";
 import { scheduledBjkcSource } from "./bjkc-source.mjs";
 import { scheduledItfProfiles } from "./itf-profile-source.mjs";
-import { refreshOrderOfPlay } from "./order-of-play-source.mjs";
+import { refreshItfOrderOfPlay, refreshOrderOfPlay } from "./order-of-play-source.mjs";
 import { pruneSharedData } from "./shared-store.mjs";
 import { wtaIdsForItfPlayers } from "./wta-ranking-weeks.mjs";
 import worker from "./worker-source.mjs";
@@ -48,25 +48,29 @@ async function read(path, env) {
     return (await response.json()).snapshot;
 }
 
-test("native Order of Play publishes both providers and retains the catalogue after blocked refreshes", async t => {
+test("Order of Play rotates through ITF editions before draws publish and preserves saved schedules", async t => {
     const { db, env } = await setup(t);
     env.WTARG_WTA_DRAW_SOURCE_ENABLED = "true";
     const now = Date.parse("2026-11-09T14:00:00Z");
     const stamp = new Date(now).toISOString();
-    const itfKey = "w-itf-arg-2026-004", wtaKey = "https://www.wtatennis.com/tournaments/10/example/2026/player-list";
+    const itfKey = "w-itf-fra-2026-004", japanKey = "w-itf-jpn-2026-005";
+    const wtaKey = "https://www.wtatennis.com/tournaments/10/example/2026/player-list";
     const edition = { name: "Example", country: "ARG", start_date: "2026-11-09", end_date: "2026-11-15" };
     const save = (kind, scope, record) => db.prepare(
         "INSERT INTO wta_snapshots(kind,scope,payload_json,fetched_at,expires_at) VALUES (?,?,?,?,?)",
     ).bind(kind, scope, JSON.stringify(record), stamp, now + 86400000).run();
-    await save("wtarg:itf_draw_index", "1100200000_M_0", {
-        ...edition, key: itfKey, event_id: "1100200000", type: "MDS", players: [{ id: "800123", name: "Ana Ejemplo" }],
-    });
+    await save("wtarg:itf_event_id", itfKey, { id: "1100200000" });
+    await save("wtarg:itf_event_id", japanKey, { id: "1100200001" });
     await save("wtarg:itf_calendar_live", "global", { items: [
-        { key: "itf:" + itfKey, tournamentLink: "/en/tournament/w35-example/arg/2026/w-itf-arg-2026-004/" },
+        { key: "itf:" + itfKey, name: "W35 France", startDate: edition.start_date, endDate: edition.end_date,
+            tournamentLink: "/en/tournament/w35-example/fra/2026/w-itf-fra-2026-004/" },
+        { key: "itf:" + japanKey, name: "W35 Japan", startDate: edition.start_date, endDate: edition.end_date,
+            tournamentLink: "/en/tournament/w35-example/jpn/2026/w-itf-jpn-2026-005/" },
     ] });
     await save("wtarg:wta_bracket", "10:2026", { ...edition, key: wtaKey, saved_at: stamp, draws: { MDS: {} } });
     await save("rankings_public", "global", { date: "2026-11-09", rows: [
         { id: "123", name: "Ana Ejemplo", country: "ARG", rank: 120 },
+        { id: "456", name: "Bea Exemple", country: "FRA", rank: 240 },
     ] });
     const wtaMatch = { MatchId: "LS001", RoundId: 5, NotBefore: "Not before 1:15 PM",
         MatchupDisplayLine: "Ana Ejemplo (ARG) vs Otra Jugadora (PER) OR Last Qualifier (FRA)",
@@ -80,12 +84,15 @@ test("native Order of Play publishes both providers and retains the catalogue af
         ] } },
     } } } }];
     const itfMatch = { matchDescription: "WSQ", schedule: "Starting at 12:00", roundGroupDesc: "2nd Round",
-        teams: [{ entryStatus: "WC", players: [{ playerId: 800123, givenName: "Ana", familyName: "Ejemplo", nationality: "ARG" }] },
+        teams: [{ entryStatus: "WC", players: [{ playerId: 800456, givenName: "Bea", familyName: "Exemple", nationality: "FRA" }] },
             { players: [null] }] };
-    let timestamp = now, failed = false, wrongEdition = false, rankingPages = 0, closed = 0, wtaPageRequests = 0;
+    let failed = false, wrongEdition = false, rankingPages = 0, closed = 0, wtaPageRequests = 0;
+    const visited = [];
     env.ITF_BROWSER = {
         async script(code, options) {
-            assert.match(code, /www\.world\.tennis\/en\/tournament\/w35-example\/arg\/2026\/w-itf-arg-2026-004/);
+            const key = /www\.world\.tennis\/en\/tournament\/w35-example\/[a-z]{3}\/2026\/(w-itf-[^/]+)\//.exec(code)?.[1];
+            assert.ok(key);
+            visited.push(key);
             assert.equal(options.library, "playwright");
             if (failed) return new Response(null, { status: 403 });
             return Response.json({ success: true, result: {
@@ -123,13 +130,25 @@ test("native Order of Play publishes both providers and retains the catalogue af
         }
         assert.fail("Unexpected direct schedule request: " + url);
     };
-    const refresh = time => refreshOrderOfPlay(env, { now: time, clock: () => (timestamp += 14000), fetcher });
-    assert.deepEqual(await refresh(now), { checked: 2, failed: 0, changed: true });
+    const refresh = time => refreshOrderOfPlay(env, { now: time, fetcher });
+    const refreshItf = time => refreshItfOrderOfPlay(env, { now: time, clock: () => time, fetcher });
+    assert.deepEqual(await refresh(now), { checked: 1, failed: 0, changed: true });
+    await refreshItf(now);
+    await refreshItf(now + 2 * 60000);
+    await refreshItf(now + 4 * 60000);
+    assert.deepEqual(visited, [itfKey, japanKey]);
     const snapshot = await read("order-of-play", env);
-    const itfCourt = snapshot[itfKey].days[0].courts[0];
+    const itfSchedule = await read(`order-of-play/${itfKey}`, env);
+    const itfCourt = itfSchedule.days[0].courts[0];
+    assert.equal((await read(`order-of-play/${japanKey}`, env)).days.length, 1);
+    t.mock.method(Date, "now", () => now);
+    const catalogue = await read("itf-draws", env);
+    assert.deepEqual(catalogue.tournaments.map(({ key, types, has_order_of_play }) => [key, types, has_order_of_play]),
+        [[itfKey, [], true], [japanKey, [], true]]);
+    assert.deepEqual(await read("itf-draws?rankings=1", env), { tournaments: [] });
     assert.equal(itfCourt.name, "Court 2");
     assert.deepEqual(itfCourt.matches[0], { event: "WSQ", round: "QR2", timing: "", time: "12:00",
-        teams: [[{ name: "Ana Ejemplo", flag: "ar", tag: "WC", rank: 120 }], [{ name: "TBA" }]] });
+        teams: [[{ name: "Bea Exemple", flag: "fr", tag: "WC", rank: 240 }], [{ name: "TBA" }]] });
     const wtaCourt = snapshot[wtaKey].days[0].courts[0];
     assert.equal(wtaCourt.name, "Centre Court");
     assert.deepEqual(wtaCourt.matches[0], { event: "WS", round: "R32", timing: "before", time: "13:15",
@@ -138,12 +157,15 @@ test("native Order of Play publishes both providers and retains the catalogue af
     assert.equal(wtaCourt.matches[1].teams[0][0].rank, 123);
     assert.equal(wtaPageRequests, 0);
     wrongEdition = true;
-    assert.deepEqual(await refresh(now + 60000), { checked: 2, failed: 0, changed: false });
+    assert.deepEqual(await refresh(now + 60000), { checked: 1, failed: 0, changed: false });
     assert.equal(wtaPageRequests, 1);
     assert.equal(rankingPages, 7);
     assert.equal(closed, 2);
     failed = true;
-    assert.deepEqual(await refresh(now + 120000), { checked: 0, failed: 2, changed: false });
+    assert.deepEqual(await refresh(now + 120000), { checked: 0, failed: 1, changed: false });
+    await refreshItf(now + 2 * 3600000);
+    assert.deepEqual(visited, [itfKey, japanKey, itfKey]);
+    assert.deepEqual(await read(`order-of-play/${itfKey}`, env), itfSchedule);
     assert.deepEqual(await read("order-of-play", env), snapshot);
 });
 

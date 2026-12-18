@@ -97,6 +97,9 @@ direct Cloudflare fetches and the private read endpoint together. Set it to `fal
 the Worker to return to the native drawsheet source. Cloudflare uses the same durable ITF pacing
 gate as the native collector and tries a challenged drawsheet at most twice. The native collector
 consumes the saved response and can make its normal fallback request after a failed Worker fetch.
+The public Draws feed includes published qualifying and main singles brackets across the women's
+ITF calendar. Live Rankings can also read results from the preceding 14 days for points that
+publish after a tournament ends.
 Keep the existing publication runs while checking that draw, match-date and retention behavior
 matches the native baseline.
 
@@ -204,13 +207,14 @@ HTTP 429 and explicit rate-limit messages provide rate-limit evidence. Unexpecte
 Report timeouts, redirects and incomplete observations separately. An interrupted or failed upload can leave a
 gap. The audit retains classifications and allowed request metadata. It discards response body samples.
 
-The Cloudflare Worker refreshes Order of Play every two hours during each tournament's local refresh window.
-It reads official ITF schedule JSON through Cloudflare Browser Run and uses the official WTA schedule API.
-The WTA tournament page serves as a fallback if the API request or its schedule validation fails.
-ITF requests use the shared pacing and audit, with `purpose` set to `order_of_play`. The Worker checks ITF
-tournaments in WTARG's saved Draws feed and keeps the last published schedule when a provider fails.
-It writes `wtarg:order_of_play` only when the catalogue changes. Draws reads it from
-`/wtarg/v1/order-of-play`, with the bundled schedule as a fallback.
+The Worker refreshes WTA Order of Play every two hours from the official schedule API and uses the
+tournament page as a fallback. For ITF, it uses an available two-minute tick to check the least recently
+checked women's tournament with an official schedule link and event ID. Each ITF edition becomes due
+again after two hours. Browser Run requests share the ITF pacing gate and are audited with `purpose`
+set to `order_of_play`.
+
+Each ITF edition keeps its last published schedule at `/wtarg/v1/order-of-play/<tournament-key>`.
+The app also reads `/wtarg/v1/order-of-play` and can use the bundled schedules.
 
 ### Collector failure diagnostics
 

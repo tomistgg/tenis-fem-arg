@@ -5,7 +5,7 @@ import { bjkcSourceResponse } from "./bjkc-source.mjs";
 import { liveHistoryResponse } from "./wtarg-live-history.mjs";
 import { rankingStrengthResponse } from "./tournament-strength-store.mjs";
 import { wtnScoreResponse } from "./wtn-scores.mjs";
-import { readOrderOfPlay } from "./order-of-play-store.mjs";
+import { readItfOrderOfPlay, readOrderOfPlay } from "./order-of-play-store.mjs";
 
 const ID = /^[a-f0-9]{64}$/;
 const RESOURCE = /^(?:bootstrap|identities|history|rankings-latest|rankings-\d{4})$/;
@@ -19,6 +19,8 @@ const digest = async text => Array.from(new Uint8Array(await crypto.subtle.diges
 
 export function getWtargRoute(pathname) {
     if (pathname === "/wtarg/v1/order-of-play") return { orderOfPlay: true };
+    const itfOrderOfPlay = /^\/wtarg\/v1\/order-of-play\/(w-itf-[a-z]{3}-\d{4}-\d{1,6})$/.exec(pathname);
+    if (itfOrderOfPlay) return { orderOfPlay: true, itfOrderOfPlay: itfOrderOfPlay[1] };
     if (["/wtarg/v1/itf-calendar", "/wtarg/v1/itf-entries"].includes(pathname)) return { itfCalendarEntries: true };
     if (pathname === "/wtarg/v1/itf-profiles") return { itfProfiles: true };
     if (pathname === "/wtarg/v1/bjkc-results") return { bjkc: true };
@@ -146,7 +148,8 @@ export async function wtargDataResponse(request, env, headers = {}, ctx) {
             if (cached) return new Response(cached.body, { headers: { ...headers, "Content-Type": "application/json" } });
             let response;
             if (route.orderOfPlay) {
-                const schedule = await readOrderOfPlay(env.ENTRY_LISTS_DB);
+                const schedule = route.itfOrderOfPlay ? await readItfOrderOfPlay(env.ENTRY_LISTS_DB, route.itfOrderOfPlay)
+                    : await readOrderOfPlay(env.ENTRY_LISTS_DB);
                 response = json(schedule, schedule.snapshot ? 200 : 404);
             } else if (route.wtnScores) response = await wtnScoreResponse(env, route.wtnScores, headers);
             else if (route.rankingStrength) response = await rankingStrengthResponse(env.ENTRY_LISTS_DB, route.rankingStrength, headers);

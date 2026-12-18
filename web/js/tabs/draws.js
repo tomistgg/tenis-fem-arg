@@ -241,7 +241,9 @@
                 if (select && select.value !== tKey) select.value = tKey;
                 syncDrawTournamentPicker();
                 const types = drawTypesFor(tKey);
-                if (currentDrawType !== 'OP' && types.length > 0 && !types.includes(currentDrawType)) {
+                if (!types.length && liveItfEvents.get(tKey)?.has_order_of_play) {
+                    currentDrawType = 'OP';
+                } else if (currentDrawType !== 'OP' && types.length > 0 && !types.includes(currentDrawType)) {
                     currentDrawType = types[0];
                 }
                 updateDrawTypeButtons(types);
@@ -253,7 +255,8 @@
                 if (dtype === 'OP') {
                     if (currentDrawType === 'OP') {
                         const types = drawTypesFor(currentDrawTKey);
-                        dtype = types.includes(previousBracketType) ? previousBracketType : types[0] || 'MDS';
+                        if (!types.length) return;
+                        dtype = types.includes(previousBracketType) ? previousBracketType : types[0];
                     } else {
                         previousBracketType = currentDrawType;
                     }

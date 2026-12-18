@@ -124,7 +124,11 @@
         return snapshot;
     }
 
-    const savedLiveUrl = path => new URL('data/live' + path + '.json', document.baseURI);
+    const savedLiveUrl = path => {
+        const url = new URL('data/live' + path, document.baseURI);
+        url.pathname += '.json';
+        return url;
+    };
     const savedLiveCache = 'wtarg-live-data-v1';
 
     async function readRememberedSnapshot(path) {
@@ -218,34 +222,43 @@
         return savedOnly ? saved : pending;
     };
 
-    global.readLiveOrderOfPlay = async function readLiveOrderOfPlay() {
+    global.readLiveOrderOfPlay = async function readLiveOrderOfPlay(tournament) {
         const config = meta('wtarg-api');
-        if (!config) return null;
-        return readPublicSnapshot(config, '/wtarg/v1/order-of-play', 2 * 1024 * 1024, value => record(value));
+        if (!config || tournament && !/^w-itf-[a-z]{3}-\d{4}-\d{1,6}$/.test(tournament)) return null;
+        const path = '/wtarg/v1/order-of-play' + (tournament ? '/' + tournament : '');
+        return readPublicSnapshot(config, path, 2 * 1024 * 1024, value => record(value));
     };
 
-    global.readLiveDrawResults = async function readLiveDrawResults(tournament, type, hasLiveWtaDraw = false) {
+    global.readLiveDrawResults = async function readLiveDrawResults(tournament, type, hasLiveWtaDraw = false,
+        { forRankings = false } = {}) {
         const config = meta('wtarg-api');
         if (!config) return null;
         let path;
-        if (/^w-itf-[a-z]{3}-\d{4}-\d{1,6}$/.test(tournament) && ['MDS', 'QS'].includes(type)) {
+        const itf = /^w-itf-[a-z]{3}-\d{4}-\d{1,6}$/.test(tournament);
+        if (itf && ['MDS', 'QS'].includes(type)) {
             path = `itf/${tournament}/${type}`;
         } else if (type === 'MDS' || hasLiveWtaDraw && ['QS', 'MDD'].includes(type)) {
             const wta = /^https:\/\/www\.wtatennis\.com\/tournaments\/([1-9]\d{0,9})\/[^/]+\/(\d{4})\/player-list$/.exec(tournament);
             if (wta) path = `wta/${wta[1]}/${wta[2]}${hasLiveWtaDraw ? '/' + type : ''}`;
         }
         if (!path) return null;
-        const snapshot = await readPublicSnapshot(config, `/wtarg/v1/draw-results/${path}`, 256 * 1024,
-            value => Array.isArray(value?.matches) && Number.isFinite(Date.parse(value.fetched_at)));
+        const base = `/wtarg/v1/draw-results/${path}`;
+        const rankingQuery = itf && forRankings;
+        const valid = value => Array.isArray(value?.matches) && Number.isFinite(Date.parse(value.fetched_at));
+        const snapshot = await readPublicSnapshot(config, base + (rankingQuery ? '?rankings=1' : ''), 256 * 1024, valid)
+            || (rankingQuery ? await readSavedSnapshot(base, 256 * 1024, valid) : null);
         return snapshot && { ...snapshot, matches: snapshot.matches.filter(match => record(match) &&
             typeof match.winner === 'string' && typeof match.loser === 'string' && typeof match.score === 'string') };
     };
 
-    global.readLiveDrawCatalogue = async function readLiveDrawCatalogue(source) {
+    global.readLiveDrawCatalogue = async function readLiveDrawCatalogue(source, { forRankings = false } = {}) {
         const config = meta('wtarg-api');
         if (!config || !['itf', 'wta'].includes(source)) return null;
-        const snapshot = await readPublicSnapshot(config, `/wtarg/v1/${source}-draws`, 128 * 1024,
-            value => Array.isArray(value?.tournaments));
+        const rankings = forRankings && source === 'itf';
+        const base = `/wtarg/v1/${source}-draws`;
+        const valid = value => Array.isArray(value?.tournaments);
+        const snapshot = await readPublicSnapshot(config, base + (rankings ? '?rankings=1' : ''), 128 * 1024, valid)
+            || (rankings ? await readSavedSnapshot(base, 128 * 1024, valid) : null);
         if (snapshot) {
             const key = source === 'itf' ? /^w-itf-[a-z]{3}-\d{4}-\d{1,6}$/ :
                 /^https:\/\/www\.wtatennis\.com\/tournaments\/[1-9]\d{0,9}\/[a-z\d-]+\/\d{4}\/player-list$/;
@@ -255,8 +268,10 @@
             return snapshot.tournaments.filter(event => record(event) && key.test(event.key) &&
                 typeof event.name === 'string' && typeof event.country === 'string' &&
                 /^\d{4}-\d{2}-\d{2}$/.test(event.start_date) && Number.isFinite(Date.parse(event.start_date)) &&
-                Date.parse(event.end_date) >= today - 86400000 && Date.parse(event.start_date) <= today + 2 * 86400000 &&
-                Array.isArray(event.types) && event.types.length && event.types.every(type => types.includes(type)));
+                Date.parse(event.end_date) >= today - (rankings ? 14 : 1) * 86400000 &&
+                Date.parse(event.start_date) <= today + 2 * 86400000 &&
+                Array.isArray(event.types) && (event.types.length || source === 'itf' && event.has_order_of_play === true) &&
+                event.types.every(type => types.includes(type)));
         }
         return null;
     };

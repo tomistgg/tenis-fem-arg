@@ -39,14 +39,14 @@ async function setup(t) {
             await db.prepare(statement).run();
         }
     }
-    async function add(id, start, end) {
+    async function add(id, start, end, country = "arg") {
         await db.prepare(`INSERT INTO wtarg_tournaments(tournament_key,source,name,start_date,end_date,updated_at)
             VALUES(?,'itf','W15 Example',?,?,?)`).bind(id, start, end, new Date(now).toISOString()).run();
         await db.prepare(`INSERT INTO wtarg_tournament_sources(source,source_event_key,tournament_key,event_id)
-            VALUES('itf',?,?,?)`).bind(`w-itf-arg-2026-${id}`, id, id).run();
+            VALUES('itf',?,?,?)`).bind(`w-itf-${country}-2026-${id}`, id, id).run();
     }
     await add("100", "2026-11-09", "2026-11-15");
-    await add("200", "2026-11-16", "2026-11-22");
+    await add("200", "2026-11-16", "2026-11-22", "fra");
     return { ENTRY_LISTS_DB: db, WTARG_ITF_DRAW_SOURCE_ENABLED: "true", add };
 }
 
@@ -80,7 +80,7 @@ test("the Worker fetches eligible singles once per slot and saves the shared res
     })));
 });
 
-test("the draw queue treats compact and legacy acceptance lists consistently", async t => {
+test("the draw queue includes tournaments regardless of acceptance-list nationality or format", async t => {
     const env = await setup(t), db = env.ENTRY_LISTS_DB, fetched = [];
     for (const [id, summary, country] of [
         ["100", { entryCount: 150, hasArgOrUnknown: 0 }],
@@ -97,16 +97,16 @@ test("the draw queue treats compact and legacy acceptance lists consistently", a
                 "VALUES (?,1,'row:0','MAIN','Player',?)").bind(id, country).run();
         }
     }
-    for (let minute = 0; minute <= 6; minute++) {
+    for (let minute = 0; minute <= 8; minute++) {
         await runAt(env, now + minute * 60000, async url => {
             fetched.push(url.searchParams.get("tournamentId"));
             return Response.json(payload);
         });
     }
-    assert.deepEqual(fetched, ["102", "102", "103", "103", "104", "104"]);
+    assert.deepEqual(fetched, ["100", "100", "101", "101", "102", "102", "103", "103", "104", "104"]);
 });
 
-test("the public menu and bracket appear from ITF collection before a site release", async t => {
+test("public draws include tournaments with no ARG singles players and rankings retain recent results", async t => {
     const env = await setup(t);
     let time = Date.parse("2026-11-16T12:15:00Z");
     t.mock.method(Date, "now", () => time);
@@ -151,8 +151,8 @@ test("the public menu and bracket appear from ITF collection before a site relea
     const { rosters } = (await schedule.json()).snapshot;
     assert.ok(rosters.some(draw => draw.key === "w-itf-arg-2026-100" && draw.type === "MDS" &&
         draw.complete && draw.players[0]?.id === "800"));
-    assert.ok(rosters.some(draw => draw.key === "w-itf-arg-2026-200" && draw.complete && !draw.players.length));
-    assert.ok((await menu()).every(event => event.key !== "w-itf-arg-2026-200"));
+    assert.ok(rosters.some(draw => draw.key === "w-itf-fra-2026-200" && draw.complete && !draw.players.length));
+    assert.ok((await menu()).some(event => event.key === "w-itf-fra-2026-200" && event.types.includes("MDS")));
 
     const tournament = { tournamentGroup: { id: 21, name: "Example" }, year: 2026, level: "WTA 125",
         startDate: "2026-11-09", endDate: "2026-11-15" };
@@ -170,13 +170,20 @@ test("the public menu and bracket appear from ITF collection before a site relea
     const bracket = (await itf.json()).snapshot;
     assert.deepEqual(bracket?.matches, [{ round: 1, slot: 0, winner: "801", loser: "800", score: "76(4)" }]);
     assert.deepEqual(bracket.draw.players.map(player => [player.pos, player.name]), [[1, "DOS, Ana"], [2, "UNO, Bea"]]);
+    const frenchDraw = (await (await call("itf/w-itf-fra-2026-200/MDS")).json()).snapshot;
+    assert.deepEqual(frenchDraw.draw.players.map(player => player.country), ["ITA", "ITA"]);
+    assert.deepEqual(frenchDraw.matches, bracket.matches);
     const wta = await call("wta/21/2026");
     assert.deepEqual((await wta.json()).snapshot?.matches, [{ node: 1, winner: "Dos, Ana", loser: "Uno, Bea", score: "76(4)" }]);
     assert.equal((await call("itf/w-itf-arg-2026-100/MDS", "POST")).status, 405);
     assert.equal((await call("itf/w-itf-arg-2026-100/MDD")).status, 404);
     time += 86400000;
-    assert.deepEqual(await menu(), []);
+    assert.deepEqual((await menu()).map(event => event.key), ["w-itf-fra-2026-200"]);
     assert.equal((await (await call("itf/w-itf-arg-2026-100/MDS")).json()).snapshot, null);
+    assert.deepEqual((await (await call("itf/w-itf-arg-2026-100/MDS?rankings=1")).json()).snapshot, bracket);
+    const rankingMenu = await worker.fetch(new Request("https://relay.example/wtarg/v1/itf-draws?rankings=1"), env);
+    assert.deepEqual((await rankingMenu.json()).snapshot.tournaments.map(event => event.key),
+        ["w-itf-arg-2026-100", "w-itf-fra-2026-200"]);
     assert.equal((await (await call("wta/21/2026")).json()).snapshot, null);
     await pruneSharedData(db, time + 15 * 86400000);
     const historyUrl = "https://relay.example/wtarg/v1/match-history";
