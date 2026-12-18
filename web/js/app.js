@@ -2629,8 +2629,12 @@
                 }]));
 
             function entryPlayers(key) {
-                return manualEntryLists.get(key)?.players || _liveItfEntries.get(key)?.players || _sharedEntryPlayers.get(key) ||
+                const players = _liveItfEntries.get(key)?.players || _sharedEntryPlayers.get(key) ||
                     window.WTARG_DATA.tournaments?.[key] || tournamentData[key];
+                const manual = manualEntryLists.get(key)?.players;
+                if (!manual?.length) return players;
+                const manualDraws = new Set(manual.map(player => player.type));
+                return [...manual, ...(players || []).filter(player => !manualDraws.has(player.type))];
             }
 
             function wtaTournamentEdition(key) {
@@ -2752,6 +2756,7 @@
                 const saved = window.WTARG_DATA.tournaments || tournamentData;
                 const keys = new Map(Object.keys(saved).filter(key => wtaTournamentEdition(key))
                     .map(key => [wtaTournamentEdition(key), key]));
+                for (const key of manualEntryLists.keys()) keys.set(wtaTournamentEdition(key), key);
                 const singlesWtn = window.WTARG_DATA.wtaSinglesWtn || {};
                 const visible = new Map([...menu.querySelectorAll('.entry-menu-item')].map(item => [item.dataset.key, item]));
                 const next = new Map();
@@ -2764,7 +2769,6 @@
                         typeof model.name !== 'string' || typeof model.level !== 'string' ||
                         !Array.isArray(model.main) || !Array.isArray(model.qualifying)) continue;
                     const key = keys.get(id) || sourceKey;
-                    if (manualEntryLists.has(key)) continue;
                     const previous = saved[key] || [];
                     const previousById = new Map(previous.map(player => [String(player.player_id || ''), player]));
                     const players = [['MAIN', model.main], ['QUAL', model.qualifying]].flatMap(([type, list]) => {

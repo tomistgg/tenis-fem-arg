@@ -228,6 +228,24 @@ def test_generated_site_loads_rankings_bundle_offline(offline_generated_site):
         ''')
         assert published_entry == {"qualifying": True, "main": False, "stale": False, "other": True}
 
+        australian_open = driver.execute_async_script('''
+            const done = arguments[arguments.length - 1];
+            window.readSharedWtaSnapshot('entries').then(snapshot => {
+                const key = 'https://www.wtatennis.com/tournaments/901/australian-open/2081/player-list';
+                manualEntryLists.set(key, {players: [{name: 'Protected Entry', type: 'MAIN', rank: '*38'}]});
+                snapshot.saved_at = new Date(Date.now() - 2000).toISOString();
+                snapshot.models.push({
+                    player_list_path: '/tournaments/901/melbourne/2081/player-list',
+                    week: '2081-01-20', name: 'Australian Open', level: 'Grand Slam',
+                    main: [{id: '90128', name: 'Protected Entry', rank: 81}],
+                    qualifying: [{id: '90129', name: 'Qualifying Entry', rank: 110}],
+                });
+                applySharedWtaEntries(snapshot);
+                done(entryPlayers(key).map(player => [player.type, player.rank]));
+            }).catch(error => done({error: String(error)}));
+        ''')
+        assert australian_open == [["MAIN", "*38"], ["QUAL", 110]]
+
         driver.execute_script("switchTab('calendar')")
         changes_toggle = wait.until(
             expected_conditions.visibility_of_element_located((By.ID, "calendar-changes-toggle"))

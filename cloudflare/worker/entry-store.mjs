@@ -135,17 +135,6 @@ function collectionIO(env) {
     };
 }
 
-export function retainPreviousMain(models, previous) {
-    const saved = new Map(previousEntryModels(previous).map(model => [model.id + ":" + model.week, model]));
-    return models.map(model => {
-        const old = saved.get(model.id + ":" + model.week);
-        if (!model.main.length && model.qualifying.length && old?.main.length && old.week === model.week) {
-            return { ...model, main: old.main, main_retained: true };
-        }
-        return model;
-    });
-}
-
 function validateCompleteModels(models, job) {
     if (!Array.isArray(models)) throw new Error("Incomplete entry-list snapshot.");
     const ids = new Set();
@@ -172,13 +161,14 @@ async function advanceStoredRefresh(env) {
     try {
         const fresh = createEntryJob(now);
         let job = claimed.job && claimed.job_expires_at > now ? JSON.parse(claimed.job) : fresh;
-        if (job.window_start !== fresh.window_start || job.window_end !== fresh.window_end) job = fresh;
-        const result = await advanceEntryJob(job, collectionIO(env));
+        if (job.window_start !== fresh.window_start || job.window_end !== fresh.window_end ||
+            job.calendar_from !== fresh.calendar_from || job.calendar_to !== fresh.calendar_to) job = fresh;
+        const previous = claimed.snapshot ? JSON.parse(claimed.snapshot) : null;
+        const result = await advanceEntryJob(job, collectionIO(env), previousEntryModels(previous));
         if (result.done) {
             validateCompleteModels(result.models, result.job);
             const completedAt = Date.now();
-            const previous = claimed.snapshot ? JSON.parse(claimed.snapshot) : null;
-            const models = withEntryHistory(retainPreviousMain(result.models, previous), previous, completedAt);
+            const models = withEntryHistory(result.models, previous, completedAt);
             const snapshot = { schema_version: 1, fetched_at: result.job.started_at,
                 saved_at: new Date(completedAt).toISOString(), window_start: result.job.window_start,
                 window_end: result.job.window_end, models };

@@ -1,5 +1,7 @@
 from datetime import date
 
+import pytest
+
 import wta
 
 ANTALYA_URL = (
@@ -88,6 +90,47 @@ def test_entry_list_groups_drop_current_week_on_tuesday(monkeypatch):
     groups = wta.build_tournament_groups()
 
     assert groups == {}
+
+
+@pytest.mark.parametrize(("season", "finals", "opening", "later", "rank_date"), [
+    (2027, "2026-11-15", "2027-01-17", "2027-01-18", "2026-11-16"),
+    (2028, "2027-11-14", "2028-01-23", "2028-01-24", "2027-11-15"),
+])
+def test_entry_list_groups_use_post_finals_rank_through_australian_open(
+    monkeypatch, season, finals, opening, later, rank_date,
+):
+    canberra = {**_antalya_tournament(), "year": season, "startDate": f"{season}-01-04", "endDate": f"{season}-01-09"}
+    australian_open = {**canberra, "tournamentGroup": {"id": 901, "name": "Australian Open"},
+                       "level": "Grand Slam", "startDate": opening, "endDate": f"{season}-01-31"}
+    next_event = {**canberra, "tournamentGroup": {"id": 1174, "name": "Next Event"},
+                  "startDate": later, "endDate": f"{season}-01-31"}
+    finals_event = {**_wta_finals_tournament(), "year": season - 1, "endDate": finals}
+    tournaments = [canberra, australian_open, next_event, finals_event]
+    monkeypatch.setattr(wta, "_fetch_wta_tournaments_raw", lambda: tournaments)
+    monkeypatch.setattr(wta, "madrid_today", lambda: date(season - 1, 12, 21))
+    monkeypatch.setattr(wta, "get_next_monday", lambda: date(season - 1, 12, 27))
+
+    groups = wta.build_tournament_groups()
+    dates = {key.split("/")[4]: info.get("entryRankDate") for group in groups.values() for key, info in group.items()}
+
+    assert dates == {"1173": rank_date, "901": rank_date, "1174": None}
+
+
+def test_shared_opening_entry_import_uses_exact_worker_ranks_and_ignores_old_deadline_ranks():
+    url = "https://www.wtatennis.com/tournaments/901/australian-open/2027/player-list"
+    week, frozen = "2027-01-18", "2026-11-16"
+    model = {
+        "complete": {"main": True, "qualifying": True},
+        "dates": {"main": frozen, "qualifying": "2026-12-28"},
+        "main": [{"id": "1", "name": "Main Player", "rank": 20}],
+        "qualifying": [{"id": "2", "name": "Qualifying Player", "rank": 100}],
+    }
+
+    entries = wta.import_cloudflare_wta_entries(
+        url, week, {("901", "2027", week): model}, [], [], [], observation={}, entry_rank_date=frozen,
+    )
+
+    assert [(row["type"], row["rank"]) for row in entries] == [("MAIN", "20"), ("QUAL", "-")]
 
 
 def test_draw_groups_use_normalized_parenthetical_slug(monkeypatch):

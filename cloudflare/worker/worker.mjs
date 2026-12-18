@@ -7,14 +7,14 @@ var addDays = (date4, days) => dateString(Date.parse(date4) + days * DAY);
 function monday(date4) {
   return addDays(date4, -((new Date(date4).getUTCDay() + 6) % 7));
 }
-function rankingDates(start, today2) {
+function rankingDates(start, today2, openingRank) {
   const weekend = [0, 6].includes(new Date(start).getUTCDay());
   const main = addDays(monday(start), -7 * (weekend ? 3 : 4));
   const qualifying = addDays(monday(start), -7 * (weekend ? 2 : 3));
   const current = monday(today2);
   return {
-    main: main < current ? main : current,
-    qualifying: qualifying < current ? qualifying : current,
+    main: openingRank ?? (main < current ? main : current),
+    qualifying: openingRank ?? (qualifying < current ? qualifying : current),
     mainAvailable: addDays(main, 4),
     qualAvailable: addDays(qualifying, 4)
   };
@@ -655,11 +655,18 @@ function createEntryJob(nowMs = Date.now()) {
   }).formatToParts(new Date(nowMs)).map((part) => [part.type, part.value]));
   const today2 = `${parts.year}-${parts.month}-${parts.day}`;
   const currentWeek = monday(today2), start = today2 === currentWeek ? currentWeek : addDays(currentWeek, 7);
+  const end = addDays(currentWeek, 35);
+  const year = Number(end.slice(0, 4));
+  const openingYear = year >= 2027 && end > `${year}-01-01` && start < `${year}-03-01` ? year : null;
+  const calendarEnd = openingYear ? `${year}-03-01` : end;
   return {
     started_at: new Date(nowMs).toISOString(),
     today: today2,
     window_start: start,
-    window_end: addDays(currentWeek, 35),
+    window_end: end,
+    calendar_from: openingYear ? `${year - 1}-10-01` : addDays(start, -7),
+    calendar_to: calendarEnd > end ? calendarEnd : end,
+    opening_year: openingYear,
     stage: "calendar",
     progress: "Loading WTA calendar\u2026",
     calendar_page: 0,
@@ -778,6 +785,15 @@ function calendarTournament(tournament2, job) {
   if (String(group.metadata?.cancelledSeasons || "").includes(String(tournament2.year))) return null;
   const start = String(tournament2.startDate).slice(0, 10);
   if (!validDate(start)) throw new Error("WTA returned an invalid tournament date.");
+  if (job.opening_year) {
+    const id = String(group.id), year = Number(tournament2.year);
+    if (id === "808" && year === job.opening_year - 1) {
+      const end = String(tournament2.endDate).slice(0, 10);
+      if (!validDate(end) || end < start) throw new Error("WTA returned an invalid Finals end date.");
+      job.opening_ranking = monday(addDays(end, 7));
+    }
+    if (id === "901" && year === job.opening_year) job.australian_open_start = start;
+  }
   const week = [0, 6].includes(new Date(start).getUTCDay()) ? addDays(monday(start), 7) : monday(start);
   if (week < job.window_start || week >= job.window_end) return null;
   return {
@@ -806,7 +822,7 @@ function compactRanking(row) {
   };
 }
 function applyRankings(job, date4, rows) {
-  if (!Array.isArray(rows) || !rows.length) throw new Error("The WTA deadline-week rankings are unavailable.");
+  if (!Array.isArray(rows) || !rows.length) throw new Error("The WTA entry rankings are unavailable.");
   const ranked = new Map(rows.map((row) => [row.id, row]));
   if (ranked.size !== rows.length || rows.some((row) => !/^\d+$/.test(row.id) || typeof row.name !== "string" || typeof row.country !== "string" || row.rank !== null && !(Number.isFinite(row.rank) && row.rank > 0))) {
     throw new Error("WTA returned invalid cached rankings.");
@@ -839,14 +855,14 @@ async function applyProjectedSeeds(job, io) {
     if (grandSlam) projectSeeds(qualifying, 32);
   }
 }
-async function advanceEntryJob(job, io) {
+async function advanceEntryJob(job, io, previousModels = []) {
   let requests = 0;
   while (requests < 4) {
     if (job.stage === "calendar") {
       const page = job.calendar_page;
       const data = await io.fetchJSON("/api/tennis/tournaments/", {
-        from: addDays(job.window_start, -7),
-        to: job.window_end,
+        from: job.calendar_from,
+        to: job.calendar_to,
         excludeLevels: "ITF",
         pageSize: 100,
         page
@@ -893,8 +909,11 @@ async function advanceEntryJob(job, io) {
       requests++;
       const edition2 = /#\s*(\S+)/.exec(group.name)?.[1];
       const label = tournament2.level + " " + titleCase(tournament2.city || group.name) + (edition2 ? " " + edition2 : "");
+      const id = legacyId(label);
+      const openingRank = job.opening_year === Number(tournament2.year) && tournament2.startDate >= `${job.opening_year}-01-01` && tournament2.startDate <= job.australian_open_start ? job.opening_ranking : void 0;
+      const old = !parsed2.main.length && parsed2.qualifying.length ? previousModels.find((model) => model.id === id && model.week === tournament2.week) : null;
       job.models.push({
-        id: legacyId(label),
+        id,
         label,
         week: tournament2.week,
         name: parsed2.name,
@@ -907,9 +926,11 @@ async function advanceEntryJob(job, io) {
         player_list_path: path.slice(5),
         verified: parsed2.verified,
         complete: parsed2.complete,
-        dates: rankingDates(parsed2.start, job.today),
+        dates: rankingDates(parsed2.start, job.today, openingRank),
         main: parsed2.main,
-        qualifying: parsed2.qualifying
+        qualifying: parsed2.qualifying,
+        ...openingRank ? { entry_rank_date: openingRank } : {},
+        ...old?.main.length ? { main: old.main, main_retained: true } : {}
       });
       job.entry_index++;
       job.progress = `Loading WTA entry lists (${job.entry_index}/${job.tournaments.length})\u2026`;
@@ -953,7 +974,7 @@ async function advanceEntryJob(job, io) {
       requests++;
       const rows = Array.isArray(data) ? data : data?.content;
       if (!Array.isArray(rows) || !page && !rows.length || rows.length > 100) {
-        throw new Error("The WTA deadline-week rankings are unavailable.");
+        throw new Error("The WTA entry rankings are unavailable.");
       }
       if (data?.pageInfo) {
         const total = data.pageInfo.numEntries;
@@ -973,7 +994,7 @@ async function advanceEntryJob(job, io) {
       const count = job.ranking_rows.length;
       if (job.ranking_total !== null && (count > job.ranking_total || rows.length < 100 && count !== job.ranking_total)) throw new Error("The WTA rankings response is incomplete.");
       job.ranking_page++;
-      job.progress = `Loading deadline-week rankings (${job.ranking_index + 1}/${job.ranking_dates.length}, page ${job.ranking_page})\u2026`;
+      job.progress = `Loading entry rankings (${job.ranking_index + 1}/${job.ranking_dates.length}, page ${job.ranking_page})\u2026`;
       if (rows.length < 100 || count === job.ranking_total) {
         await io.saveRankings(date4, job.ranking_rows);
         applyRankings(job, date4, job.ranking_rows);
@@ -997,7 +1018,8 @@ function signature(date4, change) {
 function withLegacyHistory(model, legacy, savedAt) {
   const changes = model.changes || [];
   const known = new Set(changes.flatMap((change) => [change.date, change.at.slice(0, 10)].map((date4) => signature(date4, change))));
-  const imported = legacy.filter((change) => change.date >= model.dates.main && change.at <= savedAt && !known.has(signature(change.date, change)));
+  const deadline = model.entry_rank_date ? addDays(model.dates.mainAvailable, -4) : model.dates.main;
+  const imported = legacy.filter((change) => change.date >= deadline && change.at <= savedAt && !known.has(signature(change.date, change)));
   return { ...model, changes: [...changes, ...imported].sort((a, b) => b.at.localeCompare(a.at)) };
 }
 function previousEntryModels(snapshot3) {
@@ -1426,16 +1448,6 @@ function collectionIO(env) {
     saveRankings: (date4, rows) => shared.saveRankings(date4, rows)
   };
 }
-function retainPreviousMain(models, previous) {
-  const saved = new Map(previousEntryModels(previous).map((model) => [model.id + ":" + model.week, model]));
-  return models.map((model) => {
-    const old = saved.get(model.id + ":" + model.week);
-    if (!model.main.length && model.qualifying.length && old?.main.length && old.week === model.week) {
-      return { ...model, main: old.main, main_retained: true };
-    }
-    return model;
-  });
-}
 function validateCompleteModels(models, job) {
   if (!Array.isArray(models)) throw new Error("Incomplete entry-list snapshot.");
   const ids = /* @__PURE__ */ new Set();
@@ -1456,13 +1468,13 @@ async function advanceStoredRefresh(env) {
   try {
     const fresh = createEntryJob(now);
     let job = claimed.job && claimed.job_expires_at > now ? JSON.parse(claimed.job) : fresh;
-    if (job.window_start !== fresh.window_start || job.window_end !== fresh.window_end) job = fresh;
-    const result = await advanceEntryJob(job, collectionIO(env));
+    if (job.window_start !== fresh.window_start || job.window_end !== fresh.window_end || job.calendar_from !== fresh.calendar_from || job.calendar_to !== fresh.calendar_to) job = fresh;
+    const previous = claimed.snapshot ? JSON.parse(claimed.snapshot) : null;
+    const result = await advanceEntryJob(job, collectionIO(env), previousEntryModels(previous));
     if (result.done) {
       validateCompleteModels(result.models, result.job);
       const completedAt2 = Date.now();
-      const previous = claimed.snapshot ? JSON.parse(claimed.snapshot) : null;
-      const models = withEntryHistory(retainPreviousMain(result.models, previous), previous, completedAt2);
+      const models = withEntryHistory(result.models, previous, completedAt2);
       const snapshot3 = {
         schema_version: 1,
         fetched_at: result.job.started_at,
@@ -2180,9 +2192,10 @@ function createSharedJob(kind, scope = "global", nowMs = Date.now(), titles = nu
     progress: "Starting shared WTA refresh\u2026"
   };
   if (kind === "players") return { ...job, ranking_date: monday3(today2), page: 0, total: null, rankings: [] };
+  const calendarFrom = year >= 2027 && today2 < `${year}-03-01` ? `${year - 1}-10-01` : isoDate(Date.UTC(year, 0, 1) - 45 * DAY3);
   const created = {
     ...job,
-    from: kind === "calendar" ? isoDate(Date.UTC(year, 0, 1) - 45 * DAY3) : isoDate(nowMs - 30 * DAY3),
+    from: kind === "calendar" ? calendarFrom : isoDate(nowMs - 30 * DAY3),
     to: kind === "calendar" ? `${year + 1}-12-31` : isoDate(nowMs + 2 * DAY3),
     page: 0,
     total: null,

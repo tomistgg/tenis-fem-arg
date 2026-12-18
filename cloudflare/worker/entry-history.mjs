@@ -1,3 +1,5 @@
+import { addDays } from "./entry-utils.mjs";
+
 const baseline = players => players.map(({ id, name, country, rank }, index) => ({ id, name, country, rank, pos: index + 1 }));
 
 function signature(date, change) {
@@ -11,7 +13,8 @@ export function withLegacyHistory(model, legacy, savedAt) {
     const known = new Set(changes.flatMap(change => [change.date, change.at.slice(0, 10)]
         .map(date => signature(date, change))));
     // The log's tournament IDs were reused; only this edition's deadline onward belongs to its history.
-    const imported = legacy.filter(change => change.date >= model.dates.main && change.at <= savedAt &&
+    const deadline = model.entry_rank_date ? addDays(model.dates.mainAvailable, -4) : model.dates.main;
+    const imported = legacy.filter(change => change.date >= deadline && change.at <= savedAt &&
         !known.has(signature(change.date, change)));
     return { ...model, changes: [...changes, ...imported].sort((a, b) => b.at.localeCompare(a.at)) };
 }

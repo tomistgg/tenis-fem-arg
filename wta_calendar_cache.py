@@ -81,6 +81,8 @@ def canonical_wta_calendar_range(today=None):
     """Return shared-cache coverage from the lookback through the end of next year."""
     current = today or madrid_today()
     normal_start = current - timedelta(days=WTA_CALENDAR_LOOKBACK_DAYS)
+    if current.year >= 2027 and current.month <= 2:
+        normal_start = date(current.year - 1, 10, 1)
     recovery_start = _tstrength_required_calendar_start(current)
     return (
         min(normal_start, recovery_start).isoformat(),
