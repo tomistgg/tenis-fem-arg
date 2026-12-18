@@ -212,6 +212,7 @@ def test_heartbeat_failure_prevents_continued_provider_work():
 
 @pytest.mark.parametrize(("http_status", "detail", "exception_type", "reason"), [
     (409, "Canonical batch conflicted with the current rows or collector lease.", CollectorError, "batch conflicted"),
+    (409, "Canonical batch conflicted with saved rows.", CollectorError, "conflicted with saved rows"),
     (409, "Collector lease expired or changed.", LeaseLost, "lease expired"),
     (429, "The collector's daily write reserve is exhausted; saved data was kept.", CollectorError, "write reserve"),
     (503, "unexpected response with token=do-not-log", CollectorError, "HTTP 503"),
@@ -243,12 +244,14 @@ def test_failed_workflow_logs_safe_phase_and_error_without_printing_private_repo
     monkeypatch.setattr(runner, "collect", lambda **kwargs: {
         "status": "failed", "published": False, "error": "private provider detail",
         "failure_phase": "apply normalized changes", "failure_reason": "Cloudflare HTTP 409.",
+        "job_id": "dd67b90e-8fdd-44da-93d6-0c7782fb8421",
     })
     with pytest.raises(SystemExit) as failure:
         runner.main()
     assert failure.value.code == 1
     output = capsys.readouterr().out
     assert "::error::Cloudflare collector could not apply normalized changes. Cloudflare HTTP 409." in output
+    assert "Cloudflare Worker job dd67b90e-8fdd-44da-93d6-0c7782fb8421." in output
     assert "private provider detail" not in output
 
 
@@ -363,6 +366,46 @@ def test_reappearing_tournament_source_keeps_the_retained_row_for_rollback(tmp_p
     assert changed_tournament["after"]["tournament_key"] == stable
     assert source["before"] == retained
     assert source["after"] == following
+
+
+def test_tournament_delta_uses_exact_saved_before_images_for_changed_keys(tmp_path):
+    before, after = tmp_path / "before.sqlite", tmp_path / "after.sqlite"
+    for path in (before, after):
+        model(path)
+    with closing(sqlite3.connect(before)) as db, db:
+        db.executemany("INSERT INTO wtarg_tournaments(tournament_key,source,name,updated_at) VALUES(?,'itf',?,?)",
+                       [(key, "Before", STAMP) for key in ("current", "synced")])
+        db.execute("UPDATE wtarg_tournaments SET source_id='old' WHERE tournament_key='synced'")
+    with closing(sqlite3.connect(after)) as db, db:
+        db.row_factory = sqlite3.Row
+        keys = ["current", "new", "returning", "synced"]
+        db.executemany("INSERT INTO wtarg_tournaments(tournament_key,source,name,updated_at) VALUES(?,'itf',?,?)",
+                       [(key, "Collected", STAMP) for key in keys])
+        db.execute("UPDATE wtarg_tournaments SET source_id='new' WHERE tournament_key='synced'")
+        wanted = {row["tournament_key"]: dict(row) for row in db.execute("SELECT * FROM wtarg_tournaments")}
+    saved = {
+        "current": {**wanted["current"], "country": "ARG", "name": "Live"},
+        "returning": {**wanted["returning"], "name": "Retained"},
+        "synced": {**wanted["synced"], "updated_at": "different timestamp"},
+    }
+
+    class Client:
+        def call(self, method, path, body):
+            assert (method, path, body) == ("POST", "/tournament-source-baselines", {"tournamentKeys": keys})
+            return {"tournaments": list(saved.values())}
+
+    baselines = runner.read_tournament_baselines(Client(), before, after)
+    target = tmp_path / "tournaments.json"
+    delta.write_delta_plan(before, after, target, tournament_baselines=baselines)
+    operations = json.loads(target.read_text(encoding="utf-8"))[0]
+    assert {row["key"]["tournament_key"]: row["before"] for row in operations} == {
+        "current": saved["current"], "new": None, "returning": saved["returning"],
+    }
+    assert [row["after"] for row in operations] == [wanted[key] for key in ("current", "new", "returning")]
+    with pytest.raises(ValueError, match="conflicts with its planned edition"):
+        delta.write_delta_plan(before, after, tmp_path / "conflict.json", tournament_baselines={
+            **baselines, "returning": {**saved["returning"], "source": "wta"},
+        })
 
 
 def test_rejected_plan_counts_changes_across_tables_after_crossing_the_limit(tmp_path):

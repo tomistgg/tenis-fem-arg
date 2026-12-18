@@ -5728,7 +5728,11 @@ async function applyDelta(db, body, now = Date.now(), approvedBudget = null) {
       databaseError: String(error?.cause?.message || error?.message || error).slice(0, 512),
       afterFailure
     });
-    throw failure2("Canonical batch conflicted with the current rows or collector lease.");
+    if (!afterFailure) throw failure2("Canonical batch conflicted with the current rows or collector lease.");
+    if (!afterFailure.fenceMatches) throw failure2("Canonical batch failed its collector lease or maintenance check.");
+    if (!afterFailure.totalsMatch) throw failure2("Canonical batch conflicted with the collector journal.");
+    if (afterFailure.mismatchedRows.length) throw failure2("Canonical batch conflicted with saved rows.");
+    throw failure2("D1 rejected the canonical batch despite matching rows, journal, and lease in the follow-up check.");
   }
   return { applied: true, batchId: body.batchId };
 }
@@ -6018,7 +6022,18 @@ async function activeJob(db, body, now, allowRepair = false) {
 }
 async function tournamentSourceBaselines(db, body, now) {
   await activeJob(db, body, now);
-  const { keys } = body;
+  const { keys, tournamentKeys } = body;
+  if (tournamentKeys !== void 0) {
+    if (keys !== void 0 || !Array.isArray(tournamentKeys) || tournamentKeys.length < 1 || tournamentKeys.length > 32 || tournamentKeys.some((key) => typeof key !== "string" || !key)) {
+      fail3("Invalid tournament keys.");
+    }
+    const { results: tournaments2 } = await db.prepare(
+      "SELECT * FROM wtarg_tournaments WHERE tournament_key IN (SELECT value FROM json_each(?))"
+    ).bind(json2(tournamentKeys)).all();
+    const result2 = { tournaments: tournaments2 };
+    if (payloadBytes(result2) > BODY_LIMIT) fail3("Tournament baselines exceed the bounded response size.", 413);
+    return result2;
+  }
   if (!Array.isArray(keys) || keys.length < 1 || keys.length > 32 || keys.some((key) => !Array.isArray(key) || key.length !== 2 || key.some((value) => typeof value !== "string" || !value))) {
     fail3("Invalid tournament source keys.");
   }

@@ -25,6 +25,7 @@ from cloudflare.collector_client import (
 )
 from cloudflare.collector_delta import (
     DeltaBudgetExceeded,
+    changed_tournament_keys,
     migrate_legacy_entry_keys,
     new_tournament_source_keys,
     normalized_model,
@@ -108,6 +109,23 @@ def read_tournament_source_baselines(client: CollectorClient, before: Path, afte
                 raise CollectorError("The Worker returned an unexpected tournament source row.")
             baselines[key] = (row, owner)
     return list(baselines.values())
+
+
+def read_tournament_baselines(client: CollectorClient, before: Path, after: Path) -> dict[str, dict | None]:
+    keys = changed_tournament_keys(before, after)
+    baselines: dict[str, dict | None] = dict.fromkeys(keys)
+    for offset in range(0, len(keys), 32):
+        requested = keys[offset:offset + 32]
+        result = client.call("POST", "/tournament-source-baselines", {"tournamentKeys": requested})
+        rows = result.get("tournaments")
+        if not isinstance(rows, list):
+            raise CollectorError("The Worker returned invalid tournament baselines.")
+        for row in rows:
+            key = row.get("tournament_key") if isinstance(row, dict) else None
+            if not isinstance(key, str) or key not in requested or baselines[key] is not None:
+                raise CollectorError("The Worker returned an unexpected tournament baseline.")
+            baselines[key] = row
+    return baselines
 
 
 def match_history_window(source: dict) -> dict:
@@ -793,9 +811,10 @@ def collect(*, client: CollectorClient | None = None, pipeline=run_pipeline, ass
         updated_source["rankingCheckpointWeeks"] = runtime_ranking_archives(
             before_model, after_model, source.get("rankingCheckpointWeeks", {}),
         )
+        tournament_baselines = read_tournament_baselines(client, before_model, after_model)
         summary["daily_write_budget"] = read_write_budget(client)
         plan = write_delta_plan(before_model, after_model, work / "normalized-deltas.json",
-                                checkpoint_entry_baselines=True)
+                                checkpoint_entry_baselines=True, tournament_baselines=tournament_baselines)
         migration = None
         budget = summary["daily_write_budget"]
         if full_collection and budget and plan["operationsByTable"].get("wtarg_entries"):
@@ -803,7 +822,8 @@ def collect(*, client: CollectorClient | None = None, pipeline=run_pipeline, ass
             if migrated:
                 migration = (migrated, write_delta_plan(before_model, after_model,
                                                        work / "normalized-deltas-stable-entries.json",
-                                                       checkpoint_entry_baselines=True))
+                                                       checkpoint_entry_baselines=True,
+                                                       tournament_baselines=tournament_baselines))
         if stable_lists:
             updated_source["stableEntryLists"] = stable_lists
         summary["normalized_delta"] = plan
@@ -959,7 +979,11 @@ def main() -> None:
                      repair_keys=repair_keys, scheduled_itf_job=args.scheduled_itf_job)
     print(f"Cloudflare collector: {result['status']}; published={result['published']}. Private report: {SUMMARY}")
     if result["status"] in {"failed", "partial"}:
-        log_workflow_error(f"Cloudflare collector could not {result['failure_phase']}. {result['failure_reason']}")
+        message = f"Cloudflare collector could not {result['failure_phase']}. {result['failure_reason']}"
+        job_id = result.get("job_id")
+        if isinstance(job_id, str) and re.fullmatch(r"[a-f0-9-]{36}", job_id):
+            message += f" Cloudflare Worker job {job_id}."
+        log_workflow_error(message)
     raise SystemExit(0 if result["status"] in {"success", "degraded", "skipped"} else
                      2 if result["status"] == "partial" else 1)
 

@@ -211,7 +211,11 @@ export async function applyDelta(db, body, now = Date.now(), approvedBudget = nu
         console.error("WTARG canonical batch failed", { jobId: body.jobId, batchId: body.batchId,
             tables: [...schemas.keys()], databaseError: String(error?.cause?.message || error?.message || error).slice(0, 512),
             afterFailure });
-        throw failure("Canonical batch conflicted with the current rows or collector lease.");
+        if (!afterFailure) throw failure("Canonical batch conflicted with the current rows or collector lease.");
+        if (!afterFailure.fenceMatches) throw failure("Canonical batch failed its collector lease or maintenance check.");
+        if (!afterFailure.totalsMatch) throw failure("Canonical batch conflicted with the collector journal.");
+        if (afterFailure.mismatchedRows.length) throw failure("Canonical batch conflicted with saved rows.");
+        throw failure("D1 rejected the canonical batch despite matching rows, journal, and lease in the follow-up check.");
     }
     return { applied: true, batchId: body.batchId };
 }

@@ -59,14 +59,14 @@ test("before-image drift and a lease lost immediately before SQL cannot publish 
     const change = { table: "wtarg_players", key: { player_key: "wta:1" }, before,
         after: { ...before, display_name: "New Name" } };
     await db.prepare("UPDATE wtarg_players SET country='FRA' WHERE player_key='wta:1'").run();
-    await assert.rejects(applyDelta(db, call([insert("wta:2"), change], 1), now), /conflicted/);
+    await assert.rejects(applyDelta(db, call([insert("wta:2"), change], 1), now), /conflicted with saved rows/);
     assert.equal(await db.prepare("SELECT * FROM wtarg_players WHERE player_key='wta:2'").first(), null);
     assert.equal((await deltaJournal(db, identity.jobId)).length, 1);
     const late = { prepare: db.prepare.bind(db), async batch(statements) {
         await db.prepare("UPDATE wtarg_jobs SET lease_until=? WHERE job_key='wtarg:collector:global'").bind(now).run();
         return db.batch(statements);
     } };
-    await assert.rejects(applyDelta(late, call([insert("wta:2")], 1), now), /lease/);
+    await assert.rejects(applyDelta(late, call([insert("wta:2")], 1), now), /lease or maintenance check/);
     assert.equal(await db.prepare("SELECT * FROM wtarg_players WHERE player_key='wta:2'").first(), null);
     assert.equal((await deltaJournal(db, identity.jobId)).length, 1);
     const [drift, lease] = log.mock.calls.map(entry => entry.arguments[1]);
@@ -85,7 +85,7 @@ test("foreign-key errors roll back every operation and the undo journal together
     const log = t.mock.method(console, "error", () => {});
     const invalidAlias = { table: "wtarg_player_aliases", key: { player_key: "wta:missing", alias: "Alias" }, before: null,
         after: { player_key: "wta:missing", alias: "Alias", normalized_alias: "alias", source: "import" } };
-    await assert.rejects(applyDelta(db, call([insert("wta:1"), invalidAlias]), now), /conflicted/);
+    await assert.rejects(applyDelta(db, call([insert("wta:1"), invalidAlias]), now), /D1 rejected the canonical batch/);
     assert.equal((await db.prepare("SELECT count(*) AS n FROM wtarg_players").first()).n, 0);
     assert.equal((await deltaJournal(db, identity.jobId)).length, 0);
     const diagnostic = log.mock.calls[0].arguments[1];

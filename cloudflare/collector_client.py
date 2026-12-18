@@ -32,6 +32,10 @@ WRITE_RESERVATION_FIELDS = ("normalizedBatches", "sourceUploads", "publicUploads
 WORKER_ERRORS = (
     *LEASE_ERRORS,
     "Canonical batch conflicted with the current rows or collector lease.",
+    "Canonical batch failed its collector lease or maintenance check.",
+    "Canonical batch conflicted with the collector journal.",
+    "Canonical batch conflicted with saved rows.",
+    "D1 rejected the canonical batch despite matching rows, journal, and lease in the follow-up check.",
     "Canonical recovery conflicted; provider collection must remain stopped.",
     "Collector access is not configured.",
     "The collector's daily write reserve is exhausted; saved data was kept.",
