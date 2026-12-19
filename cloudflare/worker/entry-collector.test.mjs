@@ -131,6 +131,22 @@ test("published Australian Open SRs apply to the matching edition and main draw"
     assert.ok(models.filter(row => row.id !== "ao").every(row => row.main.every(player => Number.isInteger(player.rank))));
 });
 
+test("Wang's published Hobart entry rank identifies her SR despite a missing WTA rank", async () => {
+    const wang = { id: "317510", rank: null };
+    const model = { id: "hobart", label: "Hobart", wta_id: "1050", year: 2027, week: "2027-01-11",
+        main: [{ id: "1", rank: 71 }, wang, { id: "2", rank: null }], qualifying: [wang] };
+    const otherEvent = { ...model, id: "other-event", wta_id: "1049" };
+    const otherYear = { ...model, id: "other-year", year: 2028 };
+    const { models } = await run({ job: { ...createEntryJob(Date.parse("2026-12-19T12:00:00Z")),
+        stage: "rankings", models: [model, otherEvent, otherYear] } });
+
+    const hobart = models.find(row => row.id === model.id);
+    assert.deepEqual(hobart.main.map(player => player.rank), [71, "SR", null]);
+    assert.deepEqual(hobart.main[1], { ...wang, rank: "SR", current_rank: null, special_ranking: "inferred" });
+    assert.equal(hobart.qualifying[0].rank, null);
+    assert.ok(models.filter(row => row.id !== model.id).every(row => row.main[1].rank === null));
+});
+
 test("native parser decodes player-name attributes and text references consistently", async () => {
     const result = await run({ action: "parse", tournament, html: `<div class="tournament-player-list__tab" data-ui-tab="Singles">
         ${person(5, "Ana &amp; Mar&#237;a")}

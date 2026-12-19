@@ -131,11 +131,21 @@ test("Order of Play rotates through ITF editions before draws publish and preser
         assert.fail("Unexpected direct schedule request: " + url);
     };
     const refresh = time => refreshOrderOfPlay(env, { now: time, fetcher });
-    const refreshItf = time => refreshItfOrderOfPlay(env, { now: time, clock: () => time, fetcher });
+    let itfCalendarScans = 0;
+    const itfDb = {
+        prepare(sql) {
+            if (sql.includes("WITH calendar AS")) itfCalendarScans++;
+            return db.prepare(sql);
+        },
+        batch: statements => db.batch(statements),
+    };
+    const refreshItf = time => refreshItfOrderOfPlay({ ...env, ENTRY_LISTS_DB: itfDb }, { now: time, clock: () => time, fetcher });
     assert.deepEqual(await refresh(now), { checked: 1, failed: 0, changed: true });
     await refreshItf(now);
     await refreshItf(now + 2 * 60000);
     await refreshItf(now + 4 * 60000);
+    await refreshItf(now + 6 * 60000);
+    assert.equal(itfCalendarScans, 3, "an idle cron tick uses the saved recheck time");
     assert.deepEqual(visited, [itfKey, japanKey]);
     const snapshot = await read("order-of-play", env);
     const itfSchedule = await read(`order-of-play/${itfKey}`, env);
@@ -163,6 +173,7 @@ test("Order of Play rotates through ITF editions before draws publish and preser
     assert.equal(closed, 2);
     failed = true;
     assert.deepEqual(await refresh(now + 120000), { checked: 0, failed: 1, changed: false });
+    await refreshItf(now + 118 * 60000);
     await refreshItf(now + 2 * 3600000);
     assert.deepEqual(visited, [itfKey, japanKey, itfKey]);
     assert.deepEqual(await read(`order-of-play/${itfKey}`, env), itfSchedule);
@@ -454,9 +465,19 @@ test("the official WTA draw page supplies new qualifying and main brackets witho
             } };
         ` } });
     const { mf, db } = await setup(t, bundle.outputFiles[0].text);
-    await db.prepare("INSERT INTO wta_snapshots(kind,scope,payload_json,fetched_at) VALUES('wtarg:calendar_previous','global',?,?)")
-        .bind(JSON.stringify({ items: [tournament] }), new Date(now - 3600000).toISOString()).run();
-    const post = await mf.dispatchFetch("https://relay.example/", { method: "POST", body: source });
+    const saveCalendar = (items, time) => db.prepare(`INSERT INTO wta_snapshots(kind,scope,payload_json,fetched_at)
+        VALUES('wtarg:calendar_previous','global',?,?) ON CONFLICT(kind,scope) DO UPDATE
+        SET payload_json=excluded.payload_json,fetched_at=excluded.fetched_at`)
+        .bind(JSON.stringify({ items }), new Date(time).toISOString()).run();
+    await saveCalendar([], now - 3600000);
+    const refresh = () => mf.dispatchFetch("https://relay.example/", { method: "POST", body: source });
+    assert.equal((await refresh()).status, 204);
+    assert.equal((await db.prepare("SELECT count(*) AS count FROM wta_snapshots WHERE kind='wtarg:wta_bracket'")
+        .first()).count, 0);
+
+    // A replacement calendar can introduce a tournament during the same polling slot.
+    await saveCalendar([tournament], now);
+    const post = await refresh();
     assert.equal(post.status, 204, await post.text());
     const menu = await (await mf.dispatchFetch("https://relay.example/wtarg/v1/wta-draws")).json();
     assert.deepEqual(menu.snapshot.tournaments[0].types, ["MDS", "QS"]);

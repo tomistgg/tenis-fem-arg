@@ -6,6 +6,7 @@ import { readItfOrderOfPlay, readOrderOfPlay, saveItfOrderOfPlay, saveOrderOfPla
 import { readWtaBrackets, wtaDrawSourceEnabled } from "./wta-draw-source.mjs";
 import { madridRankingWeek, readRankingWeek } from "./wta-ranking-weeks.mjs";
 import { projectItfDay, projectWtaApiDays, projectWtaDays, schedulePlayers } from "./order-of-play-provider.mjs";
+import { deferTournamentScan, tournamentScanDeferred } from "./tournament-scan.mjs";
 import flags from "./order-of-play-flags.json" with { type: "json" };
 
 export const ORDER_OF_PLAY_CRON = "19 */2 * * *";
@@ -16,7 +17,9 @@ const WTA_KEY = /^https:\/\/www\.wtatennis\.com\/tournaments\/(\d{1,10})\/[\w-]+
 const TIME_ZONES = { BRA: "America/Sao_Paulo", FRA: "Europe/Paris", PER: "America/Lima", SGP: "Asia/Singapore" };
 const DOUBLES_CACHE = "wtarg:order_of_play_doubles_ranks";
 const ITF_CHECK = "wtarg:order_of_play_itf_check";
+const ITF_SCAN = "wtarg:order_of_play_itf_scan";
 const ITF_REFRESH_INTERVAL = 2 * 60 * 60 * 1000;
+const ITF_IDLE_RECHECK = 10 * 60000;
 
 async function readUpstream(fetcher, url, type, maximum) {
     const response = await fetcher(url, { headers: { Accept: type }, redirect: "follow", signal: AbortSignal.timeout(20000) });
@@ -81,7 +84,6 @@ async function fromWta(fetcher, tournament, id, year, today) {
 async function findItfTarget(db, now) {
     const { day } = localWindow(now, "UTC");
     const start = addDays(day, -1), end = addDays(day, 1);
-    const due = new Date(now - ITF_REFRESH_INTERVAL).toISOString();
     const { results } = await db.prepare(`WITH calendar AS (
             SELECT substr(json_extract(item.value,'$.key'),5) AS key,json_extract(item.value,'$.name') AS name,
                 json_extract(item.value,'$.startDate') AS start_date,json_extract(item.value,'$.endDate') AS end_date,
@@ -100,21 +102,28 @@ async function findItfTarget(db, now) {
             SELECT calendar.key,json_extract(provider.payload_json,'$.id'),calendar.name,calendar.start_date,calendar.end_date,calendar.path
             FROM calendar JOIN wta_snapshots provider ON provider.kind=? AND provider.scope=calendar.key
             WHERE provider.expires_at>? AND NOT calendar.cancelled)
-        SELECT events.* FROM events LEFT JOIN wta_snapshots checked ON checked.kind=? AND checked.scope=events.key
-        WHERE checked.fetched_at IS NULL OR checked.fetched_at<=? ORDER BY checked.fetched_at,events.key`)
-        .bind(ITF_LIVE_CALENDAR, end, start, addDays(start, -21), end, start, ITF_EVENT_ID, now, ITF_CHECK, due).all();
-    for (const { key, path, event_id, name, start_date, end_date } of results) {
+        SELECT events.*,checked.fetched_at AS checked_at FROM events
+        LEFT JOIN wta_snapshots checked ON checked.kind=? AND checked.scope=events.key
+        ORDER BY checked.fetched_at,events.key`)
+        .bind(ITF_LIVE_CALENDAR, end, start, addDays(start, -21), end, start, ITF_EVENT_ID, now, ITF_CHECK).all();
+    // Keep known editions on their existing schedule and recheck for newly discovered IDs within ten minutes.
+    let retryAt = now + ITF_IDLE_RECHECK;
+    for (const { key, path, event_id, name, start_date, end_date, checked_at } of results) {
         if (!ITF_KEY.test(key) || ITF_PATH.exec(path)?.[1] !== key || !/^\d{1,15}$/.test(event_id)) continue;
         const country = key.slice(6, 9).toUpperCase(), timeZone = TIME_ZONES[country];
         const from = timeZone ? localWindow(now, timeZone).day : start;
         const through = timeZone ? addDays(from, 1) : end;
-        if (end_date >= from && start_date <= through) {
-            return { key, from, through, event: { key, name, flag: flags[country] || "",
-                timeZone: timeZone || "UTC", start: start_date, end: end_date, event_id,
-                source: ITF + path.replace(/\/$/, "") + "/order-of-play/" } };
+        if (end_date < from || start_date > through) continue;
+        const dueAt = Date.parse(checked_at) + ITF_REFRESH_INTERVAL;
+        if (dueAt > now) {
+            retryAt = Math.min(retryAt, dueAt);
+            continue;
         }
+        return { target: { key, from, through, event: { key, name, flag: flags[country] || "",
+            timeZone: timeZone || "UTC", start: start_date, end: end_date, event_id,
+            source: ITF + path.replace(/\/$/, "") + "/order-of-play/" } } };
     }
-    return null;
+    return { retryAt };
 }
 
 async function readDoubles(db, fetcher, week, now) {
@@ -170,8 +179,15 @@ export async function refreshItfOrderOfPlay(env, { now = Date.now(), clock = Dat
     const db = env.ENTRY_LISTS_DB;
     if (!db || !env.ITF_BROWSER || !itfDrawSourceEnabled(env)) return;
     if (await db.prepare("SELECT 1 FROM wta_snapshots WHERE kind='wtarg:admin_lock' AND scope='global'").first()) return;
-    const target = await findItfTarget(db, now);
-    if (!target) return;
+    const calendarAt = await db.prepare("SELECT fetched_at FROM wta_snapshots WHERE kind=? AND scope='global'")
+        .bind(ITF_LIVE_CALENDAR).first("fetched_at");
+    const scanScope = calendarAt || "global";
+    if (await tournamentScanDeferred(db, ITF_SCAN, scanScope, now)) return;
+    const { target, retryAt } = await findItfTarget(db, now);
+    if (!target) {
+        await deferTournamentScan(db, ITF_SCAN, scanScope, now, retryAt);
+        return;
+    }
     const started = clock();
     const reservation = await reserveItf(db, started);
     if (!reservation) return;
