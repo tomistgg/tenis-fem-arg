@@ -54,6 +54,32 @@ def test_reviewed_patch_adds_a_new_identity_and_updates_an_existing_one():
     assert corrected(rows, {**patch, "updates": []}) == [*rows, new_player]
 
 
+def test_reviewed_merge_keeps_both_source_ids_and_requires_the_duplicate_hash():
+    primary = player(1, "WTA Player")
+    duplicate = {**player(2, "ITF Full Name"), "player_key": "itf:800000002", "wta_id": "", "wta_name": "",
+                 "itf_id": "800000002", "itf_name": "ITF Full Name"}
+    patch = patch_for([primary, duplicate])
+    del patch["expectedSourceVersion"]
+    patch.update(schemaVersion=2, gitRegistrySha256="d" * 64)
+    patch["updates"][0]["mergeFrom"] = {"canonicalName": duplicate["display_name"],
+                                       "beforeSha256": identities.record_sha256(duplicate)}
+    replacement = patch["updates"][0]["record"]
+    replacement.update(itf_id=duplicate["itf_id"], itf_name=duplicate["itf_name"])
+
+    def apply():
+        return identities.patched_registry([primary, duplicate], patch, accepted_source_version=SOURCE,
+                                           registry_sha256="c" * 64, source_revision=REVISION,
+                                           git_registry_sha256="d" * 64)
+
+    assert apply() == [replacement]
+    duplicate["aliases"] = ["Earlier ITF Name"]
+    with pytest.raises(ValueError, match="exact ITF-only duplicate"):
+        apply()
+    patch["updates"][0]["mergeFrom"]["beforeSha256"] = identities.record_sha256(duplicate)
+    with pytest.raises(ValueError, match="preserve the exact ITF-only duplicate"):
+        apply()
+
+
 @pytest.mark.parametrize("field,value", [("player_key", "wta:1"), ("wta_id", "1"),
                                          ("display_name", "Reviewed Player"), ("dob", "2001-02-29")])
 def test_reviewed_addition_cannot_duplicate_an_identity_or_add_invalid_data(field, value):

@@ -2197,8 +2197,8 @@
                         return;
                     }
                     document.getElementById('rankings-body').innerHTML = rows.map(row => {
-                        const gap = mode === 'live' && row.chr !== null ? row.r - row.chr : null;
-                        const chrClass = gap === 0 ? 'rankings-chr-match' : gap > 0 && gap <= 10 ? 'rankings-chr-near' : '';
+                        const gap = row.chr === null ? Infinity : row.r - row.chr;
+                        const chrClass = gap <= 0 ? 'rankings-chr-match' : gap <= 10 ? 'rankings-chr-near' : '';
                         const chr = escapeHtml(row.chr);
                         const details = mode === 'live'
                             ? rankingCell(escapeHtml(row.gain > 0 ? `+${row.gain}` : row.gain),
@@ -2822,7 +2822,8 @@
 
             function applySharedItfEntries(snapshot) {
                 if (snapshot.schema_version !== 1 || !Array.isArray(snapshot.models)) return false;
-                const version = `${snapshot.saved_at}|${snapshot.models.length}`;
+                const rankWeeks = snapshot.models.map(model => model?.entry_rank_date || '').join(',');
+                const version = `${snapshot.saved_at}|${snapshot.models.length}|${rankWeeks}`;
                 if (version === _itfEntriesVersion) return false;
                 const menu = document.querySelector('#view-entrylists .entry-menu');
                 if (!menu) return false;

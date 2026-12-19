@@ -1,5 +1,5 @@
 import { getLiveDrawRoute, liveDrawResponse } from "./wtarg-live-draws.mjs";
-import { itfCalendarEntriesResponse } from "./itf-calendar-entries.mjs";
+import { itfCalendarEntriesResponse, itfEntriesEnabled } from "./itf-calendar-entries.mjs";
 import { itfProfileResponse } from "./itf-profile-source.mjs";
 import { bjkcSourceResponse } from "./bjkc-source.mjs";
 import { liveHistoryResponse } from "./wtarg-live-history.mjs";
@@ -139,15 +139,18 @@ export async function wtargDataResponse(request, env, headers = {}, ctx) {
     if (!env.ENTRY_LISTS_DB) return json({ error: "WTARG data is not available yet." }, 503);
     try {
         if (route.liveDraw) return await liveDrawResponse(request, env, headers, route.liveDraw, ctx);
-        if (route.itfCalendarEntries) return await itfCalendarEntriesResponse(request, env, headers);
-        if (route.itfProfiles || route.bjkc || route.rankingStrength || route.wtnScores || route.orderOfPlay) {
+        const itfEntries = route.itfCalendarEntries && new URL(request.url).pathname.endsWith("/itf-entries") &&
+            itfEntriesEnabled(env);
+        if (route.itfCalendarEntries && !itfEntries) return await itfCalendarEntriesResponse(request, env, headers);
+        if (itfEntries || route.itfProfiles || route.bjkc || route.rankingStrength || route.wtnScores || route.orderOfPlay) {
             const cache = globalThis.caches?.default;
             const { origin, pathname } = new URL(request.url);
             const key = new Request(origin + pathname);
             const cached = await cache?.match(key).catch(() => undefined);
             if (cached) return new Response(cached.body, { headers: { ...headers, "Content-Type": "application/json" } });
             let response;
-            if (route.orderOfPlay) {
+            if (itfEntries) response = await itfCalendarEntriesResponse(request, env, headers);
+            else if (route.orderOfPlay) {
                 const schedule = route.itfOrderOfPlay ? await readItfOrderOfPlay(env.ENTRY_LISTS_DB, route.itfOrderOfPlay)
                     : await readOrderOfPlay(env.ENTRY_LISTS_DB);
                 response = json(schedule, schedule.snapshot ? 200 : 404);
@@ -155,7 +158,7 @@ export async function wtargDataResponse(request, env, headers = {}, ctx) {
             else if (route.rankingStrength) response = await rankingStrengthResponse(env.ENTRY_LISTS_DB, route.rankingStrength, headers);
             else response = await (route.itfProfiles ? itfProfileResponse : bjkcSourceResponse)(env, headers);
             if (response.ok && cache && ctx) ctx.waitUntil(cache.put(key, new Response(response.clone().body, {
-                headers: { "Content-Type": "application/json", "Cache-Control": "public, max-age=120" },
+                headers: { "Content-Type": "application/json", "Cache-Control": `public, max-age=${itfEntries ? 300 : 120}` },
             })).catch(() => {}));
             return response;
         }

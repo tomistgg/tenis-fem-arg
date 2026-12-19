@@ -1007,6 +1007,7 @@ def test_legacy_approved_identity_seed_only_initializes_matching_git_hash():
     assert runner.identity_basis(source, "a" * 64, has_patch=False) == registry
     with pytest.raises(CollectorError, match="explicit per-record"):
         runner.identity_basis(source, "b" * 64, has_patch=False)
+    assert runner.identity_basis(source, "b" * 64, has_patch=False, staged=True) == registry
     # Automatically discovered registry rows do not change the separately pinned reviewed Git identity.
     source["gitIdentityHash"] = "b" * 64
     assert runner.identity_basis(source, "b" * 64, has_patch=False) == registry

@@ -79,9 +79,13 @@ def apply_key_overrides(model_path: Path, overrides: dict) -> None:
                 raise ValueError("Canonical player remapping left a foreign-key violation.")
 
 
-def reconcile_canonical_keys(before_model: Path, after_model: Path, previous_overrides: dict) -> dict[str, str]:
+def reconcile_canonical_keys(before_model: Path, after_model: Path, previous_overrides: dict,
+                             reviewed_merges: dict[str, str] | None = None) -> dict[str, str]:
     """Match raw after-model identities to accepted stable keys using known source IDs only."""
     mapping = _overrides(previous_overrides)
+    merged_keys: dict[str, set[str]] = {}
+    for duplicate, target in (reviewed_merges or {}).items():
+        merged_keys.setdefault(target, set()).add(mapping.get(duplicate, duplicate))
     with (closing(_connect(before_model, readonly=True)) as before,
           closing(_connect(after_model, readonly=True)) as after):
         known = {(source, identifier): key for source, identifier, key in before.execute(
@@ -91,7 +95,14 @@ def reconcile_canonical_keys(before_model: Path, after_model: Path, previous_ove
         for source, identifier, key in after.execute("SELECT source,source_id,player_key FROM wtarg_player_ids"):
             if (source, identifier) in known:
                 matches[key].add(known[source, identifier])
+        if not merged_keys.keys() <= matches.keys():
+            raise ValueError("A reviewed identity merge target is missing from the normalized model.")
         for raw_key, old_keys in matches.items():
+            if raw_key in merged_keys:
+                target_key = mapping.get(raw_key, raw_key)
+                if old_keys != merged_keys[raw_key] | {target_key}:
+                    raise ValueError("The normalized provider IDs differ from the reviewed identity merge.")
+                old_keys = {target_key}
             if len(old_keys) > 1:
                 raise ValueError("Provider IDs ambiguously merge multiple accepted players.")
             stable_key = next(iter(old_keys), raw_key)

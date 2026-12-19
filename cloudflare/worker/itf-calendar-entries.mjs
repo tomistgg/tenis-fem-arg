@@ -1,7 +1,8 @@
 import { addDays, monday } from "./entry-utils.mjs";
 import { ITF_LIVE_CALENDAR as CALENDAR, reserveItf } from "./itf-draw-source.mjs";
+import { strengthNameKey } from "./tournament-strength.mjs";
 import { payloadBytes, requireWtargStorage, storageCharge } from "./wtarg-storage.mjs";
-import { projectSeeds, readSeedingWeek, wtaIdsForItfPlayers } from "./wta-ranking-weeks.mjs";
+import { projectSeeds, readRankingWeek, readSeedingWeek, wtaIdsForItfPlayers } from "./wta-ranking-weeks.mjs";
 
 const DAY = 86400000;
 const HOUR = 3600000;
@@ -97,6 +98,76 @@ function calendarChanges(previous, current, day) {
 
 const mainCodes = new Set(["MDA", "DA", "CA", "JR", "JA", "JE", "SE", "WC"]);
 const months = "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split(" ");
+const wtaRank = /^[1-9]\d*$/;
+const acceptanceRank = /^(?:[1-9]\d*|[A-Z]+ \([1-9]\d*\))$/;
+const entryCountry = country => ({ GRC: "GRE", PRT: "POR" })[country] || country;
+
+function missingEntryRankingWeek(model) {
+    if (model.entry_rank_date || !date(model.startDate) || !Array.isArray(model.players) ||
+        !model.players.some(player => player.player_id) || model.players.some(player => acceptanceRank.test(player.rank))) return "";
+    return addDays(monday(model.startDate), -21);
+}
+
+function entryNameKey({ name, country }) {
+    const code = entryCountry(country);
+    return typeof name === "string" && name && /^[A-Z]{3}$/.test(code) ? code + ":" + strengthNameKey(name) : "";
+}
+
+async function itfEntryRankingIds(db, players) {
+    const requested = [...new Map(players.filter(player => player.player_id).map(player => [
+        player.player_id, { id: player.player_id, country: entryCountry(player.country),
+            name: strengthNameKey(player.name).toLowerCase() },
+    ])).values()];
+    const { results } = await db.prepare(`WITH requested AS (
+        SELECT json_extract(value,'$.id') AS id, json_extract(value,'$.country') AS country,
+            json_extract(value,'$.name') AS name FROM json_each(?)
+    ), identities AS (
+        SELECT r.id, coalesce(i.player_key, (SELECT CASE count(DISTINCT a.player_key)
+            WHEN 0 THEN NULL WHEN 1 THEN min(a.player_key) ELSE '' END
+            FROM wtarg_player_aliases a JOIN wtarg_players p USING (player_key)
+            WHERE a.normalized_alias=r.name AND length(r.country)=3
+                AND (p.country='' OR CASE p.country WHEN 'GRC' THEN 'GRE' WHEN 'PRT' THEN 'POR' ELSE p.country END=r.country)
+                AND (a.player_key NOT GLOB 'itf:*' OR EXISTS (SELECT 1 FROM wtarg_player_ids id
+                    WHERE id.player_key=a.player_key AND id.source='itf' AND id.is_primary=1))
+        )) AS player_key
+        FROM requested r LEFT JOIN wtarg_player_ids i ON i.source='itf' AND i.source_id=r.id
+    )
+    SELECT i.id, w.source_id AS wta_id,
+        CASE WHEN json_type(p.profile_json,'$.additional_wta_ids')='array'
+            THEN json_extract(p.profile_json,'$.additional_wta_ids') ELSE '[]' END AS additional_wta_ids
+    FROM identities i LEFT JOIN wtarg_players p ON p.player_key=i.player_key
+    LEFT JOIN wtarg_player_ids w INDEXED BY wtarg_player_primary_id
+        ON w.player_key=i.player_key AND w.source='wta' AND w.is_primary=1
+    WHERE w.source_id IS NOT NULL OR i.player_key=''`).bind(JSON.stringify(requested)).all();
+    return new Map(results.map(({ id, wta_id, additional_wta_ids }) =>
+        [id, wta_id ? [wta_id, ...JSON.parse(additional_wta_ids)] : []]));
+}
+
+function deadlineRankingIndex({ date, rows }) {
+    const byId = new Map(), byName = new Map();
+    for (const row of rows) {
+        if (!Number.isSafeInteger(row.rank) || row.rank <= 0) continue;
+        byId.set(String(row.id), row.rank);
+        const key = entryNameKey(row);
+        if (key) byName.set(key, byName.has(key) ? null : row.rank);
+    }
+    return { date, byId, byName };
+}
+
+function applyDeadlineRanks(model, ranking, ids) {
+    const names = new Map();
+    for (const player of model.players) {
+        const key = entryNameKey(player);
+        if (player.player_id && key) names.set(key, names.has(key) ? null : player.player_id);
+    }
+    model.entry_rank_date = ranking.date;
+    for (const player of model.players) {
+        if (!player.player_id) continue;
+        const linked = ids.get(player.player_id), key = entryNameKey(player);
+        player.wta_entry_rank = (linked ? linked.map(id => ranking.byId.get(id)).find(rank => rank !== undefined) :
+            names.get(key) === player.player_id ? ranking.byName.get(key) : null) ?? undefined;
+    }
+}
 
 function withdrawalDate(information) {
     const match = /\b(\d{1,2})\s+([A-Za-z]{3})\s+(\d{4})\b/.exec(information || "");
@@ -139,7 +210,8 @@ export function normalizeItfAcceptance(data, event, previous, day) {
             if (!/^\d{1,15}$/.test(player_id) || !name) throw new Error("ITF entry is missing its player identity.");
             const wtn = text(player.worldRating, 12) || "-";
             const itfRank = text(player.itfWorldTennisRanking || player.itfBTRank, 12);
-            const ranking = text(player.atpWtaRank, 12);
+            const reportedRank = text(player.atpWtaRank, 12);
+            const ranking = wtaRank.test(reportedRank) ? reportedRank : "";
             const rank = ranking || (itfRank ? `ITF ${itfRank}` : wtn === "-" ? "-" : `WTN ${wtn}`);
             if (code === "W") {
                 const observed = withdrawalDate(entry.information);
@@ -286,7 +358,15 @@ async function advanceEntries(db, fetcher, job, slot, now, env, attempts) {
             ? await browserTournamentData(env.ITF_BROWSER, "GetAcceptanceList", parameters, now, attempts)
             : await providerJson(db, fetcher, now, "GetAcceptanceList", parameters);
         const accepted = normalizeItfAcceptance(data, event, await snapshot(db, ITF_LIVE_ENTRIES, event.key), slot.day);
-        const week = await readSeedingWeek(env, monday(event.startDate), slot.day).catch(() => null);
+        const entryWeek = missingEntryRankingWeek(accepted);
+        const [week, deadline] = await Promise.all([
+            readSeedingWeek(env, monday(event.startDate), slot.day).catch(() => null),
+            entryWeek ? readRankingWeek(env, entryWeek).catch(() => null) : null,
+        ]);
+        if (deadline) {
+            const ids = await itfEntryRankingIds(db, accepted.players).catch(() => null);
+            if (ids) applyDeadlineRanks(accepted, deadlineRankingIndex(deadline), ids);
+        }
         if (week) {
             const ids = await wtaIdsForItfPlayers(db, accepted.players.map(player => player.player_id)).catch(() => null);
             if (ids) {
@@ -365,7 +445,26 @@ export async function itfCalendarEntriesResponse(request, env, headers) {
     const { results } = await db.prepare("SELECT payload_json,fetched_at FROM wta_snapshots WHERE kind=? AND expires_at>? LIMIT 96")
         .bind(ITF_LIVE_ENTRIES, Date.now()).all();
     const saved_at = results.map(row => row.fetched_at).sort().at(-1);
+    const models = results.map(row => ({ ...JSON.parse(row.payload_json), fetched_at: row.fetched_at }));
+    // Older accepted rosters can already be closed to further ITF polling.
+    const pending = models.map(model => [model, missingEntryRankingWeek(model)]).filter(([, week]) => week);
+    const rankings = new Map(await Promise.all([...new Set(pending.map(([, week]) => week))].map(async week => {
+        const snapshot = await readRankingWeek(env, week).catch(() => null);
+        return [week, snapshot && deadlineRankingIndex(snapshot)];
+    })));
+    const ready = pending.filter(([, week]) => rankings.get(week));
+    if (ready.length) {
+        const ids = await itfEntryRankingIds(db, ready.flatMap(([model]) => model.players)).catch(() => null);
+        if (ids) for (const [model, week] of ready) applyDeadlineRanks(model, rankings.get(week), ids);
+    }
+    for (const model of models) {
+        for (const player of Array.isArray(model.players) ? model.players : []) {
+            if (model.entry_rank_date && player.wta_entry_rank) {
+                player.rank = player.entry ? `${player.entry} (${player.wta_entry_rank})` : String(player.wta_entry_rank);
+            }
+            delete player.wta_entry_rank;
+        }
+    }
     return Response.json({ snapshot: { schema_version: 1,
-        models: results.map(row => ({ ...JSON.parse(row.payload_json), fetched_at: row.fetched_at })),
-        saved_at: saved_at || "" } }, { headers });
+        models, saved_at: saved_at || "" } }, { headers });
 }

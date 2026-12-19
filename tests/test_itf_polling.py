@@ -14,6 +14,7 @@ import main
 import site_renderer
 import utils
 import wta
+from canonical_data import PlayerIdentityIndex
 from cloudflare.tournament_result_retries import RETRIES_ENV, load_result_retries
 from data_quality import QualityPolicyModel, _validate_freshness
 from lazy_browser import LazyBrowserSession
@@ -347,6 +348,41 @@ def test_managed_itf_entries_reuse_worker_lists_and_keep_saved_data_on_failure(m
     snapshot["snapshot"] = None
     _, unavailable = main.process_tournaments(None, groups, {start: "Week"}, updated, force_itf_acceptance=True)
     assert [row["player_id"] for row in unavailable[key]] == ["8003", "8002"]
+
+
+@pytest.mark.parametrize("reported_rank", ["WTN 12.30", "99"])
+def test_saved_itf_entries_use_the_deadline_ranking_only_if_no_wta_rank_is_reported(monkeypatch, reported_rank):
+    key, start = "w-itf-arg-2027-001", "2027-01-04"
+    monkeypatch.setattr(itf, "PLAYER_IDENTITY_INDEX", PlayerIdentityIndex([{
+        "player_key": "wta:123", "display_name": "Ana María López", "country": "ARG",
+        "wta_id": "123", "aliases": ["Ana López"],
+    }]))
+    monkeypatch.setattr(main, "utc_now", lambda: datetime(2026, 12, 19, 10, tzinfo=UTC))
+    monkeypatch.setattr(main, "_load_acceptance_state", lambda: {})
+    monkeypatch.setattr(main, "_save_acceptance_state", lambda state: None)
+    monkeypatch.setattr(main, "get_itf_players", lambda *args, **kwargs: pytest.fail("Use the saved singles list"))
+    monkeypatch.setattr(main, "_load_wta_csv", lambda: {
+        "2026-12-14": [{"Id": "123", "Player": "Ana María López", "Country": "ARG", "Rank": 245}],
+        "2026-12-21": [{"Id": "123", "Player": "Ana María López", "Country": "ARG", "Rank": 180}],
+    })
+    monkeypatch.setattr(main, "get_wta_rankings_cached", lambda *args, **kwargs: [
+        {"Id": "123", "Player": "Ana Lopez", "Country": "ARG", "Rank": 200},
+    ])
+    main_player = {"name": "Ana Lopez", "country": "ARG", "type": "MAIN", "pos": "1", "pos_num": 1,
+                   "player_id": "801234999", "rank": reported_rank, "wtn": "12.30"}
+    qualifier = {**main_player, "name": "Berta Ejemplo", "player_id": "801234998", "type": "QUAL", "rank": "WTN 17"}
+    groups = {"Week": {key: {"name": "W35 Example", "startDate": start, "endDate": "2027-01-10"}}}
+
+    store, updated = main.process_tournaments(
+        None, groups, {start: "Week"}, {key: [main_player, qualifier]}, use_saved_itf_entries=True,
+    )
+
+    expected_rank = "245" if reported_rank == "WTN 12.30" else reported_rank
+    assert [(row["type"], row["pos"], row["rank"]) for row in updated[key]] == [
+        ("MAIN", "1", expected_rank), ("QUAL", "1", "WTN 17"),
+    ]
+    assert updated[key][0]["wtn"] == "12.30"
+    assert store[key][0]["seed_rank"] == 200
 
 
 def test_cloudflare_wta_entries_report_withdrawals_without_scraping(monkeypatch, tmp_path):

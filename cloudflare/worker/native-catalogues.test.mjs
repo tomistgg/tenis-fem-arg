@@ -3,7 +3,7 @@ import { readFile } from "node:fs/promises";
 import test from "node:test";
 import { build } from "esbuild";
 import { Miniflare } from "miniflare";
-import { scheduledItfCalendarEntries } from "./itf-calendar-entries.mjs";
+import { normalizeItfAcceptance, scheduledItfCalendarEntries } from "./itf-calendar-entries.mjs";
 import { scheduledItfDrawSource } from "./itf-draw-source.mjs";
 import { scheduledBjkcSource } from "./bjkc-source.mjs";
 import { scheduledItfProfiles } from "./itf-profile-source.mjs";
@@ -303,6 +303,91 @@ test("acceptance lists warm up once, then use Madrid slots and the Wednesday wit
     await advance("2026-11-09T05:00:00Z", async () => new Response(null, { status: 429 }));
     await advance("2026-11-09T05:01:00Z", () => assert.fail("An HTTP 429 gets no browser retry"));
     assert.equal(browserCalls, 1);
+});
+
+test("ITF rosters without reported WTA ranks use the exact deadline week before and after collection", async t => {
+    const { env, db } = await setup(t);
+    const key = "w-itf-arg-2026-004", startDate = "2026-11-09", endDate = "2026-11-15";
+    const stamp = "2026-11-08T04:30:00Z", deadlineWeek = "2026-10-19";
+    const model = { key, name: "W35 Nuevo", level: "W35", startDate, endDate };
+    const roster = (rank = 0) => [{ playerTypeDesc: "Women's", entryClassifications: [
+        { entryClassificationCode: "MDA", entries: [entry("1", { ...player(800, "Dos", "ARG"), atpWtaRank: rank })] },
+        { entryClassificationCode: "WC", entries: [entry("2", player(801, "Isabel Lopez", "POR"))] },
+        { entryClassificationCode: "Q", entries: [entry("1", player(802, "Tres", "ARG"))] },
+        { entryClassificationCode: "A", entries: [entry("1", player(803, "Sin Ranking", "ARG"))] },
+    ] }];
+    const save = (kind, scope, value, expires = null) => db.prepare(
+        "INSERT INTO wta_snapshots VALUES(?,?,?,?,?)").bind(kind, scope, JSON.stringify(value), stamp, expires).run();
+    await save("wtarg:itf_calendar_live", "global", { items: [model] });
+    await save("wtarg:itf_entries_live", key, normalizeItfAcceptance(roster(), model, null, "2026-11-08"), Date.parse(endDate));
+    const rows = [
+        { id: "122", name: "Alicia Dos", country: "ARG", rank: 120 },
+        { id: "456", name: "Ana López", country: "PRT", rank: 240 },
+        { id: "789", name: "Ana Tres", country: "ARG", rank: 390 },
+        { id: "790", name: "Bea Otra", country: "ARG", rank: 400 },
+        { id: "791", name: "Ana Sin Ranking", country: "FRA", rank: 410 },
+    ];
+    await save("wtarg:wta_ranking_week", deadlineWeek, { date: deadlineWeek, rows });
+    await save("wtarg:wta_ranking_week", "2026-11-02", { date: "2026-11-02", rows: [{ ...rows[0], id: "123", rank: 87 }] });
+    await db.prepare("INSERT INTO wtarg_players(player_key,display_name,name_key,country,updated_at,profile_json) VALUES" +
+        "('p','Ana Dos','ana dos','ARG',?,?),('a','Ana Lopez','ana lopez','PRT',?,'{}')," +
+        "('q','Ana Tres','ana tres','ARG',?,'{}'),('b','Bea Otra','bea otra','ARG',?,'{}')")
+        .bind(stamp, '{"additional_wta_ids":["122"]}', stamp, stamp, stamp).run();
+    await db.prepare("INSERT INTO wtarg_player_ids(source,source_id,player_key,is_primary) VALUES" +
+        "('itf','800','p',1),('wta','123','p',1),('wta','122','p',0),('wta','456','a',1)," +
+        "('wta','789','q',1),('wta','790','b',1)").run();
+    await db.prepare("INSERT INTO wtarg_player_aliases(player_key,alias,normalized_alias) VALUES" +
+        "('a','Ana Isabel López','ana isabel lopez'),('q','Ana Tres','ana tres'),('b','Ana Tres','ana tres')").run();
+    t.mock.method(Date, "now", () => Date.parse("2026-11-08T07:01:00Z"));
+    const get = async () => (await read("itf-entries", env)).models[0];
+    const labels = ({ players }) => players.map(({ pos, rank, wtn }) => [pos, rank, wtn]);
+    const expected = [["1", "120", "12.30"], ["2", "WC (240)", "12.30"], ["1", "WTN 12.30", "12.30"],
+        ["1", "WTN 12.30", "12.30"]];
+    const legacy = await get();
+    assert.equal(legacy.entry_rank_date, deadlineWeek);
+    assert.deepEqual(labels(legacy), expected);
+
+    const advance = (when, rank) => scheduledItfCalendarEntries(env, {
+        now: Date.parse(when), fetcher: async () => Response.json(roster(rank)),
+    });
+    await advance("2026-11-08T05:00:00Z", 0);
+    const saved = await get();
+    assert.deepEqual(labels(saved), expected);
+    assert.equal(saved.players[0].seed_rank, 87);
+    const raw = await db.prepare("SELECT payload_json FROM wta_snapshots WHERE kind='wtarg:itf_entries_live'")
+        .first("payload_json");
+    assert.equal(JSON.parse(raw).entry_rank_date, deadlineWeek);
+
+    await advance("2026-11-08T07:00:00Z", 125);
+    const official = await get();
+    assert.equal(official.entry_rank_date, undefined);
+    assert.deepEqual(labels(official).map(([, rank]) => rank), ["125", "WC (-)", "WTN 12.30", "WTN 12.30"]);
+});
+
+test("repeat ITF entry list requests use the edge cache without reading D1", async t => {
+    const previous = globalThis.caches;
+    const entries = new Map();
+    globalThis.caches = { default: {
+        async match(key) { return entries.get(key.url)?.clone(); },
+        async put(key, response) { entries.set(key.url, response.clone()); },
+    } };
+    t.after(() => {
+        if (previous === undefined) delete globalThis.caches;
+        else globalThis.caches = previous;
+    });
+    const { env } = await setup(t);
+    const url = "https://relay.example/wtarg/v1/itf-entries";
+    const pending = [];
+    const first = await worker.fetch(new Request(url), env, { waitUntil: task => pending.push(task) });
+    await Promise.all(pending);
+    const cached = entries.get(url);
+    assert.equal(cached.headers.get("Cache-Control"), "public, max-age=300");
+    const noReads = { prepare() { assert.fail("A cache hit must not query D1"); } };
+    const repeat = await worker.fetch(new Request(url + "?retry=1"), { ...env, ENTRY_LISTS_DB: noReads });
+    assert.deepEqual(await repeat.json(), await first.json());
+    const disabled = await worker.fetch(new Request(url), { ...env, ENTRY_LISTS_DB: noReads,
+        WTARG_ITF_ENTRIES_ENABLED: "false" });
+    assert.deepEqual(await disabled.json(), { snapshot: null });
 });
 
 test("an ITF tournament can reach the draw picker before the native collector knows its ID", async t => {
