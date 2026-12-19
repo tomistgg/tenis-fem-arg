@@ -3,6 +3,9 @@ import { projectSeeds } from "./wta-ranking-weeks.mjs";
 import { decodeHTML } from "entities";
 
 const LEVELS = new Set(["WTA 125", "WTA 250", "WTA 500", "WTA 1000", "Finals", "WTA Finals", "Grand Slam"]);
+// Published Australian Open 2027 women's singles main-draw acceptances, marked SR.
+// https://www.tennis.com.au/content/dam/tennisaustralia/documents/elite-player/ao27/entry-lists/Womens-Singles.pdf
+const AO_2027_SPECIAL_RANKINGS = new Set(["328366", "328884", "317510", "313169", "320926"]);
 const titleCase = value => String(value).toLowerCase().replace(/(^|[\s'-])\p{L}/gu, letter => letter.toUpperCase());
 const legacyId = label => label.replaceAll(" ", "_").replaceAll(".", "").replaceAll("-", "_").replaceAll("'", "").toUpperCase();
 const validDate = date => /^\d{4}-\d{2}-\d{2}$/.test(date) && Number.isFinite(Date.parse(date)) &&
@@ -35,7 +38,12 @@ export async function parseWorkerEntryList(html, tournament) {
         const match = /^\/players\/(\d+)\/([^/?#]+)/.exec(item.href || "");
         if (!match || !lists[target]) return;
         const name = decodeHTML(item.name || item.label || item.text.trim() || titleCase(match[2].replaceAll("-", " ")));
-        lists[target].set(match[1], { id: match[1], name, country: decodeHTML(country).trim() || "-" });
+        const label = decodeHTML(item.card?.entry || "").trim();
+        const entryType = /^(?:SR|PR|Special Ranking|Protected Ranking)$/i.test(label) ? "SR" :
+            /^(?:WC|Wild ?Card|LL|Lucky Loser|SE|Special Exempt|ALT|Alternate)$/i.test(label) ||
+                target === "Singles" && /^(?:Q|Qualifier)$/i.test(label) ? "other" : null;
+        lists[target].set(match[1], { id: match[1], name, country: decodeHTML(country).trim() || "-",
+            ...(entryType ? { entry_type: entryType } : {}) });
     };
     const rewriter = new HTMLRewriter()
         .on(".tournament-player-list__tab[data-ui-tab]", {
@@ -49,7 +57,7 @@ export async function parseWorkerEntryList(html, tournament) {
         .on(".tournament-player-card", {
             element(element) {
                 const previous = card;
-                const current = { name: element.getAttribute("data-player-name") || "", country: "", links: [], section };
+                const current = { name: element.getAttribute("data-player-name") || "", country: "", entry: "", links: [], section };
                 card = current;
                 element.onEndTag(() => {
                     for (const item of current.links) save(item, current.section, current.country);
@@ -73,6 +81,9 @@ export async function parseWorkerEntryList(html, tournament) {
         })
         .on(".tournament-player-card__country-text", {
             text(chunk) { if (card) card.country += chunk.text; },
+        })
+        .on(".tournament-player-card__entry", {
+            text(chunk) { if (card) card.entry += chunk.text; },
         })
         .on('script[type="application/ld+json"]', {
             element(element) {
@@ -154,12 +165,40 @@ function applyRankings(job, date, rows) {
     for (const model of job.models) {
         for (const side of ["main", "qualifying"]) {
             if (model.dates[side] !== date) continue;
-            model[side] = model[side].map(player => {
+            model[side] = model[side].map(({ special_ranking, current_rank, ...player }) => {
                 const row = ranked.get(player.id);
                 const name = row?.name || player.name;
                 return { ...player, id: player.id, name, country: name.toUpperCase() === "CATHERINE HARRISON"
                     ? "USA" : row?.country && row.country !== "-" ? row.country : player.country || "-", rank: row?.rank ?? null };
             }).sort((a, b) => (a.rank ?? Infinity) - (b.rank ?? Infinity));
+        }
+    }
+}
+
+function applySpecialRankings(job, evidence) {
+    const through = evidence?.verifiedThrough;
+    const fresh = validDate(through) && through <= job.today && through >= addDays(job.today, -14);
+    const currentRank = player => player.current_rank ?? player.rank;
+    for (const model of job.models) {
+        for (const side of ["main", "qualifying"]) {
+            const list = model[side];
+            const canInfer = fresh && model.complete?.[side] && (side !== "main" || !model.main_retained);
+            const publishedAoMain = model.wta_id === "901" && model.year === 2027 && side === "main";
+            model[side] = list.map((player, index) => {
+                const rank = currentRank(player);
+                if (player.entry_type === "SR" ||
+                    publishedAoMain && !player.entry_type && AO_2027_SPECIAL_RANKINGS.has(player.id)) {
+                    return { ...player, current_rank: rank ?? null, rank: "SR", special_ranking: "official" };
+                }
+                const above = index ? currentRank(list[index - 1]) : null;
+                if (!canInfer || player.entry_type || !Number.isInteger(rank) || !Number.isInteger(above) ||
+                    rank - above <= 10) return player;
+                const windows = evidence.players?.[player.id];
+                const eligible = Array.isArray(windows) && windows.some(window => Number.isInteger(window?.rank) &&
+                    window.rank >= 1 && window.rank <= 750 && validDate(window.from) && window.from <= model.week &&
+                    (window.until === null || validDate(window.until) && model.week <= window.until));
+                return eligible ? { ...player, current_rank: rank, rank: "SR", special_ranking: "inferred" } : player;
+            });
         }
     }
 }
@@ -258,6 +297,9 @@ export async function advanceEntryJob(job, io, previousModels = []) {
             return { job, done: false };
         } else if (job.stage === "rankings") {
             if (job.ranking_index === job.ranking_dates.length) {
+                const evidence = job.models.some(model => model.main.length || model.qualifying.length)
+                    ? await io.loadSpecialRankings?.() : null;
+                applySpecialRankings(job, evidence);
                 await applyProjectedSeeds(job, io);
                 job.models.sort((a, b) => a.week.localeCompare(b.week) || a.label.localeCompare(b.label));
                 job.stage = "complete";

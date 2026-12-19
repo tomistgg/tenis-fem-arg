@@ -870,19 +870,24 @@ def import_cloudflare_wta_entries(
         for player, player_id in zip(players, ids, strict=True):
             name = resolve_player_display_name("wta", player_id=player_id, name=player["name"])
             ranked = by_name.get(name.upper(), {})
+            special_ranking = player.get("special_ranking") if player.get("rank") == "SR" else None
+            worker_rank = player.get("current_rank") if special_ranking else player.get("rank")
             rank = ranked.get("Rank")
             if not entry_rank_date:
-                rank = rank or player.get("rank")
+                rank = rank or worker_rank
             elif ranking_dates.get(side) == entry_rank_date and "rank" in player:
-                rank = player["rank"]
+                rank = worker_rank
             rank = rank if isinstance(rank, int) and 0 < rank < 9999 else 9999
             country = next(
                 (code for value in (ranked.get("Country"), player.get("country"), saved_countries.get(player_id))
                  if (code := _normalize_country_code(value)) and code != "-"),
                 "-",
             )
-            rows.append({"player_id": player_id, "name": format_player_name(name), "country": country,
-                         "rank": str(rank) if rank < 9999 else "-", "rank_num": rank, "type": section})
+            row = {"player_id": player_id, "name": format_player_name(name), "country": country,
+                   "rank": str(rank) if rank < 9999 else "-", "rank_num": rank, "type": section}
+            if special_ranking in ("official", "inferred"):
+                row.update(rank="SR", special_ranking=special_ranking)
+            rows.append(row)
         for position, row in enumerate(sorted(rows, key=lambda row: (row["rank_num"], row["name"])), 1):
             entries.append({**row, "pos": str(position), "pos_num": position})
     return entries
