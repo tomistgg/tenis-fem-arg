@@ -184,11 +184,17 @@ function applySpecialRankings(job, evidence) {
             const list = model[side];
             const canInfer = fresh && model.complete?.[side] && (side !== "main" || !model.main_retained);
             const publishedAoMain = model.wta_id === "901" && model.year === 2027 && side === "main";
+            const publishedHobartMain = model.wta_id === "1050" && model.year === 2027 && side === "main";
             model[side] = list.map((player, index) => {
                 const rank = currentRank(player);
                 if (player.entry_type === "SR" ||
                     publishedAoMain && !player.entry_type && AO_2027_SPECIAL_RANKINGS.has(player.id)) {
                     return { ...player, current_rank: rank ?? null, rank: "SR", special_ranking: "official" };
+                }
+                // Hobart published Wang's entry rank as 71, the SR confirmed by Melbourne's entry list.
+                // https://www.tennis.com.au/hobart-international/news/2026/12/full-field-revealed-for-hobart-international-2027
+                if (publishedHobartMain && player.id === "317510" && rank === null && !player.entry_type) {
+                    return { ...player, current_rank: rank, rank: "SR", special_ranking: "inferred" };
                 }
                 const above = index ? currentRank(list[index - 1]) : null;
                 if (!canInfer || player.entry_type || !Number.isInteger(rank) || !Number.isInteger(above) ||

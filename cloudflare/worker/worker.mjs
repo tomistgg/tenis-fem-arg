@@ -876,10 +876,14 @@ function applySpecialRankings(job, evidence) {
       const list2 = model[side];
       const canInfer = fresh && model.complete?.[side] && (side !== "main" || !model.main_retained);
       const publishedAoMain = model.wta_id === "901" && model.year === 2027 && side === "main";
+      const publishedHobartMain = model.wta_id === "1050" && model.year === 2027 && side === "main";
       model[side] = list2.map((player2, index) => {
         const rank = currentRank(player2);
         if (player2.entry_type === "SR" || publishedAoMain && !player2.entry_type && AO_2027_SPECIAL_RANKINGS.has(player2.id)) {
           return { ...player2, current_rank: rank ?? null, rank: "SR", special_ranking: "official" };
+        }
+        if (publishedHobartMain && player2.id === "317510" && rank === null && !player2.entry_type) {
+          return { ...player2, current_rank: rank, rank: "SR", special_ranking: "inferred" };
         }
         const above = index ? currentRank(list2[index - 1]) : null;
         if (!canInfer || player2.entry_type || !Number.isInteger(rank) || !Number.isInteger(above) || rank - above <= 10) return player2;
