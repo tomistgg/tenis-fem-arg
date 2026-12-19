@@ -219,6 +219,26 @@ test("D1 persists authoritative snapshots, coordinates visitors, and keeps the p
         assert.equal(Object.hasOwn(restored, "hidden_models"), false);
     });
 
+    await t.test("shared entry lists use the registry name even when the player is unranked", async () => {
+        const identities = await readFile(new URL("../schema.sql", import.meta.url), "utf8");
+        for (const sql of identities.replace(/^--.*$/gm, "").split(";").filter(part => part.trim())) {
+            await db.prepare(sql).run();
+        }
+        await db.prepare(`INSERT INTO wtarg_players (player_key, display_name, presentation_name, name_key, updated_at)
+            VALUES ('wta:317510', 'Yafan Wang (WTA 317510)', 'Yafan Wang', 'yafan wang', '2026-12-19')`).run();
+        await db.prepare(`INSERT INTO wtarg_player_ids (source, source_id, player_key)
+            VALUES ('wta', '317510', 'wta:317510')`).run();
+        mainId = 317510;
+        await db.prepare("UPDATE entry_list_state SET next_refresh_at = 0 WHERE id = 1").run();
+
+        assert.equal((await finish()).response.status, 200);
+        const model = (await (await get()).json()).snapshot.models[0];
+        assert.equal(model.main[0].name, "Yafan Wang");
+        assert.equal(model.main[0].rank, null);
+        assert.equal(model.qualifying[0].name, "Qualifier");
+        assert.equal(model.changes.find(change => change.player_id === "317510").name, "Yafan Wang");
+    });
+
     await t.test("scheduled refresh waits thirty minutes between entry-list collections", async () => {
         const now = Date.now();
         const clock = t.mock.method(Date, "now", () => now);

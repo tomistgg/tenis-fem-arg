@@ -1518,6 +1518,17 @@ function validateCompleteModels(models, job) {
     ids.add(key);
   }
 }
+async function applyEntryPlayerNames(db, models) {
+  const players = models.flatMap(({ main, qualifying }) => [...main, ...qualifying]);
+  if (!players.length) return;
+  const ids = [...new Set(players.map((player2) => player2.id))];
+  const aliases = await db.prepare(`SELECT i.source_id AS id, coalesce(nullif(p.presentation_name,''),p.display_name) AS name
+        FROM json_each(?) requested
+        CROSS JOIN wtarg_player_ids i ON i.source='wta' AND i.source_id=requested.value
+        CROSS JOIN wtarg_players p ON p.player_key=i.player_key`).bind(JSON.stringify(ids)).all().catch(() => null);
+  const names = new Map(aliases?.results.map(({ id, name }) => [id, name.replace(/\s+\((?:ITF|WTA)\s+\d+\)$/i, "")]));
+  for (const player2 of players) player2.name = names.get(player2.id) || player2.name;
+}
 async function advanceStoredRefresh(env) {
   const db = env.ENTRY_LISTS_DB;
   const now = Date.now();
@@ -1532,6 +1543,7 @@ async function advanceStoredRefresh(env) {
     const result = await advanceEntryJob(job, collectionIO(env), previousEntryModels(previous));
     if (result.done) {
       validateCompleteModels(result.models, result.job);
+      await applyEntryPlayerNames(db, result.models);
       const completedAt2 = Date.now();
       const models = withEntryHistory(result.models, previous, completedAt2);
       const snapshot3 = {
