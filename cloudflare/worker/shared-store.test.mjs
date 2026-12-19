@@ -247,6 +247,7 @@ test("title checkpoint and pending finals survive reloads, source failures, prun
     assert.equal(refreshed.data.snapshot.champions.filter(title => title.tournament_id === "101").length, 1);
     tracking = JSON.parse((await db.prepare("SELECT payload_json FROM wta_snapshots WHERE kind = 'title_tracking'").first()).payload_json);
     assert.deepEqual(tracking.pending, []);
+    await save("title_tracking", "global", { ...tracking, pending: [ended] });
     current += 120001;
     calls.length = 0;
     await service(db, factory()).finish("/data/champions/refresh");

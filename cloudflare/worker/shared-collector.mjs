@@ -76,12 +76,20 @@ export function createSharedJob(kind, scope = "global", nowMs = Date.now(), titl
 const edition = item => String(item.tournamentGroup.id) + ":" + item.year;
 const titleEdition = title => String(title.tournament_id) + ":" + title.year;
 
-function selectEvents(job, source) {
+async function selectEvents(job, source, io) {
     const firstDay = isoDate(job.now_ms - 2 * DAY), weekStart = monday(isoDate(job.now_ms));
     const earliest = firstDay < weekStart ? firstDay : weekStart;
     const items = source.items.map(tournament);
     if (job.title_scan) {
         const scan = job.title_scan, known = new Set(scan.known);
+        if (io.knownTitleEditions) {
+            const since = scan.since < earliest ? scan.since : earliest;
+            const recentlyEnded = items.filter(item => eligibleTournament(item) && item.endDate >= since && item.endDate <= job.today);
+            const candidates = new Map([...scan.pending, ...recentlyEnded].map(item =>
+                [edition(item), [String(item.tournamentGroup.id), item.year]]));
+            for (const key of await io.knownTitleEditions([...candidates.values()])) known.add(key);
+            scan.known = [...known];
+        }
         const pending = new Map(scan.pending.filter(item => !known.has(edition(item))).map(item => [edition(item), item]));
         for (const item of items) {
             const key = edition(item);
@@ -140,7 +148,7 @@ export async function advanceSharedJob(job, io) {
         if (job.stage === "calendar_lookup") {
             const cached = await io.cachedCalendar?.(job.from, job.to);
             if (cached && cached.from <= job.from && cached.to >= job.to && Array.isArray(cached.items)) {
-                job.tournaments = selectEvents(job, cached);
+                job.tournaments = await selectEvents(job, cached, io);
                 job.stage = job.kind === "player_form" ? "history" : "events";
             } else job.stage = "calendar";
         } else if (job.stage === "calendar") {
@@ -169,7 +177,7 @@ export async function advanceSharedJob(job, io) {
                     return { job, done: true, result: { calendar_source: { schema_version: 2,
                         from: job.from, to: job.to, items: job.calendar_items } } };
                 }
-                job.tournaments = selectEvents(job, { items: job.calendar_items });
+                job.tournaments = await selectEvents(job, { items: job.calendar_items }, io);
                 job.calendar_items = [];
                 job.stage = job.kind === "player_form" ? "history" : "events";
             }

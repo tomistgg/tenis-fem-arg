@@ -317,6 +317,14 @@ async function publishResult(db, route, token, result, job, now) {
     await db.batch(statements);
 }
 
+async function knownTitleEditions(db, editions) {
+    if (!editions.length) return [];
+    const { results } = await db.prepare(`SELECT t.tournament_id,t.year FROM json_each(?) e
+        CROSS JOIN wta_titles t ON t.tournament_id=json_extract(e.value,'$[0]') AND t.year=json_extract(e.value,'$[1]')`)
+        .bind(JSON.stringify(editions)).all();
+    return results.map(title => `${title.tournament_id}:${title.year}`);
+}
+
 async function advanceRefresh(db, route, ioFactory, now = Date.now(), automatic = false) {
     if (route.kind === "player_form" && !await db.prepare("SELECT player_id FROM wta_players WHERE player_id = ?")
         .bind(route.scope).first()) return { status: 404, state: { snapshot: null, refreshing: false,
@@ -344,15 +352,14 @@ async function advanceRefresh(db, route, ioFactory, now = Date.now(), automatic 
         if (!job || (route.kind === "matches" && job.title_scan?.version !== 1)) {
             let titles = null;
             if (route.kind === "matches") {
-                const [tracking, known] = await Promise.all([
-                    snapshotRow(db, "title_tracking"), db.prepare("SELECT tournament_id, year FROM wta_titles").all(),
-                ]);
-                titles = { ...(tracking ? JSON.parse(tracking.payload_json) : { pending: [] }),
-                    known: known.results.map(title => String(title.tournament_id) + ":" + title.year) };
+                const tracking = await snapshotRow(db, "title_tracking");
+                titles = { ...(tracking ? JSON.parse(tracking.payload_json) : { pending: [] }), known: [] };
             }
             job = createSharedJob(route.kind, route.scope, now, titles);
         }
-        const collected = await advanceSharedJob(job, ioFactory(db));
+        const collected = await advanceSharedJob(job, {
+            ...ioFactory(db), knownTitleEditions: editions => knownTitleEditions(db, editions),
+        });
         if (collected.done) await publishResult(db, route, token, collected.result, collected.job, Date.now());
         else await db.prepare("UPDATE wta_refresh_state SET job_json = ?, job_expires_at = ?, lease_token = NULL, lease_until = 0, " +
             "error = NULL WHERE kind = ? AND scope = ? AND lease_token = ?")

@@ -13,7 +13,8 @@ async function dueRoster(db, today, now) {
         SELECT t.tournament_key,t.source,t.name,t.start_date,t.category,t.surface,
             d.draw_code,d.roster_hash,d.payload_json,d.week_number,
             t.tournament_key || CASE WHEN d.draw_code='QS' THEN ':QS' ELSE '' END AS score_scope
-        FROM wtarg_tournaments t JOIN wtarg_draws d ON d.tournament_key=t.tournament_key
+        FROM wtarg_tournaments t INDEXED BY wtarg_tournaments_by_start
+        CROSS JOIN wtarg_draws d ON d.tournament_key=t.tournament_key
         WHERE t.start_date BETWEEN ? AND ? AND t.source IN ('itf','wta')
         AND (d.draw_code='MDS' OR (d.draw_code='QS' AND t.source='wta'))
         AND d.week_number=0 AND d.roster_hash IS NOT NULL

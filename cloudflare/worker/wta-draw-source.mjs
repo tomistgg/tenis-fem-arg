@@ -1,9 +1,11 @@
 import { decodeHTML } from "entities";
 import { addDays, slug } from "./entry-utils.mjs";
+import { deferTournamentScan, tournamentScanDeferred } from "./tournament-scan.mjs";
 import { payloadBytes, requireWtargStorage, storageCharge } from "./wtarg-storage.mjs";
 
 const TYPES = { LS: "MDS", RS: "QS", LD: "MDD" };
 const KIND = "wtarg:wta_bracket";
+const SCAN = "wtarg:wta_bracket_scan";
 const DAY = 86400000;
 const INTERVAL = 30 * 60000;
 const MAX_HTML_BYTES = 3 * 1024 * 1024;
@@ -174,12 +176,16 @@ export async function scheduledWtaDrawSource(env, { now = Date.now(), fetcher = 
     const db = env.ENTRY_LISTS_DB;
     if (!db || !wtaDrawSourceEnabled(env)) return;
     if (await db.prepare("SELECT 1 FROM wta_snapshots WHERE kind='wtarg:admin_lock' AND scope='global'").first()) return;
+    const calendar = await db.prepare(`SELECT kind,fetched_at FROM wta_snapshots
+        WHERE kind IN ('calendar_source','wtarg:calendar_previous') AND scope='global' ORDER BY kind LIMIT 1`).first();
+    if (!calendar) return;
+    const scanScope = `${calendar.kind}:${calendar.fetched_at}`;
+    if (await tournamentScanDeferred(db, SCAN, scanScope, now)) return;
     const today = madrid.format(now);
     const slot = Math.floor(now / INTERVAL) * INTERVAL;
     const eligible = await db.prepare(`SELECT t.value AS event FROM wta_snapshots c, json_each(c.payload_json,'$.items') t
         LEFT JOIN wta_snapshots d ON d.kind=? AND d.scope=printf('%s:%s',json_extract(t.value,'$.tournamentGroup.id'),json_extract(t.value,'$.year'))
-        WHERE c.kind=(CASE WHEN EXISTS(SELECT 1 FROM wta_snapshots WHERE kind='calendar_source' AND scope='global')
-            THEN 'calendar_source' ELSE 'wtarg:calendar_previous' END) AND c.scope='global'
+        WHERE c.kind=? AND c.scope='global' AND c.fetched_at=?
         AND json_extract(t.value,'$.startDate')<=? AND json_extract(t.value,'$.endDate')>=?
         AND CAST(json_extract(t.value,'$.tournamentGroup.id') AS TEXT) NOT IN ('903','904','905')
         AND lower(json_extract(t.value,'$.level')) NOT IN ('finals','wta finals')
@@ -187,8 +193,12 @@ export async function scheduledWtaDrawSource(env, { now = Date.now(), fetcher = 
             WHERE instr(CAST(value AS TEXT), CAST(json_extract(t.value,'$.year') AS TEXT))>0)
         AND (d.fetched_at IS NULL OR d.fetched_at<?)
         AND (d.payload_json IS NULL OR json_extract(d.payload_json,'$.complete') IS NOT 1)
-        ORDER BY d.fetched_at LIMIT 1`).bind(KIND, addDays(today, 2), addDays(today, -1), new Date(slot).toISOString()).first("event");
-    if (!eligible) return;
+        ORDER BY d.fetched_at LIMIT 1`).bind(KIND, calendar.kind, calendar.fetched_at, addDays(today, 2),
+        addDays(today, -1), new Date(slot).toISOString()).first("event");
+    if (!eligible) {
+        await deferTournamentScan(db, SCAN, scanScope, now, slot + INTERVAL);
+        return;
+    }
     const item = JSON.parse(eligible);
     const id = String(item.tournamentGroup.id), year = String(item.year), start = item.startDate, end = item.endDate;
     const name = (item.city || item.tournamentGroup.name).trim();

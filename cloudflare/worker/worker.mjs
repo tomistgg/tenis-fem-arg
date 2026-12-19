@@ -2296,12 +2296,19 @@ function createSharedJob(kind, scope = "global", nowMs = Date.now(), titles = nu
 }
 var edition = (item) => String(item.tournamentGroup.id) + ":" + item.year;
 var titleEdition = (title) => String(title.tournament_id) + ":" + title.year;
-function selectEvents(job, source) {
+async function selectEvents(job, source, io) {
   const firstDay = isoDate(job.now_ms - 2 * DAY3), weekStart = monday3(isoDate(job.now_ms));
   const earliest = firstDay < weekStart ? firstDay : weekStart;
   const items = source.items.map(tournament);
   if (job.title_scan) {
     const scan = job.title_scan, known = new Set(scan.known);
+    if (io.knownTitleEditions) {
+      const since = scan.since < earliest ? scan.since : earliest;
+      const recentlyEnded = items.filter((item) => eligibleTournament(item) && item.endDate >= since && item.endDate <= job.today);
+      const candidates = new Map([...scan.pending, ...recentlyEnded].map((item) => [edition(item), [String(item.tournamentGroup.id), item.year]]));
+      for (const key of await io.knownTitleEditions([...candidates.values()])) known.add(key);
+      scan.known = [...known];
+    }
     const pending = new Map(scan.pending.filter((item) => !known.has(edition(item))).map((item) => [edition(item), item]));
     for (const item of items) {
       const key = edition(item);
@@ -2385,7 +2392,7 @@ async function advanceSharedJob(job, io) {
     if (job.stage === "calendar_lookup") {
       const cached = await io.cachedCalendar?.(job.from, job.to);
       if (cached && cached.from <= job.from && cached.to >= job.to && Array.isArray(cached.items)) {
-        job.tournaments = selectEvents(job, cached);
+        job.tournaments = await selectEvents(job, cached, io);
         job.stage = job.kind === "player_form" ? "history" : "events";
       } else job.stage = "calendar";
     } else if (job.stage === "calendar") {
@@ -2422,7 +2429,7 @@ async function advanceSharedJob(job, io) {
             items: job.calendar_items
           } } };
         }
-        job.tournaments = selectEvents(job, { items: job.calendar_items });
+        job.tournaments = await selectEvents(job, { items: job.calendar_items }, io);
         job.calendar_items = [];
         job.stage = job.kind === "player_form" ? "history" : "events";
       }
@@ -3017,6 +3024,12 @@ async function publishResult(db, route, token, result, job, now) {
   statements.push(db.prepare("UPDATE wta_refresh_state SET next_refresh_at = max(next_refresh_at, ?), job_json = NULL, job_expires_at = 0, lease_token = NULL, lease_until = 0, last_success_at = ?, error = NULL WHERE kind = ? AND scope = ? AND lease_token = ?").bind(now + COOLDOWN2, route.kind === "matches" ? fetchedAt : iso(now), ...stateKey(route), token));
   await db.batch(statements);
 }
+async function knownTitleEditions(db, editions) {
+  if (!editions.length) return [];
+  const { results } = await db.prepare(`SELECT t.tournament_id,t.year FROM json_each(?) e
+        CROSS JOIN wta_titles t ON t.tournament_id=json_extract(e.value,'$[0]') AND t.year=json_extract(e.value,'$[1]')`).bind(JSON.stringify(editions)).all();
+  return results.map((title) => `${title.tournament_id}:${title.year}`);
+}
 async function advanceRefresh(db, route, ioFactory, now = Date.now(), automatic = false) {
   if (route.kind === "player_form" && !await db.prepare("SELECT player_id FROM wta_players WHERE player_id = ?").bind(route.scope).first()) return { status: 404, state: {
     snapshot: null,
@@ -3055,18 +3068,15 @@ async function advanceRefresh(db, route, ioFactory, now = Date.now(), automatic 
     if (!job || route.kind === "matches" && job.title_scan?.version !== 1) {
       let titles = null;
       if (route.kind === "matches") {
-        const [tracking, known] = await Promise.all([
-          snapshotRow(db, "title_tracking"),
-          db.prepare("SELECT tournament_id, year FROM wta_titles").all()
-        ]);
-        titles = {
-          ...tracking ? JSON.parse(tracking.payload_json) : { pending: [] },
-          known: known.results.map((title) => String(title.tournament_id) + ":" + title.year)
-        };
+        const tracking = await snapshotRow(db, "title_tracking");
+        titles = { ...tracking ? JSON.parse(tracking.payload_json) : { pending: [] }, known: [] };
       }
       job = createSharedJob(route.kind, route.scope, now, titles);
     }
-    const collected = await advanceSharedJob(job, ioFactory(db));
+    const collected = await advanceSharedJob(job, {
+      ...ioFactory(db),
+      knownTitleEditions: (editions) => knownTitleEditions(db, editions)
+    });
     if (collected.done) await publishResult(db, route, token, collected.result, collected.job, Date.now());
     else await db.prepare("UPDATE wta_refresh_state SET job_json = ?, job_expires_at = ?, lease_token = NULL, lease_until = 0, error = NULL WHERE kind = ? AND scope = ? AND lease_token = ?").bind(jsonText(collected.job), Date.now() + JOB_LIFETIME2, ...stateKey(route), token).run();
     return { state: await publicState2(db, route), failed: false };
@@ -3825,9 +3835,20 @@ async function saveSnapshot(db, env, kind, scope, snapshot3, version, now, expir
   return { changed: true };
 }
 
+// tournament-scan.mjs
+async function tournamentScanDeferred(db, kind, scope, now) {
+  return !!await db.prepare("SELECT 1 FROM wta_snapshots WHERE kind=? AND scope=? AND expires_at>?").bind(kind, scope, now).first();
+}
+async function deferTournamentScan(db, kind, scope, now, retryAt) {
+  await db.prepare(`INSERT INTO wta_snapshots(kind,scope,payload_json,fetched_at,expires_at) VALUES(?,?,'{}',?,?)
+        ON CONFLICT(kind,scope) DO UPDATE SET fetched_at=excluded.fetched_at,expires_at=excluded.expires_at
+        WHERE wta_snapshots.expires_at<excluded.expires_at`).bind(kind, scope, new Date(now).toISOString(), retryAt).run();
+}
+
 // wta-draw-source.mjs
 var TYPES = { LS: "MDS", RS: "QS", LD: "MDD" };
 var KIND3 = "wtarg:wta_bracket";
+var SCAN = "wtarg:wta_bracket_scan";
 var DAY7 = 864e5;
 var INTERVAL = 30 * 6e4;
 var MAX_HTML_BYTES = 3 * 1024 * 1024;
@@ -4036,12 +4057,16 @@ async function scheduledWtaDrawSource(env, { now = Date.now(), fetcher = fetch }
   const db = env.ENTRY_LISTS_DB;
   if (!db || !wtaDrawSourceEnabled(env)) return;
   if (await db.prepare("SELECT 1 FROM wta_snapshots WHERE kind='wtarg:admin_lock' AND scope='global'").first()) return;
+  const calendar = await db.prepare(`SELECT kind,fetched_at FROM wta_snapshots
+        WHERE kind IN ('calendar_source','wtarg:calendar_previous') AND scope='global' ORDER BY kind LIMIT 1`).first();
+  if (!calendar) return;
+  const scanScope = `${calendar.kind}:${calendar.fetched_at}`;
+  if (await tournamentScanDeferred(db, SCAN, scanScope, now)) return;
   const today2 = madrid4.format(now);
   const slot = Math.floor(now / INTERVAL) * INTERVAL;
   const eligible = await db.prepare(`SELECT t.value AS event FROM wta_snapshots c, json_each(c.payload_json,'$.items') t
         LEFT JOIN wta_snapshots d ON d.kind=? AND d.scope=printf('%s:%s',json_extract(t.value,'$.tournamentGroup.id'),json_extract(t.value,'$.year'))
-        WHERE c.kind=(CASE WHEN EXISTS(SELECT 1 FROM wta_snapshots WHERE kind='calendar_source' AND scope='global')
-            THEN 'calendar_source' ELSE 'wtarg:calendar_previous' END) AND c.scope='global'
+        WHERE c.kind=? AND c.scope='global' AND c.fetched_at=?
         AND json_extract(t.value,'$.startDate')<=? AND json_extract(t.value,'$.endDate')>=?
         AND CAST(json_extract(t.value,'$.tournamentGroup.id') AS TEXT) NOT IN ('903','904','905')
         AND lower(json_extract(t.value,'$.level')) NOT IN ('finals','wta finals')
@@ -4049,8 +4074,18 @@ async function scheduledWtaDrawSource(env, { now = Date.now(), fetcher = fetch }
             WHERE instr(CAST(value AS TEXT), CAST(json_extract(t.value,'$.year') AS TEXT))>0)
         AND (d.fetched_at IS NULL OR d.fetched_at<?)
         AND (d.payload_json IS NULL OR json_extract(d.payload_json,'$.complete') IS NOT 1)
-        ORDER BY d.fetched_at LIMIT 1`).bind(KIND3, addDays(today2, 2), addDays(today2, -1), new Date(slot).toISOString()).first("event");
-  if (!eligible) return;
+        ORDER BY d.fetched_at LIMIT 1`).bind(
+    KIND3,
+    calendar.kind,
+    calendar.fetched_at,
+    addDays(today2, 2),
+    addDays(today2, -1),
+    new Date(slot).toISOString()
+  ).first("event");
+  if (!eligible) {
+    await deferTournamentScan(db, SCAN, scanScope, now, slot + INTERVAL);
+    return;
+  }
   const item = JSON.parse(eligible);
   const id = String(item.tournamentGroup.id), year = String(item.year), start = item.startDate, end = item.endDate;
   const name = (item.city || item.tournamentGroup.name).trim();
@@ -5455,7 +5490,8 @@ async function dueRoster(db, today2, now) {
         SELECT t.tournament_key,t.source,t.name,t.start_date,t.category,t.surface,
             d.draw_code,d.roster_hash,d.payload_json,d.week_number,
             t.tournament_key || CASE WHEN d.draw_code='QS' THEN ':QS' ELSE '' END AS score_scope
-        FROM wtarg_tournaments t JOIN wtarg_draws d ON d.tournament_key=t.tournament_key
+        FROM wtarg_tournaments t INDEXED BY wtarg_tournaments_by_start
+        CROSS JOIN wtarg_draws d ON d.tournament_key=t.tournament_key
         WHERE t.start_date BETWEEN ? AND ? AND t.source IN ('itf','wta')
         AND (d.draw_code='MDS' OR (d.draw_code='QS' AND t.source='wta'))
         AND d.week_number=0 AND d.roster_hash IS NOT NULL
@@ -7520,7 +7556,9 @@ var WTA_KEY2 = /^https:\/\/www\.wtatennis\.com\/tournaments\/(\d{1,10})\/[\w-]+\
 var TIME_ZONES = { BRA: "America/Sao_Paulo", FRA: "Europe/Paris", PER: "America/Lima", SGP: "Asia/Singapore" };
 var DOUBLES_CACHE = "wtarg:order_of_play_doubles_ranks";
 var ITF_CHECK = "wtarg:order_of_play_itf_check";
+var ITF_SCAN = "wtarg:order_of_play_itf_scan";
 var ITF_REFRESH_INTERVAL = 2 * 60 * 60 * 1e3;
+var ITF_IDLE_RECHECK = 10 * 6e4;
 async function readUpstream(fetcher, url, type, maximum) {
   const response = await fetcher(url, { headers: { Accept: type }, redirect: "follow", signal: AbortSignal.timeout(2e4) });
   if (!response.ok || !response.headers.get("content-type")?.includes(type)) {
@@ -7594,7 +7632,6 @@ async function fromWta(fetcher, tournament2, id, year, today2) {
 async function findItfTarget(db, now) {
   const { day: day6 } = localWindow(now, "UTC");
   const start = addDays(day6, -1), end = addDays(day6, 1);
-  const due = new Date(now - ITF_REFRESH_INTERVAL).toISOString();
   const { results } = await db.prepare(`WITH calendar AS (
             SELECT substr(json_extract(item.value,'$.key'),5) AS key,json_extract(item.value,'$.name') AS name,
                 json_extract(item.value,'$.startDate') AS start_date,json_extract(item.value,'$.endDate') AS end_date,
@@ -7613,27 +7650,33 @@ async function findItfTarget(db, now) {
             SELECT calendar.key,json_extract(provider.payload_json,'$.id'),calendar.name,calendar.start_date,calendar.end_date,calendar.path
             FROM calendar JOIN wta_snapshots provider ON provider.kind=? AND provider.scope=calendar.key
             WHERE provider.expires_at>? AND NOT calendar.cancelled)
-        SELECT events.* FROM events LEFT JOIN wta_snapshots checked ON checked.kind=? AND checked.scope=events.key
-        WHERE checked.fetched_at IS NULL OR checked.fetched_at<=? ORDER BY checked.fetched_at,events.key`).bind(ITF_LIVE_CALENDAR, end, start, addDays(start, -21), end, start, ITF_EVENT_ID, now, ITF_CHECK, due).all();
-  for (const { key, path, event_id, name, start_date, end_date } of results) {
+        SELECT events.*,checked.fetched_at AS checked_at FROM events
+        LEFT JOIN wta_snapshots checked ON checked.kind=? AND checked.scope=events.key
+        ORDER BY checked.fetched_at,events.key`).bind(ITF_LIVE_CALENDAR, end, start, addDays(start, -21), end, start, ITF_EVENT_ID, now, ITF_CHECK).all();
+  let retryAt = now + ITF_IDLE_RECHECK;
+  for (const { key, path, event_id, name, start_date, end_date, checked_at } of results) {
     if (!ITF_KEY2.test(key) || ITF_PATH.exec(path)?.[1] !== key || !/^\d{1,15}$/.test(event_id)) continue;
     const country2 = key.slice(6, 9).toUpperCase(), timeZone = TIME_ZONES[country2];
     const from = timeZone ? localWindow(now, timeZone).day : start;
     const through = timeZone ? addDays(from, 1) : end;
-    if (end_date >= from && start_date <= through) {
-      return { key, from, through, event: {
-        key,
-        name,
-        flag: order_of_play_flags_default[country2] || "",
-        timeZone: timeZone || "UTC",
-        start: start_date,
-        end: end_date,
-        event_id,
-        source: ITF + path.replace(/\/$/, "") + "/order-of-play/"
-      } };
+    if (end_date < from || start_date > through) continue;
+    const dueAt = Date.parse(checked_at) + ITF_REFRESH_INTERVAL;
+    if (dueAt > now) {
+      retryAt = Math.min(retryAt, dueAt);
+      continue;
     }
+    return { target: { key, from, through, event: {
+      key,
+      name,
+      flag: order_of_play_flags_default[country2] || "",
+      timeZone: timeZone || "UTC",
+      start: start_date,
+      end: end_date,
+      event_id,
+      source: ITF + path.replace(/\/$/, "") + "/order-of-play/"
+    } } };
   }
-  return null;
+  return { retryAt };
 }
 async function readDoubles(db, fetcher, week, now) {
   const saved = await db.prepare("SELECT payload_json FROM wta_snapshots WHERE kind=? AND scope=?").bind(DOUBLES_CACHE, week).first("payload_json");
@@ -7687,8 +7730,14 @@ async function refreshItfOrderOfPlay(env, { now = Date.now(), clock = Date.now, 
   const db = env.ENTRY_LISTS_DB;
   if (!db || !env.ITF_BROWSER || !itfDrawSourceEnabled(env)) return;
   if (await db.prepare("SELECT 1 FROM wta_snapshots WHERE kind='wtarg:admin_lock' AND scope='global'").first()) return;
-  const target = await findItfTarget(db, now);
-  if (!target) return;
+  const calendarAt = await db.prepare("SELECT fetched_at FROM wta_snapshots WHERE kind=? AND scope='global'").bind(ITF_LIVE_CALENDAR).first("fetched_at");
+  const scanScope = calendarAt || "global";
+  if (await tournamentScanDeferred(db, ITF_SCAN, scanScope, now)) return;
+  const { target, retryAt } = await findItfTarget(db, now);
+  if (!target) {
+    await deferTournamentScan(db, ITF_SCAN, scanScope, now, retryAt);
+    return;
+  }
   const started = clock();
   const reservation = await reserveItf(db, started);
   if (!reservation) return;
