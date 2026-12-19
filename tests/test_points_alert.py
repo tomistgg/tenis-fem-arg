@@ -181,7 +181,7 @@ def test_current_published_ranking_is_audited_when_website_checkpoint_is_older(t
     client = CollectorClient("https://example.com", "x" * 32, requester=request)
 
     monkeypatch.setattr(points_publication, "build_points_payload", lambda *args, **kwargs: {
-        "players": [], "events": [], "matches": [], "coverage": {},
+        "players": [], "events": [], "matches": [], "coverage": {"verifiedThrough": "2026-12-07"},
     })
     seen = []
 
@@ -198,3 +198,31 @@ def test_current_published_ranking_is_audited_when_website_checkpoint_is_older(t
     assert "points_audits" not in duplicate
     with pytest.raises(ValueError, match="approved public read routes"):
         client.call("POST", "/entry-lists", public=True)
+
+
+def test_special_ranking_windows_use_played_matches_and_the_points_processing_week():
+    from cloudflare.points_publication import entry_special_rankings
+
+    payload = {
+        "coverage": {"from": "2025-11-17", "verifiedThrough": "2026-12-14"},
+        "events": [
+            {"type": "ITF", "category": "W15", "end": "2026-01-11"},
+            {"type": "WTA", "category": "WTA 250", "end": "2026-02-22"},
+            {"type": "WTA", "category": "WTA 250", "end": "2026-07-19"},
+        ],
+        "players": [{"wtaIds": [str(i)]} for i in (1, 2, 3, 4, 319112)],
+        "matches": [
+            [0, "M", "2026-01-08", "R2", 0, 1, False],
+            [0, "M", "2026-01-09", "R3", 3, 1, False],
+            [1, "M", "2026-02-20", "R2", 1, 2, False],
+            [1, "M", "2026-02-22", "F", 0, 2, True],
+            [2, "M", "2026-07-13", "R1", 0, 1, False],
+        ],
+    }
+    weeks = {"2026-01-12": {"1": (120, 10)}, "2026-01-19": {"1": (125, 10), "4": (50, 20)}}
+
+    assert entry_special_rankings(payload, weeks)["players"] == {
+        "1": [{"rank": 125, "from": "2026-07-13", "until": "2027-07-12"}],
+        "4": [{"rank": 50, "from": "2026-07-06", "until": None}],
+        "319112": [{"rank": 106, "from": "2026-03-30", "until": "2027-03-29"}],
+    }

@@ -122,7 +122,9 @@ def test_shared_opening_entry_import_uses_exact_worker_ranks_and_ignores_old_dea
     model = {
         "complete": {"main": True, "qualifying": True},
         "dates": {"main": frozen, "qualifying": "2026-12-28"},
-        "main": [{"id": "1", "name": "Main Player", "rank": 20}],
+        "main": [{"id": "1", "name": "Main Player", "rank": 20},
+                 {"id": "3", "name": "Returning Player", "rank": "SR", "current_rank": 434,
+                  "special_ranking": "inferred"}],
         "qualifying": [{"id": "2", "name": "Qualifying Player", "rank": 100}],
     }
 
@@ -130,7 +132,9 @@ def test_shared_opening_entry_import_uses_exact_worker_ranks_and_ignores_old_dea
         url, week, {("901", "2027", week): model}, [], [], [], observation={}, entry_rank_date=frozen,
     )
 
-    assert [(row["type"], row["rank"]) for row in entries] == [("MAIN", "20"), ("QUAL", "-")]
+    assert [(row["type"], row["rank"]) for row in entries] == [("MAIN", "20"), ("MAIN", "SR"), ("QUAL", "-")]
+    assert entries[1]["rank_num"] == 434
+    assert entries[1]["special_ranking"] == "inferred"
 
 
 def test_draw_groups_use_normalized_parenthetical_slug(monkeypatch):

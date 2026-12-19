@@ -134,6 +134,25 @@ export async function rankingArchiveWeek(env, week) {
         ({ id, rank: Number(rank) || null, points: points === "" ? null : Number(points), name, country: country || "-", dob }));
 }
 
+export async function rankingEntrySpecialRankings(env) {
+    const record = await env.ENTRY_LISTS_DB.prepare(`SELECT json_extract(manifest.payload_json,'$.rankingAssets') AS assets
+        FROM wta_snapshots current
+        JOIN wta_snapshots manifest ON manifest.kind='wtarg:read_manifest'
+            AND manifest.scope=json_extract(current.payload_json,'$.releaseId')
+        JOIN wta_snapshots accepted ON accepted.kind='wtarg:read_accepted' AND accepted.scope=manifest.scope
+        WHERE current.kind='wtarg:read_current' AND current.scope='global'`).first();
+    if (!record?.assets) return null;
+    const reference = JSON.parse(record.assets);
+    const manifest = await assetBytes(env, reference, "/manifest.json", 1900000);
+    if (await hash(manifest) !== reference.bundleId) return null;
+    const path = "entry-special-rankings.json";
+    const descriptor = parse(manifest)?.points?.[path];
+    if (!checksum(descriptor?.sha256) || !Number.isInteger(descriptor.bytes) ||
+        descriptor.bytes <= 0 || descriptor.bytes > 65536) return null;
+    const raw = await assetBytes(env, reference, "/" + path, descriptor.bytes);
+    return raw.length === descriptor.bytes && await hash(raw) === descriptor.sha256 ? parse(raw) : null;
+}
+
 export async function validateRankingWeekIndex(db, bundle) {
     if (!bundle) return;
     const { results } = await db.prepare("SELECT week_date,content_hash,row_count,archive_path FROM wtarg_ranking_weeks WHERE series='wta_singles'").all();

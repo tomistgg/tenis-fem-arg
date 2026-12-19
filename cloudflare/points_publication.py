@@ -2,6 +2,7 @@
 
 import gzip
 import json
+from bisect import bisect_right
 from collections import defaultdict
 from datetime import date, timedelta
 from pathlib import Path
@@ -10,7 +11,7 @@ from cloudflare.collector_client import CollectorError
 from cloudflare.points_alert import compare_points, points_ranking_rows
 from cloudflare.points_commitments import MANDATORY, commitment_candidates, new_commitment_lists, season_500_proposals
 from cloudflare.points_matches import refresh_matches
-from cloudflare.ranking_assets import read_points_assets
+from cloudflare.ranking_assets import ENTRY_SPECIAL_RANKINGS, read_points_assets
 from cloudflare.source_checkpoint import digest
 from points_archive import build_points_payload, points_identity_rows, ranking_weeks, tournament_monday
 from ranking_publication import ACCEPTED_RANKING_STATUSES, load_ranking_status, ranking_is_valid
@@ -19,10 +20,71 @@ from runtime_paths import PROJECT_ROOT
 SEED_FROM = "2025-11-17"
 SEED_THROUGH = "2026-12-07"
 RECOVERY_FILES = ("points-matches.bin", "points-state.json")
+# The WTA lists Podoroska's SR 106 at the 2026 US Open. The ITF dates her return to the Junín week.
+# https://www.wtatennis.com/news/4553891/andreescu-zheng-kenin-liutova-headline-us-open-qualifying-entries
+# https://www.itftennis.com/es/noticias-en-espa%C3%B1ol/noticias/podoroska-arrasa-en-madrid/
+VERIFIED_SR_RETURNS = {"319112": (106, date(2026, 3, 30))}
 
 
 def _encoded(value):
     return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
+
+
+def entry_special_rankings(payload, weeks):
+    """Publish possible singles SR windows from observed absences, without asserting WTA approval."""
+    coverage = payload["coverage"]
+    first, through = (date.fromisoformat(coverage[field]) for field in ("from", "verifiedThrough"))
+    published = sorted(weeks)
+    played = defaultdict(dict)
+    for event_no, _, played_on, _, winner, loser, walkover in payload["matches"]:
+        played_day = date.fromisoformat(played_on)
+        if walkover or not first <= played_day <= through:
+            continue
+        event = payload["events"][event_no]
+        end = date.fromisoformat(event["end"])
+        delayed = event["type"] == "ITF" and event["category"] in {"W15", "W35"}
+        points_after = end + timedelta(weeks=int(delayed))
+        timing = (end, points_after)
+        for player_no in (winner, loser):
+            player_days = played[player_no]
+            player_days[played_day] = max(timing, player_days.get(played_day, timing))
+
+    windows = defaultdict(list)
+    for player_no, days in played.items():
+        ids = payload["players"][player_no]["wtaIds"]
+        if not ids:
+            continue
+        dates = sorted(days)
+        for last, returned in zip(dates, [*dates[1:], None], strict=True):
+            last_end, points_after = days[last]
+            last_week = last_end - timedelta(days=last_end.weekday())
+            eligible = last_week + timedelta(weeks=26)
+            if (returned or through) < eligible:
+                continue
+            start = returned - timedelta(days=returned.weekday()) if returned else eligible
+            end = start + timedelta(weeks=52) if returned else None
+            if end and end < through - timedelta(weeks=1):
+                continue
+            publication = bisect_right(published, points_after.isoformat())
+            if publication == len(published) or date.fromisoformat(published[publication]) > through:
+                continue
+            # Use the first published ranking after the last tournament, as an estimate of the SR.
+            rankings = weeks[published[publication]]
+            ranks = {rankings[player_id][0] for player_id in ids if player_id in rankings}
+            if len(ranks) != 1 or not 1 <= (rank := next(iter(ranks)) or 0) <= 750:
+                continue
+            for player_id in ids:
+                windows[player_id].append({"rank": rank, "from": start.isoformat(),
+                                           "until": end.isoformat() if end else None})
+    # A verified absence can start before the rolling match archive.
+    for player in payload["players"]:
+        for player_id in player["wtaIds"]:
+            if player_id in VERIFIED_SR_RETURNS:
+                rank, start = VERIFIED_SR_RETURNS[player_id]
+                end = start + timedelta(weeks=52)
+                if start <= through <= end:
+                    windows[player_id].append({"rank": rank, "from": start.isoformat(), "until": end.isoformat()})
+    return {"verifiedThrough": through.isoformat(), "players": dict(windows)}
 
 
 def _lookups(data, earliest):
@@ -201,5 +263,6 @@ def prepare_points(work: Path, client, reference, today):
     reports = {"points_audits": audits, "points_commitment_notices": notices, "points_warnings": warnings}
     files = {
         "points-matches.bin": packed, "points-state.json": _encoded(state), "points-archive.json": _encoded(payload),
+        ENTRY_SPECIAL_RANKINGS: _encoded(entry_special_rankings(payload, weeks)),
     }
     return files, {key: value for key, value in reports.items() if value}

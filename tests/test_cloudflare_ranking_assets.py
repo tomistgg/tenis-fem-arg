@@ -108,6 +108,7 @@ def test_opted_in_public_history_uses_the_same_verified_bundle(prepared):
 
 def test_points_archive_is_verified_with_the_accepted_ranking_bundle(prepared):
     companions = {"points-archive.json": b'{"events":[]}', "points-state.json": b'{}', "points-matches.bin": b"sqlite"}
+    companions[assets.ENTRY_SPECIAL_RANKINGS] = b'{"players":{}}'
     package = assets.build_ranking_assets(prepared["data"], prepared["resources"], prepared["source"],
                                          prepared["archives"], prepared["tmp"] / "with-points", points=companions)
     directory = Path(package["assets"])

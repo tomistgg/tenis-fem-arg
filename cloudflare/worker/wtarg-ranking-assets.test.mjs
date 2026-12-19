@@ -4,7 +4,7 @@ import { readFile } from "node:fs/promises";
 import test from "node:test";
 import { gzipSync } from "node:zlib";
 import { Miniflare } from "miniflare";
-import { RANKING_SOURCE_FILES, rankingPublicPart, rankingSourceBlob, validRankingAssetRef,
+import { RANKING_SOURCE_FILES, rankingEntrySpecialRankings, rankingPublicPart, rankingSourceBlob, validRankingAssetRef,
     validateRankingAssets } from "./wtarg-ranking-assets.mjs";
 
 const hash = value => createHash("sha256").update(value).digest("hex");
@@ -79,6 +79,27 @@ test("ranking asset reads verify source bytes and never forward collector or pro
     }
     f.env.WTARG_RANKING_ASSET_FETCHER.fetch = async () => new Response("corrupted gzip");
     await assert.rejects(rankingSourceBlob(f.env, f.sourceManifest, f.part.sha256), /checksum/);
+});
+
+test("the entry collector reads only the Special Ranking summary from the accepted bundle", async () => {
+    const data = { verifiedThrough: "2026-12-14", players: {} };
+    const body = json(data), path = "/entry-special-rankings.json";
+    const manifest = json({ points: { [path.slice(1)]: { bytes: Buffer.byteLength(body), sha256: hash(body) } } });
+    const assets = json({ schemaVersion: 1, origin, bundleId: hash(manifest) });
+    const requests = [];
+    const env = {
+        ENTRY_LISTS_DB: { prepare: () => ({ first: async () => ({ assets }) }) },
+        WTARG_RANKING_ASSET_FETCHER: { async fetch(request) {
+            const pathname = new URL(request.url).pathname;
+            requests.push(pathname);
+            return new Response(pathname === path ? body : manifest);
+        } },
+    };
+    assert.deepEqual(await rankingEntrySpecialRankings(env), data);
+    assert.deepEqual(requests, ["/manifest.json", path]);
+    env.WTARG_RANKING_ASSET_FETCHER.fetch = async request =>
+        new Response(new URL(request.url).pathname === path ? "{}" : manifest);
+    assert.equal(await rankingEntrySpecialRankings(env), null);
 });
 
 test("corrupt, redirecting, missing and oversized ranking manifests cannot validate a release", async () => {

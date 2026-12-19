@@ -152,6 +152,23 @@ async function rankingArchiveWeek(env, week) {
   if (value?.week_date !== week || value.series !== "wta_singles" || value.schema_version !== 1 || !Array.isArray(value.rows) || value.rows.length !== record2.row_count) fail("Invalid ranking archive week.");
   return value.rows.map(([id, rank, points, name, country2, dob]) => ({ id, rank: Number(rank) || null, points: points === "" ? null : Number(points), name, country: country2 || "-", dob }));
 }
+async function rankingEntrySpecialRankings(env) {
+  const record2 = await env.ENTRY_LISTS_DB.prepare(`SELECT json_extract(manifest.payload_json,'$.rankingAssets') AS assets
+        FROM wta_snapshots current
+        JOIN wta_snapshots manifest ON manifest.kind='wtarg:read_manifest'
+            AND manifest.scope=json_extract(current.payload_json,'$.releaseId')
+        JOIN wta_snapshots accepted ON accepted.kind='wtarg:read_accepted' AND accepted.scope=manifest.scope
+        WHERE current.kind='wtarg:read_current' AND current.scope='global'`).first();
+  if (!record2?.assets) return null;
+  const reference = JSON.parse(record2.assets);
+  const manifest = await assetBytes(env, reference, "/manifest.json", 19e5);
+  if (await hash(manifest) !== reference.bundleId) return null;
+  const path = "entry-special-rankings.json";
+  const descriptor = parse(manifest)?.points?.[path];
+  if (!checksum(descriptor?.sha256) || !Number.isInteger(descriptor.bytes) || descriptor.bytes <= 0 || descriptor.bytes > 65536) return null;
+  const raw = await assetBytes(env, reference, "/" + path, descriptor.bytes);
+  return raw.length === descriptor.bytes && await hash(raw) === descriptor.sha256 ? parse(raw) : null;
+}
 async function validateRankingWeekIndex(db, bundle) {
   if (!bundle) return;
   const { results } = await db.prepare("SELECT week_date,content_hash,row_count,archive_path FROM wtarg_ranking_weeks WHERE series='wta_singles'").all();
@@ -643,6 +660,7 @@ var EncodingMode;
 
 // entry-collector.mjs
 var LEVELS = /* @__PURE__ */ new Set(["WTA 125", "WTA 250", "WTA 500", "WTA 1000", "Finals", "WTA Finals", "Grand Slam"]);
+var AO_2027_SPECIAL_RANKINGS = /* @__PURE__ */ new Set(["328366", "328884", "317510", "313169", "320926"]);
 var titleCase = (value) => String(value).toLowerCase().replace(/(^|[\s'-])\p{L}/gu, (letter) => letter.toUpperCase());
 var legacyId = (label) => label.replaceAll(" ", "_").replaceAll(".", "").replaceAll("-", "_").replaceAll("'", "").toUpperCase();
 var validDate = (date4) => /^\d{4}-\d{2}-\d{2}$/.test(date4) && Number.isFinite(Date.parse(date4)) && new Date(date4).toISOString().slice(0, 10) === date4;
@@ -690,7 +708,14 @@ async function parseWorkerEntryList(html, tournament2) {
     const match = /^\/players\/(\d+)\/([^/?#]+)/.exec(item.href || "");
     if (!match || !lists[target]) return;
     const name = decodeHTML(item.name || item.label || item.text.trim() || titleCase(match[2].replaceAll("-", " ")));
-    lists[target].set(match[1], { id: match[1], name, country: decodeHTML(country2).trim() || "-" });
+    const label = decodeHTML(item.card?.entry || "").trim();
+    const entryType = /^(?:SR|PR|Special Ranking|Protected Ranking)$/i.test(label) ? "SR" : /^(?:WC|Wild ?Card|LL|Lucky Loser|SE|Special Exempt|ALT|Alternate)$/i.test(label) || target === "Singles" && /^(?:Q|Qualifier)$/i.test(label) ? "other" : null;
+    lists[target].set(match[1], {
+      id: match[1],
+      name,
+      country: decodeHTML(country2).trim() || "-",
+      ...entryType ? { entry_type: entryType } : {}
+    });
   };
   const rewriter = new HTMLRewriter().on(".tournament-player-list__tab[data-ui-tab]", {
     element(element) {
@@ -704,7 +729,7 @@ async function parseWorkerEntryList(html, tournament2) {
   }).on(".tournament-player-card", {
     element(element) {
       const previous = card;
-      const current = { name: element.getAttribute("data-player-name") || "", country: "", links: [], section };
+      const current = { name: element.getAttribute("data-player-name") || "", country: "", entry: "", links: [], section };
       card = current;
       element.onEndTag(() => {
         for (const item of current.links) save(item, current.section, current.country);
@@ -735,6 +760,10 @@ async function parseWorkerEntryList(html, tournament2) {
   }).on(".tournament-player-card__country-text", {
     text(chunk) {
       if (card) card.country += chunk.text;
+    }
+  }).on(".tournament-player-card__entry", {
+    text(chunk) {
+      if (card) card.entry += chunk.text;
     }
   }).on('script[type="application/ld+json"]', {
     element(element) {
@@ -830,11 +859,34 @@ function applyRankings(job, date4, rows) {
   for (const model of job.models) {
     for (const side of ["main", "qualifying"]) {
       if (model.dates[side] !== date4) continue;
-      model[side] = model[side].map((player2) => {
+      model[side] = model[side].map(({ special_ranking, current_rank, ...player2 }) => {
         const row = ranked.get(player2.id);
         const name = row?.name || player2.name;
         return { ...player2, id: player2.id, name, country: name.toUpperCase() === "CATHERINE HARRISON" ? "USA" : row?.country && row.country !== "-" ? row.country : player2.country || "-", rank: row?.rank ?? null };
       }).sort((a, b) => (a.rank ?? Infinity) - (b.rank ?? Infinity));
+    }
+  }
+}
+function applySpecialRankings(job, evidence) {
+  const through = evidence?.verifiedThrough;
+  const fresh = validDate(through) && through <= job.today && through >= addDays(job.today, -14);
+  const currentRank = (player2) => player2.current_rank ?? player2.rank;
+  for (const model of job.models) {
+    for (const side of ["main", "qualifying"]) {
+      const list2 = model[side];
+      const canInfer = fresh && model.complete?.[side] && (side !== "main" || !model.main_retained);
+      const publishedAoMain = model.wta_id === "901" && model.year === 2027 && side === "main";
+      model[side] = list2.map((player2, index) => {
+        const rank = currentRank(player2);
+        if (player2.entry_type === "SR" || publishedAoMain && !player2.entry_type && AO_2027_SPECIAL_RANKINGS.has(player2.id)) {
+          return { ...player2, current_rank: rank ?? null, rank: "SR", special_ranking: "official" };
+        }
+        const above = index ? currentRank(list2[index - 1]) : null;
+        if (!canInfer || player2.entry_type || !Number.isInteger(rank) || !Number.isInteger(above) || rank - above <= 10) return player2;
+        const windows = evidence.players?.[player2.id];
+        const eligible = Array.isArray(windows) && windows.some((window) => Number.isInteger(window?.rank) && window.rank >= 1 && window.rank <= 750 && validDate(window.from) && window.from <= model.week && (window.until === null || validDate(window.until) && model.week <= window.until));
+        return eligible ? { ...player2, current_rank: rank, rank: "SR", special_ranking: "inferred" } : player2;
+      });
     }
   }
 }
@@ -937,6 +989,8 @@ async function advanceEntryJob(job, io, previousModels = []) {
       return { job, done: false };
     } else if (job.stage === "rankings") {
       if (job.ranking_index === job.ranking_dates.length) {
+        const evidence = job.models.some((model) => model.main.length || model.qualifying.length) ? await io.loadSpecialRankings?.() : null;
+        applySpecialRankings(job, evidence);
         await applyProjectedSeeds(job, io);
         job.models.sort((a, b) => a.week.localeCompare(b.week) || a.label.localeCompare(b.label));
         job.stage = "complete";
@@ -1445,7 +1499,8 @@ function collectionIO(env) {
     },
     fetchHTML: (path) => wtaText(path),
     loadRankings: (date4) => shared.loadRankings(date4),
-    saveRankings: (date4, rows) => shared.saveRankings(date4, rows)
+    saveRankings: (date4, rows) => shared.saveRankings(date4, rows),
+    loadSpecialRankings: () => rankingEntrySpecialRankings(env).catch(() => null)
   };
 }
 function validateCompleteModels(models, job) {

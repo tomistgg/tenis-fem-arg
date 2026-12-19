@@ -2,6 +2,7 @@ import { createEntryJob, advanceEntryJob } from "./entry-collector.mjs";
 import { previousEntryModels, withEntryHistory, withLegacyHistory } from "./entry-history.mjs";
 import { addDays } from "./entry-utils.mjs";
 import { createSharedIO } from "./shared-io.mjs";
+import { rankingEntrySpecialRankings } from "./wtarg-ranking-assets.mjs";
 
 const COOLDOWN = 120000;
 const LEASE = 90000;
@@ -132,6 +133,7 @@ function collectionIO(env) {
         fetchHTML: path => wtaText(path),
         loadRankings: date => shared.loadRankings(date),
         saveRankings: (date, rows) => shared.saveRankings(date, rows),
+        loadSpecialRankings: () => rankingEntrySpecialRankings(env).catch(() => null),
     };
 }
 

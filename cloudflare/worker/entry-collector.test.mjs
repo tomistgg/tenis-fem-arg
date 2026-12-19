@@ -35,6 +35,7 @@ test.before(async () => {
                         },
                         async fetchHTML(path) { calls.push({path}); return input.html; },
                         async loadRankings(date) { return input.cache?.[date] || null; },
+                        async loadSpecialRankings() { return input.specialRankings || null; },
                         async saveRankings(date, rows) { saved[date] = rows; },
                     }, input.previousModels);
                     return Response.json({...result, calls, saved});
@@ -86,6 +87,48 @@ test("native parser handles link fallbacks and rejects unrecognized pages withou
     const unknown = await run({ action: "parse", tournament, html: '<div class="tournament-player-list__tab" data-ui-tab="Doubles"></div>' });
     assert.equal(unknown.status, 422);
     assert.match(unknown.error, /unrecognized/);
+});
+
+test("the qualifying list requires a gap greater than ten and an eligible SR window", async () => {
+    const parsed = await run({ action: "parse", tournament, html: `<div class="tournament-player-list__tab" data-ui-tab="Singles">
+        ${person(8, "Official SR").replace("</article>", '<span class="tournament-player-card__entry">Special Ranking</span></article>')}</div>` });
+    const original = createEntryJob(Date.parse("2026-12-19T12:00:00Z"));
+    const qualifying = [{ id: "1", rank: 150 }, { id: "2", rank: 177 }, { id: "3", rank: 190 },
+        { id: "4", rank: 200 }, { id: "5", rank: 211 }, { id: "6", rank: 230 },
+        { id: "7", rank: 900, entry_type: "other" }];
+    const job = { ...original, stage: "rankings", models: [{ id: "example", label: "Example", week: "2027-01-04",
+        qualifying, main: parsed.main, complete: { main: true, qualifying: true } }] };
+    const window = rank => [{ rank, from: "2026-10-19", until: "2027-10-18" }];
+    const specialRankings = { verifiedThrough: "2026-12-14", players: { 3: window(106), 4: window(130), 5: window(150),
+        6: [{ rank: 160, from: "2025-11-17", until: "2026-11-16" }] } };
+
+    const result = await run({ job, specialRankings });
+    assert.equal(result.done, true);
+    assert.deepEqual(result.models[0].qualifying.map(player => player.rank), [150, 177, "SR", 200, "SR", 230, 900]);
+    assert.equal(result.models[0].qualifying[2].current_rank, 190);
+    assert.equal(result.models[0].qualifying[2].special_ranking, "inferred");
+    assert.equal(result.models[0].main[0].special_ranking, "official");
+    assert.equal(result.models[0].main[0].rank, "SR");
+
+    const stale = await run({ job, specialRankings: { ...specialRankings, verifiedThrough: "2026-11-30" } });
+    assert.deepEqual(stale.models[0].qualifying.map(player => player.rank), qualifying.map(player => player.rank));
+    assert.equal(stale.models[0].main[0].rank, "SR");
+});
+
+test("published Australian Open SRs apply to the matching edition and main draw", async () => {
+    const players = ["328366", "328884", "317510", "313169", "320926", "9"]
+        .map((id, i) => ({ id, rank: 100 + i }));
+    const model = { id: "ao", label: "Australian Open", wta_id: "901", year: 2027, week: "2027-01-18",
+        main: players, qualifying: [players[0]] };
+    const otherEvent = { ...model, id: "other-event", wta_id: "1049" };
+    const otherYear = { ...model, id: "other-year", year: 2028 };
+    const { models } = await run({ job: { ...createEntryJob(Date.parse("2027-01-11T12:00:00Z")),
+        stage: "rankings", models: [model, otherEvent, otherYear] } });
+    const ao = models.find(row => row.id === "ao");
+    assert.deepEqual(ao.main.map(player => player.rank), ["SR", "SR", "SR", "SR", "SR", 105]);
+    assert.equal(ao.main[0].special_ranking, "official");
+    assert.equal(ao.qualifying[0].rank, 100);
+    assert.ok(models.filter(row => row.id !== "ao").every(row => row.main.every(player => Number.isInteger(player.rank))));
 });
 
 test("native parser decodes player-name attributes and text references consistently", async () => {
