@@ -665,7 +665,8 @@ def test_runner_publishes_only_after_bounded_deltas_checkpoint_and_parts(
         patch_path = tmp_path / "reviewed.json"
         patch_path.write_text("{}", encoding="utf-8")
         monkeypatch.setattr(runner, "identity_basis", lambda *args, **kwargs: {"rawSha256": "a" * 64})
-        monkeypatch.setattr("cloudflare.identity_patch.apply_identity_patch", lambda *args, **kwargs: {"added": 1})
+        monkeypatch.setattr("cloudflare.identity_patch.apply_identity_patch",
+                            lambda *args, **kwargs: {"added": 1, "merges": {}})
     metric_calls = []
 
     def apply_reviewed_metrics(*args):

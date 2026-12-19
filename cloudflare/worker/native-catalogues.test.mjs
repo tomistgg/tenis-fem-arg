@@ -331,13 +331,16 @@ test("ITF rosters without reported WTA ranks use the exact deadline week before 
     await save("wtarg:wta_ranking_week", "2026-11-02", { date: "2026-11-02", rows: [{ ...rows[0], id: "123", rank: 87 }] });
     await db.prepare("INSERT INTO wtarg_players(player_key,display_name,name_key,country,updated_at,profile_json) VALUES" +
         "('p','Ana Dos','ana dos','ARG',?,?),('a','Ana Lopez','ana lopez','PRT',?,'{}')," +
-        "('q','Ana Tres','ana tres','ARG',?,'{}'),('b','Bea Otra','bea otra','ARG',?,'{}')")
-        .bind(stamp, '{"additional_wta_ids":["122"]}', stamp, stamp, stamp).run();
+        "('q','Ana Tres','ana tres','ARG',?,'{}'),('b','Bea Otra','bea otra','ARG',?,'{}')," +
+        "('itf:800000801','Ana Isabel Lopez','ana isabel lopez','POR',?,'{}')")
+        .bind(stamp, '{"additional_wta_ids":["122"]}', stamp, stamp, stamp, stamp).run();
     await db.prepare("INSERT INTO wtarg_player_ids(source,source_id,player_key,is_primary) VALUES" +
         "('itf','800','p',1),('wta','123','p',1),('wta','122','p',0),('wta','456','a',1)," +
         "('wta','789','q',1),('wta','790','b',1)").run();
     await db.prepare("INSERT INTO wtarg_player_aliases(player_key,alias,normalized_alias) VALUES" +
         "('a','Ana Isabel López','ana isabel lopez'),('q','Ana Tres','ana tres'),('b','Ana Tres','ana tres')").run();
+    await db.prepare("INSERT INTO wtarg_player_aliases(player_key,alias,normalized_alias) VALUES" +
+        "('itf:800000801','Ana Isabel Lopez','ana isabel lopez')").run();
     t.mock.method(Date, "now", () => Date.parse("2026-11-08T07:01:00Z"));
     const get = async () => (await read("itf-entries", env)).models[0];
     const labels = ({ players }) => players.map(({ pos, rank, wtn }) => [pos, rank, wtn]);
