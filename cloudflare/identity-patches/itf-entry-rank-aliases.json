@@ -1,0 +1,275 @@
+{
+  "schemaVersion": 2,
+  "gitRegistrySha256": "7bfb23bf818a85bc0fcbceab480bfbbb46a251a80f28b75e0e57370722247b65",
+  "registrySha256": "7c6f1f7b5c964aa0c70312cd459dd54715f3bedc6e7948fe7aa4ce63525e87fb",
+  "updates": [
+    {
+      "canonicalName": "Akanksha Nitture",
+      "beforeSha256": "f8738f4c09fea97914a7c026ece27a9b4af36ef487c944ca5be01f5d3a629486",
+      "record": {
+        "player_key": "wta:328099",
+        "display_name": "Akanksha Nitture",
+        "country": "IND",
+        "dob": "2003-03-08",
+        "wta_id": "328099",
+        "wta_name": "Akanksha Nitture",
+        "itf_id": "800508601",
+        "itf_name": "Akanksha Dileep Nitture",
+        "bjkc_id": "",
+        "bjkc_name": "",
+        "aliases": [],
+        "additional_wta_ids": [],
+        "additional_itf_ids": [],
+        "additional_bjkc_ids": []
+      }
+    },
+    {
+      "canonicalName": "Diana Ilie",
+      "beforeSha256": "d194a096e60f1ba8d9fa26d2a1620865c630e5c2d86a4cc4b3168554ec9ecdfe",
+      "record": {
+        "player_key": "wta:330892",
+        "display_name": "Diana Ilie",
+        "country": "USA",
+        "dob": "2006-09-14",
+        "wta_id": "330892",
+        "wta_name": "Diana Ilie",
+        "itf_id": "800541940",
+        "itf_name": "Diana Maria Ilie",
+        "bjkc_id": "",
+        "bjkc_name": "",
+        "aliases": [],
+        "additional_wta_ids": [],
+        "additional_itf_ids": [],
+        "additional_bjkc_ids": []
+      }
+    },
+    {
+      "canonicalName": "Helena Muzinic",
+      "beforeSha256": "962dac555ab1562c49c8721ac12679d22cc9a79fc70db0c77e00294c45f8ae94",
+      "record": {
+        "player_key": "wta:333447",
+        "display_name": "Helena Muzinic",
+        "country": "SRB",
+        "dob": "2003-03-26",
+        "wta_id": "333447",
+        "wta_name": "Helena Muzinic",
+        "itf_id": "800476335",
+        "itf_name": "Helena Muzinic",
+        "bjkc_id": "",
+        "bjkc_name": "",
+        "aliases": [],
+        "additional_wta_ids": [],
+        "additional_itf_ids": [],
+        "additional_bjkc_ids": []
+      }
+    },
+    {
+      "canonicalName": "Isabella Angeli Abendroth",
+      "beforeSha256": "b395e2e7ec5387082636d2edd49c7d1d2506b786b233a62c53757496b0055d03",
+      "record": {
+        "player_key": "wta:336698",
+        "display_name": "Isabella Angeli Abendroth",
+        "country": "GER",
+        "dob": "2010-06-15",
+        "wta_id": "336698",
+        "wta_name": "Isabella Angeli Abendroth",
+        "itf_id": "800654350",
+        "itf_name": "Isabella Angelina Abendroth",
+        "bjkc_id": "",
+        "bjkc_name": "",
+        "aliases": [],
+        "additional_wta_ids": [],
+        "additional_itf_ids": [],
+        "additional_bjkc_ids": []
+      },
+      "mergeFrom": {
+        "canonicalName": "Isabella Angelina Abendroth",
+        "beforeSha256": "a61abc6853875efa8d5e4f69589e1751f1c0891b76d4eeb1dbf059547c86db35"
+      }
+    },
+    {
+      "canonicalName": "Mandegar Farzami",
+      "beforeSha256": "02ff7cf51a6508e20198f0ca17baa57eaf69717806bf7f2f2578659375d13102",
+      "record": {
+        "player_key": "wta:335374",
+        "display_name": "Mandegar Farzami",
+        "country": "IRN",
+        "dob": "2006-09-07",
+        "wta_id": "335374",
+        "wta_name": "Mandegar Farzami",
+        "itf_id": "800528125",
+        "itf_name": "Mandegar Farzami",
+        "bjkc_id": "",
+        "bjkc_name": "",
+        "aliases": [],
+        "additional_wta_ids": [],
+        "additional_itf_ids": [],
+        "additional_bjkc_ids": []
+      }
+    },
+    {
+      "canonicalName": "Noa Krznaric",
+      "beforeSha256": "2e148a689f024497781ac6b114b0db1e4c36b34b3cd9fb8dbf621676451a1af7",
+      "record": {
+        "player_key": "wta:327299",
+        "display_name": "Noa Krznaric",
+        "country": "CRO",
+        "dob": "2003-04-19",
+        "wta_id": "327299",
+        "wta_name": "Noa Krznaric",
+        "itf_id": "800416458",
+        "itf_name": "Noa Krznaric Uygungul",
+        "bjkc_id": "",
+        "bjkc_name": "",
+        "aliases": [],
+        "additional_wta_ids": [],
+        "additional_itf_ids": [],
+        "additional_bjkc_ids": []
+      },
+      "mergeFrom": {
+        "canonicalName": "Noa Krznaric Uygungul",
+        "beforeSha256": "c90f59bfbc72fb0cd520b03c9f93afa46368a4af0ac64f5309569af80332eb53"
+      }
+    },
+    {
+      "canonicalName": "Parthsarthi Aru Mundhe",
+      "beforeSha256": "702d6cfb6ad48e14fdec9d2fbeb55de790832d942056ccc3f077ae176728456e",
+      "record": {
+        "player_key": "wta:336959",
+        "display_name": "Parthsarthi Aru Mundhe",
+        "country": "IND",
+        "dob": "2010-05-03",
+        "wta_id": "336959",
+        "wta_name": "Parthsarthi Aru Mundhe",
+        "itf_id": "800749588",
+        "itf_name": "Parthsarthi Arun Mundhe",
+        "bjkc_id": "",
+        "bjkc_name": "",
+        "aliases": [],
+        "additional_wta_ids": [],
+        "additional_itf_ids": [],
+        "additional_bjkc_ids": []
+      }
+    },
+    {
+      "canonicalName": "Saily Thakkar",
+      "beforeSha256": "ff62d8a895d80004d664ef95548374e7f02d0b00cd48bd478252bb5621a28a65",
+      "record": {
+        "player_key": "wta:333225",
+        "display_name": "Saily Thakkar",
+        "country": "IND",
+        "dob": "2006-12-26",
+        "wta_id": "333225",
+        "wta_name": "Saily Thakkar",
+        "itf_id": "800656679",
+        "itf_name": "Saily Prashantkumar Thakkar",
+        "bjkc_id": "",
+        "bjkc_name": "",
+        "aliases": [],
+        "additional_wta_ids": [],
+        "additional_itf_ids": [],
+        "additional_bjkc_ids": []
+      }
+    },
+    {
+      "canonicalName": "Sarina Schnyder",
+      "beforeSha256": "b3a6b300a04e1584a6a788d067ee474fcdb737ec47a5763ad5b717515c7fb334",
+      "record": {
+        "player_key": "wta:334963",
+        "display_name": "Sarina Schnyder",
+        "country": "CHE",
+        "dob": "2008-04-14",
+        "wta_id": "334963",
+        "wta_name": "Sarina Schnyder",
+        "itf_id": "800598087",
+        "itf_name": "Sarina Schnyder",
+        "bjkc_id": "",
+        "bjkc_name": "",
+        "aliases": [],
+        "additional_wta_ids": [],
+        "additional_itf_ids": [],
+        "additional_bjkc_ids": []
+      }
+    },
+    {
+      "canonicalName": "Shrivalli Bhamidipaty",
+      "beforeSha256": "4ccdaf0ca21d5b7a48d009e7f4c21ea850d1bfff7e3748aa826b68a2cb49afba",
+      "record": {
+        "player_key": "wta:328071",
+        "display_name": "Shrivalli Bhamidipaty",
+        "country": "IND",
+        "dob": "2001-12-12",
+        "wta_id": "328071",
+        "wta_name": "Shrivalli Bhamidipaty",
+        "itf_id": "800451396",
+        "itf_name": "Shrivalli Rashmikaa Bhamidipaty",
+        "bjkc_id": "",
+        "bjkc_name": "",
+        "aliases": [],
+        "additional_wta_ids": [],
+        "additional_itf_ids": [],
+        "additional_bjkc_ids": []
+      }
+    },
+    {
+      "canonicalName": "Sofia Suslova",
+      "beforeSha256": "289ccea88eab522789026e08d773804d7e396cf2f425c35d60576b124dbd49ee",
+      "record": {
+        "player_key": "wta:331340",
+        "display_name": "Sofia Suslova",
+        "country": "RUS",
+        "dob": "2004-08-09",
+        "wta_id": "331340",
+        "wta_name": "Sofia Suslova",
+        "itf_id": "800466380",
+        "itf_name": "Sofiia Suslova",
+        "bjkc_id": "",
+        "bjkc_name": "",
+        "aliases": [],
+        "additional_wta_ids": [],
+        "additional_itf_ids": [],
+        "additional_bjkc_ids": []
+      }
+    },
+    {
+      "canonicalName": "Tina Smith",
+      "beforeSha256": "b65b190fb64bcbb07b3bfad5ad67211f5b8f4fe20ea0411eac1c2b428d1d6be3",
+      "record": {
+        "player_key": "wta:326908",
+        "display_name": "Tina Smith",
+        "country": "AUS",
+        "dob": "2002-06-12",
+        "wta_id": "326908",
+        "wta_name": "Tina Smith",
+        "itf_id": "800421250",
+        "itf_name": "Tina Nadine Smith",
+        "bjkc_id": "",
+        "bjkc_name": "",
+        "aliases": [],
+        "additional_wta_ids": [],
+        "additional_itf_ids": [],
+        "additional_bjkc_ids": []
+      }
+    },
+    {
+      "canonicalName": "Ulyana Hrabavets",
+      "beforeSha256": "998cbe7c631b4c5a01b968758d120b359bd7c594cc5f187a5a999ec35bfe19d8",
+      "record": {
+        "player_key": "wta:332852",
+        "display_name": "Ulyana Hrabavets",
+        "country": "BUL",
+        "dob": "2008-08-13",
+        "wta_id": "332852",
+        "wta_name": "Ulyana Hrabavets",
+        "itf_id": "800621696",
+        "itf_name": "Ulyana Hrabavets",
+        "bjkc_id": "",
+        "bjkc_name": "",
+        "aliases": [],
+        "additional_wta_ids": [],
+        "additional_itf_ids": [],
+        "additional_bjkc_ids": []
+      }
+    }
+  ]
+}

@@ -3,6 +3,7 @@ import os
 import random
 import re
 import time
+from collections import Counter
 from datetime import date, datetime, timedelta
 from html import unescape
 from time import monotonic
@@ -13,6 +14,7 @@ from selenium.common.exceptions import InvalidSessionIdException, WebDriverExcep
 from urllib3.exceptions import HTTPError as Urllib3HTTPError
 
 from calendar_builder import get_next_monday
+from canonical_data import normalized_name
 from cloudflare.collector_client import CollectorError
 from cloudflare.provider_pacing import (
     collector_client,
@@ -170,6 +172,59 @@ def _number_duplicate_itf_names(items, *, source_field, target_field, sort_key=N
     return items
 
 
+_WTA_ENTRY_RANK = re.compile(r"[1-9]\d*")
+_ITF_ACCEPTANCE_RANK = re.compile(r"(?:[1-9]\d*|[A-Z]+ \([1-9]\d*\))")
+
+
+def itf_entries_need_deadline_ranks(players):
+    return bool(players) and not any(_ITF_ACCEPTANCE_RANK.fullmatch(str(player.get("rank"))) for player in players)
+
+
+def apply_itf_deadline_ranks(players, rankings):
+    """Fill singles entry ranks from the exact WTA week while preserving the ITF order."""
+    def country_key(country):
+        country = str(country or "").strip().upper()
+        return {"GRC": "GRE", "PRT": "POR"}.get(country, country)
+
+    def name_key(name, country):
+        country = country_key(country)
+        name = normalized_name(name)
+        return (name, country) if name and re.fullmatch(r"[A-Z]{3}", country) else None
+
+    by_id, by_name = {}, {}
+    for row in rankings:
+        rank = row.get("Rank")
+        if not isinstance(rank, int) or rank <= 0:
+            continue
+        if player_id := row.get("Id"):
+            by_id[str(player_id)] = rank
+        for key in {name_key(row.get(field), row.get("Country")) for field in ("Player", "OfficialPlayer")}:
+            if key:
+                by_name[key] = None if key in by_name else rank
+
+    singles = [p for p in players if p.get("name") and not p["name"].startswith("(")]
+    keys = [name_key(player["name"], player.get("country")) for player in singles]
+    counts = Counter(keys)
+    for player, key in zip(singles, keys, strict=True):
+        player_id = player.get("player_id")
+        identity = PLAYER_IDENTITY_INDEX.resolve("itf", player_id=player_id) if player_id else None
+        if identity is None and key and counts[key] == 1:
+            name, country = key
+            matches = [record for record in PLAYER_IDENTITY_INDEX.name_candidates.get(name, ())
+                       if not record.country or country_key(record.country) == country]
+            if len(matches) > 1:
+                continue
+            if matches:
+                identity = matches[0]
+        wta_ids = identity.source_ids("wta") if identity else ()
+        rank = next((by_id[wta_id] for wta_id in wta_ids if wta_id in by_id), None)
+        if not wta_ids and counts[key] == 1:
+            rank = by_name.get(key)
+        if rank:
+            code = player.get("entry")
+            player["rank"] = f"{code} ({rank})" if code else str(rank)
+
+
 def parse_itf_entry_list(itf_entries):
     """Parse raw ITF acceptance list classifications into a sorted player list."""
     players = []
@@ -234,6 +289,8 @@ def parse_itf_entry_list(itf_entries):
                 itf_rank = p_node.get("itfBTRank")
             wtn = p_node.get("worldRating", "")
             wta_rank = str(wta).strip() if wta is not None else ""
+            if not _WTA_ENTRY_RANK.fullmatch(wta_rank):
+                wta_rank = ""
             itf_rank_text = str(itf_rank).strip() if itf_rank is not None else ""
             entry_wtn = str(wtn).strip() if wtn is not None else ""
             profile_link = str(p_node.get("profileLink") or "").strip()

@@ -154,6 +154,8 @@ export async function schedulePlayers(db, days, singles, doubles) {
         SELECT r.*, coalesce(i.player_key, (SELECT CASE WHEN count(*)=1 THEN min(player_key) END FROM (
             SELECT DISTINCT a.player_key FROM wtarg_player_aliases a JOIN wtarg_players p USING (player_key)
             WHERE a.normalized_alias=r.name AND (p.country='' OR r.country='' OR p.country=r.country)
+                AND (a.player_key NOT GLOB 'itf:*' OR EXISTS (SELECT 1 FROM wtarg_player_ids id
+                    WHERE id.player_key=a.player_key AND id.source='itf' AND id.is_primary=1))
         ))) AS player_key
         FROM requested r LEFT JOIN wtarg_player_ids i ON i.source=r.source AND i.source_id=r.id
     )

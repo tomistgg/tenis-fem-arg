@@ -4295,6 +4295,149 @@ async function liveDrawResponse(request, env, headers, route, ctx) {
   return response;
 }
 
+// tournament-strength.mjs
+var levels = /* @__PURE__ */ new Set(["WTA 125", "WTA 250", "WTA 500", "WTA 1000", "Grand Slam", "WTA Finals", "Finals"]);
+var decoder = new TextDecoder("utf-8", { fatal: true });
+function strengthNameKey(name) {
+  if (name.includes("\xC3") && [...name].every((character) => character.charCodeAt(0) <= 255)) {
+    try {
+      name = decoder.decode(Uint8Array.from(name, (character) => character.charCodeAt(0)));
+    } catch {
+    }
+  }
+  return name.normalize("NFKD").replace(/\p{M}/gu, "").toUpperCase().replace(/\s+/gu, " ").trim();
+}
+function strengthRankingWeek(startDate, draw, weeks) {
+  const deadline = monday(draw === "Q" ? addDays(startDate, -1) : startDate);
+  return weeks.reduce((best, week) => week <= deadline && week > best ? week : best, "");
+}
+function roster(matches, draw) {
+  const participants = /* @__PURE__ */ new Set(), played = /* @__PURE__ */ new Set();
+  for (const match of matches) {
+    if (match.DrawMatchType !== "S" || match.DrawLevelType !== (draw === "Q" ? "Q" : "M")) continue;
+    const started = Boolean(match.ResultString?.trim()) || ["F", "L"].includes(match.MatchState?.trim().toUpperCase());
+    for (const side of ["A", "B"]) {
+      const last = match["PlayerNameLast" + side];
+      if (!last) continue;
+      const name = `${match["PlayerNameFirst" + side] || ""} ${last}`.trim();
+      participants.add(name);
+      if (started) played.add(name);
+    }
+  }
+  return { players: [...participants].sort(), participantsLocked: participants.size > 0 && participants.size === played.size };
+}
+function tenths(value) {
+  if (value % 1 === 0.25) return Math.floor(value) + 0.2;
+  if (value % 1 === 0.75) return Math.floor(value) + 0.8;
+  return Number(value.toFixed(1));
+}
+function average(values, logarithmic) {
+  if (!values.length) return 0;
+  const total = values.reduce((sum, value) => sum + (logarithmic ? Math.log(value) : 1 / value), 0);
+  return tenths(logarithmic ? Math.exp(total / values.length) : values.length / total);
+}
+function calculateTournamentStrength({
+  edition: edition2,
+  draw,
+  today: today2,
+  matches,
+  rankingWeeks,
+  entries: entries2,
+  officialRoster,
+  verifiedPlayers
+}) {
+  const finals = edition2.level === "WTA Finals" || edition2.level === "Finals";
+  if (!levels.has(edition2.level) || edition2.name.trim().toUpperCase() === "UNITED CUP" || draw !== "MD" && (draw !== "Q" || finals)) return { status: "excluded" };
+  const { players, participantsLocked } = verifiedPlayers ? { players: verifiedPlayers.map((player2) => player2.name), participantsLocked: true } : roster(matches, draw);
+  const hasSinglesFinal = matches.some((match) => match.DrawMatchType === "S" && match.DrawLevelType === "M" && match.RoundID === "F" && match.MatchState === "F" && match.PlayerNameLastA && match.PlayerNameLastB);
+  const drawComplete = draw === "Q" ? today2 > edition2.startDate : hasSinglesFinal;
+  const rankingWeek = strengthRankingWeek(edition2.startDate, draw, Object.keys(rankingWeeks));
+  const result = { status: "pending", drawComplete, participantsLocked: false, players, rankingWeek };
+  if (!drawComplete || !participantsLocked || draw === "MD" && players.length < (finals ? 8 : 20) || edition2.endDate && today2 <= edition2.endDate) return result;
+  if (!verifiedPlayers) {
+    if (!Array.isArray(officialRoster)) return { ...result, status: "roster-unavailable" };
+    const expected = new Set(officialRoster.map(strengthNameKey));
+    if (expected.size !== players.length || players.some((name) => !expected.has(strengthNameKey(name)))) return result;
+  }
+  const rows = rankingWeeks[rankingWeek];
+  if (!rows?.length) return { ...result, status: "ranking-unavailable" };
+  const ranks = /* @__PURE__ */ new Map(), ids = /* @__PURE__ */ new Map(), wtn = /* @__PURE__ */ new Map();
+  const shortName = (key) => key.split(" ").slice(0, 2).join(" ");
+  for (const { name, rank, id } of rows) {
+    const key = strengthNameKey(name);
+    if (id) ids.set(String(id), rank);
+    ranks.set(key, rank);
+    const short = shortName(key);
+    if (!ranks.has(short)) ranks.set(short, rank);
+  }
+  const haveEntries = Array.isArray(entries2);
+  for (const entry of haveEntries ? entries2 : []) {
+    const value = Number(entry.wtn);
+    if (Number.isFinite(value) && value > 0 && entry.type === "QUAL" === (draw === "Q")) {
+      wtn.set(strengthNameKey(entry.name), value);
+    }
+  }
+  const keys = players.map(strengthNameKey);
+  const rankings2 = keys.map((key, index) => ids.get(verifiedPlayers?.[index]?.id) ?? ranks.get(key) ?? ranks.get(shortName(key)) ?? 2e3).sort((a, b) => a - b);
+  if (rankings2.every((rank) => rank === 2e3)) return { ...result, status: "ranking-unavailable" };
+  const wtValues = keys.map((key) => wtn.get(key)).filter((value) => value !== void 0);
+  const padded = wtValues.concat(Array(players.length - wtValues.length).fill(30));
+  return {
+    ...result,
+    status: "complete",
+    participantsLocked: true,
+    playerCount: players.length,
+    rankings: rankings2,
+    hm: average(rankings2, false),
+    gm: average(rankings2, true),
+    wtnPlayerCount: haveEntries ? wtValues.length : null,
+    wtn_hm: haveEntries ? average(wtValues, false) : null,
+    wtn_gm: haveEntries ? average(padded, true) : null
+  };
+}
+function verifiedResultRoster(edition2, draw, matches, bracket) {
+  const finals = edition2.level === "WTA Finals" || edition2.level === "Finals";
+  const rows = matches.filter((match) => match.DrawMatchType === "S" && match.DrawLevelType === (draw === "Q" ? "Q" : "M") && match.PlayerNameLastA && match.PlayerNameLastB);
+  if (draw === "MD" && rows.filter((row) => row.RoundID === "F" && row.MatchState === "F").length !== 1) return null;
+  const players = /* @__PURE__ */ new Map();
+  for (const row of rows) {
+    for (const side of ["A", "B"]) {
+      const name = `${row[`PlayerNameFirst${side}`] || ""} ${row[`PlayerNameLast${side}`]}`.trim();
+      const id = String(row[`PlayerID${side}`] || "");
+      const key = id && id !== "0" ? id : strengthNameKey(name);
+      if (!players.has(key)) players.set(key, { name, id });
+    }
+  }
+  const count = players.size;
+  if (!finals && bracket?.complete && !bracket.qualifiers?.length && bracket.players?.length && bracket.players.length + (bracket.byes?.length || 0) === bracket.draw_size) {
+    const roster2 = new Map(bracket.players.map((player2) => {
+      const id = String(player2.wta_id || "");
+      const [last, given] = player2.name.split(", ");
+      return [id, players.get(id) || { name: given ? `${given} ${last}` : last, id }];
+    }));
+    if (!roster2.has("") && !roster2.has("0") && roster2.size === bracket.players.length && [...players.keys()].every((id) => roster2.has(id))) return [...roster2.values()];
+  }
+  if (!rows.length || rows.some((row) => row.MatchState !== "F" && !/\d\s*-\s*\d/.test(row.ScoreString || "")) || new Set(rows.map((row) => row.MatchID).filter(Boolean)).size !== rows.length) return null;
+  const names = [...players.values()].map(({ name }) => ({ name }));
+  if (finals) return count >= 8 && count <= 10 && rows.length >= 15 ? names : null;
+  const drawSize = Number(edition2.drawSize);
+  if (edition2.level === "Grand Slam" && count !== 128) return null;
+  if (draw === "MD" && (count < 20 || (drawSize ? count < drawSize : rows.length !== count - 1))) return null;
+  return names;
+}
+function calculateWtnTournamentScore(values, unfilledPositions) {
+  if (!values.length || !Number.isSafeInteger(unfilledPositions) || unfilledPositions < 0 || values.some((value) => value !== null && (!Number.isFinite(value) || value <= 0 || value > 40))) return null;
+  const wtnPlayerCount = values.filter((value) => value !== null).length;
+  const logSum = values.reduce((sum, value) => sum + Math.log(value ?? 30), 0);
+  return {
+    wtn_gm: unfilledPositions ? null : Number(Math.exp(logSum / values.length).toFixed(4)),
+    playerCount: values.length,
+    wtnPlayerCount,
+    unfilledPositions,
+    status: !unfilledPositions && wtnPlayerCount === values.length ? "complete" : "pending"
+  };
+}
+
 // itf-calendar-entries.mjs
 var DAY9 = 864e5;
 var HOUR4 = 36e5;
@@ -4400,6 +4543,72 @@ function calendarChanges(previous, current, day6) {
 }
 var mainCodes = /* @__PURE__ */ new Set(["MDA", "DA", "CA", "JR", "JA", "JE", "SE", "WC"]);
 var months = "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split(" ");
+var wtaRank = /^[1-9]\d*$/;
+var acceptanceRank = /^(?:[1-9]\d*|[A-Z]+ \([1-9]\d*\))$/;
+var entryCountry = (country2) => ({ GRC: "GRE", PRT: "POR" })[country2] || country2;
+function missingEntryRankingWeek(model) {
+  if (model.entry_rank_date || !date3(model.startDate) || !Array.isArray(model.players) || !model.players.some((player2) => player2.player_id) || model.players.some((player2) => acceptanceRank.test(player2.rank))) return "";
+  return addDays(monday(model.startDate), -21);
+}
+function entryNameKey({ name, country: country2 }) {
+  const code = entryCountry(country2);
+  return typeof name === "string" && name && /^[A-Z]{3}$/.test(code) ? code + ":" + strengthNameKey(name) : "";
+}
+async function itfEntryRankingIds(db, players) {
+  const requested = [...new Map(players.filter((player2) => player2.player_id).map((player2) => [
+    player2.player_id,
+    {
+      id: player2.player_id,
+      country: entryCountry(player2.country),
+      name: strengthNameKey(player2.name).toLowerCase()
+    }
+  ])).values()];
+  const { results } = await db.prepare(`WITH requested AS (
+        SELECT json_extract(value,'$.id') AS id, json_extract(value,'$.country') AS country,
+            json_extract(value,'$.name') AS name FROM json_each(?)
+    ), identities AS (
+        SELECT r.id, coalesce(i.player_key, (SELECT CASE count(DISTINCT a.player_key)
+            WHEN 0 THEN NULL WHEN 1 THEN min(a.player_key) ELSE '' END
+            FROM wtarg_player_aliases a JOIN wtarg_players p USING (player_key)
+            WHERE a.normalized_alias=r.name AND length(r.country)=3
+                AND (p.country='' OR CASE p.country WHEN 'GRC' THEN 'GRE' WHEN 'PRT' THEN 'POR' ELSE p.country END=r.country)
+                AND (a.player_key NOT GLOB 'itf:*' OR EXISTS (SELECT 1 FROM wtarg_player_ids id
+                    WHERE id.player_key=a.player_key AND id.source='itf' AND id.is_primary=1))
+        )) AS player_key
+        FROM requested r LEFT JOIN wtarg_player_ids i ON i.source='itf' AND i.source_id=r.id
+    )
+    SELECT i.id, w.source_id AS wta_id,
+        CASE WHEN json_type(p.profile_json,'$.additional_wta_ids')='array'
+            THEN json_extract(p.profile_json,'$.additional_wta_ids') ELSE '[]' END AS additional_wta_ids
+    FROM identities i LEFT JOIN wtarg_players p ON p.player_key=i.player_key
+    LEFT JOIN wtarg_player_ids w INDEXED BY wtarg_player_primary_id
+        ON w.player_key=i.player_key AND w.source='wta' AND w.is_primary=1
+    WHERE w.source_id IS NOT NULL OR i.player_key=''`).bind(JSON.stringify(requested)).all();
+  return new Map(results.map(({ id, wta_id, additional_wta_ids }) => [id, wta_id ? [wta_id, ...JSON.parse(additional_wta_ids)] : []]));
+}
+function deadlineRankingIndex({ date: date4, rows }) {
+  const byId = /* @__PURE__ */ new Map(), byName = /* @__PURE__ */ new Map();
+  for (const row of rows) {
+    if (!Number.isSafeInteger(row.rank) || row.rank <= 0) continue;
+    byId.set(String(row.id), row.rank);
+    const key = entryNameKey(row);
+    if (key) byName.set(key, byName.has(key) ? null : row.rank);
+  }
+  return { date: date4, byId, byName };
+}
+function applyDeadlineRanks(model, ranking, ids) {
+  const names = /* @__PURE__ */ new Map();
+  for (const player2 of model.players) {
+    const key = entryNameKey(player2);
+    if (player2.player_id && key) names.set(key, names.has(key) ? null : player2.player_id);
+  }
+  model.entry_rank_date = ranking.date;
+  for (const player2 of model.players) {
+    if (!player2.player_id) continue;
+    const linked = ids.get(player2.player_id), key = entryNameKey(player2);
+    player2.wta_entry_rank = (linked ? linked.map((id) => ranking.byId.get(id)).find((rank) => rank !== void 0) : names.get(key) === player2.player_id ? ranking.byName.get(key) : null) ?? void 0;
+  }
+}
 function withdrawalDate(information) {
   const match = /\b(\d{1,2})\s+([A-Za-z]{3})\s+(\d{4})\b/.exec(information || "");
   if (!match) return "";
@@ -4449,7 +4658,8 @@ function normalizeItfAcceptance(data, event, previous, day6) {
       if (!/^\d{1,15}$/.test(player_id) || !name) throw new Error("ITF entry is missing its player identity.");
       const wtn = text2(player2.worldRating, 12) || "-";
       const itfRank = text2(player2.itfWorldTennisRanking || player2.itfBTRank, 12);
-      const ranking = text2(player2.atpWtaRank, 12);
+      const reportedRank = text2(player2.atpWtaRank, 12);
+      const ranking = wtaRank.test(reportedRank) ? reportedRank : "";
       const rank = ranking || (itfRank ? `ITF ${itfRank}` : wtn === "-" ? "-" : `WTN ${wtn}`);
       if (code === "W") {
         const observed = withdrawalDate(entry.information);
@@ -4624,7 +4834,15 @@ async function advanceEntries(db, fetcher, job, slot, now, env, attempts) {
   try {
     const data = retryInBrowser && env.ITF_BROWSER ? await browserTournamentData(env.ITF_BROWSER, "GetAcceptanceList", parameters, now, attempts) : await providerJson(db, fetcher, now, "GetAcceptanceList", parameters);
     const accepted = normalizeItfAcceptance(data, event, await snapshot(db, ITF_LIVE_ENTRIES, event.key), slot.day);
-    const week = await readSeedingWeek(env, monday(event.startDate), slot.day).catch(() => null);
+    const entryWeek = missingEntryRankingWeek(accepted);
+    const [week, deadline] = await Promise.all([
+      readSeedingWeek(env, monday(event.startDate), slot.day).catch(() => null),
+      entryWeek ? readRankingWeek(env, entryWeek).catch(() => null) : null
+    ]);
+    if (deadline) {
+      const ids = await itfEntryRankingIds(db, accepted.players).catch(() => null);
+      if (ids) applyDeadlineRanks(accepted, deadlineRankingIndex(deadline), ids);
+    }
     if (week) {
       const ids = await wtaIdsForItfPlayers(db, accepted.players.map((player2) => player2.player_id)).catch(() => null);
       if (ids) {
@@ -4712,9 +4930,28 @@ async function itfCalendarEntriesResponse(request, env, headers) {
   if (calendar) return Response.json({ snapshot: await snapshot(db, ITF_LIVE_CALENDAR) }, { headers });
   const { results } = await db.prepare("SELECT payload_json,fetched_at FROM wta_snapshots WHERE kind=? AND expires_at>? LIMIT 96").bind(ITF_LIVE_ENTRIES, Date.now()).all();
   const saved_at = results.map((row) => row.fetched_at).sort().at(-1);
+  const models = results.map((row) => ({ ...JSON.parse(row.payload_json), fetched_at: row.fetched_at }));
+  const pending = models.map((model) => [model, missingEntryRankingWeek(model)]).filter(([, week]) => week);
+  const rankings2 = new Map(await Promise.all([...new Set(pending.map(([, week]) => week))].map(async (week) => {
+    const snapshot3 = await readRankingWeek(env, week).catch(() => null);
+    return [week, snapshot3 && deadlineRankingIndex(snapshot3)];
+  })));
+  const ready = pending.filter(([, week]) => rankings2.get(week));
+  if (ready.length) {
+    const ids = await itfEntryRankingIds(db, ready.flatMap(([model]) => model.players)).catch(() => null);
+    if (ids) for (const [model, week] of ready) applyDeadlineRanks(model, rankings2.get(week), ids);
+  }
+  for (const model of models) {
+    for (const player2 of Array.isArray(model.players) ? model.players : []) {
+      if (model.entry_rank_date && player2.wta_entry_rank) {
+        player2.rank = player2.entry ? `${player2.entry} (${player2.wta_entry_rank})` : String(player2.wta_entry_rank);
+      }
+      delete player2.wta_entry_rank;
+    }
+  }
   return Response.json({ snapshot: {
     schema_version: 1,
-    models: results.map((row) => ({ ...JSON.parse(row.payload_json), fetched_at: row.fetched_at })),
+    models,
     saved_at: saved_at || ""
   } }, { headers });
 }
@@ -5005,149 +5242,6 @@ async function bjkcSourceResponse(env, headers) {
   const saved_at = results.map((row) => row.fetched_at).sort().at(-1);
   const ties = results.flatMap((row) => JSON.parse(row.payload_json));
   return Response.json({ snapshot: saved_at ? { schema_version: 1, saved_at, ties } : null }, { headers });
-}
-
-// tournament-strength.mjs
-var levels = /* @__PURE__ */ new Set(["WTA 125", "WTA 250", "WTA 500", "WTA 1000", "Grand Slam", "WTA Finals", "Finals"]);
-var decoder = new TextDecoder("utf-8", { fatal: true });
-function strengthNameKey(name) {
-  if (name.includes("\xC3") && [...name].every((character) => character.charCodeAt(0) <= 255)) {
-    try {
-      name = decoder.decode(Uint8Array.from(name, (character) => character.charCodeAt(0)));
-    } catch {
-    }
-  }
-  return name.normalize("NFKD").replace(/\p{M}/gu, "").toUpperCase().replace(/\s+/gu, " ").trim();
-}
-function strengthRankingWeek(startDate, draw, weeks) {
-  const deadline = monday(draw === "Q" ? addDays(startDate, -1) : startDate);
-  return weeks.reduce((best, week) => week <= deadline && week > best ? week : best, "");
-}
-function roster(matches, draw) {
-  const participants = /* @__PURE__ */ new Set(), played = /* @__PURE__ */ new Set();
-  for (const match of matches) {
-    if (match.DrawMatchType !== "S" || match.DrawLevelType !== (draw === "Q" ? "Q" : "M")) continue;
-    const started = Boolean(match.ResultString?.trim()) || ["F", "L"].includes(match.MatchState?.trim().toUpperCase());
-    for (const side of ["A", "B"]) {
-      const last = match["PlayerNameLast" + side];
-      if (!last) continue;
-      const name = `${match["PlayerNameFirst" + side] || ""} ${last}`.trim();
-      participants.add(name);
-      if (started) played.add(name);
-    }
-  }
-  return { players: [...participants].sort(), participantsLocked: participants.size > 0 && participants.size === played.size };
-}
-function tenths(value) {
-  if (value % 1 === 0.25) return Math.floor(value) + 0.2;
-  if (value % 1 === 0.75) return Math.floor(value) + 0.8;
-  return Number(value.toFixed(1));
-}
-function average(values, logarithmic) {
-  if (!values.length) return 0;
-  const total = values.reduce((sum, value) => sum + (logarithmic ? Math.log(value) : 1 / value), 0);
-  return tenths(logarithmic ? Math.exp(total / values.length) : values.length / total);
-}
-function calculateTournamentStrength({
-  edition: edition2,
-  draw,
-  today: today2,
-  matches,
-  rankingWeeks,
-  entries: entries2,
-  officialRoster,
-  verifiedPlayers
-}) {
-  const finals = edition2.level === "WTA Finals" || edition2.level === "Finals";
-  if (!levels.has(edition2.level) || edition2.name.trim().toUpperCase() === "UNITED CUP" || draw !== "MD" && (draw !== "Q" || finals)) return { status: "excluded" };
-  const { players, participantsLocked } = verifiedPlayers ? { players: verifiedPlayers.map((player2) => player2.name), participantsLocked: true } : roster(matches, draw);
-  const hasSinglesFinal = matches.some((match) => match.DrawMatchType === "S" && match.DrawLevelType === "M" && match.RoundID === "F" && match.MatchState === "F" && match.PlayerNameLastA && match.PlayerNameLastB);
-  const drawComplete = draw === "Q" ? today2 > edition2.startDate : hasSinglesFinal;
-  const rankingWeek = strengthRankingWeek(edition2.startDate, draw, Object.keys(rankingWeeks));
-  const result = { status: "pending", drawComplete, participantsLocked: false, players, rankingWeek };
-  if (!drawComplete || !participantsLocked || draw === "MD" && players.length < (finals ? 8 : 20) || edition2.endDate && today2 <= edition2.endDate) return result;
-  if (!verifiedPlayers) {
-    if (!Array.isArray(officialRoster)) return { ...result, status: "roster-unavailable" };
-    const expected = new Set(officialRoster.map(strengthNameKey));
-    if (expected.size !== players.length || players.some((name) => !expected.has(strengthNameKey(name)))) return result;
-  }
-  const rows = rankingWeeks[rankingWeek];
-  if (!rows?.length) return { ...result, status: "ranking-unavailable" };
-  const ranks = /* @__PURE__ */ new Map(), ids = /* @__PURE__ */ new Map(), wtn = /* @__PURE__ */ new Map();
-  const shortName = (key) => key.split(" ").slice(0, 2).join(" ");
-  for (const { name, rank, id } of rows) {
-    const key = strengthNameKey(name);
-    if (id) ids.set(String(id), rank);
-    ranks.set(key, rank);
-    const short = shortName(key);
-    if (!ranks.has(short)) ranks.set(short, rank);
-  }
-  const haveEntries = Array.isArray(entries2);
-  for (const entry of haveEntries ? entries2 : []) {
-    const value = Number(entry.wtn);
-    if (Number.isFinite(value) && value > 0 && entry.type === "QUAL" === (draw === "Q")) {
-      wtn.set(strengthNameKey(entry.name), value);
-    }
-  }
-  const keys = players.map(strengthNameKey);
-  const rankings2 = keys.map((key, index) => ids.get(verifiedPlayers?.[index]?.id) ?? ranks.get(key) ?? ranks.get(shortName(key)) ?? 2e3).sort((a, b) => a - b);
-  if (rankings2.every((rank) => rank === 2e3)) return { ...result, status: "ranking-unavailable" };
-  const wtValues = keys.map((key) => wtn.get(key)).filter((value) => value !== void 0);
-  const padded = wtValues.concat(Array(players.length - wtValues.length).fill(30));
-  return {
-    ...result,
-    status: "complete",
-    participantsLocked: true,
-    playerCount: players.length,
-    rankings: rankings2,
-    hm: average(rankings2, false),
-    gm: average(rankings2, true),
-    wtnPlayerCount: haveEntries ? wtValues.length : null,
-    wtn_hm: haveEntries ? average(wtValues, false) : null,
-    wtn_gm: haveEntries ? average(padded, true) : null
-  };
-}
-function verifiedResultRoster(edition2, draw, matches, bracket) {
-  const finals = edition2.level === "WTA Finals" || edition2.level === "Finals";
-  const rows = matches.filter((match) => match.DrawMatchType === "S" && match.DrawLevelType === (draw === "Q" ? "Q" : "M") && match.PlayerNameLastA && match.PlayerNameLastB);
-  if (draw === "MD" && rows.filter((row) => row.RoundID === "F" && row.MatchState === "F").length !== 1) return null;
-  const players = /* @__PURE__ */ new Map();
-  for (const row of rows) {
-    for (const side of ["A", "B"]) {
-      const name = `${row[`PlayerNameFirst${side}`] || ""} ${row[`PlayerNameLast${side}`]}`.trim();
-      const id = String(row[`PlayerID${side}`] || "");
-      const key = id && id !== "0" ? id : strengthNameKey(name);
-      if (!players.has(key)) players.set(key, { name, id });
-    }
-  }
-  const count = players.size;
-  if (!finals && bracket?.complete && !bracket.qualifiers?.length && bracket.players?.length && bracket.players.length + (bracket.byes?.length || 0) === bracket.draw_size) {
-    const roster2 = new Map(bracket.players.map((player2) => {
-      const id = String(player2.wta_id || "");
-      const [last, given] = player2.name.split(", ");
-      return [id, players.get(id) || { name: given ? `${given} ${last}` : last, id }];
-    }));
-    if (!roster2.has("") && !roster2.has("0") && roster2.size === bracket.players.length && [...players.keys()].every((id) => roster2.has(id))) return [...roster2.values()];
-  }
-  if (!rows.length || rows.some((row) => row.MatchState !== "F" && !/\d\s*-\s*\d/.test(row.ScoreString || "")) || new Set(rows.map((row) => row.MatchID).filter(Boolean)).size !== rows.length) return null;
-  const names = [...players.values()].map(({ name }) => ({ name }));
-  if (finals) return count >= 8 && count <= 10 && rows.length >= 15 ? names : null;
-  const drawSize = Number(edition2.drawSize);
-  if (edition2.level === "Grand Slam" && count !== 128) return null;
-  if (draw === "MD" && (count < 20 || (drawSize ? count < drawSize : rows.length !== count - 1))) return null;
-  return names;
-}
-function calculateWtnTournamentScore(values, unfilledPositions) {
-  if (!values.length || !Number.isSafeInteger(unfilledPositions) || unfilledPositions < 0 || values.some((value) => value !== null && (!Number.isFinite(value) || value <= 0 || value > 40))) return null;
-  const wtnPlayerCount = values.filter((value) => value !== null).length;
-  const logSum = values.reduce((sum, value) => sum + Math.log(value ?? 30), 0);
-  return {
-    wtn_gm: unfilledPositions ? null : Number(Math.exp(logSum / values.length).toFixed(4)),
-    playerCount: values.length,
-    wtnPlayerCount,
-    unfilledPositions,
-    status: !unfilledPositions && wtnPlayerCount === values.length ? "complete" : "pending"
-  };
 }
 
 // tournament-strength-store.mjs
@@ -5501,22 +5595,24 @@ async function wtargDataResponse(request, env, headers = {}, ctx) {
   if (!env.ENTRY_LISTS_DB) return json3({ error: "WTARG data is not available yet." }, 503);
   try {
     if (route.liveDraw) return await liveDrawResponse(request, env, headers, route.liveDraw, ctx);
-    if (route.itfCalendarEntries) return await itfCalendarEntriesResponse(request, env, headers);
-    if (route.itfProfiles || route.bjkc || route.rankingStrength || route.wtnScores || route.orderOfPlay) {
+    const itfEntries = route.itfCalendarEntries && new URL(request.url).pathname.endsWith("/itf-entries") && itfEntriesEnabled(env);
+    if (route.itfCalendarEntries && !itfEntries) return await itfCalendarEntriesResponse(request, env, headers);
+    if (itfEntries || route.itfProfiles || route.bjkc || route.rankingStrength || route.wtnScores || route.orderOfPlay) {
       const cache = globalThis.caches?.default;
       const { origin, pathname } = new URL(request.url);
       const key = new Request(origin + pathname);
       const cached = await cache?.match(key).catch(() => void 0);
       if (cached) return new Response(cached.body, { headers: { ...headers, "Content-Type": "application/json" } });
       let response;
-      if (route.orderOfPlay) {
+      if (itfEntries) response = await itfCalendarEntriesResponse(request, env, headers);
+      else if (route.orderOfPlay) {
         const schedule = route.itfOrderOfPlay ? await readItfOrderOfPlay(env.ENTRY_LISTS_DB, route.itfOrderOfPlay) : await readOrderOfPlay(env.ENTRY_LISTS_DB);
         response = json3(schedule, schedule.snapshot ? 200 : 404);
       } else if (route.wtnScores) response = await wtnScoreResponse(env, route.wtnScores, headers);
       else if (route.rankingStrength) response = await rankingStrengthResponse(env.ENTRY_LISTS_DB, route.rankingStrength, headers);
       else response = await (route.itfProfiles ? itfProfileResponse : bjkcSourceResponse)(env, headers);
       if (response.ok && cache && ctx) ctx.waitUntil(cache.put(key, new Response(response.clone().body, {
-        headers: { "Content-Type": "application/json", "Cache-Control": "public, max-age=120" }
+        headers: { "Content-Type": "application/json", "Cache-Control": `public, max-age=${itfEntries ? 300 : 120}` }
       })).catch(() => {
       }));
       return response;
@@ -7322,6 +7418,8 @@ async function schedulePlayers(db, days, singles, doubles) {
         SELECT r.*, coalesce(i.player_key, (SELECT CASE WHEN count(*)=1 THEN min(player_key) END FROM (
             SELECT DISTINCT a.player_key FROM wtarg_player_aliases a JOIN wtarg_players p USING (player_key)
             WHERE a.normalized_alias=r.name AND (p.country='' OR r.country='' OR p.country=r.country)
+                AND (a.player_key NOT GLOB 'itf:*' OR EXISTS (SELECT 1 FROM wtarg_player_ids id
+                    WHERE id.player_key=a.player_key AND id.source='itf' AND id.is_primary=1))
         ))) AS player_key
         FROM requested r LEFT JOIN wtarg_player_ids i ON i.source=r.source AND i.source_id=r.id
     )

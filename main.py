@@ -78,11 +78,13 @@ from entry_withdrawals import (
 )
 from itf import (
     _load_itf_event_filters_cache,
+    apply_itf_deadline_ranks,
     get_draws_itf_tournament_list,
     get_dynamic_itf_calendar,
     get_full_itf_calendar,
     get_itf_level,
     get_itf_players,
+    itf_entries_need_deadline_ranks,
     parse_itf_entry_list,
     read_cloudflare_itf_entries,
     refresh_cloudflare_itf_calendar,
@@ -1674,6 +1676,10 @@ def process_tournaments(
 
                 _canonicalize_player_names(tourney_players_list, source="itf", names_only=True)
                 tourney_players_list = _remove_duplicate_entry_players(tourney_players_list, key, t_name)
+                if itf_entries_need_deadline_ranks(tourney_players_list):
+                    event_week = get_previous_monday(start_date_str) or week_monday
+                    deadline_week = get_monday_offset(event_week, 3)
+                    apply_itf_deadline_ranks(tourney_players_list, _load_wta_csv().get(deadline_week, []))
 
                 if fresh_players or tourney_players_list != cached_players:
                     entry_cache[key] = tourney_players_list

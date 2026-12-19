@@ -523,12 +523,16 @@ The active configuration/manual files remain Git-authored. Replacing their saved
 `WTARG_AUTHORED_REVISION` to match the explicitly approved Git revision. Normal collection cannot
 approve its own authored changes.
 
-The identity registry contains both authored corrections and automatic discoveries. A changed Git
-registry requires a reviewed patch against the accepted source and registry hashes. Commit the plan
-under `cloudflare/identity-patches/` alongside the registry change. Use `updates` for full replacement
-records with the exact existing name and before hash, and `additions` for new full canonical records.
-The patch supports up to 100 changes in total and preserves stable keys, unmentioned identities and
-ranking/match references. Alias/provider-ID removals require a separate reviewed migration.
+The identity registry contains both authored corrections and automatic discoveries. Commit a reviewed
+patch under `cloudflare/identity-patches/` alongside registry changes. Use `updates` for full records
+with the exact previous name and hash and `additions` for new records. Version 1 pins the accepted
+source and registry hashes. Version 2 pins the accepted registry and the proposed Git registry hashes,
+so updates to other checkpoint files can continue while the patch awaits approval. Scheduled collection
+uses the previously approved registry until the dedicated patch run accepts the proposed Git revision.
+
+A version 2 update can include `mergeFrom` with the exact previous name and hash of an ITF-only
+duplicate. The WTA record retains both provider IDs and every previous name. Publication moves the ITF
+ID and updates normalized references while retaining previous database records used by historical data.
 
 After approving the exact `main` revision with `WTARG_AUTHORED_REVISION`, manually dispatch **Collect
 Cloudflare Data** with `identity_patch` set to the plan's file name without `.json`. The workflow

@@ -3,10 +3,9 @@
 An identity patch adds or replaces at most 100 full records against the accepted registry/source
 hashes. ``canonicalName`` identifies the exact current ``display_name`` for a replacement, and
 ``record_sha256`` computes each sorted-key compact JSON before hash.
-The patch pins its reviewed Git revision. Backend WTARG_AUTHORED_REVISION approval remains required;
-this helper never authorizes a deployment, deletes an identity, or replaces discovered records.
-Existing normalized aliases and provider IDs must remain represented. Their removal requires a
-separately reviewed identity migration; it is never silently accepted by this correction path.
+The patch pins its reviewed Git revision. Backend WTARG_AUTHORED_REVISION approval remains required.
+An explicit merge can retire an ITF-only duplicate after preserving all of its aliases and provider
+IDs on the reviewed WTA record. Other identities and discoveries are retained.
 """
 
 from __future__ import annotations
@@ -48,24 +47,37 @@ def git_identity_hash(revision: str) -> str:
     return hashlib.sha256(result.stdout).hexdigest()
 
 
+def staged_identity_patch(git_hash: str) -> bool:
+    for path in (ROOT / "cloudflare/identity-patches").glob("*.json"):
+        patch = json.loads(path.read_bytes())
+        if patch.get("schemaVersion") == 2 and patch.get("gitRegistrySha256") == git_hash:
+            return True
+    return False
+
+
 def patched_registry(rows: list[dict], patch: dict, *, accepted_source_version: str,
-                     registry_sha256: str, source_revision: str) -> list[dict]:
+                     registry_sha256: str, source_revision: str, git_registry_sha256: str | None = None) -> list[dict]:
     """Return a validated correction without mutating the input or merging by an approximate name."""
     if not all(isinstance(value, str) and HASH.fullmatch(value)
                for value in (accepted_source_version, registry_sha256)):
         raise ValueError("Identity review requires accepted source and registry hashes.")
     required = {"schemaVersion", "expectedSourceVersion", "registrySha256", "sourceRevision", "updates"}
-    if (not isinstance(patch, dict) or set(patch) - {"additions"} != required
-            or type(patch.get("schemaVersion")) is not int or patch.get("schemaVersion") != 1
-            or patch.get("expectedSourceVersion") != accepted_source_version
+    version = patch.get("schemaVersion") if isinstance(patch, dict) else None
+    if version == 2:
+        required = required - {"expectedSourceVersion"} | {"gitRegistrySha256"}
+    if (type(version) is not int or version not in (1, 2) or set(patch) - {"additions"} != required
+            or (version == 1 and patch.get("expectedSourceVersion") != accepted_source_version)
+            or (version == 2 and (not git_registry_sha256 or not HASH.fullmatch(git_registry_sha256)
+                                 or patch.get("gitRegistrySha256") != git_registry_sha256))
             or patch.get("registrySha256") != registry_sha256 or patch.get("sourceRevision") != source_revision
             or not isinstance(source_revision, str) or not REVISION.fullmatch(source_revision)):
         raise ValueError("The reviewed identity patch differs from its accepted source or Git revision.")
     updates = patch["updates"]
     additions = patch.get("additions", [])
     if (not isinstance(updates, list) or not isinstance(additions, list)
-            or not 1 <= len(updates) + len(additions) <= 100):
-        raise ValueError("The reviewed identity patch must contain 1 to 100 updates and additions in total.")
+            or not 1 <= len(updates) + len(additions)
+            + sum(isinstance(update, dict) and "mergeFrom" in update for update in updates) <= 100):
+        raise ValueError("The reviewed identity patch must affect between 1 and 100 records.")
     if len(json.dumps(patch, ensure_ascii=False, allow_nan=False).encode("utf-8")) > MAX_PATCH_BYTES:
         raise ValueError("The reviewed identity patch exceeds its bounded size.")
     schema = Draft202012Validator(json.loads(SCHEMA.read_text(encoding="utf-8")))
@@ -73,9 +85,10 @@ def patched_registry(rows: list[dict], patch: dict, *, accepted_source_version: 
         raise ValueError("The accepted identity registry fails its canonical schema.")
     PlayerIdentityIndex(rows)
     positions = {row["display_name"]: position for position, row in enumerate(rows)}
-    result, seen = copy.deepcopy(rows), set()
+    result, seen, retired = copy.deepcopy(rows), set(), set()
     for update in updates:
-        if not isinstance(update, dict) or set(update) != {"canonicalName", "beforeSha256", "record"}:
+        optional = {"mergeFrom"} if version == 2 else set()
+        if not isinstance(update, dict) or set(update) - optional != {"canonicalName", "beforeSha256", "record"}:
             raise ValueError("Identity updates must be complete, explicit record replacements.")
         name = update["canonicalName"]
         if not isinstance(name, str) or name not in positions or name in seen:
@@ -97,6 +110,24 @@ def patched_registry(rows: list[dict], patch: dict, *, accepted_source_version: 
         if any(not set(before.source_ids(source)) <= set(after.source_ids(source))
                for source in ("wta", "itf", "bjkc")):
             raise ValueError("Removing a provider ID requires a separately reviewed identity migration.")
+        duplicate = update.get("mergeFrom")
+        if "mergeFrom" in update:
+            if not isinstance(duplicate, dict) or set(duplicate) != {"canonicalName", "beforeSha256"}:
+                raise ValueError("A merge requires an exact ITF-only duplicate record.")
+            duplicate_name = duplicate["canonicalName"]
+            if not isinstance(duplicate_name, str) or duplicate_name not in positions or duplicate_name in seen:
+                raise ValueError("A reviewed merge must name a distinct existing record once.")
+            old = rows[positions[duplicate_name]]
+            old_identity = PlayerRecord.from_mapping(old)
+            if (duplicate["beforeSha256"] != record_sha256(old) or not old["itf_id"] or not original["wta_id"]
+                    or old["player_key"] != f'itf:{old["itf_id"]}'
+                    or old["wta_id"] or old["additional_wta_ids"] or old["bjkc_id"] or old["additional_bjkc_ids"]
+                    or old["country"] != replacement["country"] or old["dob"] not in ("", replacement["dob"])
+                    or not set(old_identity.source_ids("itf")) <= set(after.source_ids("itf"))
+                    or not {normalized_name(alias) for alias in old_identity.names()} <= new_names):
+                raise ValueError("A reviewed merge must preserve the exact ITF-only duplicate's identity.")
+            seen.add(duplicate_name)
+            retired.add(positions[duplicate_name])
         if replacement["dob"]:
             date.fromisoformat(replacement["dob"])
         result[position] = copy.deepcopy(replacement)
@@ -105,13 +136,13 @@ def patched_registry(rows: list[dict], patch: dict, *, accepted_source_version: 
     for addition in additions:
         if addition["dob"]:
             date.fromisoformat(addition["dob"])
-    result.extend(copy.deepcopy(additions))
+    result = [row for position, row in enumerate(result) if position not in retired] + copy.deepcopy(additions)
     PlayerIdentityIndex(result)
     return result
 
 
 def apply_identity_patch(target_data_dir: Path, patch: dict, *, accepted_source_version: str,
-                         registry_sha256: str, source_revision: str) -> dict:
+                         registry_sha256: str, source_revision: str, git_registry_sha256: str | None = None) -> dict:
     target = Path(target_data_dir).resolve()
     isolated = (ROOT / "cloudflare/.local/collector-runs").resolve()
     path = (target / REGISTRY).resolve()
@@ -122,7 +153,8 @@ def apply_identity_patch(target_data_dir: Path, patch: dict, *, accepted_source_
         raise ValueError("The isolated identity registry differs from the accepted raw registry.")
     rows = json.loads(original.decode("utf-8-sig"))
     corrected = patched_registry(rows, patch, accepted_source_version=accepted_source_version,
-                                 registry_sha256=registry_sha256, source_revision=source_revision)
+                                 registry_sha256=registry_sha256, source_revision=source_revision,
+                                 git_registry_sha256=git_registry_sha256)
     index = PlayerIdentityIndex(corrected)
     validate_rankings(target, index)
     validate_matches(target, index)
@@ -140,5 +172,8 @@ def apply_identity_patch(target_data_dir: Path, patch: dict, *, accepted_source_
     finally:
         if temporary is not None:
             temporary.unlink(missing_ok=True)
-    return {"updated": len(patch["updates"]), "added": len(patch.get("additions", [])),
+    keys = {row["display_name"]: row["player_key"] for row in rows}
+    merges = {keys[update["mergeFrom"]["canonicalName"]]: update["record"]["player_key"]
+              for update in patch["updates"] if "mergeFrom" in update}
+    return {"updated": len(patch["updates"]), "added": len(patch.get("additions", [])), "merges": merges,
             "registrySha256": hashlib.sha256(body).hexdigest(), "sourceRevision": source_revision}

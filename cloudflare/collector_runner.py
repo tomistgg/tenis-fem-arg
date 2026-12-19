@@ -207,10 +207,10 @@ def reviewed_identity_hash(revision: str) -> str:
     return git_identity_hash(revision)
 
 
-def identity_basis(source: dict, git_hash: str, *, has_patch: bool) -> dict | None:
+def identity_basis(source: dict, git_hash: str, *, has_patch: bool, staged: bool = False) -> dict | None:
     registry = next((item for item in source["files"] if item["name"] == "player_aliases_wta_itf.json"), None)
     expected = source.get("gitIdentityHash") or (registry["rawSha256"] if registry else None)
-    if (not expected or git_hash != expected) and not has_patch:
+    if (not expected or git_hash != expected) and not has_patch and not (expected and staged):
         raise CollectorError("Reviewed Git identity changes require an explicit per-record identity patch.")
     return registry
 
@@ -705,7 +705,11 @@ def collect(*, client: CollectorClient | None = None, pipeline=run_pipeline, ass
 
             summary["reviewed_tournament_metrics"] = apply_reviewed_metrics(work / "authored", work / "data")
         git_identity = reviewed_identity_hash(revision)
-        identity_source = identity_basis(source, git_identity, has_patch=identity_only)
+        from cloudflare.identity_patch import staged_identity_patch
+
+        identity_source = identity_basis(source, git_identity, has_patch=identity_only,
+                                         staged=not identity_only and staged_identity_patch(git_identity))
+        identity_merges = {}
         if identity_patch:
             from cloudflare.identity_patch import MAX_PATCH_BYTES, apply_identity_patch
 
@@ -716,7 +720,9 @@ def collect(*, client: CollectorClient | None = None, pipeline=run_pipeline, ass
             summary["identity_patch"] = apply_identity_patch(
                 work / "data", read_json(identity_patch), accepted_source_version=source["sourceVersion"],
                 registry_sha256=identity_source["rawSha256"], source_revision=revision,
+                git_registry_sha256=git_identity,
             )
+            identity_merges = summary["identity_patch"]["merges"]
         if full_collection:
             observations = independent_profiles(client, saved)
             restore_verified_profiles(work / "data", merge_observations(observations, pending), work)
@@ -755,7 +761,8 @@ def collect(*, client: CollectorClient | None = None, pipeline=run_pipeline, ass
         updated_source, blobs = checkpoint_sources(work / "data", revision, previous=source,
                                                    normalized_at=normalized_at, captured_at=captured,
                                                    external_rankings=True)
-        updated_source["gitIdentityHash"] = git_identity
+        updated_source["gitIdentityHash"] = (git_identity if identity_only else
+                                             source.get("gitIdentityHash") or identity_source["rawSha256"])
         updated_source["matchHistorySince"] = history_since
         if result_retries:
             updated_source[RETRIES_CHECKPOINT_KEY] = result_retries
@@ -796,7 +803,9 @@ def collect(*, client: CollectorClient | None = None, pipeline=run_pipeline, ass
         heartbeat.check()
         after_model = normalized_model(work / "data", work / "models/after", normalized_at,
                                        calendar_positions=calendar_positions, catalog_row_keys=catalog_row_keys)
-        updated_source["canonicalKeyOverrides"] = reconcile_canonical_keys(before_model, after_model, prior_keys)
+        updated_source["canonicalKeyOverrides"] = reconcile_canonical_keys(
+            before_model, after_model, prior_keys, reviewed_merges=identity_merges,
+        )
         retained = read_tournament_source_baselines(client, before_model, after_model)
         if retained:
             prior_history = restore_tournament_source_baselines(before_model, after_model, retained, prior_history)

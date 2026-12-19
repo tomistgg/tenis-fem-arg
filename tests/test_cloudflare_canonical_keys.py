@@ -157,6 +157,18 @@ def test_merged_provider_ids_fail_without_changing_after_model(tmp_path):
     assert after.read_bytes() == unchanged
 
 
+def test_reviewed_itf_merge_preserves_the_existing_wta_key(tmp_path):
+    before = model(tmp_path / "before.sqlite", [player(NEW_KEY, "First", wta_id="123"),
+                                                player(OLD_KEY, "Second", itf_id="800000001")])
+    after = model(tmp_path / "after.sqlite", [player(NEW_KEY, "Merged", wta_id="123", itf_id="800000001")])
+    assert reconcile_canonical_keys(before, after, {}, reviewed_merges={OLD_KEY: NEW_KEY}) == {}
+    with closing(sqlite3.connect(after)) as db:
+        assert db.execute("SELECT source_id,player_key FROM wtarg_player_ids ORDER BY source").fetchall() == [
+            ("800000001", NEW_KEY), ("123", NEW_KEY),
+        ]
+        assert db.execute("PRAGMA foreign_key_check").fetchall() == []
+
+
 def test_names_never_link_unrelated_source_identities(tmp_path):
     before = model(tmp_path / "before.sqlite", [player(OLD_KEY, "Same Name", itf_id="800000001")])
     after = model(tmp_path / "after.sqlite", [player(NEW_KEY, "Same Name", wta_id="123")])
