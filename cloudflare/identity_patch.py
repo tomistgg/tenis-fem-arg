@@ -1,8 +1,8 @@
 """Apply explicitly reviewed canonical identity changes in isolated collector data.
 
-An identity patch adds or replaces at most 100 full records against the accepted registry/source
-hashes. ``canonicalName`` identifies the exact current ``display_name`` for a replacement, and
-``record_sha256`` computes each sorted-key compact JSON before hash.
+An identity patch adds at most 256 records, or affects at most 100 when it includes replacements,
+against the accepted registry/source hashes. ``canonicalName`` identifies the exact current ``display_name``
+for a replacement, and ``record_sha256`` computes each sorted-key compact JSON before hash.
 The patch pins its reviewed Git revision. Backend WTARG_AUTHORED_REVISION approval remains required.
 An explicit merge can retire an ITF-only duplicate after preserving all of its aliases and provider
 IDs on the reviewed WTA record. Other identities and discoveries are retained.
@@ -74,10 +74,11 @@ def patched_registry(rows: list[dict], patch: dict, *, accepted_source_version: 
         raise ValueError("The reviewed identity patch differs from its accepted source or Git revision.")
     updates = patch["updates"]
     additions = patch.get("additions", [])
+    limit = 100 if updates else 256
     if (not isinstance(updates, list) or not isinstance(additions, list)
             or not 1 <= len(updates) + len(additions)
-            + sum(isinstance(update, dict) and "mergeFrom" in update for update in updates) <= 100):
-        raise ValueError("The reviewed identity patch must affect between 1 and 100 records.")
+            + sum(isinstance(update, dict) and "mergeFrom" in update for update in updates) <= limit):
+        raise ValueError(f"The reviewed identity patch must affect between 1 and {limit} records.")
     if len(json.dumps(patch, ensure_ascii=False, allow_nan=False).encode("utf-8")) > MAX_PATCH_BYTES:
         raise ValueError("The reviewed identity patch exceeds its bounded size.")
     schema = Draft202012Validator(json.loads(SCHEMA.read_text(encoding="utf-8")))
