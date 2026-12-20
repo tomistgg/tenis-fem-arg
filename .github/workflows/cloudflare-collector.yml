@@ -28,6 +28,10 @@ on:
         description: "Retry the scheduled ITF calendar refresh."
         type: boolean
         required: false
+      refresh_draws:
+        description: "Retry the scheduled draw and player alias check."
+        type: boolean
+        required: false
       repair_itf_entries:
         description: "Space-separated ITF keys for a limited publication. Use website for code and date fixes only."
         type: string
@@ -120,6 +124,7 @@ jobs:
           CHROMEDRIVER: ${{ steps.chrome.outputs.chromedriver-path }}
           CATCH_UP_MATCH_HISTORY: ${{ inputs.catch_up_match_history }}
           REFRESH_ITF_CALENDAR: ${{ inputs.refresh_itf_calendar }}
+          REFRESH_DRAWS: ${{ inputs.refresh_draws }}
           IDENTITY_PATCH: ${{ inputs.identity_patch }}
           TRIGGER_SCHEDULE: ${{ github.event.schedule }}
         run: |
@@ -155,13 +160,15 @@ jobs:
             '0 7,19 * * *') args+=(--scheduled-itf-job=calendar) ;;
             '0 2 * * *') args+=(--scheduled-itf-job=details) ;;
             '')
-              if [[ "$REFRESH_ITF_CALENDAR" == "true" && "$CATCH_UP_MATCH_HISTORY" == "true" ]]; then
+              manual_jobs=()
+              if [[ "$REFRESH_ITF_CALENDAR" == "true" ]]; then manual_jobs+=(calendar); fi
+              if [[ "$CATCH_UP_MATCH_HISTORY" == "true" ]]; then manual_jobs+=(history); fi
+              if [[ "$REFRESH_DRAWS" == "true" ]]; then manual_jobs+=(draws); fi
+              if (( ${#manual_jobs[@]} > 1 )); then
                 echo "::error::Select one collector job for a manual retry."
                 exit 2
-              elif [[ "$REFRESH_ITF_CALENDAR" == "true" ]]; then
-                args+=(--scheduled-itf-job=calendar)
-              elif [[ "$CATCH_UP_MATCH_HISTORY" == "true" ]]; then
-                args+=(--scheduled-itf-job=history)
+              elif (( ${#manual_jobs[@]} == 1 )); then
+                args+=("--scheduled-itf-job=${manual_jobs[0]}")
               fi
               ;;
             *) echo "::error::No collector job is configured for this schedule."; exit 2 ;;

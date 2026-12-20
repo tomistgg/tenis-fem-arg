@@ -305,8 +305,8 @@ var CHAR_REMAP = (() => {
     remap[code] = code - 60;
   return remap;
 })();
-function exactKey(text4, nameStart, length) {
-  return text4.charCodeAt(nameStart) << 25 | text4.charCodeAt(nameStart + 1) << 18 | text4.charCodeAt(nameStart + length - 2) << 11 | CHAR_REMAP[text4.charCodeAt(nameStart + length - 1)] << 5 | length;
+function exactKey(text5, nameStart, length) {
+  return text5.charCodeAt(nameStart) << 25 | text5.charCodeAt(nameStart + 1) << 18 | text5.charCodeAt(nameStart + length - 2) << 11 | CHAR_REMAP[text5.charCodeAt(nameStart + length - 1)] << 5 | length;
 }
 function pairIndex(c0, c12) {
   return (c0 * 3 << 3 ^ c12) & PAIR_TABLE_SIZE - 1;
@@ -417,20 +417,20 @@ function emitHtmlValue(packed) {
   const off = packed >> 2;
   return (packed & 1) === 0 ? htmlValues.charAt(off) : htmlValues.slice(off, off + (packed & 1) + 1);
 }
-function findSlotHtml(text4, start, length) {
-  const c0 = text4.charCodeAt(start);
-  const c12 = text4.charCodeAt(start + 1);
-  const c2 = text4.charCodeAt(start + length - 2);
-  const c3 = text4.charCodeAt(start + length - 1);
+function findSlotHtml(text5, start, length) {
+  const c0 = text5.charCodeAt(start);
+  const c12 = text5.charCodeAt(start + 1);
+  const c2 = text5.charCodeAt(start + length - 2);
+  const c3 = text5.charCodeAt(start + length - 1);
   if ((c0 | c12 | c2 | c3) > 127)
     return -1;
   const key = c0 << 25 | c12 << 18 | c2 << 11 | CHAR_REMAP[c3] << 5 | length;
   let slot = 2 * ((Math.imul(key, BUCKET_HASH_1) >>> 16) * htmlBuckets >>> 16);
   for (let attempt = 0; ; attempt++) {
-    if (htmlKeys[slot] === key && (length <= 4 || isMidMatchHtml(slot, text4, start, length))) {
+    if (htmlKeys[slot] === key && (length <= 4 || isMidMatchHtml(slot, text5, start, length))) {
       return slot;
     }
-    if (htmlKeys[slot + 1] === key && (length <= 4 || isMidMatchHtml(slot + 1, text4, start, length))) {
+    if (htmlKeys[slot + 1] === key && (length <= 4 || isMidMatchHtml(slot + 1, text5, start, length))) {
       return slot + 1;
     }
     if (attempt === 1)
@@ -438,16 +438,16 @@ function findSlotHtml(text4, start, length) {
     slot = 2 * ((Math.imul(key, BUCKET_HASH_2) >>> 16) * htmlBuckets >>> 16);
   }
 }
-function isMidMatchHtml(slot, text4, start, length) {
+function isMidMatchHtml(slot, text5, start, length) {
   let wordIndex = htmlSlotMidOff[slot];
   let index = start + 2;
   const end = start + length - 2;
   while (index + 1 < end) {
-    if ((text4.charCodeAt(index) | text4.charCodeAt(index + 1) << 16) !== htmlMiddles[wordIndex++])
+    if ((text5.charCodeAt(index) | text5.charCodeAt(index + 1) << 16) !== htmlMiddles[wordIndex++])
       return false;
     index += 2;
   }
-  return index === end || text4.charCodeAt(index) === (htmlMiddles[wordIndex] & 65535);
+  return index === end || text5.charCodeAt(index) === (htmlMiddles[wordIndex] & 65535);
 }
 var NUMERIC_CONSUMED_SHIFT = 21;
 var NUMERIC_CODE_POINT_MASK = 2097151;
@@ -1268,14 +1268,14 @@ async function responseJSON(response) {
     data.set(chunk, offset);
     offset += chunk.byteLength;
   }
-  let text4;
+  let text5;
   try {
-    text4 = new TextDecoder("utf-8", { fatal: true }).decode(data);
+    text5 = new TextDecoder("utf-8", { fatal: true }).decode(data);
   } catch {
-    text4 = new TextDecoder("windows-1252").decode(data);
+    text5 = new TextDecoder("windows-1252").decode(data);
   }
   try {
-    return JSON.parse(text4);
+    return JSON.parse(text5);
   } catch {
     throw new Error("WTA returned invalid JSON.");
   }
@@ -2685,9 +2685,9 @@ var iso = (value) => new Date(value).toISOString();
 var today = (value) => iso(value).slice(0, 10);
 var stateKey = (route) => [route.kind, route.scope];
 function jsonText(value) {
-  const text4 = JSON.stringify(value);
-  if (encoder2.encode(text4).length > 19e5) throw new Error("Shared data exceeds the D1 row limit.");
-  return text4;
+  const text5 = JSON.stringify(value);
+  if (encoder2.encode(text5).length > 19e5) throw new Error("Shared data exceeds the D1 row limit.");
+  return text5;
 }
 function getSharedRoute(pathname) {
   if (pathname === "/wtarg/v1/arg-ranking-weeks") return { kind: "players", scope: "global", view: "arg_ranking_weeks", refresh: false };
@@ -3475,14 +3475,14 @@ async function fetchDrawsheet(job, fetcher) {
     offset += chunk.length;
   }
   try {
-    const text4 = new TextDecoder("utf-8", { fatal: true }).decode(raw).trim();
-    if (text4.startsWith("<")) return {
+    const text5 = new TextDecoder("utf-8", { fatal: true }).decode(raw).trim();
+    if (text5.startsWith("<")) return {
       blocked: true,
       outcome: "html_blocks",
       httpStatus,
-      reason: itfBlockReason(httpStatus, response.headers, text4.slice(0, 8192))
+      reason: itfBlockReason(httpStatus, response.headers, text5.slice(0, 8192))
     };
-    const data = parseDrawsheet(text4);
+    const data = parseDrawsheet(text5);
     return { data, outcome: data ? "valid_draws" : "unpublished_draws", httpStatus };
   } catch {
     return { outcome: "invalid_payloads", httpStatus };
@@ -5608,7 +5608,7 @@ var MAX_PART_BYTES = 1e6;
 var MAX_RESOURCE_BYTES = 32 * 1024 * 1024;
 var encoder3 = new TextEncoder();
 var object3 = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
-var digest = async (text4) => Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", encoder3.encode(text4)))).map((value) => value.toString(16).padStart(2, "0")).join("");
+var digest = async (text5) => Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", encoder3.encode(text5)))).map((value) => value.toString(16).padStart(2, "0")).join("");
 function getWtargRoute(pathname) {
   if (pathname === "/wtarg/v1/order-of-play") return { orderOfPlay: true };
   const itfOrderOfPlay = /^\/wtarg\/v1\/order-of-play\/(w-itf-[a-z]{3}-\d{4}-\d{1,6})$/.exec(pathname);
@@ -6008,6 +6008,39 @@ async function rollbackDelta(db, body, now = Date.now()) {
   return { rolledBack: true, batchId: last.batchId, remaining: last.batchId };
 }
 
+// draw-identities.mjs
+var PAGE_SIZE3 = 8;
+var KINDS2 = { itf: "wtarg:itf_drawsheet", wta: "wtarg:wta_bracket" };
+var text4 = (value) => String(value ?? "").trim();
+function itfPlayers(sheet) {
+  return [...sheet.koGroups || [], ...sheet.rrGroups || []].flatMap((group) => (group.rounds || []).flatMap((round) => (round.matches || []).flatMap((match) => (match.teams || []).flatMap((team) => (team.players || []).filter(Boolean).map((player2) => ({
+    id: player2.playerId,
+    name: [text4(player2.givenName), text4(player2.familyName)].filter(Boolean).join(" "),
+    country: player2.nationality
+  }))))));
+}
+async function drawIdentityPage(db, { source, key }, now) {
+  const { results } = await db.prepare(`SELECT scope, payload_json FROM wta_snapshots
+        WHERE kind=? AND scope>? AND expires_at>? ORDER BY scope LIMIT ?`).bind(KINDS2[source], key, now, PAGE_SIZE3 + 1).all();
+  const draws = results.slice(0, PAGE_SIZE3).flatMap(({ scope, payload_json }) => {
+    const document = JSON.parse(payload_json);
+    const rosters = source === "itf" ? [[scope.split("_")[1] === "M" ? "MDS" : "QS", itfPlayers(document)]] : Object.entries(document.draws || {}).map(([type, draw]) => [type, draw.players.flatMap((player2) => player2.members?.length ? player2.members : [{ ...player2, id: player2.wta_id }])]);
+    return rosters.map(([type, roster2]) => {
+      const players = /* @__PURE__ */ new Map();
+      for (const player2 of roster2) {
+        const entry = {
+          id: text4(player2.id),
+          name: text4(player2.name).slice(0, 160),
+          country: text4(player2.country).slice(0, 3)
+        };
+        if (entry.id || entry.name) players.set(JSON.stringify(entry), entry);
+      }
+      return { event: scope, type, players: [...players.values()] };
+    });
+  });
+  return { draws, next: results.length > PAGE_SIZE3 ? results[PAGE_SIZE3 - 1].scope : null };
+}
+
 // wtarg-collector.mjs
 var JOB4 = "wtarg:collector:global";
 var CONTROL = "wtarg:collector";
@@ -6103,9 +6136,9 @@ function fail3(message, status = 400) {
   throw error;
 }
 function json2(value) {
-  const text4 = JSON.stringify(value);
-  if (bytes2(text4) > 19e5) fail3("Collector payload exceeds its storage limit.");
-  return text4;
+  const text5 = JSON.stringify(value);
+  if (bytes2(text5) > 19e5) fail3("Collector payload exceeds its storage limit.");
+  return text5;
 }
 var snapshot2 = (db, kind, scope = "global") => db.prepare("SELECT payload_json FROM wta_snapshots WHERE kind=? AND scope=?").bind(kind, scope).first();
 var parsed = (row) => row ? JSON.parse(row.payload_json) : null;
@@ -6130,14 +6163,14 @@ function put(db, kind, scope, value, body, now, expiry = null) {
 }
 async function immutablePut(db, kind, scope, value, body, now) {
   const existing = await snapshot2(db, kind, scope);
-  const text4 = json2(value);
+  const text5 = json2(value);
   if (existing) {
-    if (existing.payload_json !== text4) fail3("Immutable collector content already has different bytes.", 409);
+    if (existing.payload_json !== text5) fail3("Immutable collector content already has different bytes.", 409);
     return false;
   }
-  await db.prepare("INSERT INTO wta_snapshots(kind,scope,payload_json,fetched_at,expires_at) SELECT ?,?,?,?,NULL WHERE " + fence2 + " ON CONFLICT(kind,scope) DO NOTHING").bind(kind, scope, text4, iso6(now), ...fenceValues2(body, now)).run();
+  await db.prepare("INSERT INTO wta_snapshots(kind,scope,payload_json,fetched_at,expires_at) SELECT ?,?,?,?,NULL WHERE " + fence2 + " ON CONFLICT(kind,scope) DO NOTHING").bind(kind, scope, text5, iso6(now), ...fenceValues2(body, now)).run();
   const saved = await snapshot2(db, kind, scope);
-  if (!saved || saved.payload_json !== text4) fail3("The collector lease changed while saving content.", 409);
+  if (!saved || saved.payload_json !== text5) fail3("The collector lease changed while saving content.", 409);
   return true;
 }
 function getWtargCollectorRoute(pathname) {
@@ -6151,6 +6184,14 @@ function getWtargCollectorRoute(pathname) {
   }
   const draw = /^\/wtarg\/internal\/v1\/itf-drawsheet\/(\d{1,15}_[MQ]_[012])$/.exec(pathname);
   if (draw) return { operation: "itf-drawsheet", key: draw[1], method: "GET", public: false };
+  const identities = /^\/wtarg\/internal\/v1\/draw-identities\/(itf|wta)(?:\/([0-9_:MQ]{1,24}))?$/.exec(pathname);
+  if (identities) return {
+    operation: "draw-identities",
+    source: identities[1],
+    key: identities[2] || "",
+    method: "GET",
+    public: false
+  };
   const match = /^\/wtarg\/internal\/v1\/(claim|heartbeat|preflight|storage|stage|part|delta|rollback|commit|finish|pace|wtn|wtn-page|gc|source(?:\/blobs\/([a-f0-9]{64}))?)$/.exec(pathname);
   if (!match) return null;
   return {
@@ -7044,6 +7085,7 @@ async function wtargCollectorResponse(request, env, headers = {}, now = Date.now
     if (route.operation === "storage") return reply(await wtargStorage(db, env));
     if (route.operation === "write-budget") return reply(await writeBudgetStatus(db, env, now));
     if (route.operation === "itf-drawsheet") return reply(await readItfDrawSource(db, env, route.key, now));
+    if (route.operation === "draw-identities") return reply(await drawIdentityPage(db, route, now));
     if (route.operation === "itf-player-details") return reply(await readCollectedItfProfiles(db));
     if (route.operation === "order-of-play" && request.method === "GET") return reply(await readOrderOfPlay(db));
     if (route.operation === "source" && request.method === "GET") return reply(await privateSource(db, env, route, request));
@@ -7378,15 +7420,15 @@ var rankName = (value) => named(value).replace(/-/g, " ").replace(/’/g, "'");
 var list = (value) => Array.isArray(value) ? value : value ? [value] : [];
 var playerId3 = (value) => /^\d{1,15}$/.test(String(value ?? "")) ? String(value) : "";
 function matchTiming(value) {
-  const text4 = compact(value).toLowerCase();
-  const clock = /\b(\d{1,2}):(\d{2})(?:\s*([ap])m)?\b/.exec(text4);
+  const text5 = compact(value).toLowerCase();
+  const clock = /\b(\d{1,2}):(\d{2})(?:\s*([ap])m)?\b/.exec(text5);
   const hour = clock && (clock[3] ? Number(clock[1]) % 12 + (clock[3] === "p" ? 12 : 0) : Number(clock[1]));
   const time = clock && hour < 24 && Number(clock[2]) < 60 ? `${String(hour).padStart(2, "0")}:${clock[2]}` : "";
   let timing = "";
-  if (text4.includes("after rest")) timing = text4.includes("not before") ? "after_before" : text4.includes("tba") ? "after_tba" : "after";
-  else if (text4.includes("not before")) timing = "before";
-  else if (text4.includes("followed by")) timing = "followed";
-  else if (text4.replace(/court tba$/, "").includes("tba")) timing = "tba";
+  if (text5.includes("after rest")) timing = text5.includes("not before") ? "after_before" : text5.includes("tba") ? "after_tba" : "after";
+  else if (text5.includes("not before")) timing = "before";
+  else if (text5.includes("followed by")) timing = "followed";
+  else if (text5.replace(/court tba$/, "").includes("tba")) timing = "tba";
   return { timing, time };
 }
 function courtName(value) {
@@ -7435,8 +7477,8 @@ function projectItfDay(date4, eventId, dayId, schedule) {
     courts: [...courts].sort(([a], [b]) => weight(a) - weight(b)).map(([name, matches]) => ({ name, matches }))
   };
 }
-function wtaLabel(text4, players) {
-  const match = /^(?:\[(\w+)\]\s*)?(.+?)(?:\s+\(([A-Z]{3})\))?(?:\s+\[(\w+)\])?$/.exec(compact(text4));
+function wtaLabel(text5, players) {
+  const match = /^(?:\[(\w+)\]\s*)?(.+?)(?:\s+\(([A-Z]{3})\))?(?:\s+\[(\w+)\])?$/.exec(compact(text5));
   if (!match) return player("wta", "", "", "", "");
   const [, entry, name, country2, seed] = match;
   const known = players.find((p) => rankName(p.name) === rankName(name) && (!country2 || p.country === country2));
@@ -7457,8 +7499,8 @@ function wtaMatch(raw) {
   const teams = names.map((known, index) => {
     const label = sides.length === 2 ? sides[index] : "";
     if (label && (!known.length || /\sOR\s/.test(label))) {
-      return label.split(/\s+OR\s+/).flatMap((option, i) => option.split(/\s+\/\s+/).map((text4, j) => ({
-        ...wtaLabel(text4, known),
+      return label.split(/\s+OR\s+/).flatMap((option, i) => option.split(/\s+\/\s+/).map((text5, j) => ({
+        ...wtaLabel(text5, known),
         ...i && !j ? { alternative: true } : {}
       })));
     }
@@ -7578,14 +7620,14 @@ async function readUpstream(fetcher, url, type, maximum) {
     throw new Error(`Unexpected schedule response (HTTP ${response.status}).`);
   }
   const reader = response.body.getReader(), decoder2 = new TextDecoder();
-  let size = 0, text4 = "";
+  let size = 0, text5 = "";
   try {
     while (true) {
       const { value, done } = await reader.read();
-      if (done) return text4 + decoder2.decode();
+      if (done) return text5 + decoder2.decode();
       size += value.byteLength;
       if (size > maximum) throw new Error("Schedule response exceeded its size limit.");
-      text4 += decoder2.decode(value, { stream: true });
+      text5 += decoder2.decode(value, { stream: true });
     }
   } finally {
     await reader.cancel();

@@ -580,6 +580,17 @@ def write_private_report(summary: dict) -> None:
         lines.append(f"- {len(summary['pending_wtn_observations'])} verified singles WTN observations "
                      "remain in private recovery.")
     lines.extend(write_budget_lines(summary))
+    if aliases := summary.get("draw_aliases"):
+        missing, unlinked = aliases["missing_aliases"], aliases["unlinked"]
+        lines.extend(["", "## Draw player aliases",
+                      f"- Checked {aliases['checked']} player IDs, added {aliases['added']} aliases "
+                      f"and linked {aliases['linked']} ITF/WTA pairs.",
+                      f"- {len(missing)} players still need an alias. "
+                      f"{len(unlinked)} aliases still need a cross-provider ID."])
+        for item in missing:
+            name, identifier = item["name"] or "Name missing", item["id"] or "ID missing"
+            lines.append(f"- {name} ({item['source'].upper()} {identifier}, {item['draw']})")
+        lines.extend(f"- Draw alias check incomplete for {error}" for error in aliases["unavailable"])
     EMAIL.parent.mkdir(parents=True, exist_ok=True)
     EMAIL.write_text("\n".join(lines) + "\n", encoding="utf-8")
     _atomic_json(SUMMARY, summary)
@@ -747,6 +758,22 @@ def collect(*, client: CollectorClient | None = None, pipeline=run_pipeline, ass
             if summary["status"] == "partial":
                 raise CollectorError("Provider data was incomplete. See the run issues in the report artifact.")
             raise CollectorError("Native collection or validation failed. See the run issues in the report artifact.")
+        restored_points = None
+        if full_collection or scheduled_itf_job == "draws":
+            from cloudflare.draw_aliases import audit_draw_aliases
+
+            phase = "check draw player aliases"
+            heartbeat.update("Checking player aliases in the saved ITF and WTA draws")
+            if os.environ.get("WTARG_POINTS_ENABLED") == "1":
+                from cloudflare.points_publication import restore_points_snapshot
+
+                restored_points = restore_points_snapshot(work, source.get("rankingAssets"))
+            summary["draw_aliases"] = audit_draw_aliases(
+                work / "data", client, ROOT / "data/points_archive_identities.json",
+                work / "points-matches.sqlite" if restored_points else None,
+            )
+            if summary["draw_aliases"]["added"] or summary["draw_aliases"]["linked"]:
+                render_saved_website(work, client, heartbeat)
         phase = "prepare the publication plan"
         # Native loaders read today's date independently; a run can cross a narrowing weekday boundary.
         match_history_window(source)
@@ -780,7 +807,9 @@ def collect(*, client: CollectorClient | None = None, pipeline=run_pipeline, ass
             if current.get("applicationVersion") == frontend_application_version():
                 client.call("POST", "/finish", {"state": "unchanged"})
                 needs_finish = False
-                summary.update(status="success", notification_needed=False, unchanged=True)
+                aliases = summary.get("draw_aliases", {})
+                needs_draw_alias_review = bool(aliases.get("missing_aliases") or aliases.get("unavailable"))
+                summary.update(status="success", notification_needed=needs_draw_alias_review, unchanged=True)
                 return summary
         from cloudflare.import_catalog import legacy_calendar_positions, reconcile_catalog_row_keys
 
@@ -847,7 +876,7 @@ def collect(*, client: CollectorClient | None = None, pipeline=run_pipeline, ass
 
             heartbeat.update("Checking all-player singles rankings and WTA entry lists")
             asset_options["points"], points_report = prepare_points(
-                work, client, source.get("rankingAssets"), run_madrid_date(state),
+                work, client, source.get("rankingAssets"), run_madrid_date(state), restored=restored_points,
             )
         package = build_ranking_assets(work / "data", resources, updated_source, after_model.parent,
                                        work / "ranking-assets", **asset_options)
@@ -900,6 +929,8 @@ def collect(*, client: CollectorClient | None = None, pipeline=run_pipeline, ass
                        match_history_since=history_since,
                        notification_needed=state["status"] == "degraded")
         summary.update(points_report)
+        if (aliases := summary.get("draw_aliases")) and (aliases["missing_aliases"] or aliases["unavailable"]):
+            summary["notification_needed"] = True
         if (points_report.get("points_commitment_notices") or points_report.get("points_warnings")
                 or any(audit.get(key) for audit in points_report.get("points_audits", ())
                        for key in ("differences", "deductions", "unlinked", "error"))):

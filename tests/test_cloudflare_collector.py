@@ -655,6 +655,13 @@ def test_runner_publishes_only_after_bounded_deltas_checkpoint_and_parts(
     monkeypatch.setattr(runner, "checkout_authored", lambda *args: None)
     monkeypatch.setattr(runner, "overlay_authored", lambda *args: [])
     monkeypatch.setattr(runner, "restore_verified_profiles", lambda *args: None)
+    draw_alias_calls = []
+
+    def alias_audit(*args):
+        draw_alias_calls.append(args)
+        return {"checked": 1, "added": 0, "linked": 0, "missing_aliases": [], "unlinked": [], "unavailable": []}
+
+    monkeypatch.setattr("cloudflare.draw_aliases.audit_draw_aliases", alias_audit)
     monkeypatch.setattr(runner, "runtime_ranking_archives", lambda *args: {})
     monkeypatch.setattr("cloudflare.import_catalog.legacy_calendar_positions", lambda *args: {})
     catalog_keys = {filename: {"slots": [], "next": 1}
@@ -790,6 +797,7 @@ def test_runner_publishes_only_after_bounded_deltas_checkpoint_and_parts(
     paths = [path for method, path, body in client.calls]
     assert paths[:3] == ["/gc", "/gc", "/storage"]
     assert len(metric_calls) == (1 if repair_keys is None and not catching_up and not identity_only else 0)
+    assert len(draw_alias_calls) == (1 if metric_calls or scheduled_job == "draws" else 0)
     if publication_failure:
         assert result["published"] is False and result["status"] == "failed"
         assert all(path not in paths for path in ("/delta", "/stage", "/part", "/commit", "/rollback"))

@@ -167,8 +167,7 @@ def _audit(rankings, bootstrap, payload, cutoff, weeks, state, candidates, birth
     return audit
 
 
-def prepare_points(work: Path, client, reference, today):
-    """Use only the last accepted snapshot as a baseline, so a failed run cannot consume an alert."""
+def restore_points_snapshot(work: Path, reference):
     assets = read_points_assets(reference, RECOVERY_FILES) if reference else None
     if assets is None:
         packed = (PROJECT_ROOT / "data/points_archive_seed.sqlite.gz").read_bytes()
@@ -179,6 +178,13 @@ def prepare_points(work: Path, client, reference, today):
         state = json.loads(assets["points-state.json"])
     database = work / "points-matches.sqlite"
     database.write_bytes(gzip.decompress(packed))
+    return packed, state
+
+
+def prepare_points(work: Path, client, reference, today, *, restored=None):
+    """Use only the last accepted snapshot as a baseline, so a failed run cannot consume an alert."""
+    packed, state = restored or restore_points_snapshot(work, reference)
+    database = work / "points-matches.sqlite"
 
     data = work / "data"
     aliases, weeks, birthdays = _lookups(data, (

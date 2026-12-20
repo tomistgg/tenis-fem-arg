@@ -29,6 +29,29 @@ function storageProbe(db, size) {
     }, batch(statements) { return db.batch(statements); } };
 }
 
+test("the private draw identity feed pages ITF sheets and returns both WTA doubles players", async t => {
+    const f = await setup(t);
+    const add = (kind, scope, payload, expiry = now + 60000) => f.db.prepare(
+        "INSERT INTO wta_snapshots(kind,scope,payload_json,fetched_at,expires_at) VALUES(?,?,?,?,?)",
+    ).bind(kind, scope, json(payload), new Date(now).toISOString(), expiry).run();
+    const player = { playerId: 800100002, givenName: "Élise", familyName: "de Beaufort", nationality: "FRA" };
+    const match = { teams: [{ players: [player] }] };
+    const sheet = { koGroups: [{ rounds: [{ matches: [match, match] }] }] };
+    for (let id = 10; id < 19; id++) await add("wtarg:itf_drawsheet", `${id}_M_0`, sheet);
+    await add("wtarg:itf_drawsheet", "19_M_0", sheet, now - 1);
+    const members = [{ id: "123456", name: "MARTIN, Sophie" }, { id: "123457", name: "Anne Jones" }];
+    await add("wtarg:wta_bracket", "1072:2026", { draws: { MDD: { players: [{ members }] } } });
+    assert.equal((await f.call("draw-identities/itf", undefined, now, { headers: { Authorization: "" } })).status, 401);
+    const itf = await f.call("draw-identities/itf");
+    assert.equal(itf.data.draws.length, 8);
+    assert.deepEqual(itf.data.draws[0].players, [{ id: "800100002", name: "Élise de Beaufort", country: "FRA" }]);
+    const rest = await f.call(`draw-identities/itf/${itf.data.next}`);
+    assert.deepEqual(rest.data.draws.map(draw => draw.event), ["18_M_0"]);
+    assert.equal(rest.data.next, null);
+    const wta = await f.call("draw-identities/wta");
+    assert.deepEqual(wta.data.draws[0].players.map(p => p.id), ["123456", "123457"]);
+});
+
 test("the default daily reserve can cover insertion and retirement of one measured ranking week", () => {
     const weeklyPlayers = 1556;
     const operations = weeklyPlayers * 2;

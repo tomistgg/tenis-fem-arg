@@ -1,0 +1,104 @@
+import json
+import sqlite3
+from contextlib import closing
+
+from canonical_data import PlayerIdentityIndex, PlayerRecord, load_player_rows, write_player_rows
+from cloudflare.draw_aliases import DrawPlayer, archive_players, saved_draw_players, update_draw_registry
+
+
+def player(source, identifier, name, country="FRA"):
+    return DrawPlayer(source, identifier, name, country, "Sample MDS")
+
+
+def test_draws_add_aliases_and_link_both_providers_without_replacing_manual_display(tmp_path):
+    path = tmp_path / "aliases.json"
+    write_player_rows(path, [{"player_key": "wta:123456", "wta_id": "123456", "wta_name": "Sophie Martin",
+                              "display_name": "Sophie M.", "country": "FRA"}])
+    current = [player("itf", "800100001", "Sophie Martin"), player("itf", "800100002", "Élise de Beaufort"),
+               player("wta", "123457", "Elise de Beaufort"), player("wta", "123458", "Alice Green", "GBR"),
+               player("itf", "800100004", "Léa D'Amico")]
+    archive = [player("itf", "800100003", "Alice Green", "GBR"), player("itf", "800100005", "Past Player")]
+    result = update_draw_registry(path, current, [], archive)
+    index = PlayerIdentityIndex(load_player_rows(path))
+    assert (result["checked"], result["added"], result["linked"], result["missing_aliases"]) == (5, 3, 3, [])
+    assert index.by_itf_id["800100001"].display_name == "Sophie M."
+    assert index.by_wta_id["123457"] == index.by_itf_id["800100002"]
+    assert index.by_wta_id["123457"].display_name == "Élise de Beaufort"
+    assert index.by_wta_id["123458"].itf_id == "800100003"
+    assert index.by_itf_id["800100004"].display_name == "Léa D'Amico"
+    assert "800100005" not in index.by_itf_id
+    saved = path.read_bytes()
+    result = update_draw_registry(path, current, [], archive)
+    assert (result["added"], result["linked"]) == (0, 0)
+    assert path.read_bytes() == saved
+
+
+def test_namesakes_remain_separate_and_missing_ids_or_names_are_reported(tmp_path):
+    path = tmp_path / "aliases.json"
+    write_player_rows(path, [])
+    current = [player("itf", "800100001", "Sophie Martin"), player("wta", "123456", "Sophie Martin"),
+               player("itf", "800100002", "Sophie Martin"), player("wta", "123457", "S. Martin"),
+               player("itf", "", "Brigitte Bernard")]
+    result = update_draw_registry(path, current, [])
+    index = PlayerIdentityIndex(load_player_rows(path))
+    assert len(index.records) == 3
+    assert index.by_itf_id["800100002"].presentation_name == "Sophie Martin"
+    assert not index.by_wta_id["123456"].itf_id
+    assert {row["id"] for row in result["missing_aliases"]} == {"", "123457"}
+    assert any(row.get("candidate_ids") == ["800100001", "800100002"] for row in result["unlinked"])
+
+
+def test_reviewed_secondary_ids_attach_without_a_new_alias_or_unreviewed_merge(tmp_path):
+    path = tmp_path / "aliases.json"
+    write_player_rows(path, [
+        {"player_key": "wta:123456", "wta_id": "123456", "display_name": "Manual Martin", "itf_id": "800100001"},
+        {"player_key": "wta:123458", "wta_id": "123458", "display_name": "Alice Green", "country": "GBR"},
+        {"player_key": "itf:800100002", "itf_id": "800100002", "display_name": "Alice M. Green", "country": "GBR",
+         "itf_name": "Alice Green"},
+    ])
+    verified = [PlayerRecord("wta:123456", "Sophie Martin", wta_id="123456", itf_id="800100001",
+                             additional_wta_ids=("123457",))]
+    current = [player("wta", "123457", "S. Martin"), player("wta", "123458", "Alice Green", "GBR")]
+    result = update_draw_registry(path, current, verified)
+    index = PlayerIdentityIndex(load_player_rows(path))
+    assert result["added"] == 0
+    assert index.by_wta_id["123457"].display_name == "Manual Martin"
+    assert index.by_wta_id["123458"] != index.by_itf_id["800100002"]
+    assert result["unlinked"][0]["candidate_ids"] == ["800100002"]
+
+
+def test_archived_player_country_does_not_override_an_accepted_identity(tmp_path):
+    path = tmp_path / "aliases.json"
+    write_player_rows(path, [{"player_key": "wta:123456", "display_name": "Mia Wan", "country": "TPE",
+                              "wta_id": "123456", "wta_name": "Mia Wan"}])
+    current = [player("itf", "800100001", "Mia Wan", "AUS")]
+    archive = [player("wta", "123456", "Mia Wan", "AUS")]
+    result = update_draw_registry(path, current, [], archive)
+    assert result["linked"] == 0
+    assert result["unlinked"][0]["candidate_ids"] == ["123456"]
+
+
+def test_saved_draws_read_official_itf_spelling_and_both_doubles_members(tmp_path):
+    person = {"playerId": 800100002, "givenName": "Élise", "familyName": "de Beaufort", "nationality": "FRA"}
+    match = {"teams": [{"player": person}, {"players": [person]}]}
+    group = {"rounds": [{"matches": [match]}]}
+    raw = {"12_M_0": {"data": {"koGroups": [group]}}}
+    (tmp_path / "itf_drawsheets_cache.json").write_text(json.dumps(raw), encoding="utf-8")
+    members = [{"id": "123456", "name": "MARTIN, Sophie"}, {"id": "123457", "name": "Anne Jones"}]
+    draws = {"wta-event": {"meta": {}, "draws": {"MDD": {"players": [{"members": members}]}}}}
+    (tmp_path / "draws_store_cache.json").write_text(json.dumps(draws), encoding="utf-8")
+    assert {(p.identifier, p.name) for p in saved_draw_players(tmp_path)} == {
+        ("800100002", "Élise de Beaufort"), ("123456", "Sophie Martin"), ("123457", "Anne Jones"),
+    }
+
+
+def test_archive_uses_official_ids_and_skips_legacy_wta_slam_ids(tmp_path):
+    db = tmp_path / "points.sqlite"
+    side = [[["800100003", "Alice Green", "GBR"]]]
+    with closing(sqlite3.connect(db)) as connection, connection:
+        connection.execute("CREATE TABLE wtarg_match_archive(source, draw, category, participants_json)")
+        connection.executemany("INSERT INTO wtarg_match_archive VALUES (?,?,?,?)", [
+            ("itf", "MDS", "W50", json.dumps(side)),
+            ("wta", "QS", "Grand Slam", json.dumps([[["123457", "Alice Green", "GBR"]]])),
+        ])
+    assert [(p.source, p.identifier) for p in archive_players(db)] == [("itf", "800100003")]
