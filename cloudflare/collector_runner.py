@@ -255,11 +255,13 @@ def stop_owned_process(process: subprocess.Popen) -> None:
         process.wait(timeout=10)
 
 
-def render_saved_website(work: Path, client: CollectorClient, heartbeat: Heartbeat) -> dict:
+def render_saved_website(
+    work: Path, client: CollectorClient, heartbeat: Heartbeat, *, site: Path | None = None,
+) -> dict:
     from cloudflare.build_website import _render
 
     heartbeat.update("Building the website from the saved data and validated corrections")
-    _render(work / "data", work / "site", timestamp(), client.origin)
+    _render(work / "data", site if site is not None else work / "site", timestamp(), client.origin)
     return {"status": "success", "finished_at": timestamp(), "promotion": {"deploy_site_promoted": True}}
 
 
@@ -758,6 +760,7 @@ def collect(*, client: CollectorClient | None = None, pipeline=run_pipeline, ass
             if summary["status"] == "partial":
                 raise CollectorError("Provider data was incomplete. See the run issues in the report artifact.")
             raise CollectorError("Native collection or validation failed. See the run issues in the report artifact.")
+        release_site = work / "site"
         restored_points = None
         if full_collection or scheduled_itf_job == "draws":
             from cloudflare.draw_aliases import audit_draw_aliases
@@ -773,7 +776,8 @@ def collect(*, client: CollectorClient | None = None, pipeline=run_pipeline, ass
                 work / "points-matches.sqlite" if restored_points else None,
             )
             if summary["draw_aliases"]["added"] or summary["draw_aliases"]["linked"]:
-                render_saved_website(work, client, heartbeat)
+                release_site = work / "site-with-aliases"
+                render_saved_website(work, client, heartbeat, site=release_site)
         phase = "prepare the publication plan"
         # Native loaders read today's date independently; a run can cross a narrowing weekday boundary.
         match_history_window(source)
@@ -866,7 +870,7 @@ def collect(*, client: CollectorClient | None = None, pipeline=run_pipeline, ass
             updated_source["stableEntryLists"] = stable_lists
         summary["normalized_delta"] = plan
         phase = "prepare immutable release files"
-        resources = resources_from_site(work / "site")
+        resources = resources_from_site(release_site)
         static_history = (claim.get("staticHistorySupported") is True
                           and os.environ.get("WTARG_STATIC_HISTORY_ENABLED") == "true")
         asset_options = {"include_history": True} if static_history else {}

@@ -656,12 +656,22 @@ def test_runner_publishes_only_after_bounded_deltas_checkpoint_and_parts(
     monkeypatch.setattr(runner, "overlay_authored", lambda *args: [])
     monkeypatch.setattr(runner, "restore_verified_profiles", lambda *args: None)
     draw_alias_calls = []
+    alias_rendered = []
+    changes_aliases = repair_keys is None and not identity_only and scheduled_job in {None, "draws"}
 
     def alias_audit(*args):
         draw_alias_calls.append(args)
-        return {"checked": 1, "added": 0, "linked": 0, "missing_aliases": [], "unlinked": [], "unavailable": []}
+        return {"checked": 1, "added": int(changes_aliases), "linked": 0, "missing_aliases": [],
+                "unlinked": [], "unavailable": []}
+
+    def render_new_site(data, site, instant, origin):
+        assert (site.parent / "site").is_dir()
+        assert not site.exists()
+        site.mkdir()
+        alias_rendered.append(site)
 
     monkeypatch.setattr("cloudflare.draw_aliases.audit_draw_aliases", alias_audit)
+    monkeypatch.setattr("cloudflare.build_website._render", render_new_site)
     monkeypatch.setattr(runner, "runtime_ranking_archives", lambda *args: {})
     monkeypatch.setattr("cloudflare.import_catalog.legacy_calendar_positions", lambda *args: {})
     catalog_keys = {filename: {"slots": [], "next": 1}
@@ -701,7 +711,12 @@ def test_runner_publishes_only_after_bounded_deltas_checkpoint_and_parts(
     monkeypatch.setattr("html_generator.frontend_application_version", lambda: "b" * 64)
     resources = {"bootstrap": {"schemaVersion": 1, "applicationVersion": "b" * 64, "data": {}, "fragments": {}},
                  "identities": [], "history": [{"new": True}], "rankings-latest": {"p": [], "d": {}}}
-    monkeypatch.setattr(runner, "resources_from_site", lambda *args: resources)
+    def read_resources(site):
+        if changes_aliases:
+            assert alias_rendered == [site]
+        return resources
+
+    monkeypatch.setattr(runner, "resources_from_site", read_resources)
     ranking_ref = {"schemaVersion": 1, "bundleId": "e" * 64,
                    "origin": "https://12345678.wtarg-ranking-files.pages.dev"}
     monkeypatch.setattr(runner, "build_ranking_assets", lambda *args: {"bundle_id": ranking_ref["bundleId"]})
@@ -773,6 +788,7 @@ def test_runner_publishes_only_after_bounded_deltas_checkpoint_and_parts(
             return {}
 
     def collect_fixture(work, client, heartbeat, **options):
+        (work / "site").mkdir()
         if scheduled_job == "history":
             retries = work / runner.RETRIES_FILENAME
             assert runner.load_result_retries(retries) == source[runner.RETRIES_CHECKPOINT_KEY]
