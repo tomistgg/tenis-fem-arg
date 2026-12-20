@@ -14,7 +14,7 @@ const nextMonday = now => {
 };
 
 async function setup(t, shared = true) {
-    const now = Date.now(), next = nextMonday(now);
+    const now = Date.parse("2026-12-16T12:00:00Z"), next = nextMonday(now);
     const currentMonday = new Date(now);
     currentMonday.setUTCDate(currentMonday.getUTCDate() - (currentMonday.getUTCDay() + 6) % 7);
     const current = { tournamentGroup: { id: 100, name: "Current Open" }, year: Number(isoDate(now).slice(0, 4)),
@@ -29,7 +29,8 @@ async function setup(t, shared = true) {
         ScoreSet1A: "6", ScoreSet1B: "2", ScoreSet2A: "6", ScoreSet2B: "3", ScoreString: "62,63",
         EntryTypeA: "Q", SeedB: 4,
         MatchTimeStamp: new Date(now - 3600000).toISOString(), MatchTimeTotal: "00:30:00" };
-    const mf = new Miniflare({ scriptPath: "worker.mjs", modules: true, compatibilityDate: "2026-07-30",
+    const worker = await readFile(new URL("worker.mjs", import.meta.url), "utf8");
+    const mf = new Miniflare({ script: `Date.now = () => ${now};\n${worker}`, modules: true, compatibilityDate: "2026-07-30",
         d1Databases: { ENTRY_LISTS_DB: "shared-routes-test" }, outboundService(request) {
             const url = new URL(request.url); requests.push(url);
             if (url.hostname === "www.wtatennis.com") return new Response(
