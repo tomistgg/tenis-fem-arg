@@ -8,7 +8,8 @@ import { entryListResponse, pruneExpiredEntryData, saveEntrySnapshot, scheduledE
 const origin = "https://tomistgg.github.io";
 const request = (path, options = {}) => new Request("https://example.workers.dev" + path,
     { headers: { Origin: origin }, ...options });
-const fixture = createEntryJob();
+const fixtureNow = Date.parse("2026-12-16T12:00:00Z");
+const fixture = createEntryJob(fixtureNow);
 const tournament = { tournamentGroup: { id: 900001, name: "EXAMPLE" }, year: Number(fixture.window_start.slice(0, 4)),
     level: "WTA 125", city: "Example", startDate: fixture.window_start };
 const html = qualifyingOnly => `<html><body>
@@ -21,8 +22,9 @@ test("D1 persists authoritative snapshots, coordinates visitors, and keeps the p
     let requests = 0, empty = false, qualifyingOnly = false, rankingCount = 2, failPage = null;
     let mainId = 1, qualifierId = 2;
     let holdCalendar, enteredCalendar;
+    const worker = await readFile(new URL("worker.mjs", import.meta.url), "utf8");
     const mf = new Miniflare({
-        scriptPath: "worker.mjs", modules: true, compatibilityDate: "2026-07-30",
+        script: `Date.now = () => ${fixtureNow};\n${worker}`, modules: true, compatibilityDate: "2026-07-30",
         d1Databases: { ENTRY_LISTS_DB: "entry-test" },
         async outboundService(request) {
             requests++;
@@ -240,7 +242,7 @@ test("D1 persists authoritative snapshots, coordinates visitors, and keeps the p
     });
 
     await t.test("scheduled refresh waits thirty minutes between entry-list collections", async () => {
-        const now = Date.now();
+        const now = fixtureNow;
         const clock = t.mock.method(Date, "now", () => now);
         let outbound = 0;
         const fetchMock = t.mock.method(globalThis, "fetch", async () => {
