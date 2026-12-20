@@ -267,9 +267,24 @@
 
     let active = null, lastCheck = 0, lastPayload = '';
     let savedWta = null, savedItf = null, savedItfEntries = null, savedWtaRosters = null, savedRankings = null;
+
+    function updateSchedule(base) {
+        const today = madridDate.format(new Date());
+        const payload = JSON.stringify([today, savedWta?.saved_at, savedItf, savedItfEntries?.saved_at,
+            savedItfEntries?.models.length, savedWtaRosters, savedRankings?.rows.filter(player => player.country === 'ARG')]);
+        if (payload === lastPayload) return;
+        renderSchedule(scheduleData(base, savedWta, savedItf, dateNumber(today),
+            { itfEntries: savedItfEntries, wtaRosters: savedWtaRosters, rankings: savedRankings }));
+        lastPayload = payload;
+    }
+
     window.refreshSchedule = async function () {
         const base = window.WTARG_DATA?.schedule;
-        if (!base?.rows || _currentTabName !== 'upcoming' || document.visibilityState === 'hidden') return;
+        if (!base?.rows || _currentTabName !== 'upcoming') return;
+        const hasManualSchedule = Boolean(window.WTARG_DATA.manualTournaments?.schedule?.length);
+        // The bundled team entries are available before the live feeds finish.
+        if (hasManualSchedule && !lastPayload) updateSchedule(base);
+        if (document.visibilityState === 'hidden') return;
         if (!active || Date.now() - lastCheck >= 120000) {
             lastCheck = Date.now();
             active = Promise.all([window.readSharedWtaSnapshot?.('entries'), window.readLiveItfSchedule?.(),
@@ -284,15 +299,9 @@
         if (itfEntries?.schema_version === 1 && Array.isArray(itfEntries.models)) savedItfEntries = itfEntries;
         if (wtaRosters) savedWtaRosters = wtaRosters;
         if (Array.isArray(rankings?.rows)) savedRankings = rankings;
-        if (!savedWta && !savedItf?.length && !savedItfEntries && !savedWtaRosters?.length && !savedRankings &&
-            !window.WTARG_DATA.manualTournaments?.schedule.length) return;
-        const today = madridDate.format(new Date());
-        const payload = JSON.stringify([today, savedWta?.saved_at, savedItf, savedItfEntries?.saved_at,
-            savedItfEntries?.models.length, savedWtaRosters, savedRankings?.rows.filter(player => player.country === 'ARG')]);
-        if (payload === lastPayload) return;
-        renderSchedule(scheduleData(base, savedWta, savedItf, dateNumber(today),
-            { itfEntries: savedItfEntries, wtaRosters: savedWtaRosters, rankings: savedRankings }));
-        lastPayload = payload;
+        if (hasManualSchedule || savedWta || savedItf?.length || savedItfEntries || savedWtaRosters?.length || savedRankings) {
+            updateSchedule(base);
+        }
     };
     setInterval(() => { void window.refreshSchedule(); }, 120000);
 })();

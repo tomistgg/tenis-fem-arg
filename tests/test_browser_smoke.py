@@ -787,14 +787,17 @@ def test_generated_site_loads_rankings_bundle_offline(offline_generated_site):
                         entry(empty, 'Fixture Ranked', 'MAIN')],
                 });
                 const savedAt = new Date(+now - 3 * 3600000).toISOString();
-                window.readSharedWtaSnapshot = async () => ({saved_at: savedAt, models: [
+                let finishRankings;
+                const pendingRankings = new Promise(resolve => { finishRankings = resolve; });
+                const entryLists = {saved_at: savedAt, models: [
                     {player_list_path: wtaPath, week, name: 'Fixture Open', level: 'WTA 125', country: 'PER',
                         verified: {main: true}, main: [{id: '90001', name: 'Fixture Ranked', country: 'ARG'}],
                         qualifying: []},
                     {player_list_path: '/tournaments/1166/philly/2026/player-list', week,
                         name: 'Philadelphia', level: 'WTA 125', verified: {main: true},
                         main: [{id: '90002', name: 'Fixture Manual', country: 'ARG'}]},
-                ]});
+                ]};
+                window.readSharedWtaSnapshot = async resource => resource === 'rankings' ? pendingRankings : entryLists;
                 window.readLiveItfSchedule = async () => [
                     {key: itf, name: 'W15 Lima', start_date: week, country: 'PER', surface: 'Clay',
                         level: 'W15', type: 'QS', complete: true, players: [{id: '91001', name: 'RANKED, Fixture'}]},
@@ -804,14 +807,23 @@ def test_generated_site_loads_rankings_bundle_offline(offline_generated_site):
                         level: 'W15', type: 'MDS', complete: true, players: []},
                 ];
                 switchTab('upcoming');
-                await window.refreshSchedule();
+                const refresh = window.refreshSchedule();
                 const table = () => Array.from(document.querySelectorAll('#tb tr')).map(row => [
                     row.dataset.name, Array.from(row.querySelectorAll('.calendar-tournament'))
                         .map(label => label.textContent.replace(/\s+/g, ' ').trim())]);
-                return {rows: table(), weeks: document.querySelectorAll('#schedule-table th.col-week').length};
+                const beforeRankings = table().map(([name, labels]) =>
+                    [name, labels.filter(label => label === 'Fixture Team Cup')]).filter(([, labels]) => labels.length);
+                finishRankings(null);
+                await refresh;
+                const weeks = document.querySelectorAll('#schedule-table th.col-week').length;
+                return {beforeRankings, rows: table(), weeks};
             })().then(done).catch(error => done({error: String(error)}));
         ''')
         assert schedule_updates == {
+            "beforeRankings": [
+                ["fixture ranked", ["Fixture Team Cup", "Fixture Team Cup"]],
+                ["fixture team player", ["Fixture Team Cup", "Fixture Team Cup"]],
+            ],
             "rows": [
                 ["fixture ranked", ["WTA 125 Fixture Open", "Fixture Team Cup", "W15 Lima (Q)", "Fixture Team Cup"]],
                 ["fixture late", ["W35 New Event"]],
