@@ -1,8 +1,29 @@
 {
   "schemaVersion": 2,
-  "gitRegistrySha256": "db41872bdf0be10f6630781fb7fe5d0531c6efe239fddb290ffd045238f92133",
+  "gitRegistrySha256": "8b23724154b2b42b17c5dd2a7ed550c17425afc1df65977ab1796000e25f088b",
   "registrySha256": "9b000a7f30ee6facecb919585e9275461985da27e82a95356da68cedf703ec6f",
-  "updates": [],
+  "updates": [
+    {
+      "canonicalName": "Sofia Albieri",
+      "beforeSha256": "211a8489b909a4ffc6cd8ef614fb5beb4d8dd9464adbfc4d683755d21a5ac3c2",
+      "record": {
+        "player_key": "wta:334339",
+        "display_name": "sofia omati albieri",
+        "country": "BRA",
+        "dob": "2008-09-03",
+        "wta_id": "334339",
+        "wta_name": "Sofia Albieri",
+        "itf_id": "800655936",
+        "itf_name": "sofia omati albieri",
+        "bjkc_id": "",
+        "bjkc_name": "",
+        "aliases": [],
+        "additional_wta_ids": [],
+        "additional_itf_ids": [],
+        "additional_bjkc_ids": []
+      }
+    }
+  ],
   "additions": [
     {"player_key": "itf:800645772", "display_name": "Aashiyana Pallath", "country": "IND", "dob": "", "wta_id": "", "wta_name": "", "itf_id": "800645772", "itf_name": "Aashiyana Pallath", "bjkc_id": "", "bjkc_name": "", "aliases": [], "additional_wta_ids": [], "additional_itf_ids": [], "additional_bjkc_ids": []},
     {"player_key": "itf:800683481", "display_name": "Abigeyle Bhopal", "country": "CAN", "dob": "", "wta_id": "", "wta_name": "", "itf_id": "800683481", "itf_name": "Abigeyle Bhopal", "bjkc_id": "", "bjkc_name": "", "aliases": [], "additional_wta_ids": [], "additional_itf_ids": [], "additional_bjkc_ids": []},
@@ -187,7 +208,6 @@
     {"player_key": "itf:800499556", "display_name": "Shiho Shibata", "country": "JPN", "dob": "", "wta_id": "", "wta_name": "", "itf_id": "800499556", "itf_name": "Shiho Shibata", "bjkc_id": "", "bjkc_name": "", "aliases": [], "additional_wta_ids": [], "additional_itf_ids": [], "additional_bjkc_ids": []},
     {"player_key": "itf:800577676", "display_name": "Silvia Alletti", "country": "SMR", "dob": "", "wta_id": "", "wta_name": "", "itf_id": "800577676", "itf_name": "Silvia Alletti", "bjkc_id": "", "bjkc_name": "", "aliases": [], "additional_wta_ids": [], "additional_itf_ids": [], "additional_bjkc_ids": []},
     {"player_key": "itf:800758187", "display_name": "Sofia Ferreira Azevedo de Matos", "country": "BRA", "dob": "", "wta_id": "", "wta_name": "", "itf_id": "800758187", "itf_name": "Sofia Ferreira Azevedo de Matos", "bjkc_id": "", "bjkc_name": "", "aliases": [], "additional_wta_ids": [], "additional_itf_ids": [], "additional_bjkc_ids": []},
-    {"player_key": "itf:800655936", "display_name": "sofia omati albieri", "country": "BRA", "dob": "", "wta_id": "", "wta_name": "", "itf_id": "800655936", "itf_name": "sofia omati albieri", "bjkc_id": "", "bjkc_name": "", "aliases": [], "additional_wta_ids": [], "additional_itf_ids": [], "additional_bjkc_ids": []},
     {"player_key": "itf:800704223", "display_name": "Sofia Tikus", "country": "UKR", "dob": "", "wta_id": "", "wta_name": "", "itf_id": "800704223", "itf_name": "Sofia Tikus", "bjkc_id": "", "bjkc_name": "", "aliases": [], "additional_wta_ids": [], "additional_itf_ids": [], "additional_bjkc_ids": []},
     {"player_key": "itf:800602190", "display_name": "Soo Young Choi", "country": "KOR", "dob": "", "wta_id": "", "wta_name": "", "itf_id": "800602190", "itf_name": "Soo Young Choi", "bjkc_id": "", "bjkc_name": "", "aliases": [], "additional_wta_ids": [], "additional_itf_ids": [], "additional_bjkc_ids": []},
     {"player_key": "itf:800643286", "display_name": "Sorvisa Kulphisanrat", "country": "THA", "dob": "", "wta_id": "", "wta_name": "", "itf_id": "800643286", "itf_name": "Sorvisa Kulphisanrat", "bjkc_id": "", "bjkc_name": "", "aliases": [], "additional_wta_ids": [], "additional_itf_ids": [], "additional_bjkc_ids": []},

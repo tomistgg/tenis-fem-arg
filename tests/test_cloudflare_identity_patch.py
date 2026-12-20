@@ -64,6 +64,17 @@ def test_addition_only_batch_can_import_up_to_256_verified_records():
         corrected(rows, patch)
 
 
+def test_bulk_additions_can_include_verified_updates_within_the_existing_record_limit():
+    rows = [player(1, "Reviewed Player")]
+    patch = patch_for(rows)
+    patch["additions"] = [player(number, f"New Player {number}") for number in range(2, 257)]
+    assert corrected(rows, patch) == [patch["updates"][0]["record"], *patch["additions"]]
+    patch["updates"] *= 101
+    patch["additions"] = []
+    with pytest.raises(ValueError, match="at most 100 existing"):
+        corrected(rows, patch)
+
+
 def test_reviewed_merge_keeps_both_source_ids_and_requires_the_duplicate_hash():
     primary = player(1, "WTA Player")
     duplicate = {**player(2, "ITF Full Name"), "player_key": "itf:800000002", "wta_id": "", "wta_name": "",
