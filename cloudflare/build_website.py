@@ -129,6 +129,7 @@ def _saved_match_history(client) -> dict:
 
 def _copy_saved_feeds(client, site: Path, bootstrap: dict) -> None:
     feeds = {path: client.call("GET", path, public=True).get("snapshot") for path in SAVED_FEEDS}
+    feeds["/wtarg/v1/order-of-play"] = client.call("GET", "/order-of-play", fenced=False).get("snapshot")
     for path in _saved_draw_paths(feeds, bootstrap["data"].get("drawsTournamentInfo", {})):
         feeds[path] = client.call("GET", path, public=True).get("snapshot")
     feeds[HISTORY_PATH] = _saved_match_history(client)

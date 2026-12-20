@@ -45,6 +45,7 @@ class Client:
             "/data/rankings": {"date": "2026-11-09", "rows": [{"id": "123"}]},
             "/data/wta-calendar": {"schema_version": 2, "fetched_at": STAMP, "items": []},
             "/wtarg/v1/itf-draws": {"tournaments": [{"key": "w-itf-per-2026-003", "types": ["QS"]}]},
+            "/wtarg/v1/order-of-play": {"limoges": {"days": [{"date": "2026-12-20"}]}},
             DRAW_PATH: {"fetched_at": STAMP, "matches": [{"winner": "Example"}]},
         }
 
@@ -69,6 +70,8 @@ class Client:
             return copy.deepcopy(result)
         if path == "/source":
             return {"manifest": copy.deepcopy(self.source)}
+        if path == "/order-of-play":
+            return {"snapshot": copy.deepcopy(self.saved_feeds.get("/wtarg/v1/order-of-play"))}
         prefix = "/source/blobs/"
         assert path.startswith(prefix)
         return copy.deepcopy(self.blobs[path.removeprefix(prefix)])
@@ -119,7 +122,7 @@ def test_website_build_restores_exact_accepted_bytes_using_get_requests_only(inp
     assert all(method == "GET" for method, _, _ in inputs["client"].calls)
     assert inputs["client"].public_reads >= 2
     assert json.loads((output / "data/wta-entry-lists.json").read_bytes()) == inputs["client"].entry_snapshot
-    for path in ("/data/rankings", "/data/wta-calendar", "/wtarg/v1/itf-draws", DRAW_PATH):
+    for path in ("/data/rankings", "/data/wta-calendar", "/wtarg/v1/itf-draws", "/wtarg/v1/order-of-play", DRAW_PATH):
         assert json.loads((output / f"data/live{path}.json").read_bytes())["snapshot"] == (
             inputs["client"].saved_feeds[path]
         )
