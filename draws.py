@@ -830,7 +830,8 @@ def _fetch_draw_from_wta_api(tournament_id, year):
                 entry = "WC"
             country = md[n].get(f"PlayerCountry{side}") or ""
             name = f"{last.upper()}, {first}" if first else last.upper()
-            players.append({"pos": pos, "seed": seed, "entry": entry, "name": name, "country": country})
+            players.append({"pos": pos, "seed": seed, "entry": entry, "name": name, "country": country,
+                            "wta_id": str(md[n].get(f"PlayerID{side}") or "")})
 
     # Build match results from all completed matches
     matches_out = []

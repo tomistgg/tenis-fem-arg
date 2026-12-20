@@ -7,6 +7,7 @@ import { ITF_LIVE_ENTRIES, itfEntriesEnabled } from "./itf-calendar-entries.mjs"
 import { saveNativeItfAudit } from "./itf-request-audit.mjs";
 import { readOrderOfPlay, saveOrderOfPlay } from "./order-of-play-store.mjs";
 import { rankingStrengthEnabled } from "./tournament-strength-store.mjs";
+import { drawIdentityPage } from "./draw-identities.mjs";
 import { RANKING_SOURCE_FILES, rankingSourceBlob, validRankingAssetRef, validateRankingAssets,
     validateRankingWeekIndex } from "./wtarg-ranking-assets.mjs";
 
@@ -110,6 +111,9 @@ export function getWtargCollectorRoute(pathname) {
     }
     const draw = /^\/wtarg\/internal\/v1\/itf-drawsheet\/(\d{1,15}_[MQ]_[012])$/.exec(pathname);
     if (draw) return { operation: "itf-drawsheet", key: draw[1], method: "GET", public: false };
+    const identities = /^\/wtarg\/internal\/v1\/draw-identities\/(itf|wta)(?:\/([0-9_:MQ]{1,24}))?$/.exec(pathname);
+    if (identities) return { operation: "draw-identities", source: identities[1], key: identities[2] || "",
+        method: "GET", public: false };
     const match = /^\/wtarg\/internal\/v1\/(claim|heartbeat|preflight|storage|stage|part|delta|rollback|commit|finish|pace|wtn|wtn-page|gc|source(?:\/blobs\/([a-f0-9]{64}))?)$/.exec(pathname);
     if (!match) return null;
     return { operation: match[1].startsWith("source") ? "source" : match[1], blob: match[2] || null, public: false,
@@ -990,6 +994,7 @@ export async function wtargCollectorResponse(request, env, headers = {}, now = D
         if (route.operation === "storage") return reply(await wtargStorage(db, env));
         if (route.operation === "write-budget") return reply(await writeBudgetStatus(db, env, now));
         if (route.operation === "itf-drawsheet") return reply(await readItfDrawSource(db, env, route.key, now));
+        if (route.operation === "draw-identities") return reply(await drawIdentityPage(db, route, now));
         if (route.operation === "itf-player-details") return reply(await readCollectedItfProfiles(db));
         if (route.operation === "order-of-play" && request.method === "GET") return reply(await readOrderOfPlay(db));
         if (route.operation === "source" && request.method === "GET") return reply(await privateSource(db, env, route, request));

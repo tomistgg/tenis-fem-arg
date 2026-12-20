@@ -1,0 +1,300 @@
+"""Register the players already observed in official draw feeds."""
+
+from __future__ import annotations
+
+import json
+import re
+import sqlite3
+from collections import defaultdict
+from contextlib import closing
+from dataclasses import dataclass
+from pathlib import Path
+
+from canonical_data import (
+    PlayerIdentityIndex,
+    PlayerRecord,
+    compact_text,
+    load_player_rows,
+    normalized_name,
+    write_player_rows,
+)
+from cloudflare.collector_client import CollectorClient, CollectorError
+from points_archive import COUNTRY_CODES
+from utils import expand_draws_store_cache
+
+REGISTRY = "player_aliases_wta_itf.json"
+OTHER = {"itf": "wta", "wta": "itf"}
+PLACEHOLDERS = {"bye", "lucky loser", "qualifier", "qualifying", "to be determined", "tbd", "unknown"}
+
+
+@dataclass(frozen=True)
+class DrawPlayer:
+    source: str
+    identifier: str
+    name: str
+    country: str
+    draw: str
+
+
+def player_id(source, value):
+    identifier = compact_text(value)
+    if re.fullmatch(r"[1-9][0-9]{0,14}", identifier) and (source != "itf" or identifier.startswith("800")):
+        return identifier
+    return ""
+
+
+def display_order(name):
+    last, sep, first = name.partition(",")
+    if not sep:
+        return name
+    return compact_text(f"{first} {last.title() if last.isupper() else last}")
+
+
+def country_key(value):
+    code = compact_text(value).upper()
+    return COUNTRY_CODES.get(code, code) if re.fullmatch(r"[A-Z]{3}", code) else ""
+
+
+def draw_player(source, event, kind, value, *, label=False):
+    name = compact_text(value.get("name"))
+    if name.lower() in PLACEHOLDERS:
+        return None
+    identifier = player_id(source, value.get(f"{source}_id") or value.get("id"))
+    if identifier or name:
+        return DrawPlayer(source, identifier, display_order(name) if label else name, country_key(value.get("country")),
+                          f"{event} {kind}".strip())
+    return None
+
+
+def saved_draw_players(directory):
+    raw_path = directory / "itf_drawsheets_cache.json"
+    if raw_path.is_file():
+        for event, snapshot in json.loads(raw_path.read_bytes()).items():
+            sheet = snapshot.get("data") or {}
+            for group in [*(sheet.get("koGroups") or []), *(sheet.get("rrGroups") or [])]:
+                for rnd in group.get("rounds") or []:
+                    for match in rnd.get("matches") or []:
+                        for team in match.get("teams") or []:
+                            for person in team.get("players") or [team.get("player")]:
+                                if person:
+                                    name = compact_text(f"{person.get('givenName') or ''} "
+                                                        f"{person.get('familyName') or ''}")
+                                    yield draw_player("itf", event, "", {"id": person.get("playerId"),
+                                                                          "name": name,
+                                                                          "country": person.get("nationality")})
+    draw_path = directory / "draws_store_cache.json"
+    if draw_path.is_file():
+        for event, tournament in expand_draws_store_cache(json.loads(draw_path.read_bytes())).items():
+            source = "itf" if event.startswith("w-itf-") else "wta"
+            for kind, draw in (tournament.get("draws") or {}).items():
+                for slot in draw.get("players") or []:
+                    for person in slot.get("members") or [slot]:
+                        yield draw_player(source, event, kind, person, label=True)
+
+
+def live_draw_players(client, source):
+    cursor = ""
+    for _ in range(128):
+        page = client.call("GET", f"/draw-identities/{source}" + (f"/{cursor}" if cursor else ""))
+        for draw in page["draws"]:
+            for player in draw["players"]:
+                yield draw_player(source, draw["event"], draw["type"], player, label=source == "wta")
+        following = page["next"]
+        if following is None:
+            return
+        if not isinstance(following, str) or not re.fullmatch(r"[0-9_:MQ]{1,24}", following) or following <= cursor:
+            raise CollectorError("The draw alias feed returned an invalid cursor.")
+        cursor = following
+    raise CollectorError("The draw alias feed exceeded its page limit.")
+
+
+def name_key(name, country):
+    # Initials and surname-only labels can still be resolved by ID.
+    name = normalized_name(name)
+    words = [word for word in name.split() if re.search(r"[^\W\d_]{2}", word)]
+    return (name, country) if country and len(words) >= 2 else None
+
+
+def archive_players(database):
+    with closing(sqlite3.connect(database.resolve().as_uri() + "?mode=ro", uri=True)) as connection:
+        rows = connection.execute("""
+            SELECT DISTINCT m.source, json_extract(player.value,'$[0]'), json_extract(player.value,'$[1]'),
+                   json_extract(player.value,'$[2]')
+            FROM wtarg_match_archive m, json_each(m.participants_json) team, json_each(team.value) player
+            WHERE m.draw IN ('MDS', 'QS') AND (m.source='itf' OR m.source='wta' AND lower(m.category)<>'grand slam')
+            ORDER BY m.source, 2, 3, 4
+        """)
+        for source, identifier, name, country in rows:
+            player = draw_player(source, "", "", {"id": identifier, "name": name, "country": country})
+            if player and player.identifier:
+                yield player
+
+
+def update_draw_registry(path: Path, players, reviewed, archived=()):
+    rows = load_player_rows(path)
+    index = PlayerIdentityIndex(rows)
+    originals = {row["player_key"]: row for row in rows}
+    owners = {(source, identifier): originals[record.player_key] for record in index.records
+              for source in OTHER for identifier in record.source_ids(source)}
+    names = defaultdict(set)
+    keyed = defaultdict(set)
+    details = {}
+    reviewed_details = {}
+    verified = defaultdict(set)
+    reviewed_ids = {}
+
+    def remember(key, name, country):
+        if match := name_key(name, country):
+            names[key].add(match)
+            keyed[key[0], match].add(key)
+
+    for record in index.records:
+        for source in OTHER:
+            for identifier in record.source_ids(source):
+                key = source, identifier
+                for name in record.names():
+                    remember(key, name, country_key(record.country))
+
+    for record in reviewed:
+        for source, other in OTHER.items():
+            for identifier in record.source_ids(source):
+                key = source, identifier
+                if match := getattr(record, f"{other}_id"):
+                    verified[key].add((other, match))
+                reviewed_ids[key] = record.source_ids(source)
+                reviewed_details[key] = (getattr(record, f"{source}_name"), country_key(record.country))
+
+    def remember_player(player):
+        key = player.source, player.identifier
+        previous = details.get(key, ("", ""))
+        if not previous[0] and (player.source == "itf" or name_key(player.name, "ANY")):
+            details[key] = (player.name, player.country)
+        remember(key, player.name, player.country)
+
+    for player in players:
+        if player.identifier:
+            remember_player(player)
+    for key, detail in reviewed_details.items():
+        if detail[0] and not details.get(key, ("", ""))[0]:
+            details[key] = detail
+    for player in archived:
+        remember_player(player)
+
+    def observed_key(player):
+        key = player.source, player.identifier
+        if not player.identifier and (match := name_key(player.name, player.country)):
+            matches = keyed[player.source, match]
+            if len(matches) == 1:
+                key, = matches
+        return key
+
+    primary = {key for player in players if (key := observed_key(player))[1]}
+
+    def candidates(key):
+        if key in verified and verified[key]:
+            return verified[key]
+        other = OTHER[key[0]]
+        return {match for name in names[key] for match in keyed[other, name]}
+
+    def attach(row, key):
+        source, identifier = key
+        name, country = details.get(key, ("", ""))
+        if row.get(f"{source}_id"):
+            row.setdefault(f"additional_{source}_ids", []).append(identifier)
+        else:
+            row[f"{source}_id"] = identifier
+        if name and not row.get(f"{source}_name"):
+            row[f"{source}_name"] = name
+        if country and not row.get("country"):
+            row["country"] = country
+        owners[key] = row
+
+    added = linked = 0
+    occupied_names = set(index.by_display_name)
+    conflicts = {}
+    for key in sorted(primary):
+        source, identifier = key
+        direct = owners.get(key)
+        if direct and direct.get(f"{OTHER[source]}_id"):
+            continue
+        possible = candidates(key)
+        pair = None
+        reviewed_pair = False
+        if len(possible) == 1:
+            candidate, = possible
+            reviewed_pair = candidate in verified[key]
+            if reviewed_pair or candidates(candidate) == {key}:
+                pair = candidate
+        other = owners.get(pair)
+        occupied = other.get(f"{source}_id") if other else None
+        different_owners = direct and other and direct is not other
+        different_id = occupied and occupied not in reviewed_ids.get(key, ())
+        accepted_countries = {country_key(row.get("country")) for row in (direct, other) if row} - {""}
+        matching_countries = (
+            {country for _, country in names[key] & names[pair]} if pair and not reviewed_pair else set()
+        )
+        different_country = matching_countries and not accepted_countries <= matching_countries
+        if pair and (different_owners or different_id or different_country):
+            conflicts[key] = sorted(identifier for _, identifier in possible)
+            pair = other = None
+        elif possible and pair is None:
+            conflicts[key] = sorted(identifier for _, identifier in possible)
+
+        row = direct or other
+        if row is None:
+            keys = sorted((key, pair)) if pair else [key]
+            display = next((details[k][0] for k in keys if k in details and details[k][0]), "")
+            if not display:
+                continue
+            prefix, canonical_id = keys[-1]
+            canonical_name = display
+            if normalized_name(display) in occupied_names:
+                canonical_name = f"{display} ({prefix.upper()} {canonical_id})"
+            row = {"player_key": f"{prefix}:{canonical_id}", "display_name": canonical_name,
+                   "presentation_name": display}
+            occupied_names.add(normalized_name(canonical_name))
+            rows.append(row)
+            added += 1
+        if not direct:
+            attach(row, key)
+        if pair and not other:
+            attach(row, pair)
+        if pair:
+            linked += 1
+
+    missing, unlinked = {}, {}
+    for player in players:
+        key = observed_key(player)
+        row = owners.get(key)
+        detail = {"source": player.source, "id": key[1], "name": player.name, "draw": player.draw}
+        if row is None:
+            missing.setdefault((key, "" if key[1] else player.name), detail)
+        elif not row.get(f"{OTHER[player.source]}_id"):
+            if key in conflicts:
+                detail["candidate_ids"] = conflicts[key]
+            unlinked.setdefault(key, detail)
+
+    missing_rows = list(missing.values())
+    if added or linked:
+        PlayerIdentityIndex(rows)
+        write_player_rows(path, rows)
+    return {"checked": len(primary) + sum(not item["id"] for item in missing_rows), "added": added, "linked": linked,
+            "missing_aliases": missing_rows, "unlinked": list(unlinked.values())}
+
+
+def audit_draw_aliases(data: Path, client: CollectorClient, reviewed_path: Path, singles_archive: Path | None = None):
+    # Native sheets preserve the official ITF name. Prefer them to labels in the old draw cache.
+    feeds = []
+    unavailable = []
+    for source in OTHER:
+        if not getattr(client, f"{source}_draw_source_enabled"):
+            continue
+        try:
+            feeds.extend(live_draw_players(client, source))
+        except CollectorError as error:
+            unavailable.append(f"{source.upper()}: {error}")
+    feeds.extend(saved_draw_players(data))
+    reviewed = [PlayerRecord.from_mapping(update["record"]) for update in json.loads(reviewed_path.read_bytes())]
+    archived = archive_players(singles_archive) if singles_archive else ()
+    result = update_draw_registry(data / REGISTRY, [player for player in feeds if player], reviewed, archived)
+    return {**result, "unavailable": unavailable}
