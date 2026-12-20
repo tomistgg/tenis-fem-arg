@@ -54,6 +54,16 @@ def test_reviewed_patch_adds_a_new_identity_and_updates_an_existing_one():
     assert corrected(rows, {**patch, "updates": []}) == [*rows, new_player]
 
 
+def test_addition_only_batch_can_import_up_to_256_verified_records():
+    rows = [player(1, "Existing Player")]
+    additions = [player(number, f"New Player {number}") for number in range(2, 258)]
+    patch = {**patch_for(rows), "updates": [], "additions": additions}
+    assert corrected(rows, patch) == [*rows, *additions]
+    patch["additions"] = [*additions, player(258, "New Player 258")]
+    with pytest.raises(ValueError, match="between 1 and 256 records"):
+        corrected(rows, patch)
+
+
 def test_reviewed_merge_keeps_both_source_ids_and_requires_the_duplicate_hash():
     primary = player(1, "WTA Player")
     duplicate = {**player(2, "ITF Full Name"), "player_key": "itf:800000002", "wta_id": "", "wta_name": "",
