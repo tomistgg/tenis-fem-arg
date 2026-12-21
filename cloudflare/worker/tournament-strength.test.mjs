@@ -138,7 +138,8 @@ test("the Worker scores saved singles rosters without requesting profiles or ove
     for (const [tournament, code, size, wtn] of [[key, "QS", 8, 24], [wtaKey, "MDS", 8, 20], [wtaKey, "QS", 4, 12]]) {
         const roster = { draw_size: size, players: draw.players.slice(0, size - 1), byes: [size] };
         await db.prepare(`INSERT INTO wtarg_draws(tournament_key,draw_code,version,status,roster_hash,payload_json)
-            VALUES (?,?,1,'active','roster',?)`).bind(tournament, code, JSON.stringify({ draw: roster })).run();
+            VALUES (?,?,1,'active','roster',?)`).bind(tournament, code,
+                JSON.stringify({ draw: roster, meta: { name: "WTA 125 Test" } })).run();
         for (const { pos } of roster.players) {
             await db.prepare(`INSERT INTO wtarg_draw_wtn(tournament_key,draw_code,roster_hash,row_key,
                 name,value,observed_on,status) VALUES (?,?,'roster',?,?,?,?,'observed')`)
@@ -150,9 +151,11 @@ test("the Worker scores saved singles rosters without requesting profiles or ove
     assert.equal(await scheduledWtnScores(env, times), false);
     const response = await wtargDataResponse(new Request("https://local.test/wtarg/v1/wtn-scores/2026"), env);
     const { rows } = (await response.json()).snapshot;
-    assert.deepEqual(rows.map(({ key, draw, gm }) => [key, draw, gm]), [
-        [eventKey, "MD", gm],
-        [wtaSource, "MD", 20],
-        [wtaSource + "#qualifying", "Q", 12],
+    assert.deepEqual(rows.map(({ key, name, draw, gm }) => [key, name, draw, gm]), [
+        [eventKey, "Test Event", "MD", 20],
+        [wtaSource, "WTA 125 Test", "MD", 20],
+        [wtaSource + "#qualifying", "WTA 125 Test", "Q", 12],
     ]);
+    assert.equal(rows[0].status, "complete");
+    assert.equal(rows[0].wtnPlayerCount, 7);
 });

@@ -515,7 +515,7 @@ def _wta_player_with_itf_id(player):
 
     record = PLAYER_IDENTITY_INDEX.resolve(
         "wta",
-        player_id=player.get("player_id"),
+        player_id=player.get("wta_id") or player.get("player_id"),
         name=player.get("name"),
     )
     if not record or not record.itf_id:

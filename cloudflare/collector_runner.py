@@ -713,7 +713,7 @@ def collect(*, client: CollectorClient | None = None, pipeline=run_pipeline, ass
         if not identity_only:
             checkout_authored(work / "authored", revision)
             summary["authored_overlays"] = overlay_authored(work / "authored", work / "data")
-        if full_collection:
+        if full_collection or repair_keys == []:
             from cloudflare.tournament_strength_backfill import apply_reviewed_metrics
 
             summary["reviewed_tournament_metrics"] = apply_reviewed_metrics(work / "authored", work / "data")

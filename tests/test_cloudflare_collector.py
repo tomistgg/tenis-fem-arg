@@ -812,8 +812,9 @@ def test_runner_publishes_only_after_bounded_deltas_checkpoint_and_parts(
     )
     paths = [path for method, path, body in client.calls]
     assert paths[:3] == ["/gc", "/gc", "/storage"]
-    assert len(metric_calls) == (1 if repair_keys is None and not catching_up and not identity_only else 0)
-    assert len(draw_alias_calls) == (1 if metric_calls or scheduled_job == "draws" else 0)
+    full_job = repair_keys is None and not catching_up and not identity_only
+    assert len(metric_calls) == (1 if full_job or repair_keys == [] else 0)
+    assert len(draw_alias_calls) == (1 if full_job or scheduled_job == "draws" else 0)
     if publication_failure:
         assert result["published"] is False and result["status"] == "failed"
         assert all(path not in paths for path in ("/delta", "/stage", "/part", "/commit", "/rollback"))

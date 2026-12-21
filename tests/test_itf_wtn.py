@@ -4,6 +4,7 @@ from datetime import date
 import pytest
 
 import itf_wtn
+from canonical_data import PlayerIdentityIndex
 from itf_wtn import (
     ITFProfileBlocked,
     entry_list_wtn_status,
@@ -11,6 +12,16 @@ from itf_wtn import (
     player_profile_urls,
     refresh_entry_list_wtn,
 )
+
+
+def test_native_wta_draw_abbreviation_resolves_by_wta_id(monkeypatch):
+    index = PlayerIdentityIndex([{"display_name": "Ekaterina Alexandrova", "wta_id": "319007",
+                                  "itf_id": "800158475", "itf_name": "Ekaterina Alexandrova", "country": "RUS"}])
+    monkeypatch.setattr("config.PLAYER_IDENTITY_INDEX", index)
+
+    resolved = itf_wtn._wta_player_with_itf_id({"wta_id": "319007", "name": "Alexandrova, E."})
+
+    assert resolved == {"player_id": "800158475", "name": "Ekaterina Alexandrova", "country": "RUS", "type": ""}
 
 
 def test_parse_wtn_singles_from_profile_props():
