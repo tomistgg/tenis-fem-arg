@@ -80,11 +80,11 @@ async function readItfIndex(db, env, start, end, now, schedule, forRankings) {
     const rosters = [];
     for (const row of results) {
         const { key, name, country, start_date, end_date, type, players, complete, surface, level,
-            draw_size, event_id } = JSON.parse(row.payload_json);
+            draw_size, event_id, week_number, entrant_count } = JSON.parse(row.payload_json);
         if (!itfKey.test(key)) continue;
         if (schedule) {
             if (Array.isArray(players)) rosters.push({ key, name, country, start_date, end_date, type, players, complete,
-                surface, level, draw_size, event_id });
+                surface, level, draw_size, event_id, week_number, entrant_count });
             continue;
         }
         if (!tournaments.has(key)) tournaments.set(key, { key, name, country, start_date, end_date, types: [],

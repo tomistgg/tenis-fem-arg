@@ -307,8 +307,11 @@ function drawIndexStatement(db, job, key, data, now, confirmedAt) {
     const rosters = data.koGroups.map(group => itfDrawRoster(group.rounds));
     const ends = Date.parse(event?.end_date + "T00:00:00Z");
     if (!match || !Number.isFinite(ends) || typeof event.name !== "string" || !rosters.some(Boolean)) return null;
-    const complete = rosters.every(roster => roster && roster.players.length + roster.byes.length === roster.draw_size &&
-        roster.players.every(player => /^[A-Z]{3}$/.test(player.country)));
+    const filled = rosters.every(roster => roster && roster.players.length + roster.byes.length === roster.draw_size);
+    const allPlayers = rosters.flatMap(roster => roster?.players || []);
+    const complete = filled && allPlayers.every(player => /^[A-Z]{3}$/.test(player.country));
+    const entrantCount = filled && new Set(allPlayers.map(player => player.itf_id)).size === allPlayers.length
+        ? allPlayers.length : undefined;
     // A filled roster can still be waiting for results, including the final round.
     const finished = complete && data.koGroups.every(group => {
         const final = group.rounds.at(-1)?.matches;
@@ -316,13 +319,14 @@ function drawIndexStatement(db, job, key, data, now, confirmedAt) {
             ["WO", "RET", "DEF"].includes(match.resultStatusCode)) &&
             match.teams.filter(team => String(team.isWinner).toLowerCase() === "true").length === 1);
     });
-    const players = [...new Map(rosters.flatMap(roster => roster?.players || [])
+    const players = [...new Map(allPlayers
         .filter(player => player.country === "ARG").map(({ itf_id, name }) => [itf_id, { id: itf_id, name }])).values()];
     const saved = [KIND, key, confirmedAt];
     const fresh = "EXISTS (SELECT 1 FROM wta_snapshots WHERE kind = ? AND scope = ? AND fetched_at = ?)";
     const index = JSON.stringify({ key: event.key, name: event.name, start_date: event.start_date, end_date: event.end_date,
         country: match[1].toUpperCase(), type: job.code === "M" ? "MDS" : "QS", complete, finished, players,
-        surface: event.surface || "", level: event.category || "", event_id: job.id,
+        surface: event.surface || "", level: event.category || "", event_id: job.id, week_number: job.week,
+        entrant_count: entrantCount,
         draw_size: Math.max(...rosters.map(roster => roster?.draw_size || 0)) });
     const statement = db.prepare(`INSERT INTO wta_snapshots(kind,scope,payload_json,fetched_at,expires_at) SELECT ?,?,?,?,? WHERE ${fresh}
         ON CONFLICT(kind,scope) DO UPDATE SET payload_json=excluded.payload_json,

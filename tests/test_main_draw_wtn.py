@@ -511,6 +511,7 @@ def test_hidden_wta_tournaments_are_collected_and_finished_cache_is_captured(mon
     )
     assert set(result) == {key, "finished"}
     assert calls[0][1] == "2026"
+    assert calls[0][2]["purpose"] == "wtn-roster"
 
 
 def test_corrupt_archive_is_not_overwritten(tmp_path):

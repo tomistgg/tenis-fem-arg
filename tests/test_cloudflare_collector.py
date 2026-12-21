@@ -54,6 +54,8 @@ def test_wta_draw_coverage_records_only_valid_source_observations(tmp_path):
     log.write_text(
         "INFO wtarg.draws: WTA draw source 1072/2026 2026-12-14 QS cloudflare 2026-12-12T09:00:00+00:00\n"
         "INFO wtarg.draws: WTA draw source 1072/2026 2026-12-14 MDD pdf 2026-12-13T09:00:00+00:00\n"
+        "INFO wtarg.draws: WTA draw source 1072/2026 2026-12-14 QS pdf 2026-12-12T09:10:00+00:00 draw-size\n"
+        "INFO wtarg.draws: WTA draw source 1118/2026 2026-11-30 MDS pdf 2026-12-21T19:03:12+00:00 wtn-roster\n"
         "WARNING WTA draw source invalid private diagnostic\n",
         encoding="utf-8",
     )
@@ -62,6 +64,10 @@ def test_wta_draw_coverage_records_only_valid_source_observations(tmp_path):
          "observed_at": "2026-12-13T09:00:00+00:00"},
         {"edition": "1072/2026", "start_date": "2026-12-14", "draw": "QS", "source": "cloudflare",
          "observed_at": "2026-12-12T09:00:00+00:00"},
+        {"edition": "1072/2026", "start_date": "2026-12-14", "draw": "QS", "source": "pdf",
+         "observed_at": "2026-12-12T09:10:00+00:00", "purpose": "draw-size"},
+        {"edition": "1118/2026", "start_date": "2026-11-30", "draw": "MDS", "source": "pdf",
+         "observed_at": "2026-12-21T19:03:12+00:00", "purpose": "wtn-roster"},
     ]
 
 

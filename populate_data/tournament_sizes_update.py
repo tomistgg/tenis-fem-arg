@@ -37,6 +37,7 @@ from draws import (
     fetch_cloudflare_wta_draw,
     fetch_draw_pdf_bytes,
     parse_draw_pdf,
+    record_wta_draw_source,
     wta_draw_polling_open,
 )
 from http_client import get_with_retry
@@ -246,6 +247,7 @@ def _wta_qualifying_bracket_size(draw) -> int | None:
 def wta_qualifying_draw_size(tournament_id, year, start_date) -> int | None:
     draw = fetch_cloudflare_wta_draw(tournament_id, year, start_date, "QS")
     if (size := _wta_qualifying_bracket_size(draw)) is not None:
+        record_wta_draw_source(tournament_id, year, start_date, "QS", "cloudflare", purpose="draw-size")
         return size
     if not wta_draw_polling_open(start_date):
         return None
@@ -259,7 +261,10 @@ def wta_qualifying_draw_size(tournament_id, year, start_date) -> int | None:
         return None
     if "QUALIFYING" not in draw.get("draw_type", "").upper():
         return None
-    return _wta_qualifying_bracket_size(draw)
+    size = _wta_qualifying_bracket_size(draw)
+    if size is not None:
+        record_wta_draw_source(tournament_id, year, start_date, "QS", "pdf", purpose="draw-size")
+    return size
 
 
 def wta_get_description(level, main_draw_size, qual_size):

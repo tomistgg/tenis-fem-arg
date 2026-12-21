@@ -196,9 +196,17 @@ def test_wta_size_prefers_the_saved_qualifying_draw_when_it_covers_all_players(m
     monkeypatch.setattr("draws.requests.get", saved_draw)
     monkeypatch.setattr(tournament_sizes_update, "fetch_draw_pdf_bytes", official_pdf)
     monkeypatch.setattr(tournament_sizes_update, "parse_draw_pdf", lambda _: _qualifying_bracket(16))
+    sources = []
+
+    def record_source(tournament_id, year, start_date, draw_type, source, *, purpose):
+        sources.append((tournament_id, year, start_date, draw_type, source, purpose))
+
+    monkeypatch.setattr(tournament_sizes_update, "record_wta_draw_source", record_source)
     result = list(tournament_sizes_update.fetch_wta_updates("2026-08-17", "2026-08-23", set()))
-    assert result[0]["qualifyingSize"] == (8 if variant in {"complete", "bye"} else 16)
-    assert fetched == ([] if variant in {"complete", "bye"} else [(1072, 2026, "QS")])
+    worker_size = variant in {"complete", "bye"}
+    assert result[0]["qualifyingSize"] == (8 if worker_size else 16)
+    assert fetched == ([] if worker_size else [(1072, 2026, "QS")])
+    assert sources == [(1072, 2026, "2026-08-17", "QS", "cloudflare" if worker_size else "pdf", "draw-size")]
 
 
 def test_saved_legacy_itf_size_skips_id_and_drawsheet_endpoints(monkeypatch):

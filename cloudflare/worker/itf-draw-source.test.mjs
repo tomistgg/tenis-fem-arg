@@ -198,6 +198,34 @@ test("public draws include tournaments with no ARG singles players and rankings 
     assert.equal((await worker.fetch(new Request(historyUrl, { method: "POST" }), env)).status, 405);
 });
 
+test("the ITF schedule counts verified entrants across groups and identifies the draw week", async t => {
+    const env = await setup(t);
+    const db = env.ENTRY_LISTS_DB;
+    await db.prepare("UPDATE wtarg_tournaments SET payload_json=? WHERE tournament_key='100'")
+        .bind(JSON.stringify({ catalog_records: [{ category: "ITF Womens Multi-Week Circuit" }] })).run();
+    t.mock.method(Date, "now", () => now);
+    const team = id => ({ players: [{ playerId: id, nationality: "ITA", givenName: "Player", familyName: String(id) }] });
+    const group = (...matches) => ({ rounds: [{ matches }] });
+    const fetcher = async url => {
+        const qualifying = url.searchParams.get("eventClassificationCode") === "Q";
+        const firstWeek = url.searchParams.get("weekNumber") === "1";
+        return Response.json({ koGroups: [
+            group({ teams: [team(801), {}], resultStatusCode: qualifying ? "BYE" : "" },
+                { teams: [team(802), team(803)] }),
+            group({ teams: [team(firstWeek ? 804 : 801), team(805)] }),
+        ] });
+    };
+    for (const minute of [0, 1, 2, 3]) await runAt(env, now + minute * 60000, fetcher);
+    const response = await worker.fetch(new Request("https://relay.example/wtarg/v1/itf-schedule"), env);
+    const { rosters } = (await response.json()).snapshot;
+    const sizes = rosters.map(({ type, week_number, draw_size, entrant_count }) =>
+        [type, week_number, draw_size, entrant_count]);
+    assert.deepEqual(sizes, [
+        ["MDS", 1, 4, undefined], ["MDS", 2, 4, undefined],
+        ["QS", 1, 4, 5], ["QS", 2, 4, undefined],
+    ]);
+});
+
 test("a filled ITF roster keeps polling until the late final is recorded", async t => {
     const env = await setup(t);
     env.WTARG_ITF_CALENDAR_ENABLED = "true";

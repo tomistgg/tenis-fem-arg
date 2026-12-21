@@ -183,6 +183,7 @@ def collect_main_draws(
                                 start_date=info.get("startDate"),
                                 draw_types=missing,
                                 poll_early=True,
+                                purpose="wtn-roster",
                             ) or {}
                             singles.update({kind: fetched[kind] for kind in missing
                                             if (fetched.get(kind) or {}).get("players")})
