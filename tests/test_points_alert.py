@@ -131,6 +131,7 @@ def test_ranking_audit_only_adds_a_zero_after_the_effective_date_and_when_eviden
     ambiguous = compare_points(archive, data, cutoff, prior, ranking, candidates={"100": [doha, dubai]}, **options)
     assert ambiguous["confirmed"] == []
     assert ambiguous["differences"][0]["difference"] == 1
+    assert ambiguous["differences"][0]["previous_difference"] == 0
     accepted = compare_points(archive, data, cutoff, prior, ranking, candidates={"100": [doha]}, **options)
     assert accepted["confirmed"] == [{"key": doha["key"], "player": "wta:100", "event": event["key"]}]
     assert accepted["differences"] == []
@@ -187,17 +188,43 @@ def test_current_published_ranking_is_audited_when_website_checkpoint_is_older(t
 
     def audit(payload, data, cutoff, previous, rankings, **kwargs):
         seen.append((cutoff, previous, len(rankings)))
-        return {"cutoff": cutoff.isoformat(), "confirmed": []}
+        return {"cutoff": cutoff.isoformat(), "differences": [], "unlinked": [], "confirmed": []}
 
     monkeypatch.setattr(points_publication, "compare_points", audit)
     files, reports = prepare_points(tmp_path, client, None, date(2026, 12, 10))
     assert seen == [(date(2026, 12, 7), date(2026, 11, 30), 1000)]
-    assert reports["points_audits"] == [{"cutoff": "2026-12-07"}]
+    assert [audit["cutoff"] for audit in reports["points_audits"]] == ["2026-12-07"]
+    assert json.loads(files["points-state.json"])["audited"]["2026-12-07"]["differences"] == {}
     monkeypatch.setattr(points_publication, "read_points_assets", lambda *args: files)
     _, duplicate = prepare_points(tmp_path, client, {"accepted": True}, date(2026, 12, 10))
     assert "points_audits" not in duplicate
     with pytest.raises(ValueError, match="approved public read routes"):
         client.call("POST", "/entry-lists", public=True)
+
+
+def test_email_separates_new_and_existing_discrepancies_using_the_accepted_audit(monkeypatch):
+    from cloudflare import points_publication
+
+    prior, cutoff = date(2026, 12, 14), date(2026, 12, 21)
+    rankings = [{"id": str(number), "rank": number, "name": name, "points": 100}
+                for number, name in enumerate(("Same player renamed", "New discrepancy", "No history"), 1)]
+    weeks = {prior.isoformat(): {row["id"]: (row["rank"], row["points"]) for row in rankings}}
+    state = {"audited": {prior.isoformat(): {"checksum": "previous", "differences": {"1": -3}, "unlinked": ["3"]}},
+             "lists": {}, "confirmed": {}}
+    simulated = {"cutoff": cutoff.isoformat(), "compared": 3, "unlinked": [], "deductions": [], "confirmed": [],
+                 "differences": [{**row, "breakdown": 102, "difference": 2, "previous_difference": 8}
+                                 for row in rankings]}
+    monkeypatch.setattr(points_publication, "compare_points", lambda *args, **kwargs: simulated)
+    monkeypatch.setattr(points_publication, "season_500_proposals", lambda *args: {})
+    audit = points_publication._audit(rankings, {}, {}, cutoff, weeks, state, {}, {}, {})
+    assert [row["previous_difference"] for row in audit["differences"]] == [-3, 0, None]
+    assert state["audited"][cutoff.isoformat()]["differences"] == {"1": 2, "2": 2, "3": 2}
+
+    email = render_email_markdown({"points_audits": [audit]})
+    new, existing = email.split("### Existing discrepancies")
+    assert "### New discrepancies" in new and "| New discrepancy | 100 | 102 | +2 | 0 |" in new
+    assert "| Same player renamed | 100 | 102 | +2 | -3 |" in existing
+    assert "### No prior comparison" in existing and "| No history | 100 | 102 | +2 | — |" in existing
 
 
 def test_saved_publication_preserves_the_coverage_retry_and_manual_refresh_is_bounded(tmp_path, monkeypatch):

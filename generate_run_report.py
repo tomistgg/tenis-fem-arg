@@ -1024,10 +1024,41 @@ def _append_points_audit(lines, audit):
     differences = audit["differences"]
     lines.extend([f"- Compared {audit['compared']:,} players. {len(differences):,} totals differ.", ""])
     if differences:
-        lines.extend(["| Player | WTA | Points Breakdown | Difference |", "| --- | ---: | ---: | ---: |"])
-        for row in differences:
-            lines.append(f"| {row['name']} | {row['points']} | {row['breakdown']} | {row['difference']:+d} |")
-        lines.append("")
+        previous_cutoff = audit.get("previous_cutoff")
+        tables = [("", differences)]
+        if previous_cutoff:
+            new, existing, unknown = [], [], []
+            for row in differences:
+                previous = row.get("previous_difference")
+                (unknown if previous is None else new if previous == 0 else existing).append(row)
+            lines.append(f"- Previous ranking cutoff {previous_cutoff}.")
+            if audit.get("previous_recalculated"):
+                lines.append("- Previous differences were recalculated from the verified singles archive.")
+            lines.extend([
+                f"- {len(new)} new, {len(existing)} already present, {len(unknown)} without a prior comparison.",
+                "",
+            ])
+            tables = [("New discrepancies", new), ("Existing discrepancies", existing),
+                      ("No prior comparison", unknown)]
+        for title, rows in tables:
+            if not rows:
+                continue
+            if title:
+                lines.extend([f"### {title}", ""])
+            heading = "| Player | WTA | Points Breakdown | Difference |"
+            alignment = "| --- | ---: | ---: | ---: |"
+            if previous_cutoff:
+                heading += " Previous difference |"
+                alignment += " ---: |"
+            lines.extend([heading, alignment])
+            for row in rows:
+                line = f"| {row['name']} | {row['points']} | {row['breakdown']} | {row['difference']:+d} |"
+                if previous_cutoff:
+                    previous = row.get("previous_difference")
+                    previous_text = "—" if previous is None else format(previous, "+d" if previous else "d")
+                    line += f" {previous_text} |"
+                lines.append(line)
+            lines.append("")
     if audit["unlinked"]:
         lines.append("### Players missing a WTA ID link in the archive")
         for row in audit["unlinked"]:
