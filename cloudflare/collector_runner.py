@@ -628,7 +628,7 @@ def failure_details(summary: dict, lease_token: str | None) -> dict:
 def collect(*, client: CollectorClient | None = None, pipeline=run_pipeline, asset_publisher=publish_ranking_assets,
             recovery_status: Path | None = None, seed_data: Path | None = None,
             identity_patch: Path | None = None, repair_keys: list[str] | None = None,
-            scheduled_itf_job: str | None = None) -> dict:
+            scheduled_itf_job: str | None = None, retry_points_coverage: bool = False) -> dict:
     summary = {"schemaVersion": 1, "started_at": timestamp(), "finished_at": None,
                "status": "failed", "claimed": False, "skipped": False, "published": False,
                "notification_needed": True, "pending_wtn_observations": {}}
@@ -638,6 +638,8 @@ def collect(*, client: CollectorClient | None = None, pipeline=run_pipeline, ass
     identity_only = identity_patch is not None
     website_only = identity_only or repair_keys == []
     scoped_itf_job = scheduled_itf_job not in {None, "full"}
+    if retry_points_coverage:
+        summary["retry_points_coverage"] = True
     if scheduled_itf_job:
         summary["scheduled_itf_job"] = scheduled_itf_job
     phase = "prepare collection"
@@ -653,7 +655,7 @@ def collect(*, client: CollectorClient | None = None, pipeline=run_pipeline, ass
         phase = "claim collection and check storage"
         summary["cleanup_before"] = cleanup(client, website_only=website_only)
         claim_options = {"website_only": True} if website_only else {}
-        if scoped_itf_job:
+        if scoped_itf_job or retry_points_coverage:
             claim_options["itf_only"] = True
         claim = client.claim(**claim_options)
         if not claim.get("jobId"):
@@ -698,12 +700,13 @@ def collect(*, client: CollectorClient | None = None, pipeline=run_pipeline, ass
             raise CollectorError("The Worker must support the accepted ITF entry summaries before collection.")
         history_window = match_history_window(source)
         summary["match_history_window"] = history_window
-        recover_history = not identity_only and repair_keys is None and (
+        recover_history = not identity_only and not retry_points_coverage and repair_keys is None and (
             scheduled_itf_job == "history"
             or (not scoped_itf_job and history_window["itfCatchup"])
             or (scheduled_itf_job == "draws" and history_window["sinceMonday"] == history_window["wtaWindowStart"])
         )
-        full_collection = not identity_only and repair_keys is None and not scoped_itf_job and not recover_history
+        full_collection = (not identity_only and not retry_points_coverage and repair_keys is None
+                           and not scoped_itf_job and not recover_history)
         unpack_sources(source, work / "before", lambda checksum: fetch_source_blob(client, checksum))
         heartbeat.check()
         shutil.copytree(work / "before", work / "data")
@@ -752,8 +755,9 @@ def collect(*, client: CollectorClient | None = None, pipeline=run_pipeline, ass
             summary["match_history_recovery"] = True
         if full_collection or recover_history:
             pipeline_options["itf_history_start"] = history_window["sinceMonday"]
-        phase = "collect and validate provider data"
-        summary["run_status"] = pipeline(work, client, heartbeat, **pipeline_options)
+        phase = "render the website from saved data" if retry_points_coverage else "collect and validate provider data"
+        summary["run_status"] = (render_saved_website(work, client, heartbeat) if retry_points_coverage
+                                 else pipeline(work, client, heartbeat, **pipeline_options))
         state = summary["run_status"]
         if state["status"] not in {"success", "degraded"} or not state.get("promotion", {}).get("deploy_site_promoted"):
             summary["status"] = state["status"] if state["status"] in {"partial", "failed"} else "failed"
@@ -881,6 +885,7 @@ def collect(*, client: CollectorClient | None = None, pipeline=run_pipeline, ass
             heartbeat.update("Checking all-player singles rankings and WTA entry lists")
             asset_options["points"], points_report = prepare_points(
                 work, client, source.get("rankingAssets"), run_madrid_date(state), restored=restored_points,
+                refresh_provider_matches=not website_only, retry_coverage=retry_points_coverage,
             )
         package = build_ranking_assets(work / "data", resources, updated_source, after_model.parent,
                                        work / "ranking-assets", **asset_options)
@@ -1009,6 +1014,7 @@ def main() -> None:
                         help="Only validates an approved bootstrap seed; never starts an import.")
     parser.add_argument("--identity-patch", type=Path, help="Publish a reviewed identity patch against saved data.")
     parser.add_argument("--repair-itf-entries", help="Space-separated active ITF keys, or website for site fixes only.")
+    parser.add_argument("--retry-points-coverage", action="store_true", help="Retry the pending singles points audit.")
     parser.add_argument("--scheduled-itf-job", choices=("full", "draws", "entries06", "entries08", "entries10",
                                                        "calendar", "details", "history"))
     args = parser.parse_args()
@@ -1016,11 +1022,16 @@ def main() -> None:
         parser.error("A limited repair cannot be combined with a source seed or identity patch.")
     if args.scheduled_itf_job and (args.repair_itf_entries is not None or args.seed_data or args.identity_patch):
         parser.error("The scheduled ITF jobs require the accepted production checkpoint.")
+    if args.retry_points_coverage and (
+        args.repair_itf_entries is not None or args.seed_data or args.identity_patch or args.scheduled_itf_job
+    ):
+        parser.error("A Points Breakdown retry cannot be combined with another collector job.")
     repair_keys = None
     if args.repair_itf_entries is not None:
         repair_keys = [] if args.repair_itf_entries == "website" else args.repair_itf_entries.split()
     result = collect(recovery_status=args.recovery_status, seed_data=args.seed_data, identity_patch=args.identity_patch,
-                     repair_keys=repair_keys, scheduled_itf_job=args.scheduled_itf_job)
+                     repair_keys=repair_keys, scheduled_itf_job=args.scheduled_itf_job,
+                     retry_points_coverage=args.retry_points_coverage)
     print(f"Cloudflare collector: {result['status']}; published={result['published']}. Private report: {SUMMARY}")
     if result["status"] in {"failed", "partial"}:
         message = f"Cloudflare collector could not {result['failure_phase']}. {result['failure_reason']}"
