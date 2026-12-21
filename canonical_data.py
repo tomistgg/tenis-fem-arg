@@ -51,6 +51,9 @@ MATCH_SOURCES = {
     "manually_added_matches.csv": "manual",
 }
 
+# Keep the secondary Daianne Hayashida source ID in saved results without matching it.
+IGNORED_ITF_IDENTITY_IDS = {"800886413"}
+
 
 class CanonicalConstraintError(ValueError):
     """Raised when a canonical table violates an identity or key constraint."""
@@ -573,7 +576,7 @@ def _verified_name_country_identity_row(
     matches = []
     for row in rows:
         record = PlayerRecord.from_mapping(row)
-        if record.country != country_key:
+        if record.country != country_key or IGNORED_ITF_IDENTITY_IDS.intersection(record.source_ids("itf")):
             continue
         if name_key not in {normalized_name(value) for value in record.names()}:
             continue
@@ -714,7 +717,7 @@ def sync_itf_players(path: Path, match_rows: Iterable[Mapping[str, object]]) -> 
                 name=source_name,
                 country=country,
             )
-            if verified_row is not None:
+            if verified_row is not None and player_id not in IGNORED_ITF_IDENTITY_IDS:
                 _link_source_identity(
                     verified_row,
                     source="itf",

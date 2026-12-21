@@ -355,3 +355,24 @@ def test_email_reports_similar_player_identity_for_review(tmp_path):
     assert "## Player Identity Candidates for Manual Review" in markdown
     assert "Laura Vallverdu-Zafra" in markdown
     assert "country conflicts (VEN vs ESP)" in markdown
+
+
+def test_identity_review_omits_manual_decisions_but_keeps_other_candidates():
+    rows = [
+        _player_row("wta:329083", "Daianne Hayashida", wta_id="329083", itf_id="800533949"),
+        _player_row("itf:800886413", "Daianne Hayashida (ITF 800886413)", itf_id="800886413"),
+        _player_row("wta:325221", "Eunji Lee", wta_id="325221", itf_id="800628907"),
+        _player_row("wta:332138", "Ji Eun Lee", wta_id="332138", itf_id="800513391"),
+        _player_row("itf:800662016", "Matilde Magrini", itf_id="800662016"),
+        _player_row("wta:327049", "Matilde Mariani", wta_id="327049", itf_id="800419757"),
+        _player_row("itf:800712179", "Maria Carol", itf_id="800712179"),
+        _player_row("wta:328441", "Maria Charl", wta_id="328441", itf_id="800519877"),
+        _player_row("wta:321742", "Ying Zhang", wta_id="321742", itf_id="800348577"),
+        _player_row("wta:313228", "Ling Zhang", wta_id="313228"),
+        _player_row("wta:300001", "Laura Vallverdu-Zaira", wta_id="300001"),
+        _player_row("wta:300002", "Laura Vallverdu-Zafra", wta_id="300002"),
+    ]
+    candidates = generate_run_report.find_player_identity_review_candidates([], rows)
+    assert [(item["left_name"], item["right_name"]) for item in candidates] == [
+        ("Laura Vallverdu-Zaira", "Laura Vallverdu-Zafra"),
+    ]
