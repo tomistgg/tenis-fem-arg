@@ -94,9 +94,24 @@ export async function scheduledWtnScores(env, { now = Date.now() } = {}) {
 
 export async function wtnScoreResponse(env, year, headers) {
     if (env.WTARG_WTN_SCORES_ENABLED !== "true") return Response.json({ snapshot: null }, { headers });
-    const { results } = await env.ENTRY_LISTS_DB.prepare(`SELECT s.payload_json FROM wtarg_tournaments t
+    const { results } = await env.ENTRY_LISTS_DB.prepare(`SELECT s.payload_json,
+        CASE WHEN t.source='wta' THEN (SELECT nullif(trim(json_extract(d.payload_json,'$.meta.name')),'')
+            FROM wtarg_draws d WHERE d.tournament_key=t.tournament_key AND d.week_number=0
+            AND d.draw_code=CASE WHEN s.scope=t.tournament_key THEN 'MDS' ELSE 'QS' END
+            AND json_extract(d.payload_json,'$.meta.name') IS NOT NULL ORDER BY d.version DESC LIMIT 1)
+        END AS draw_name,
+        (SELECT json_object('gm',m.value,'wtnPlayerCount',m.covered_count,'status',m.status)
+            FROM wtarg_tournament_metrics m WHERE m.tournament_key=t.tournament_key AND m.week_number=0
+            AND m.draw_code=CASE WHEN s.scope=t.tournament_key THEN 'MDS' ELSE 'QS' END
+            AND m.metric='wtn_gm' AND m.frozen=1 AND m.roster_hash=json_extract(s.payload_json,'$.rosterHash')
+            ORDER BY m.version DESC LIMIT 1) AS frozen_score FROM wtarg_tournaments t
         JOIN wta_snapshots s ON s.kind=? AND s.scope IN (t.tournament_key, t.tournament_key || ':QS')
         WHERE t.start_date>=? AND t.start_date<? ORDER BY t.start_date,s.scope LIMIT 1000`)
         .bind(KIND, `${year}-01-01`, `${Number(year) + 1}-01-01`).all();
-    return Response.json({ snapshot: { rows: results.map(row => JSON.parse(row.payload_json)) } }, { headers });
+    return Response.json({ snapshot: { rows: results.map(({ payload_json, draw_name, frozen_score }) => {
+        const score = JSON.parse(payload_json);
+        if (draw_name) score.name = draw_name;
+        if (frozen_score) Object.assign(score, JSON.parse(frozen_score));
+        return score;
+    }) } }, { headers });
 }
