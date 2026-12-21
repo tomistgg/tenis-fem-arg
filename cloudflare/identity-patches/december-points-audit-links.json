@@ -1,0 +1,158 @@
+{
+  "schemaVersion": 2,
+  "gitRegistrySha256": "f0e26ee6e319094c8da7ca8255453c1ba7b83965c83aba2fd72b67b875e680b6",
+  "registrySha256": "e23ae297a557757fd62c17aa731b9b48b048bdd98f2beff1ddd10d31a58a284f",
+  "updates": [
+    {
+      "canonicalName": "I Wen Wan",
+      "beforeSha256": "bc4e36d29d843a87ac7fa5d95566fa9d8c5bff50f3d77c0817ddec621e05649f",
+      "record": {
+        "player_key": "wta:333200",
+        "display_name": "Mia Wan (WTA 333200)",
+        "country": "AUS",
+        "dob": "2006-11-04",
+        "wta_id": "333200",
+        "wta_name": "Mia Wan",
+        "itf_id": "800648535",
+        "itf_name": "Mia Wan",
+        "bjkc_id": "",
+        "bjkc_name": "",
+        "aliases": [
+          "I Wen Wan"
+        ],
+        "additional_wta_ids": [],
+        "additional_itf_ids": [],
+        "additional_bjkc_ids": [],
+        "presentation_name": "Mia Wan"
+      },
+      "mergeFrom": {
+        "canonicalName": "Mia Wan",
+        "beforeSha256": "f76461f60b79c592355d854fbea12f4b4b803c7d54619e9c21fc3fe2f84020e0"
+      }
+    },
+    {
+      "canonicalName": "Shiho Shibata",
+      "beforeSha256": "3a3eb42fd22a78356120d4a5379bac50465fb5dadbb650712534982bfd781ef4",
+      "record": {
+        "player_key": "itf:800499556",
+        "display_name": "Shiho Shibata",
+        "country": "JPN",
+        "dob": "",
+        "wta_id": "327277",
+        "wta_name": "Shiho Shibata",
+        "itf_id": "800499556",
+        "itf_name": "Shiho Shibata",
+        "bjkc_id": "",
+        "bjkc_name": "",
+        "aliases": [],
+        "additional_wta_ids": [],
+        "additional_itf_ids": [],
+        "additional_bjkc_ids": []
+      }
+    },
+    {
+      "canonicalName": "Freya Peet",
+      "beforeSha256": "1af2d708de8c7125df57678ebb1a47f1f84c694e4fc9de5ddb72f3c935f1fdf2",
+      "record": {
+        "player_key": "itf:800652921",
+        "display_name": "Freya Peet",
+        "country": "GBR",
+        "dob": "",
+        "wta_id": "333590",
+        "wta_name": "Freya Peet",
+        "itf_id": "800652921",
+        "itf_name": "Freya Peet",
+        "bjkc_id": "",
+        "bjkc_name": "",
+        "aliases": [],
+        "additional_wta_ids": [],
+        "additional_itf_ids": [],
+        "additional_bjkc_ids": []
+      }
+    },
+    {
+      "canonicalName": "Kairrie Fu",
+      "beforeSha256": "0ceb6e8b0892d6cb24bb07205f87e1451262c5c455463a84946876c9f4be7b67",
+      "record": {
+        "player_key": "itf:800725473",
+        "display_name": "Kairrie Fu",
+        "country": "USA",
+        "dob": "",
+        "wta_id": "338033",
+        "wta_name": "Kairrie Fu",
+        "itf_id": "800725473",
+        "itf_name": "Kairrie Fu",
+        "bjkc_id": "",
+        "bjkc_name": "",
+        "aliases": [],
+        "additional_wta_ids": [],
+        "additional_itf_ids": [],
+        "additional_bjkc_ids": []
+      }
+    },
+    {
+      "canonicalName": "Silvana Fajardo",
+      "beforeSha256": "3915cfb23c951f1dd9fbb575247686c6c99ba82657cb903f0291056acc97fa15",
+      "record": {
+        "player_key": "itf:800655627",
+        "display_name": "Silvana Fajardo",
+        "country": "PER",
+        "dob": "",
+        "wta_id": "336934",
+        "wta_name": "Silvana Fajardo",
+        "itf_id": "800655627",
+        "itf_name": "Silvana Fajardo",
+        "bjkc_id": "",
+        "bjkc_name": "",
+        "aliases": [],
+        "additional_wta_ids": [],
+        "additional_itf_ids": [],
+        "additional_bjkc_ids": []
+      }
+    },
+    {
+      "canonicalName": "Anamaria Oana",
+      "beforeSha256": "07b6e4ef6d155b170985a03ae4ebb6d4ba5a247509d70ff64403a4a90c97116d",
+      "record": {
+        "player_key": "wta:332253",
+        "display_name": "Anamaria Oana",
+        "country": "ROU",
+        "dob": "2007-07-18",
+        "wta_id": "332253",
+        "wta_name": "Anamaria Oana",
+        "itf_id": "800576954",
+        "itf_name": "Anamaria Federica Oana",
+        "bjkc_id": "",
+        "bjkc_name": "",
+        "aliases": [],
+        "additional_wta_ids": [],
+        "additional_itf_ids": [],
+        "additional_bjkc_ids": []
+      },
+      "mergeFrom": {
+        "canonicalName": "Anamaria Federica Oana",
+        "beforeSha256": "cbdabc4bbb0813dafe65d047e08ef132df6fc1d7b8012e35d42bc662b0d62503"
+      }
+    },
+    {
+      "canonicalName": "Julianny De La Cruz Champagne",
+      "beforeSha256": "a05167f15ba20025827063c11d19b6e81a1833e8435d0c0773572fd4fc1a2620",
+      "record": {
+        "player_key": "itf:800783027",
+        "display_name": "Julianny De La Cruz Champagne",
+        "country": "DOM",
+        "dob": "",
+        "wta_id": "335816",
+        "wta_name": "Julianny De La Cruz Champagne",
+        "itf_id": "800783027",
+        "itf_name": "Julianny De La Cruz Champagne",
+        "bjkc_id": "",
+        "bjkc_name": "",
+        "aliases": [],
+        "additional_wta_ids": [],
+        "additional_itf_ids": [],
+        "additional_bjkc_ids": []
+      }
+    }
+  ]
+}
