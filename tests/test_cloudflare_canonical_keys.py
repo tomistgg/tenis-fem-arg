@@ -169,6 +169,23 @@ def test_reviewed_itf_merge_preserves_the_existing_wta_key(tmp_path):
         assert db.execute("PRAGMA foreign_key_check").fetchall() == []
 
 
+def test_reviewed_wta_transfer_moves_the_source_id_without_merging_players(tmp_path):
+    donor = player(NEW_KEY, "First", wta_id="123", itf_id="800000002")
+    recipient = player(OLD_KEY, "Second", itf_id="800000001")
+    before = model(tmp_path / "before.sqlite", [donor, recipient])
+    after = model(tmp_path / "after.sqlite", [{**donor, "wta_id": ""}, {**recipient, "wta_id": "123"}])
+    with pytest.raises(ValueError, match="ambiguously merge"):
+        reconcile_canonical_keys(before, after, {})
+    with pytest.raises(ValueError, match="differ from the reviewed WTA transfer"):
+        reconcile_canonical_keys(before, after, {}, reviewed_wta_transfers={"123": (OLD_KEY, NEW_KEY)})
+    assert reconcile_canonical_keys(before, after, {}, reviewed_wta_transfers={"123": (NEW_KEY, OLD_KEY)}) == {}
+    operations = list(delta_operations(before, after))
+    assert len(operations) == 1
+    assert operations[0]["key"] == {"source": "wta", "source_id": "123"}
+    assert operations[0]["before"]["player_key"] == NEW_KEY
+    assert operations[0]["after"]["player_key"] == OLD_KEY
+
+
 def test_names_never_link_unrelated_source_identities(tmp_path):
     before = model(tmp_path / "before.sqlite", [player(OLD_KEY, "Same Name", itf_id="800000001")])
     after = model(tmp_path / "after.sqlite", [player(NEW_KEY, "Same Name", wta_id="123")])

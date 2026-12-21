@@ -80,12 +80,14 @@ def apply_key_overrides(model_path: Path, overrides: dict) -> None:
 
 
 def reconcile_canonical_keys(before_model: Path, after_model: Path, previous_overrides: dict,
-                             reviewed_merges: dict[str, str] | None = None) -> dict[str, str]:
+                             reviewed_merges: dict[str, str] | None = None,
+                             reviewed_wta_transfers: dict[str, tuple[str, str]] | None = None) -> dict[str, str]:
     """Match raw after-model identities to accepted stable keys using known source IDs only."""
     mapping = _overrides(previous_overrides)
     merged_keys: dict[str, set[str]] = {}
     for duplicate, target in (reviewed_merges or {}).items():
         merged_keys.setdefault(target, set()).add(mapping.get(duplicate, duplicate))
+    transfers = dict(reviewed_wta_transfers or {})
     with (closing(_connect(before_model, readonly=True)) as before,
           closing(_connect(after_model, readonly=True)) as after):
         known = {(source, identifier): key for source, identifier, key in before.execute(
@@ -93,8 +95,16 @@ def reconcile_canonical_keys(before_model: Path, after_model: Path, previous_ove
         )}
         matches = {row[0]: set() for row in after.execute("SELECT player_key FROM wtarg_players")}
         for source, identifier, key in after.execute("SELECT source,source_id,player_key FROM wtarg_player_ids"):
-            if (source, identifier) in known:
-                matches[key].add(known[source, identifier])
+            owner = known.get((source, identifier))
+            transfer = transfers.pop(identifier, None) if source == "wta" else None
+            if transfer:
+                donor, recipient = transfer
+                if donor == recipient or owner != mapping.get(donor, donor) or key != recipient:
+                    raise ValueError("The normalized provider IDs differ from the reviewed WTA transfer.")
+            elif owner is not None:
+                matches[key].add(owner)
+        if transfers:
+            raise ValueError("A reviewed WTA transfer is missing its provider ID in the normalized model.")
         if not merged_keys.keys() <= matches.keys():
             raise ValueError("A reviewed identity merge target is missing from the normalized model.")
         for raw_key, old_keys in matches.items():

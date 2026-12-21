@@ -188,6 +188,34 @@ def test_reviewed_correction_cannot_remove_an_unused_provider_id():
         corrected(rows, patch)
 
 
+def test_reviewed_wta_transfer_detaches_only_the_misassigned_id_and_name():
+    donor = {**player(1, "First Player"), "itf_id": "800000001", "itf_name": "First Player",
+             "wta_name": "Second Player", "aliases": ["Second Player", "Historical Alias"]}
+    recipient = {**player(2, "Second Player"), "player_key": "itf:800000002", "wta_id": "", "wta_name": "",
+                 "itf_id": "800000002", "itf_name": "Second Player"}
+    rows = [donor, recipient]
+    original = copy.deepcopy(rows)
+    replacement = {**recipient, "wta_id": "1", "wta_name": "Second Player"}
+    patch = {"schemaVersion": 2, "gitRegistrySha256": "d" * 64, "registrySha256": "c" * 64,
+             "sourceRevision": REVISION, "updates": [{
+                 "canonicalName": recipient["display_name"], "beforeSha256": identities.record_sha256(recipient),
+                 "record": replacement, "transferWtaFrom": {
+                     "canonicalName": donor["display_name"], "beforeSha256": identities.record_sha256(donor),
+                 },
+             }]}
+
+    def apply():
+        return identities.patched_registry(rows, patch, accepted_source_version=SOURCE,
+                                           registry_sha256="c" * 64, source_revision=REVISION,
+                                           git_registry_sha256="d" * 64)
+
+    assert apply() == [{**donor, "wta_id": "", "wta_name": "", "aliases": ["Historical Alias"]}, replacement]
+    assert rows == original
+    patch["updates"][0]["transferWtaFrom"]["beforeSha256"] = "e" * 64
+    with pytest.raises(ValueError, match="exact existing donor and recipient"):
+        apply()
+
+
 def test_alias_normalization_and_provider_primary_order_do_not_invent_removals():
     rows = [player(1, "Reviewed Player")]
     rows[0]["aliases"] = ["Históricál Alias"]
