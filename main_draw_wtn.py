@@ -8,6 +8,7 @@ from datetime import date
 from pathlib import Path
 
 from draws import fetch_itf_tournament_draws, fetch_tournament_draws
+from execution_analysis import wtn_profile_deferral_limit
 from itf_wtn import (
     SinglesRefreshEligibility,
     _latest_profile_url,
@@ -351,7 +352,8 @@ def refresh_main_draw_wtn(
             "rosterHash": fingerprint,
         }
         draw["wtn_gm"] = archive[archive_key]["wtn_gm"]
-        reportable = [{**player, "draw": kind} for player in missing if not player.get("refresh_skipped")]
+        reportable = [{**player, "draw": kind} for player in missing
+                      if not player.get("refresh_skipped") and not wtn_profile_deferral_limit(player.get("reason"))]
         if reportable and _tournament_is_current(tournament, today):
             errors.append({"tournament_key": key, "tournament_name": tournament.get("name", key),
                            "draw": kind, "players": reportable})

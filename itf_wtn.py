@@ -16,6 +16,7 @@ from cloudflare.collector_client import CollectorError
 from cloudflare.provider_pacing import collector_client, report_provider_backoff, wait_for_provider
 from cloudflare.wtn_recovery import load_pending, merge_observations, save_pending
 from config import ITF_BASE_URL
+from execution_analysis import wtn_profile_deferral_limit
 from runtime_logging import get_logger
 from time_utils import madrid_today
 from utils import canonical_itf_url, save_json_file
@@ -923,11 +924,20 @@ def refresh_draw_wtn(
         (player.get("itf_id") or player["name"].casefold(), player["tournament"], player["draw"]): player
         for player in unresolved
     }.values())
-    if unresolved:
+    deferred, missing = [], []
+    for player in unresolved:
+        (deferred if wtn_profile_deferral_limit(player["reason"]) else missing).append(player)
+    if deferred:
+        report_run_issue(
+            "itf-wtn", "defer singles WTN profiles",
+            ValueError("Reached the singles WTN profile run limit"),
+            severity="notice", context={"players": deferred},
+        )
+    if missing:
         report_run_issue(
             "itf-wtn", "refresh active singles draw WTNs",
-            ValueError(f"Fresh WTN unavailable for {len(unresolved)} singles draw players"),
-            severity="degraded", context={"players": unresolved},
+            ValueError(f"Fresh WTN unavailable for {len(missing)} singles draw players"),
+            severity="degraded", context={"players": missing},
         )
     propagate_wtn(
         entry_cache, cache, draws_store, resolve_itf_player=resolver,

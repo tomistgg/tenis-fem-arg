@@ -908,6 +908,47 @@ def test_unidentified_singles_profile_records_player_and_tournament_for_email(tm
     assert draws["https://wta.example/active"]["draws"]["QS"]["players"][0]["wtn"] == "-"
 
 
+@pytest.mark.parametrize("lookup_failed", [False, True])
+def test_singles_deferrals_are_notices_and_are_retried(tmp_path, monkeypatch, lookup_failed):
+    from run_state import initialize_run_state, load_run_state
+
+    status_path = tmp_path / "run_status.json"
+    cache_path = tmp_path / "cache.json"
+    monkeypatch.setenv("WTARG_RUN_STATUS_PATH", str(status_path))
+    draws = {"w-itf-event": {"draws": {"MDS": {"players": [
+        {"player_id": "8001", "name": "Alice", "country": "USA"},
+        {"player_id": "8002", "name": "Bea", "country": "USA"},
+        {"player_id": "8003", "name": "Carla", "country": "USA"},
+    ]}}}}
+    calls = []
+
+    def fetch(url):
+        calls.append(url)
+        if lookup_failed and "/8002/" in url and len(calls) <= 2:
+            raise RuntimeError("ITF timeout")
+        return 'var props = {"wtnSingles":16};'
+
+    def refresh():
+        return itf_wtn.refresh_draw_wtn(
+            None, draws, cache_path, today=date(2026, 10, 4), max_profile_fetches=2, fetch_source=fetch,
+        )
+
+    initialize_run_state(status_path, "first", tmp_path)
+    refresh()
+    state = load_run_state(status_path)
+    assert state["status"] == ("degraded" if lookup_failed else "running")
+    assert [p["itf_id"] for issue in state["issues"] for p in issue["context"]["players"]] == (
+        ["8002"] if lookup_failed else []
+    )
+    assert [p["itf_id"] for notice in state["notices"] for p in notice["context"]["players"]] == ["8003"]
+
+    initialize_run_state(status_path, "second", tmp_path)
+    cache = refresh()
+    assert sum("/8003/" in url for url in calls) == 1
+    assert all(cache[pid]["wtn"] == 16.0 for pid in ("8001", "8002", "8003"))
+    assert not load_run_state(status_path)["issues"]
+
+
 def test_combined_entry_queue_uses_current_lists_and_keeps_fresh_first_list_values(tmp_path):
     path = tmp_path / "cache.json"
     path.write_text(json.dumps({"8002": {"wtn": 9, "source": "entry_list", "observed_on": "2026-10-02"}}))
