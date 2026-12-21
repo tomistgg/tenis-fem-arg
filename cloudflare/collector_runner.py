@@ -726,6 +726,7 @@ def collect(*, client: CollectorClient | None = None, pipeline=run_pipeline, ass
         identity_source = identity_basis(source, git_identity, has_patch=identity_only,
                                          staged=not identity_only and staged_identity_patch(git_identity))
         identity_merges = {}
+        wta_transfers = {}
         if identity_patch:
             from cloudflare.identity_patch import MAX_PATCH_BYTES, apply_identity_patch
 
@@ -739,6 +740,7 @@ def collect(*, client: CollectorClient | None = None, pipeline=run_pipeline, ass
                 git_registry_sha256=git_identity,
             )
             identity_merges = summary["identity_patch"]["merges"]
+            wta_transfers = summary["identity_patch"].get("wtaTransfers", {})
         if full_collection:
             observations = independent_profiles(client, saved)
             restore_verified_profiles(work / "data", merge_observations(observations, pending), work)
@@ -842,6 +844,7 @@ def collect(*, client: CollectorClient | None = None, pipeline=run_pipeline, ass
                                        calendar_positions=calendar_positions, catalog_row_keys=catalog_row_keys)
         updated_source["canonicalKeyOverrides"] = reconcile_canonical_keys(
             before_model, after_model, prior_keys, reviewed_merges=identity_merges,
+            reviewed_wta_transfers=wta_transfers,
         )
         retained = read_tournament_source_baselines(client, before_model, after_model)
         if retained:

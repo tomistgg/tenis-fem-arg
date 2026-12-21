@@ -1,0 +1,60 @@
+{
+  "schemaVersion": 2,
+  "gitRegistrySha256": "afffa26517af7671024a3c3f9a3e0fb8140b64f29d12abfd25e322995ce3ed08",
+  "registrySha256": "7396afc518ad8a6fd20ee08604160c64d91e0bf2fdbfb90355ca8a59cf15c6ff",
+  "updates": [
+    {
+      "canonicalName": "Arantxa Sanchez",
+      "beforeSha256": "760a7aa1ed8c912c070e4ca2d49e42b99e5f2141c341fd6ff9a5e0f4938c4301",
+      "record": {
+        "player_key": "wta:319792",
+        "display_name": "Arantxa Sanchez",
+        "country": "COL",
+        "dob": "1994-04-05",
+        "wta_id": "319792",
+        "wta_name": "Arantxa Sanchez",
+        "itf_id": "800837162",
+        "itf_name": "Arantxa Sanchez Bahamon",
+        "bjkc_id": "",
+        "bjkc_name": "",
+        "aliases": [
+          "Arantxa SANCHEZ",
+          "Arantxa Sanchez Bahamon"
+        ],
+        "additional_wta_ids": [],
+        "additional_itf_ids": [
+          "800345950"
+        ],
+        "additional_bjkc_ids": []
+      },
+      "mergeFrom": {
+        "canonicalName": "Arantxa Sanchez Bahamon",
+        "beforeSha256": "69d43c8bd3dae3c08f115b0c055d4b415cf6e9195dae17f66d12483d6e00f5a9"
+      }
+    },
+    {
+      "canonicalName": "Danica Fernando",
+      "beforeSha256": "80ca51af9e52053b1cc9a734fc0a357832b6954fa4683fbe2f6060a89a290487",
+      "record": {
+        "player_key": "itf:800572688",
+        "display_name": "Danica Fernando",
+        "country": "IND",
+        "dob": "",
+        "wta_id": "334381",
+        "wta_name": "Danica Fernando",
+        "itf_id": "800572688",
+        "itf_name": "Danica Fernando",
+        "bjkc_id": "",
+        "bjkc_name": "",
+        "aliases": [],
+        "additional_wta_ids": [],
+        "additional_itf_ids": [],
+        "additional_bjkc_ids": []
+      },
+      "transferWtaFrom": {
+        "canonicalName": "Vanina Fernández",
+        "beforeSha256": "501a60ef087da38f4b703717fa46215546fa06ccff96c973003a4d25aabf8bb4"
+      }
+    }
+  ]
+}

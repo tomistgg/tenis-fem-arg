@@ -5,7 +5,8 @@ accepted registry/source hashes. ``canonicalName`` identifies the exact current 
 replacement, and ``record_sha256`` computes each sorted-key compact JSON before hash.
 The patch pins its reviewed Git revision. Backend WTARG_AUTHORED_REVISION approval remains required.
 An explicit merge can retire an ITF-only duplicate after preserving all of its aliases and provider
-IDs on the reviewed WTA record. Other identities and discoveries are retained.
+IDs on the reviewed WTA record. An explicit transfer can move a misassigned WTA ID between two
+existing ITF identities. Other identities and discoveries are retained.
 """
 
 from __future__ import annotations
@@ -55,6 +56,21 @@ def staged_identity_patch(git_hash: str) -> bool:
     return False
 
 
+def _detach_wta_id(donor: dict, reference: dict, before: PlayerRecord, after: PlayerRecord) -> dict:
+    old = PlayerRecord.from_mapping(donor)
+    wta_name = normalized_name(old.wta_name)
+    if (reference["beforeSha256"] != record_sha256(donor) or not old.itf_id or not before.itf_id
+            or old.itf_id == before.itf_id or not old.wta_id or old.additional_wta_ids or before.source_ids("wta")
+            or after.source_ids("wta") != (old.wta_id,) or not wta_name
+            or normalized_name(after.wta_name) != wta_name
+            or not any(normalized_name(name) == wta_name for name in before.names())
+            or any(normalized_name(name) == wta_name
+                   for name in (old.display_name, old.presentation_name, old.itf_name, old.bjkc_name))):
+        raise ValueError("A WTA ID transfer must match the exact existing donor and recipient identities.")
+    return {**donor, "wta_id": "", "wta_name": "",
+            "aliases": [alias for alias in donor["aliases"] if normalized_name(alias) != wta_name]}
+
+
 def patched_registry(rows: list[dict], patch: dict, *, accepted_source_version: str,
                      registry_sha256: str, source_revision: str, git_registry_sha256: str | None = None) -> list[dict]:
     """Return a validated correction without mutating the input or merging by an approximate name."""
@@ -76,7 +92,8 @@ def patched_registry(rows: list[dict], patch: dict, *, accepted_source_version: 
     additions = patch.get("additions", [])
     if not isinstance(updates, list) or not isinstance(additions, list):
         raise ValueError("The reviewed identity patch must list updates and additions.")
-    existing = len(updates) + sum(isinstance(update, dict) and "mergeFrom" in update for update in updates)
+    existing = len(updates) + sum(isinstance(update, dict) and bool({"mergeFrom", "transferWtaFrom"} & update.keys())
+                                  for update in updates)
     if existing > 100 or not 1 <= existing + len(additions) <= 256:
         raise ValueError("The reviewed identity patch must affect between 1 and 256 records, at most 100 existing.")
     if len(json.dumps(patch, ensure_ascii=False, allow_nan=False).encode("utf-8")) > MAX_PATCH_BYTES:
@@ -88,8 +105,9 @@ def patched_registry(rows: list[dict], patch: dict, *, accepted_source_version: 
     positions = {row["display_name"]: position for position, row in enumerate(rows)}
     result, seen, retired = copy.deepcopy(rows), set(), set()
     for update in updates:
-        optional = {"mergeFrom"} if version == 2 else set()
-        if not isinstance(update, dict) or set(update) - optional != {"canonicalName", "beforeSha256", "record"}:
+        optional = {"mergeFrom", "transferWtaFrom"} if version == 2 else set()
+        if (not isinstance(update, dict) or set(update) - optional != {"canonicalName", "beforeSha256", "record"}
+                or len(optional & update.keys()) > 1):
             raise ValueError("Identity updates must be complete, explicit record replacements.")
         name = update["canonicalName"]
         if not isinstance(name, str) or name not in positions or name in seen:
@@ -132,6 +150,16 @@ def patched_registry(rows: list[dict], patch: dict, *, accepted_source_version: 
         if replacement["dob"]:
             date.fromisoformat(replacement["dob"])
         result[position] = copy.deepcopy(replacement)
+        if "transferWtaFrom" in update:
+            reference = update["transferWtaFrom"]
+            if not isinstance(reference, dict) or set(reference) != {"canonicalName", "beforeSha256"}:
+                raise ValueError("A WTA ID transfer requires an exact existing donor record.")
+            donor_name = reference["canonicalName"]
+            if not isinstance(donor_name, str) or donor_name not in positions or donor_name in seen:
+                raise ValueError("A WTA ID transfer must name a distinct existing donor once.")
+            donor_position = positions[donor_name]
+            result[donor_position] = _detach_wta_id(rows[donor_position], reference, before, after)
+            seen.add(donor_name)
     if next(schema.iter_errors(additions), None) is not None:
         raise ValueError("Added identities must be complete canonical records.")
     for addition in additions:
@@ -176,5 +204,9 @@ def apply_identity_patch(target_data_dir: Path, patch: dict, *, accepted_source_
     keys = {row["display_name"]: row["player_key"] for row in rows}
     merges = {keys[update["mergeFrom"]["canonicalName"]]: update["record"]["player_key"]
               for update in patch["updates"] if "mergeFrom" in update}
+    transfers = {update["record"]["wta_id"]: (
+        keys[update["transferWtaFrom"]["canonicalName"]], update["record"]["player_key"],
+    ) for update in patch["updates"] if "transferWtaFrom" in update}
     return {"updated": len(patch["updates"]), "added": len(patch.get("additions", [])), "merges": merges,
-            "registrySha256": hashlib.sha256(body).hexdigest(), "sourceRevision": source_revision}
+            "wtaTransfers": transfers, "registrySha256": hashlib.sha256(body).hexdigest(),
+            "sourceRevision": source_revision}
