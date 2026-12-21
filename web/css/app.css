@@ -1487,8 +1487,34 @@
             .ts-controls { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; margin-bottom: 8px; justify-content: center; }
             .ts-controls button { padding: 4px 8px; font-size: 11px; border: 1px solid var(--c-primary-strong); border-radius: 6px; cursor: pointer; background: var(--c-primary-strong); color: #fff; font-family: inherit; min-width: 0; }
             .ts-controls button:hover { background: var(--c-primary-hover); border-color: var(--c-primary-hover); }
-            .ts-controls select { padding: 3px 18px 3px 4px; font-size: 11px; border: 1px solid #cbd5e1; border-radius: 6px; font-family: inherit; width: 100px; text-align-last: center; }
+            .ts-controls button, .ts-controls select, .ts-controls option { text-align: center; }
+            .ts-controls select {
+                padding: 3px 12px;
+                font-size: 11px;
+                border: 1px solid #cbd5e1;
+                border-radius: 6px;
+                font-family: inherit;
+                width: 100px;
+                min-width: 0;
+                text-align-last: center;
+                background-position: right 2px center;
+                background-size: 10px;
+            }
             #ts-filter-year { width: 60px; }
+            #ts-filter-region { width: 112px; }
+            @supports (appearance: base-select) {
+                .ts-controls select, .ts-controls select::picker(select) { appearance: base-select; }
+                .ts-controls select { justify-content: center; }
+                .ts-controls select::picker-icon { display: none; }
+                .ts-controls select::picker(select) {
+                    background-color: var(--c-surface);
+                    color: var(--c-text-primary);
+                    border: 1px solid var(--c-border);
+                    border-radius: 6px;
+                }
+                .ts-controls option { position: relative; justify-content: center; padding-inline: 14px; }
+                .ts-controls option::checkmark { position: absolute; inset-inline-start: 4px; }
+            }
             #tstrength-table { border-collapse: collapse; font-size: 12px; white-space: nowrap; width: auto; margin: 0 auto; }
             #tstrength-table th, #tstrength-table td { padding: 3px 6px; border: 1px solid #e2e8f0; text-align: center; }
             #tstrength-table th { background: var(--c-chrome-bg); color: #fff; font-size: 11px; position: sticky; top: 0; z-index: 2; }
@@ -1512,12 +1538,14 @@
                     flex-direction: column;
                     align-items: center;
                     gap: 4px;
+                    max-width: 100%;
                 }
                 .ts-row1, .ts-row2 {
                     display: flex;
                     gap: 6px;
                     justify-content: center;
                 }
+                .ts-row2 { max-width: 100%; }
                 .ts-controls select, .ts-controls button { font-size: 10px; }
                 .tstrength-wrapper { width: 100%; overflow-x: hidden; }
                 #tstrength-table { width: 100% !important; min-width: 0 !important; table-layout: fixed !important; font-size: 7px; white-space: normal !important; }
