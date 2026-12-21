@@ -148,7 +148,8 @@ def _audit(rankings, bootstrap, payload, cutoff, weeks, state, candidates, birth
         raise ValueError("The accepted WTA ranking has no player rows.")
     checksum = digest(_encoded(rankings))
     day = cutoff.isoformat()
-    if state["audited"].get(day) == checksum:
+    accepted = state["audited"].get(day)
+    if (accepted.get("checksum") if isinstance(accepted, dict) else accepted) == checksum:
         return None
     prior = date.fromisoformat(max((week for week in weeks if week < day),
                                    default=(cutoff - timedelta(days=7)).isoformat()))
@@ -161,9 +162,22 @@ def _audit(rankings, bootstrap, payload, cutoff, weeks, state, candidates, birth
             proposals.setdefault(candidate["id"], []).append({"key": key, "event": candidate["event"]})
     audit = compare_points(payload, bootstrap, cutoff, prior, rankings, candidates=proposals,
                            previous_rankings=previous_rankings)
+    audit["previous_cutoff"] = prior.isoformat()
+    previous_audit = state["audited"].get(audit["previous_cutoff"])
+    audit["previous_recalculated"] = not isinstance(previous_audit, dict)
+    if isinstance(previous_audit, dict):
+        unlinked = set(previous_audit["unlinked"])
+        for row in audit["differences"]:
+            identifier = row["id"]
+            row["previous_difference"] = (previous_audit["differences"].get(identifier, 0)
+                                          if identifier in previous_rankings and identifier not in unlinked else None)
     for row in audit.pop("confirmed"):
         state["confirmed"][row["key"]] = row
-    state["audited"][day] = checksum
+    state["audited"][day] = {
+        "checksum": checksum,
+        "differences": {row["id"]: row["difference"] for row in audit["differences"]},
+        "unlinked": [row["id"] for row in audit["unlinked"]],
+    }
     return audit
 
 

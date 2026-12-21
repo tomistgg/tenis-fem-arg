@@ -3,6 +3,9 @@ import vm from 'node:vm';
 
 const { archive, data, cutoff, previous, rankings, commitmentCandidates = {}, previousRankings = {} }
     = JSON.parse(readFileSync(0, 'utf8'));
+const previousStart = new Date(`${previous}T00:00:00Z`);
+previousStart.setUTCDate(previousStart.getUTCDate() - 55 * 7);
+const previousCovered = previous < cutoff && archive.coverage.from <= previousStart.toISOString().slice(0, 10);
 const context = vm.createContext({
     window: { WTARG_DATA: data },
     document: { addEventListener() {} },
@@ -79,7 +82,14 @@ for (const ranking of rankings) {
     }
     breakdowns.set(player.key, breakdown);
     const points = breakdown.totalPoints;
-    if (points !== ranking.points) differences.push({ ...ranking, breakdown: points, difference: points - ranking.points });
+    if (points !== ranking.points) {
+        const prior = previousRankings[ranking.id];
+        const previousDifference = previousCovered && prior != null
+            ? context._rtgsComputeBreakdown(player.key, previous).totalPoints - prior : null;
+        differences.push({
+            ...ranking, breakdown: points, difference: points - ranking.points, previous_difference: previousDifference,
+        });
+    }
 }
 for (const player of archive.players) {
     const current = breakdowns.get(player.key) ?? context._rtgsComputeBreakdown(player.key, cutoff);
