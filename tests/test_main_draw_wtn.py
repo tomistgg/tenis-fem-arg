@@ -357,6 +357,20 @@ def test_gm_accepts_fresh_entry_wtn_without_profile_lookup(tmp_path):
     assert json.loads((tmp_path / "main_draw_wtn_errors.json").read_text()) == []
 
 
+def test_gm_stays_pending_without_warning_for_deferred_profile(tmp_path, monkeypatch):
+    from run_state import initialize_run_state, load_run_state
+
+    status_path = tmp_path / "run_status.json"
+    initialize_run_state(status_path, "test-run", tmp_path)
+    monkeypatch.setenv("WTARG_RUN_STATUS_PATH", str(status_path))
+    draw = tournament(("Bea", "800000002"))
+    outcomes = refresh(tmp_path, [("w-itf-hidden", draw)],
+                       profile_failures={"800000002": "Deferred by 40-profile run limit"})
+    assert outcomes["w-itf-hidden"]["status"] == "pending"
+    assert json.loads((tmp_path / "main_draw_wtn_errors.json").read_text()) == []
+    assert load_run_state(status_path)["issues"] == []
+
+
 def test_gm_uses_matching_entry_wtn_when_profile_has_none(tmp_path):
     key = "w-itf-chn-2026-037"
     (tmp_path / "profiles.json").write_text(json.dumps({"800575358": {

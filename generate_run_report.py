@@ -1042,6 +1042,8 @@ def _append_points_audit(lines, audit):
 
 
 def render_email_markdown(report):
+    from execution_analysis import wtn_alert_lines, wtn_profile_deferral_limit
+
     now_utc = utc_now().strftime("%Y-%m-%d %H:%M:%S UTC")
     lines = []
     lines.append(f"# Website Update Alerts ({now_utc})")
@@ -1049,6 +1051,27 @@ def render_email_markdown(report):
 
     run_status = report.get("run_status") or {}
     status_name = effective_run_status(run_status)
+    deferred_wtn = [
+        player
+        for notice in run_status.get("notices") or []
+        if notice.get("component") == "itf-wtn"
+        for player in notice.get("context", {}).get("players", [])
+        if wtn_profile_deferral_limit(player.get("reason"))
+    ]
+    deferred_entries = {
+        (player["tournament"], normalized_name(player["name"]))
+        for player in deferred_wtn if player.get("draw") == "entry"
+    }
+    main_draw_wtn = report.get("main_draw_players_missing_wtn") or []
+    entry_wtn = []
+    for group in report.get("wta_players_missing_wtn") or []:
+        players = [
+            {**player, "draw": "entry", "reason": "WTN unavailable"}
+            for player in group.get("players") or []
+            if (group.get("tournament_key"), normalized_name(player.get("name"))) not in deferred_entries
+        ]
+        if players:
+            entry_wtn.append({**group, "players": players})
     draw_update_warning = bool(
         report.get("failed_draw_fetches")
         or report.get("blocked_itf_responses")
@@ -1067,8 +1090,9 @@ def render_email_markdown(report):
             bool(report.get("withdrawals")),
             bool(report.get("new_entry_lists")),
             bool(report.get("itf_seed_missing_rankings")),
-            bool(report.get("wta_players_missing_wtn")),
-            bool(report.get("main_draw_players_missing_wtn")),
+            bool(deferred_wtn),
+            bool(entry_wtn),
+            bool(main_draw_wtn),
             bool(report.get("added_matches")),
             bool(report.get("new_draws")),
             bool(report.get("added_calendar_tournaments")),
@@ -1162,13 +1186,7 @@ def render_email_markdown(report):
             )
         lines.append("")
 
-    from execution_analysis import wtn_alert_lines
-
-    missing_wtn = list(report.get("main_draw_players_missing_wtn") or [])
-    missing_wtn.extend({**item, "players": [
-        {**player, "draw": "entry", "reason": "WTN unavailable"} for player in item.get("players") or []
-    ]} for item in report.get("wta_players_missing_wtn") or [])
-    lines.extend(wtn_alert_lines(run_status, missing_wtn))
+    lines.extend(wtn_alert_lines(run_status, [*main_draw_wtn, *entry_wtn]))
 
     if report.get("withdrawals"):
         lines.append("## 1) Argentine Withdrawals (WTA/ITF)")

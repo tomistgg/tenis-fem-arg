@@ -48,6 +48,27 @@ def test_wtn_alerts_consolidate_gm_and_refresh_failures_in_normal_and_fallback_e
         assert markdown.count("Alice: ITF profiles blocked") == 1
 
 
+def test_wtn_budget_deferrals_are_reported_as_a_successful_update():
+    from generate_run_report import render_email_markdown
+
+    reason = "Deferred by 40-profile run limit"
+    player = {"itf_id": "8001", "name": "Alice", "draw": "entry", "tournament": "one",
+              "reason": reason}
+    state = completed_state("success")
+    state["notices"] = [{"component": "itf-wtn", "severity": "notice", "context": {"players": [
+        player, {**player, "tournament": "two"},
+    ]}}]
+    entry_list = {"tournament_key": "one", "tournament_name": "Example Cup", "players": [{"name": "Alice"}]}
+    report = {"run_status": state, "wta_players_missing_wtn": [entry_list]}
+
+    for markdown in (render_status_markdown(state), render_email_markdown(report)):
+        assert "Update completed successfully" in markdown
+        assert "WTN updates deferred:** 1 singles player across 2 tournaments." in markdown
+        assert "next eligible WTN refresh" in markdown
+        assert "What went wrong" not in markdown
+        assert "Singles Players Missing Current WTN" not in markdown
+
+
 def completed_state(status, *, issues=None, error=None):
     state = {
         "run_id": "run-123",

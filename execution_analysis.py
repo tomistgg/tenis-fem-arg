@@ -292,12 +292,18 @@ def analyze_execution(
     }
 
 
+def wtn_profile_deferral_limit(reason: str | None) -> str | None:
+    limit = re.fullmatch(r"Deferred by (\d+)-profile run limit", _clean(reason))
+    return limit.group(1) if limit else None
+
+
 def wtn_alert_lines(run_state: dict[str, Any] | None, main_draw_errors=None) -> list[str]:
     """Summarize deferred updates and retain details for other WTN failures."""
     lines = []
     seen = set()
     deferred = {}
-    issues = list((run_state or {}).get("issues") or [])
+    state = run_state or {}
+    issues = [*(state.get("issues") or []), *(state.get("notices") or [])]
     issues.extend({"component": "main-draw-wtn", "context": {"players": [
         {**player, "tournament": item.get("tournament_key"),
          "tournament_name": item.get("tournament_name"), "draw": player.get("draw", "MDS")}
@@ -313,9 +319,9 @@ def wtn_alert_lines(run_state: dict[str, Any] | None, main_draw_errors=None) -> 
                 player.get("draw"), "singles draw"
             )
             reason = _clean(player.get("reason")) or "WTN unavailable"
-            limit = re.fullmatch(r"Deferred by (\d+)-profile run limit", reason)
+            limit = wtn_profile_deferral_limit(reason)
             if limit:
-                players, tournaments = deferred.setdefault(limit.group(1), (set(), set()))
+                players, tournaments = deferred.setdefault(limit, (set(), set()))
                 players.add(str(player.get("itf_id") or player.get("profile_url") or name.casefold()))
                 tournaments.add(_clean(player.get("tournament")) or tournament.casefold())
                 continue
@@ -332,7 +338,8 @@ def wtn_alert_lines(run_state: dict[str, Any] | None, main_draw_errors=None) -> 
         tournament_label = "tournament" if len(tournaments) == 1 else "tournaments"
         alerts.extend([
             f"**WTN updates deferred:** {len(players)} {player_label} across "
-            f"{len(tournaments)} {tournament_label}. The {limit}-profile run limit was reached.",
+            f"{len(tournaments)} {tournament_label}. The {limit}-profile run limit was reached. "
+            "The remaining players will be checked in the next eligible WTN refresh.",
             "",
         ])
     return alerts
