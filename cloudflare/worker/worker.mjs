@@ -3675,12 +3675,15 @@ function drawIndexStatement(db, job, key, data, now, confirmedAt) {
   const rosters = data.koGroups.map((group) => itfDrawRoster(group.rounds));
   const ends = Date.parse(event?.end_date + "T00:00:00Z");
   if (!match || !Number.isFinite(ends) || typeof event.name !== "string" || !rosters.some(Boolean)) return null;
-  const complete = rosters.every((roster2) => roster2 && roster2.players.length + roster2.byes.length === roster2.draw_size && roster2.players.every((player2) => /^[A-Z]{3}$/.test(player2.country)));
+  const filled = rosters.every((roster2) => roster2 && roster2.players.length + roster2.byes.length === roster2.draw_size);
+  const allPlayers = rosters.flatMap((roster2) => roster2?.players || []);
+  const complete = filled && allPlayers.every((player2) => /^[A-Z]{3}$/.test(player2.country));
+  const entrantCount = filled && new Set(allPlayers.map((player2) => player2.itf_id)).size === allPlayers.length ? allPlayers.length : void 0;
   const finished = complete && data.koGroups.every((group) => {
     const final = group.rounds.at(-1)?.matches;
     return final?.length && final.every((match2) => (match2.playStatusCode === "PC" || ["WO", "RET", "DEF"].includes(match2.resultStatusCode)) && match2.teams.filter((team) => String(team.isWinner).toLowerCase() === "true").length === 1);
   });
-  const players = [...new Map(rosters.flatMap((roster2) => roster2?.players || []).filter((player2) => player2.country === "ARG").map(({ itf_id, name }) => [itf_id, { id: itf_id, name }])).values()];
+  const players = [...new Map(allPlayers.filter((player2) => player2.country === "ARG").map(({ itf_id, name }) => [itf_id, { id: itf_id, name }])).values()];
   const saved = [KIND, key, confirmedAt];
   const fresh = "EXISTS (SELECT 1 FROM wta_snapshots WHERE kind = ? AND scope = ? AND fetched_at = ?)";
   const index = JSON.stringify({
@@ -3696,6 +3699,8 @@ function drawIndexStatement(db, job, key, data, now, confirmedAt) {
     surface: event.surface || "",
     level: event.category || "",
     event_id: job.id,
+    week_number: job.week,
+    entrant_count: entrantCount,
     draw_size: Math.max(...rosters.map((roster2) => roster2?.draw_size || 0))
   });
   const statement = db.prepare(`INSERT INTO wta_snapshots(kind,scope,payload_json,fetched_at,expires_at) SELECT ?,?,?,?,? WHERE ${fresh}
@@ -4240,7 +4245,9 @@ async function readItfIndex(db, env, start, end, now, schedule, forRankings) {
       surface,
       level,
       draw_size,
-      event_id
+      event_id,
+      week_number,
+      entrant_count
     } = JSON.parse(row.payload_json);
     if (!itfKey.test(key)) continue;
     if (schedule) {
@@ -4256,7 +4263,9 @@ async function readItfIndex(db, env, start, end, now, schedule, forRankings) {
         surface,
         level,
         draw_size,
-        event_id
+        event_id,
+        week_number,
+        entrant_count
       });
       continue;
     }

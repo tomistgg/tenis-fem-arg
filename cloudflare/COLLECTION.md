@@ -131,8 +131,9 @@ files and reviewed date corrections.
 
 New Worker brackets record when each draw type first became available. The private collector report
 records successful Cloudflare, PDF, and WTA matches reads in `run_status.wta_draw_sources` for the
-same tournament edition. Use these observations to compare qualifying, main draw and doubles timing
-over the next tournament opening days.
+same tournament edition. The `purpose` field identifies reads for the Draws page, WTA 125 qualifying
+sizes, or singles WTN rosters. Use the Draws page observations to compare qualifying, main draw and
+doubles timing over the next tournament opening days.
 
 All three reuse the existing database and storage reserve. A blocked or incomplete provider response
 keeps the previous accepted data. Use the existing [Worker dry run](worker/DEPLOY.md) before enabling a
@@ -167,6 +168,9 @@ ITF profile details, set the GitHub repository variable `WTARG_ITF_PROFILES_ENAB
 that feed is verified in production.
 The draw-size updater reuses accepted Worker ITF drawsheets with filled rosters and uses its existing
 source for missing sheets, including later multi-week draws. It preserves the archive and counting rules.
+The saved ITF schedule feed includes an `entrant_count` when all groups have verified, distinct players
+or byes in every slot. Compare that count to the saved main and qualifying sizes for the same
+`event_id`, `week_number` and draw type. The feed also keeps `draw_size` for the existing bracket display.
 `WTARG_DRAW_SIZES_FROM_CLOUDFLARE=true` on GitHub skips the native draw-size updater after saved
 and live draw-size coverage has been checked. The settings currently default to the existing
 collector. The tournament-feed rollout above is required to exercise the complete live path.

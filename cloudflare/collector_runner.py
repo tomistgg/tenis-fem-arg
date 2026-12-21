@@ -62,7 +62,7 @@ EMAIL = ROOT / ".run_snapshot/cloudflare_email_report.md"
 WORK_ROOT = ROOT / "cloudflare/.local/collector-runs"
 WTA_DRAW_SOURCE_LINE = re.compile(
     r"WTA draw source (\d{1,10}/\d{4}) (\d{4}-\d{2}-\d{2}) (MDS|QS|MDD) (cloudflare|pdf|matches) "
-    r"(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\+00:00)$"
+    r"(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\+00:00)(?: (draws|draw-size|wtn-roster))?$"
 )
 INDEPENDENT_COLLECTION_WARNINGS = (
     ("draw-sizes", "refresh draw sizes"),
@@ -266,10 +266,10 @@ def render_saved_website(
 
 
 def read_wta_draw_sources(path: Path) -> list[dict[str, str]]:
-    fields = ("edition", "start_date", "draw", "source", "observed_at")
+    fields = ("edition", "start_date", "draw", "source", "observed_at", "purpose")
     with path.open(encoding="utf-8", errors="replace") as log:
-        observations = {match.groups() for line in log if (match := WTA_DRAW_SOURCE_LINE.search(line.rstrip()))}
-    return [dict(zip(fields, observation, strict=True)) for observation in sorted(observations)]
+        observations = {match.groups("") for line in log if (match := WTA_DRAW_SOURCE_LINE.search(line.rstrip()))}
+    return [{field: value for field, value in zip(fields, row, strict=True) if value} for row in sorted(observations)]
 
 
 def run_pipeline(
