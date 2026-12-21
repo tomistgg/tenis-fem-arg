@@ -1,0 +1,91 @@
+{
+  "schemaVersion": 2,
+  "gitRegistrySha256": "eeeb8dbca4accd768b26c091e8983cdef0a835b3b205de43a4bdc9a66a3ae24c",
+  "registrySha256": "7ca71924c67663621219cb7ae4c28b4eb33adeb825bc577c7237ff706bdb81e1",
+  "updates": [
+    {
+      "canonicalName": "Ioana-Stefania Boian",
+      "beforeSha256": "bbd83eac6624c61703234c2e210882f86b36d5f139b57c297270859862198f3c",
+      "record": {
+        "player_key": "wta:334944",
+        "display_name": "Ioana-Stefania Boian",
+        "country": "ROU",
+        "dob": "2009-03-23",
+        "wta_id": "334944",
+        "wta_name": "Ioana-Stefania Boian",
+        "itf_id": "800639382",
+        "itf_name": "Ioana Stefania Boian",
+        "bjkc_id": "",
+        "bjkc_name": "",
+        "aliases": [],
+        "additional_wta_ids": [],
+        "additional_itf_ids": [],
+        "additional_bjkc_ids": []
+      },
+      "mergeFrom": {
+        "canonicalName": "Ioana Stefania Boian",
+        "beforeSha256": "76c641a87541186381d1d747d264ada926d46c4b5030fdbd00db6b0cb706877a"
+      }
+    },
+    {
+      "canonicalName": "Matilde Magrini",
+      "beforeSha256": "d24763fc2a117b105760f741b9272b654dc464d78384988a90ee360cf1ef3c12",
+      "record": {
+        "player_key": "itf:800662016",
+        "display_name": "Matilde Magrini",
+        "country": "ITA",
+        "dob": "",
+        "wta_id": "330781",
+        "wta_name": "Matilde Magrini",
+        "itf_id": "800662016",
+        "itf_name": "Matilde Magrini",
+        "bjkc_id": "",
+        "bjkc_name": "",
+        "aliases": [],
+        "additional_wta_ids": [],
+        "additional_itf_ids": [],
+        "additional_bjkc_ids": []
+      }
+    },
+    {
+      "canonicalName": "Maria Carol",
+      "beforeSha256": "e43ced3dea8fd57faac8b7e1bf40c572e91ab9b03e28734ba7e00e86ced4e536",
+      "record": {
+        "player_key": "itf:800712179",
+        "display_name": "Maria Carol",
+        "country": "ITA",
+        "dob": "",
+        "wta_id": "338168",
+        "wta_name": "Maria Carol",
+        "itf_id": "800712179",
+        "itf_name": "Maria Carol",
+        "bjkc_id": "",
+        "bjkc_name": "",
+        "aliases": [],
+        "additional_wta_ids": [],
+        "additional_itf_ids": [],
+        "additional_bjkc_ids": []
+      }
+    },
+    {
+      "canonicalName": "Ling Zhang",
+      "beforeSha256": "66e7eba15631e0ceed78af10b045a5065957a9703c5ba74e78cbe35d50b876d5",
+      "record": {
+        "player_key": "wta:313228",
+        "display_name": "Ling Zhang",
+        "country": "HKG",
+        "dob": "1989-10-28",
+        "wta_id": "313228",
+        "wta_name": "Ling Zhang",
+        "itf_id": "800244065",
+        "itf_name": "Ling Zhang",
+        "bjkc_id": "",
+        "bjkc_name": "",
+        "aliases": [],
+        "additional_wta_ids": [],
+        "additional_itf_ids": [],
+        "additional_bjkc_ids": []
+      }
+    }
+  ]
+}

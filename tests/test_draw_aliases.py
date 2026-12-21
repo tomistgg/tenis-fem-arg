@@ -48,6 +48,18 @@ def test_namesakes_remain_separate_and_missing_ids_or_names_are_reported(tmp_pat
     assert any(row.get("candidate_ids") == ["800100001", "800100002"] for row in result["unlinked"])
 
 
+def test_ignored_itf_id_keeps_its_draw_alias_without_linking_or_review(tmp_path):
+    path = tmp_path / "aliases.json"
+    write_player_rows(path, [{"player_key": "wta:329083", "wta_id": "329083", "display_name": "Daianne Hayashida",
+                              "country": "PER"}])
+    current = [player("itf", "800886413", "Daianne Hayashida", "PER")]
+    result = update_draw_registry(path, current, [])
+    index = PlayerIdentityIndex(load_player_rows(path))
+    assert index.by_itf_id["800886413"].player_key == "itf:800886413"
+    assert not index.by_wta_id["329083"].itf_id
+    assert result["missing_aliases"] == result["unlinked"] == []
+
+
 def test_reviewed_secondary_ids_attach_without_a_new_alias_or_unreviewed_merge(tmp_path):
     path = tmp_path / "aliases.json"
     write_player_rows(path, [

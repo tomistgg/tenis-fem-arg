@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from canonical_data import (
+    IGNORED_ITF_IDENTITY_IDS,
     PlayerIdentityIndex,
     PlayerRecord,
     compact_text,
@@ -142,8 +143,11 @@ def update_draw_registry(path: Path, players, reviewed, archived=()):
     reviewed_details = {}
     verified = defaultdict(set)
     reviewed_ids = {}
+    ignored_keys = {("itf", identifier) for identifier in IGNORED_ITF_IDENTITY_IDS}
 
     def remember(key, name, country):
+        if key in ignored_keys:
+            return
         if match := name_key(name, country):
             names[key].add(match)
             keyed[key[0], match].add(key)
@@ -159,8 +163,9 @@ def update_draw_registry(path: Path, players, reviewed, archived=()):
         for source, other in OTHER.items():
             for identifier in record.source_ids(source):
                 key = source, identifier
-                if match := getattr(record, f"{other}_id"):
-                    verified[key].add((other, match))
+                match = other, getattr(record, f"{other}_id")
+                if match[1] and match not in ignored_keys:
+                    verified[key].add(match)
                 reviewed_ids[key] = record.source_ids(source)
                 reviewed_details[key] = (getattr(record, f"{source}_name"), country_key(record.country))
 
@@ -191,6 +196,8 @@ def update_draw_registry(path: Path, players, reviewed, archived=()):
     primary = {key for player in players if (key := observed_key(player))[1]}
 
     def candidates(key):
+        if key in ignored_keys:
+            return set()
         if key in verified and verified[key]:
             return verified[key]
         other = OTHER[key[0]]
@@ -265,6 +272,8 @@ def update_draw_registry(path: Path, players, reviewed, archived=()):
     missing, unlinked = {}, {}
     for player in players:
         key = observed_key(player)
+        if key in ignored_keys:
+            continue
         row = owners.get(key)
         detail = {"source": player.source, "id": key[1], "name": player.name, "draw": player.draw}
         if row is None:

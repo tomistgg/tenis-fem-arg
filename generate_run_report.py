@@ -18,6 +18,7 @@ from calendar_changes import (
     diff_calendar_tournaments as _diff_calendar_tournaments,
 )
 from canonical_data import (
+    IGNORED_ITF_IDENTITY_IDS,
     MATCH_SOURCES,
     PlayerIdentityIndex,
     PlayerRecord,
@@ -89,6 +90,12 @@ def normalize_exact_name(value):
 
 
 _SOURCE_ID_PLAYER_SUFFIX_RE = re.compile(r"\s+\((?:ITF|WTA)\s+\d+\)$", re.IGNORECASE)
+_REVIEWED_DISTINCT_PAIRS = (
+    ("ITF 800628907", "ITF 800513391"),  # Eunji Lee and Ji Eun Lee
+    ("ITF 800662016", "ITF 800419757"),  # Matilde Magrini and Matilde Mariani
+    ("ITF 800712179", "ITF 800519877"),  # Maria Carol and Maria Charl
+    ("WTA 321742", "WTA 313228"),  # Ying Zhang and Ling Zhang
+)
 
 
 def _player_source_ids(row):
@@ -175,23 +182,28 @@ def find_player_identity_review_candidates(before_rows, after_rows, *, similarit
         for source_id in _player_source_ids(row)
     }
     after = [row for row in after_rows or [] if isinstance(row, dict)]
+    source_ids = [_player_source_ids(row) for row in after]
+    ignored_ids = {f"ITF {identifier}" for identifier in IGNORED_ITF_IDENTITY_IDS}
     changed_indexes = {
         index
-        for index, row in enumerate(after)
-        if _player_source_ids(row) - before_ids
+        for index, ids in enumerate(source_ids)
+        if ids - before_ids and not ids & ignored_ids
     }
     candidates = []
     seen_pairs = set()
     for left_index in sorted(changed_indexes):
         left = after[left_index]
-        left_ids = _player_source_ids(left)
+        left_ids = source_ids[left_index]
         left_name = _player_alert_name(left)
         left_record = PlayerRecord.from_mapping(left)
         for right_index, right in enumerate(after):
             if right_index == left_index:
                 continue
-            right_ids = _player_source_ids(right)
-            if left_ids & right_ids:
+            right_ids = source_ids[right_index]
+            if left_ids & right_ids or right_ids & ignored_ids:
+                continue
+            if any((a in left_ids and b in right_ids) or (b in left_ids and a in right_ids)
+                   for a, b in _REVIEWED_DISTINCT_PAIRS):
                 continue
             pair_key = tuple(sorted((left_record.player_key, PlayerRecord.from_mapping(right).player_key)))
             if pair_key in seen_pairs:

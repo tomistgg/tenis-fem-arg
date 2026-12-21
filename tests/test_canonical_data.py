@@ -169,6 +169,20 @@ class PlayerIdentityIndexTests(unittest.TestCase):
             self.assertEqual(index.by_itf_id["800000001"].presentation_name, "Same Name")
             self.assertIsNone(index.resolve("itf", name="Same Name"))
 
+    def test_reviewed_itf_id_stays_separate_during_match_sync(self):
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "players.json"
+            wta = {**player("wta:329083", "Daianne Hayashida", wta_id="329083"), "country": "PER"}
+            write_player_rows(path, [wta])
+            sync_itf_players(path, [{
+                "winnerId": "800886413",
+                "winnerName": "Daianne Hayashida",
+                "winnerCountry": "PER",
+            }])
+            index = PlayerIdentityIndex(json.loads(path.read_bytes()))
+            self.assertEqual(index.by_itf_id["800886413"].player_key, "itf:800886413")
+            self.assertFalse(index.by_wta_id["329083"].itf_id)
+
     def test_new_wta_identity_is_synced_from_match_participants(self):
         with TemporaryDirectory() as directory:
             path = Path(directory) / "players.json"
