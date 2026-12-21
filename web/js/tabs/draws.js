@@ -7,6 +7,20 @@
             let liveWtaEvents = new Map();
             let liveItfCatalogueCheck = null;
 
+            function drawTournamentGm(key, archive) {
+                for (const [type, archiveKey] of [['MDS', key], ['QS', `${key}#qualifying`]]) {
+                    const draw = drawsData[`${key}|${type}`];
+                    const gm = entryWtnToNumber(draw?.wtn_gm ?? archive.get(archiveKey)?.gm);
+                    if (gm !== null) return gm;
+                    const players = draw?.players?.filter(player =>
+                        player?.name && !/^(qualifier|bye|q|tbd)$/i.test(player.name.trim()));
+                    if (players?.some(player => entryWtnToNumber(player.wtn) !== null)) {
+                        return entryDrawStrengthGM(players, key);
+                    }
+                }
+                return entryTournamentGm(entryPlayers(key), key);
+            }
+
             function setDrawTournamentPickerLabel(container, option) {
                 container.replaceChildren();
                 if (!option) {
@@ -76,6 +90,11 @@
 
                 picker._rebuildDrawOptions = () => {
                     const focused = document.activeElement?._drawOption?.value;
+                    const archive = new Map((window.WTARG_DATA.wtnTournamentGm || []).map(row => [row.key, row]));
+                    const categoryFor = option => option.dataset.level ||
+                        liveItfEvents.get(option.value)?.level || liveWtaEvents.get(option.value)?.level ||
+                        window.WTARG_DATA.schedule?.events?.[option.value]?.level || archive.get(option.value)?.level ||
+                        option.textContent.match(/^(?:Grand\s*Slam|WTA\s*\d+|W\d+)\b/i)?.[0];
                     menu.querySelectorAll('.draws-tournament-week, .draws-tournament-option').forEach(item => item.remove());
                     Array.from(select.children).forEach(group => {
                         if (group.tagName === 'OPTGROUP') {
@@ -83,7 +102,8 @@
                             heading.className = 'draws-tournament-week';
                             heading.textContent = group.label;
                             menu.appendChild(heading);
-                            Array.from(group.children).forEach(addOption);
+                            sortTournamentsByCategoryThenGm(Array.from(group.children), categoryFor,
+                                option => drawTournamentGm(option.value, archive)).forEach(addOption);
                         } else if (group.tagName === 'OPTION') {
                             addOption(group);
                         }

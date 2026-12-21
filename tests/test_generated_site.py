@@ -1,5 +1,7 @@
 import json
 import re
+import shutil
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -367,17 +369,32 @@ class GeneratedSiteTests(unittest.TestCase):
             with self.subTest(source_name=source_name):
                 self.assertEqual(compact_tournament_name(source_name), expected_name)
 
-    def test_entry_menu_uses_gm_as_category_tiebreaker(self):
-        for label, source in (
-            ("authoring", _authoring_frontend_source()),
-            ("generated", _generated_frontend_source()),
-        ):
-            with self.subTest(path=label):
-                self.assertIn("function sortEntryMenuByCategoryThenGm(rows)", source)
-                self.assertIn("if (categoryDiff) return categoryDiff", source)
-                self.assertIn("if (hasGmA !== hasGmB) return hasGmA ? -1 : 1", source)
-                self.assertIn("if (hasGmA && gmA !== gmB) return gmA - gmB", source)
-                self.assertIn("sortEntryMenuByCategoryThenGm(rows);", source)
+    def test_tournament_menus_use_gm_as_category_tiebreaker(self):
+        node = shutil.which("node")
+        if not node:
+            self.skipTest("Node.js unavailable")
+        source = (GENERATED_SITE_DIR / "assets/js/app.js").read_text(encoding="utf-8")
+        script = """
+            const assert = require('node:assert/strict');
+            const source = require('node:fs').readFileSync(0, 'utf8');
+            const start = source.indexOf('function sortTournamentsByCategoryThenGm(');
+            const end = source.indexOf('function sortEntryMenuByCategoryThenGm(', start);
+            assert.ok(start >= 0 && end > start);
+            const sort = new Function(source.slice(start, end) + '; return sortTournamentsByCategoryThenGm;')();
+            const tournaments = [
+                {name: 'Missing WTN', category: 'W15', gm: null},
+                {name: 'W15 Second', category: 'W15', gm: 16},
+                {name: 'W35 First', category: 'W35', gm: 17},
+                {name: 'W15 First', category: 'W15', gm: 15},
+                {name: 'W15 Tie', category: 'W15', gm: 16},
+            ];
+            const sorted = sort(tournaments, tournament => tournament.category, tournament => tournament.gm);
+            assert.deepEqual(sorted.map(tournament => tournament.name), [
+                'W35 First', 'W15 First', 'W15 Second', 'W15 Tie', 'Missing WTN',
+            ]);
+        """
+        result = subprocess.run([node, "-e", script], input=source, text=True, encoding="utf-8", capture_output=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_local_file_url_sync_stays_on_app_html(self):
         for label, source in (
