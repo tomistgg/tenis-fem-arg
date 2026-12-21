@@ -50,6 +50,7 @@ from calendar_builder import (
     get_previous_monday,
 )
 from calendar_changes import update_calendar_change_history
+from cloudflare.itf_history_reconciliation import ITF_GAP_PLAN_ENV
 from cloudflare.itf_request_audit import audit_itf_browser, enable_itf_browser_audit
 from config import (
     ENTRY_LISTS_CACHE_FILE,
@@ -2454,6 +2455,12 @@ def _collect_scheduled_itf_draws(driver):
 
 
 def _run_scheduled_itf_job(job):
+    if job == "itf-gaps":
+        if not os.environ.get(ITF_GAP_PLAN_ENV):
+            raise RuntimeError("The ITF results catch-up job requires a scoped draw plan.")
+        script = os.path.join(BASE_DIR, "populate_data", "itf_load_new.py")
+        subprocess.run([sys.executable, script], check=True, env=_subprocess_env(), timeout=2100)
+        return
     # Keep cache-state writes in the refresh process before the ITF job loads its own copy.
     subprocess.run([sys.executable, "-m", "wta_calendar_cache"], check=True, env=_subprocess_env())
     if job == "history":
@@ -2501,7 +2508,7 @@ def main():
         help="Skip WTN observations, profile requests, and main-draw WTN archiving for this run.",
     )
     parser.add_argument("--scheduled-itf-job", choices=("full", "draws", "entries06", "entries08", "entries10",
-                                                       "calendar", "details", "history"))
+                                                       "calendar", "details", "history", "itf-gaps"))
     args = parser.parse_args()
     wtn_today = run_madrid_date()
 

@@ -150,7 +150,7 @@ test("public draws include tournaments with no ARG singles players and rankings 
     assert.equal(schedule.headers.get("Access-Control-Allow-Origin"), "https://wtarg.com");
     const { rosters } = (await schedule.json()).snapshot;
     assert.ok(rosters.some(draw => draw.key === "w-itf-arg-2026-100" && draw.type === "MDS" &&
-        draw.complete && draw.players[0]?.id === "800"));
+        draw.complete && draw.finished && draw.players[0]?.id === "800"));
     assert.ok(rosters.some(draw => draw.key === "w-itf-fra-2026-200" && draw.complete && !draw.players.length));
     assert.ok((await menu()).some(event => event.key === "w-itf-fra-2026-200" && event.types.includes("MDS")));
 
@@ -179,6 +179,12 @@ test("public draws include tournaments with no ARG singles players and rankings 
     assert.equal((await call("itf/w-itf-arg-2026-100/MDD")).status, 404);
     time += 86400000;
     assert.deepEqual((await menu()).map(event => event.key), ["w-itf-fra-2026-200"]);
+    const coverageResponse = await worker.fetch(new Request("https://relay.example/wtarg/v1/itf-schedule?coverage=1"), env);
+    const coverage = await coverageResponse.json();
+    assert.equal(coverage.coverage_since, "2026-11-03");
+    assert.ok(coverage.snapshot.rosters.some(draw => draw.key === "w-itf-arg-2026-100" && draw.finished === true));
+    const currentSchedule = await worker.fetch(new Request("https://relay.example/wtarg/v1/itf-schedule"), env);
+    assert.ok((await currentSchedule.json()).snapshot.rosters.every(draw => draw.key !== "w-itf-arg-2026-100"));
     assert.equal((await (await call("itf/w-itf-arg-2026-100/MDS")).json()).snapshot, null);
     assert.deepEqual((await (await call("itf/w-itf-arg-2026-100/MDS?rankings=1")).json()).snapshot, bracket);
     const rankingMenu = await worker.fetch(new Request("https://relay.example/wtarg/v1/itf-draws?rankings=1"), env);

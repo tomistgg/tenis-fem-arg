@@ -24,6 +24,10 @@ on:
         description: "Run only match-history recovery using the accepted calendar."
         type: boolean
         required: false
+      catch_up_itf_gaps:
+        description: "Retry unfinished ITF singles draws that have passed their scheduled end date."
+        type: boolean
+        required: false
       refresh_itf_calendar:
         description: "Retry the scheduled ITF calendar refresh."
         type: boolean
@@ -127,6 +131,7 @@ jobs:
           CHROME_BINARY: ${{ steps.chrome.outputs.chrome-path }}
           CHROMEDRIVER: ${{ steps.chrome.outputs.chromedriver-path }}
           CATCH_UP_MATCH_HISTORY: ${{ inputs.catch_up_match_history }}
+          CATCH_UP_ITF_GAPS: ${{ inputs.catch_up_itf_gaps }}
           REFRESH_ITF_CALENDAR: ${{ inputs.refresh_itf_calendar }}
           REFRESH_DRAWS: ${{ inputs.refresh_draws }}
           RETRY_POINTS_COVERAGE: ${{ inputs.retry_points_coverage }}
@@ -171,6 +176,7 @@ jobs:
               manual_jobs=()
               if [[ "$REFRESH_ITF_CALENDAR" == "true" ]]; then manual_jobs+=(calendar); fi
               if [[ "$CATCH_UP_MATCH_HISTORY" == "true" ]]; then manual_jobs+=(history); fi
+              if [[ "$CATCH_UP_ITF_GAPS" == "true" ]]; then manual_jobs+=(itf-gaps); fi
               if [[ "$REFRESH_DRAWS" == "true" ]]; then manual_jobs+=(draws); fi
               if (( ${#manual_jobs[@]} > 1 )); then
                 echo "::error::Select one collector job for a manual retry."

@@ -313,7 +313,7 @@ def tournament_ids_with_definitive_no_nationality(
 
 
 @lru_cache(maxsize=256)
-def cloudflare_drawsheet(tournament_id, classification, week_number, *, accepted_only=False):
+def cloudflare_drawsheet(tournament_id, classification, week_number, *, accepted_only=False, retry_unfinished=False):
     """Read the Worker's drawsheet. Accepted-only callers can validate it without caching it locally."""
     if os.getenv("WTARG_ITF_DRAW_SOURCE_ENABLED") != "1":
         return None, True
@@ -345,7 +345,10 @@ def cloudflare_drawsheet(tournament_id, classification, week_number, *, accepted
         if local_stamp is None or stamp > local_stamp:
             save_drawsheet(tournament_id, classification, week_number, data, fetched_at=stamp)
         if not shared.get("retry"):
-            return get_cached_drawsheet(tournament_id, classification, week_number, allow_stale=True), False
+            cached = get_cached_drawsheet(tournament_id, classification, week_number, allow_stale=True)
+            if retry_unfinished and not drawsheet_is_complete(cached):
+                return None, True
+            return cached, False
     if shared.get("retry") is True:
         return None, True
     return get_cached_drawsheet(tournament_id, classification, week_number, allow_stale=True), False
