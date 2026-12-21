@@ -73,18 +73,19 @@ async function readItfResults(db, env, route, start, end, now) {
 
 async function readItfIndex(db, env, start, end, now, schedule, forRankings) {
     if (!itfDrawSourceEnabled(env)) return null;
-    const { results } = await db.prepare(`SELECT payload_json FROM wta_snapshots WHERE kind=? AND expires_at>?
+    const { results } = await db.prepare(`SELECT scope,payload_json FROM wta_snapshots WHERE kind=? AND expires_at>?
         AND json_extract(payload_json,'$.start_date')<=? AND json_extract(payload_json,'$.end_date')>=?
         ORDER BY scope`).bind(ITF_DRAW_INDEX, now, end, start).all();
     const tournaments = new Map();
     const rosters = [];
     for (const row of results) {
-        const { key, name, country, start_date, end_date, type, players, complete, surface, level,
+        const { key, name, country, start_date, end_date, type, players, complete, finished, surface, level,
             draw_size, event_id, week_number, entrant_count } = JSON.parse(row.payload_json);
         if (!itfKey.test(key)) continue;
         if (schedule) {
             if (Array.isArray(players)) rosters.push({ key, name, country, start_date, end_date, type, players, complete,
-                surface, level, draw_size, event_id, week_number, entrant_count });
+                surface, level, draw_size, event_id, week_number: week_number ?? Number(row.scope.split("_").at(-1)),
+                entrant_count, finished });
             continue;
         }
         if (!tournaments.has(key)) tournaments.set(key, { key, name, country, start_date, end_date, types: [],
@@ -202,17 +203,19 @@ async function readWtaDraw(db, env, route, start, end, now) {
 export async function liveDrawResponse(request, env, headers, route, ctx) {
     const url = new URL(request.url);
     const forRankings = route.source === "itf" && !route.schedule && url.searchParams.get("rankings") === "1";
+    const coverage = route.source === "itf" && route.schedule && url.searchParams.get("coverage") === "1";
     const cache = globalThis.caches?.default;
-    const key = new Request(`${url.origin}${url.pathname}${forRankings ? "?rankings=1" : ""}`);
+    const key = new Request(`${url.origin}${url.pathname}${coverage ? "?coverage=1" : forRankings ? "?rankings=1" : ""}`);
     const cached = await cache?.match(key).catch(() => undefined);
     if (cached) return new Response(cached.body, { headers: { ...headers, "Content-Type": "application/json" } });
     const now = Date.now(), today = Date.parse(madrid.format(new Date(now)) + "T00:00:00Z");
-    const start = day(today - (forRankings ? ITF_RANKING_LOOKBACK_DAYS : 1) * DAY), end = day(today + 2 * DAY);
+    const start = day(today - (forRankings || coverage ? ITF_RANKING_LOOKBACK_DAYS : 1) * DAY);
+    const end = day(today + 2 * DAY);
     const db = env.ENTRY_LISTS_DB;
     const snapshot = route.source === "wta" ? await readWtaDraw(db, env, route, start, end, now)
         : route.index ? await readItfIndex(db, env, start, end, now, route.schedule, forRankings)
         : await readItfResults(db, env, route, start, end, now);
-    const response = Response.json({ snapshot }, { headers });
+    const response = Response.json({ snapshot, ...(coverage && { coverage_since: start }) }, { headers });
     if (cache && ctx) {
         const copy = new Response(response.clone().body, {
             headers: { "Content-Type": "application/json", "Cache-Control": `public, max-age=${route.schedule ? 120 : route.index ? 60 : 30}` },

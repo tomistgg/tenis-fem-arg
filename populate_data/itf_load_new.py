@@ -18,6 +18,7 @@ if _REPO_ROOT not in sys.path:
     sys.path.insert(0, _REPO_ROOT)
 
 from canonical_data import normalized_identifier, source_match_key, sync_itf_players
+from cloudflare.itf_history_reconciliation import ITF_GAP_PLAN_ENV, accepted_itf_matches, load_itf_history_targets
 from cloudflare.itf_request_audit import audit_itf_browser, enable_itf_browser_audit
 from cloudflare.tournament_result_retries import (
     RETRIES_ENV,
@@ -580,12 +581,13 @@ def merge_ids_with_pandas(calendar_df, json_ids_string):
         ) from e
 
 
-def fetch_api_data(tId, classification, week_number=0, driver=None, tournament_name=""):
-    shared, allow_direct = cloudflare_drawsheet(tId, classification, week_number)
+def fetch_api_data(tId, classification, week_number=0, driver=None, tournament_name="", *, retry_unfinished=False):
+    draw_options = {"retry_unfinished": True} if retry_unfinished else {}
+    shared, allow_direct = cloudflare_drawsheet(tId, classification, week_number, **draw_options)
     if shared is not None or not allow_direct:
         return shared
     cached = get_cached_drawsheet(tId, classification, week_number)
-    if cached is not None:
+    if cached is not None and (not retry_unfinished or drawsheet_is_complete(cached)):
         return cached
     stale_cached = get_cached_drawsheet(tId, classification, week_number, allow_stale=True)
 
@@ -1051,7 +1053,8 @@ def apply_shared_match_dates(matches, since):
         after = cursor
 
 
-def update_csv_smart(filename, new_data_df, reset_if_not_current_week=False, current_week_start=None):
+def update_csv_smart(filename, new_data_df, reset_if_not_current_week=False, current_week_start=None,
+                     *, correct_existing_dates=True):
     """
     Handles loading, checking dates, deduplicating, and saving.
     """
@@ -1113,11 +1116,13 @@ def update_csv_smart(filename, new_data_df, reset_if_not_current_week=False, cur
         final_df = final_df.drop(columns=["_canonical_key"])
 
     corrected = False
-    if filename == "itf_matches_arg.csv" and not final_df.empty:
+    if filename == "itf_matches_arg.csv" and not final_df.empty and (has_new_matches or correct_existing_dates):
         tournament_ids = final_df["tournamentId"].map(normalized_identifier)
         match_ids = final_df["matchId"].map(normalized_identifier)
         for (tournament_id, match_id), match_date in ITF_MATCH_DATES.items():
             changed = tournament_ids.eq(tournament_id) & match_ids.eq(match_id) & final_df["date"].ne(match_date)
+            if not correct_existing_dates:
+                changed &= final_df.index >= len(existing_df)
             if changed.any():
                 final_df.loc[changed, "date"] = match_date
                 corrected = True
@@ -1213,7 +1218,63 @@ def _load_cached_calendar_tournaments(week_start, week_end, *, required=False):
     return results
 
 
+def _archive_itf_matches(matches, since, *, correct_existing_dates=True):
+    if not matches:
+        logger.info("No new ARG matches found.")
+        return
+    apply_shared_match_dates(matches, since)
+    added_players = sync_itf_players(Path(DATA_DIR) / "player_aliases_wta_itf.json", matches)
+    if added_players:
+        logger.info(f"Added {added_players} new ITF identities to the canonical player table.")
+    update_csv_smart("itf_matches_arg.csv", pd.DataFrame(matches), correct_existing_dates=correct_existing_dates)
+    logger.info("CSV update complete.")
+
+
+def recover_itf_history(targets):
+    today = madrid_today()
+    starts = [date.fromisoformat(target["startDate"]) for target in targets]
+    cached_events = _load_cached_calendar_tournaments(min(starts), max(starts), required=True)
+    calendar = create_tournament_df(cached_events)
+    events = {} if calendar is None else {
+        (str(event["tournamentKey"]).lower(), str(event["startDate"])[:10]): event
+        for event in calendar.to_dict("records")
+    }
+    cached_ids = _load_cached_tournament_ids()
+    existing = {(normalized_identifier(row["tournamentId"]), normalized_identifier(row["matchId"]))
+                for row in accepted_itf_matches(DATA_DIR)}
+    matches = {}
+    for target in targets:
+        key, start = target["key"], target["startDate"]
+        event = events.get((key, start))
+        event_id, draw, week = str(target["tournamentId"]), target["draw"], target["week_number"]
+        if (event is None or cached_ids.get(key, event_id) != event_id
+                or not start <= str(event["endDate"])[:10] < today.isoformat()
+                or ("multi-week" in str(event["category"]).lower()) != (week > 0)):
+            error = DataValidationError(
+                "itf-loader", "validate catch-up draw", "Saved ITF calendar or ID disagrees with the catch-up plan.",
+                {"key": key, "draw": draw, "week_number": week},
+            )
+            record_run_issue("itf-loader", error, severity="degraded")
+            continue
+        name = event["tournamentName"]
+        stale = get_cached_drawsheet(event_id, draw, week, allow_stale=True)
+        payload = stale if drawsheet_is_complete(stale) else fetch_api_data(
+            event_id, draw, week_number=week, tournament_name=name, retry_unfinished=True,
+        )
+        if not drawsheet_is_complete(payload):
+            _record_draw_outcome(event_id, draw, week, name, severity="degraded",
+                                 reason="targeted catch-up did not find a completed draw")
+        for match in parse_drawsheet(payload, {**event, "tournamentId": event_id}, draw, week_offset=max(0, week - 1)):
+            match_id = normalized_identifier(match["matchId"])
+            if match_id and (event_id, match_id) not in existing:
+                matches[(event_id, match_id)] = match
+    _archive_itf_matches(list(matches.values()), min(starts), correct_existing_dates=False)
+
+
 def main():
+    if target_path := os.environ.get(ITF_GAP_PLAN_ENV):
+        recover_itf_history(load_itf_history_targets(target_path))
+        return
     update_csv_smart("itf_matches_arg.csv", pd.DataFrame())
     required_start = os.environ.get("WTARG_ITF_MATCH_HISTORY_START")
     window_start, window_end = itf_match_window(
@@ -1531,13 +1592,7 @@ def main():
 
     if all_matches:
         retry_starts = (date.fromisoformat(event["startDate"][:10]) for event in pending.values())
-        apply_shared_match_dates(all_matches, min(window_start, *retry_starts) if pending else window_start)
-        added_players = sync_itf_players(Path(DATA_DIR) / "player_aliases_wta_itf.json", all_matches)
-        if added_players:
-            logger.info(f"Added {added_players} new ITF identities to the canonical player table.")
-        new_matches_df = pd.DataFrame(all_matches)
-        update_csv_smart("itf_matches_arg.csv", new_matches_df, reset_if_not_current_week=False)
-        logger.info("CSV update complete.")
+        _archive_itf_matches(all_matches, min(window_start, *retry_starts) if pending else window_start)
     else:
         logger.info("No new ARG matches found — CSV not updated.")
 

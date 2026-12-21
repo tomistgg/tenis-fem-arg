@@ -108,9 +108,11 @@ class CollectorClient:
             raise ValueError("Invalid private collector route.")
         if public and (method != "GET" or path not in PUBLIC_READS and not PUBLIC_DRAW_READ.fullmatch(path)):
             raise ValueError("The collector may only use its approved public read routes.")
-        if params is not None and (not public or path != "/wtarg/v1/match-history"
-                                   or params.keys() - {"updatedSince", "through", "after"}):
-            raise ValueError("Invalid public match history parameters.")
+        if params is not None:
+            history = path == "/wtarg/v1/match-history" and not params.keys() - {"updatedSince", "through", "after"}
+            coverage = path == "/wtarg/v1/itf-schedule" and params == {"coverage": "1"}
+            if not public or not (history or coverage):
+                raise ValueError("Invalid public collector query parameters.")
         route = "/source/blobs/{checksum}" if path.startswith("/source/blobs/") else path
         operation = f"{method} {route}"
         body = dict(payload or {})

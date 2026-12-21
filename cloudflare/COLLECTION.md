@@ -371,6 +371,18 @@ finds a previous-week boundary, or a full job finds one after the ITF window nar
 match loaders in a dedicated transaction. The ITF loader keeps the required week in scope and the
 WTA loader reads the accepted calendar. The other full-cycle work resumes after the recovered
 checkpoint is accepted. Use `catch_up_match_history` on a manual run to retry only this transaction.
+
+The private collector JSON includes `itf_history_reconciliation` after full runs and match-history
+recovery. It compares recent Argentine ITF singles results by tournament, draw type and draw week.
+It lists archive-only and Cloudflare-only match IDs, dates and scores that differ, and unfinished
+draws within the Worker's retained draw-status window. Older draw statuses can be unknown.
+
+Dispatch **Collect Cloudflare Data** with `catch_up_itf_gaps` to recheck ended, unfinished singles
+draws identified by a fresh comparison. The catch-up uses the accepted calendar, requests only the
+identified draws, and appends newly observed matches through the usual publication checks.
+Existing scores, dates and the match-history coverage boundary are preserved. Review the report
+through a full tournament week with qualifying and late finishes before retiring routine collection.
+
 A successful full or catch-up transaction advances the boundary to its start. The collector also advances
 it when the only warnings concern missing singles WTN coverage. Other degraded runs keep the
 previous boundary. Historical checkpoints without this metadata remain restorable, but

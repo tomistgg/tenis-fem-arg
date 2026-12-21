@@ -34,6 +34,12 @@ from cloudflare.collector_delta import (
     summarize_itf_entry_lists,
     write_delta_plan,
 )
+from cloudflare.itf_history_reconciliation import (
+    ITF_GAP_PLAN,
+    ITF_GAP_PLAN_ENV,
+    accepted_itf_matches,
+    reconcile_itf_history,
+)
 from cloudflare.itf_request_audit import install_itf_http_audit
 from cloudflare.prepare_read_release import digest, encoded, resources_from_site, text_parts
 from cloudflare.ranking_assets import build_ranking_assets, publish_ranking_assets
@@ -283,6 +289,7 @@ def run_pipeline(
     environment.pop("CLOUDFLARE_API_TOKEN", None)
     environment.pop("WTARG_RANKING_PUBLISH_ENABLED", None)
     environment.pop("WTARG_ITF_MATCH_HISTORY_START", None)
+    environment.pop(ITF_GAP_PLAN_ENV, None)
     environment.pop("WTARG_SCOPED_ITF", None)
     environment.update({
         "WTARG_DATA_DIR": str(work / "data"), "WTARG_SITE_ROOT": str(work / "generated"),
@@ -309,8 +316,10 @@ def run_pipeline(
         environment["WTARG_BJKC_SOURCE_ENABLED"] = "true"
     if itf_history_start is not None:
         environment["WTARG_ITF_MATCH_HISTORY_START"] = itf_history_start
-    if scheduled_itf_job in {"draws", "entries06", "entries08", "entries10", "calendar", "details"}:
+    if scheduled_itf_job in {"draws", "entries06", "entries08", "entries10", "calendar", "details", "itf-gaps"}:
         environment["WTARG_SCOPED_ITF"] = "1"
+    if scheduled_itf_job == "itf-gaps":
+        environment[ITF_GAP_PLAN_ENV] = str(work / ITF_GAP_PLAN)
     command = [sys.executable, "-B"]
     if repair_keys is None:
         command.append(str(ROOT / "main.py"))
@@ -625,6 +634,13 @@ def failure_details(summary: dict, lease_token: str | None) -> dict:
     return details
 
 
+def itf_history_report(client, data_dir):
+    def read(path, params):
+        return client.call("GET", path, public=True, params=params)
+
+    return reconcile_itf_history(read, accepted_itf_matches(data_dir), run_madrid_date())
+
+
 def collect(*, client: CollectorClient | None = None, pipeline=run_pipeline, asset_publisher=publish_ranking_assets,
             recovery_status: Path | None = None, seed_data: Path | None = None,
             identity_patch: Path | None = None, repair_keys: list[str] | None = None,
@@ -757,6 +773,19 @@ def collect(*, client: CollectorClient | None = None, pipeline=run_pipeline, ass
             summary["match_history_recovery"] = True
         if full_collection or recover_history:
             pipeline_options["itf_history_start"] = history_window["sinceMonday"]
+        if scheduled_itf_job == "itf-gaps":
+            phase = "identify ITF results catch-up targets"
+            heartbeat.update("Comparing saved ITF results and Cloudflare draw status")
+            report = itf_history_report(client, work / "before")
+            summary["itf_history_before_recovery"] = report
+            if not report["draw_status_since"]:
+                raise CollectorError("The Worker must expose ITF draw coverage before targeted catch-up can run.")
+            if not (targets := report["recovery_targets"]):
+                client.call("POST", "/finish", {"state": "unchanged"})
+                needs_finish = False
+                summary.update(status="success", unchanged=True, notification_needed=False)
+                return summary
+            _atomic_json(work / ITF_GAP_PLAN, {"targets": targets})
         phase = "render the website from saved data" if retry_points_coverage else "collect and validate provider data"
         summary["run_status"] = (render_saved_website(work, client, heartbeat) if retry_points_coverage
                                  else pipeline(work, client, heartbeat, **pipeline_options))
@@ -766,6 +795,11 @@ def collect(*, client: CollectorClient | None = None, pipeline=run_pipeline, ass
             if summary["status"] == "partial":
                 raise CollectorError("Provider data was incomplete. See the run issues in the report artifact.")
             raise CollectorError("Native collection or validation failed. See the run issues in the report artifact.")
+        if full_collection or recover_history or scheduled_itf_job == "itf-gaps":
+            try:
+                summary["itf_history_reconciliation"] = itf_history_report(client, work / "data")
+            except (CollectorError, OSError, ValueError, TypeError, KeyError, AttributeError) as error:
+                summary["itf_history_reconciliation"] = {"unavailable": str(error)[:250]}
         release_site = work / "site"
         restored_points = None
         if full_collection or scheduled_itf_job == "draws":
@@ -888,7 +922,8 @@ def collect(*, client: CollectorClient | None = None, pipeline=run_pipeline, ass
             heartbeat.update("Checking all-player singles rankings and WTA entry lists")
             asset_options["points"], points_report = prepare_points(
                 work, client, source.get("rankingAssets"), run_madrid_date(state), restored=restored_points,
-                refresh_provider_matches=not website_only, retry_coverage=retry_points_coverage,
+                refresh_provider_matches=not website_only and scheduled_itf_job != "itf-gaps",
+                retry_coverage=retry_points_coverage,
             )
         package = build_ranking_assets(work / "data", resources, updated_source, after_model.parent,
                                        work / "ranking-assets", **asset_options)
@@ -1019,7 +1054,7 @@ def main() -> None:
     parser.add_argument("--repair-itf-entries", help="Space-separated active ITF keys, or website for site fixes only.")
     parser.add_argument("--retry-points-coverage", action="store_true", help="Retry the pending singles points audit.")
     parser.add_argument("--scheduled-itf-job", choices=("full", "draws", "entries06", "entries08", "entries10",
-                                                       "calendar", "details", "history"))
+                                                       "calendar", "details", "history", "itf-gaps"))
     args = parser.parse_args()
     if args.repair_itf_entries is not None and (args.seed_data or args.identity_patch):
         parser.error("A limited repair cannot be combined with a source seed or identity patch.")
