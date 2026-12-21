@@ -200,6 +200,52 @@ def test_current_published_ranking_is_audited_when_website_checkpoint_is_older(t
         client.call("POST", "/entry-lists", public=True)
 
 
+def test_saved_publication_preserves_the_coverage_retry_and_manual_refresh_is_bounded(tmp_path, monkeypatch):
+    from cloudflare import points_publication
+
+    today = date(2026, 12, 21)
+    verified = date(2026, 12, 14)
+    attempt = [today.isoformat(), today.isoformat()]
+    (tmp_path / "points-matches.sqlite").write_bytes(b"fixture")
+    state = {"from": "2025-11-17", "through": verified.isoformat(), "pending": [],
+             "lists": {}, "confirmed": {}, "audited": {}, "notified": {}}
+    monkeypatch.setattr(points_publication, "_lookups", lambda *args: (None, {}, {}))
+    monkeypatch.setattr(points_publication, "published_ranking",
+                        lambda *args: (today.isoformat(), [{"id": "1", "rank": 1, "points": 30}]))
+    monkeypatch.setattr(points_publication, "_calendar", lambda *args: {})
+    monkeypatch.setattr(points_publication, "build_points_payload", lambda database, through, **kwargs: {
+        "players": [], "events": [], "matches": [], "coverage": {"verifiedThrough": through.isoformat()},
+    })
+
+    class Client:
+        def call(self, method, path, *, public):
+            assert (method, path, public) == ("GET", "/entry-lists", True)
+            return {"snapshot": {"models": []}}
+
+    calls = []
+
+    def refresh(database, start, cutoff, client, *, retain_from):
+        calls.append((start, cutoff))
+        return ["ITF calendar/draw feed"]
+
+    monkeypatch.setattr(points_publication, "refresh_matches", refresh)
+    files, reports = prepare_points(tmp_path, Client(), None, today, restored=(b"hold", state),
+                                    refresh_provider_matches=False)
+    assert "refreshAttempt" not in json.loads(files["points-state.json"])
+    assert not calls and not reports
+
+    state["refreshAttempt"] = attempt
+    _, reports = prepare_points(tmp_path, Client(), None, today, restored=(b"hold", state), retry_coverage=True)
+    assert calls == [(verified, today)]
+    assert state["through"] == verified.isoformat()
+    assert state["manualRefreshAttempt"] == attempt
+    assert reports["points_audits"][0]["error"]
+
+    prepare_points(tmp_path, Client(), None, today, restored=(b"hold", state), retry_coverage=True)
+    prepare_points(tmp_path, Client(), None, today, restored=(b"hold", state))
+    assert calls == [(verified, today)]
+
+
 def test_special_ranking_windows_use_played_matches_and_the_points_processing_week():
     from cloudflare.points_publication import entry_special_rankings
 

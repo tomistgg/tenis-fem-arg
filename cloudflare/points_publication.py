@@ -181,7 +181,8 @@ def restore_points_snapshot(work: Path, reference):
     return packed, state
 
 
-def prepare_points(work: Path, client, reference, today, *, restored=None):
+def prepare_points(work: Path, client, reference, today, *, restored=None,
+                   refresh_provider_matches=True, retry_coverage=False):
     """Use only the last accepted snapshot as a baseline, so a failed run cannot consume an alert."""
     packed, state = restored or restore_points_snapshot(work, reference)
     database = work / "points-matches.sqlite"
@@ -211,8 +212,10 @@ def prepare_points(work: Path, client, reference, today, *, restored=None):
         needed = {week for week in weeks if newest_audit < week <= requested}
         state["pending"] = sorted(set(state["pending"]) | needed | {requested})
     cutoff = date.fromisoformat(max(state["pending"], default=state["through"]))
-    if verified < cutoff <= today and state.get("refreshAttempt") != [today.isoformat(), cutoff.isoformat()]:
-        state["refreshAttempt"] = [today.isoformat(), cutoff.isoformat()]
+    attempt = [today.isoformat(), cutoff.isoformat()]
+    attempt_key = "manualRefreshAttempt" if retry_coverage else "refreshAttempt"
+    if refresh_provider_matches and verified < cutoff <= today and state.get(attempt_key) != attempt:
+        state["refreshAttempt"] = state[attempt_key] = attempt
         retain_from = date.fromisoformat(min(state["pending"])) - timedelta(weeks=55, days=14)
         errors = refresh_matches(database, verified, cutoff, client, retain_from=retain_from)
         if errors:

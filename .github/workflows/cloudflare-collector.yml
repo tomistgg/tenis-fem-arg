@@ -32,6 +32,10 @@ on:
         description: "Retry the scheduled draw and player alias check."
         type: boolean
         required: false
+      retry_points_coverage:
+        description: "Retry the pending Points Breakdown singles verification once today."
+        type: boolean
+        required: false
       repair_itf_entries:
         description: "Space-separated ITF keys for a limited publication. Use website for code and date fixes only."
         type: string
@@ -125,6 +129,7 @@ jobs:
           CATCH_UP_MATCH_HISTORY: ${{ inputs.catch_up_match_history }}
           REFRESH_ITF_CALENDAR: ${{ inputs.refresh_itf_calendar }}
           REFRESH_DRAWS: ${{ inputs.refresh_draws }}
+          RETRY_POINTS_COVERAGE: ${{ inputs.retry_points_coverage }}
           IDENTITY_PATCH: ${{ inputs.identity_patch }}
           TRIGGER_SCHEDULE: ${{ github.event.schedule }}
         run: |
@@ -140,6 +145,9 @@ jobs:
           fi
           if [[ -n "$REPAIR_ITF_ENTRIES" ]]; then
             args+=("--repair-itf-entries=$REPAIR_ITF_ENTRIES")
+          fi
+          if [[ "$RETRY_POINTS_COVERAGE" == "true" ]]; then
+            args+=(--retry-points-coverage)
           fi
           if [[ -n "$IDENTITY_PATCH" ]]; then
             if [[ ! "$IDENTITY_PATCH" =~ ^[a-zA-Z0-9_-]+$ ]]; then

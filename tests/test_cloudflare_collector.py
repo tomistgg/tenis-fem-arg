@@ -630,6 +630,7 @@ def test_provider_pacing_is_opt_in_and_covers_actual_sends_and_backoff(monkeypat
     (None, None, False, None, False), (None, "preflight", False, None, False), (None, None, True, None, False),
     (None, "ranking", False, None, False), (None, "planning", False, None, False), ([], None, False, None, False),
     (None, None, False, "draws", False), (None, None, False, "history", False), (None, None, False, None, True),
+    (None, None, False, "retry-points", False),
 ])
 @pytest.mark.parametrize("outcome", ["success", "degraded"])
 def test_runner_publishes_only_after_bounded_deltas_checkpoint_and_parts(
@@ -639,6 +640,8 @@ def test_runner_publishes_only_after_bounded_deltas_checkpoint_and_parts(
     _, source, blobs = small_sources
     source["gitIdentityHash"] = "f" * 64
     catching_up = scheduled_job in {"draws", "history"}
+    retrying_points = scheduled_job == "retry-points"
+    unchanged_sources = catching_up or retrying_points
     source["matchHistorySince"] = "2026-11-07T01:22:42+00:00" if catching_up else "2026-11-14T01:22:42+00:00"
     retry_event = {"startDate": "2026-10-19", "endDate": "2026-10-25", "title": "Saved Event",
                    "country": "ARG", "level": "WTA 125", "surface": "Clay", "inOutdoor": "Outdoor"}
@@ -665,13 +668,23 @@ def test_runner_publishes_only_after_bounded_deltas_checkpoint_and_parts(
                 "unlinked": [], "unavailable": []}
 
     def render_new_site(data, site, instant, origin):
-        assert (site.parent / "site").is_dir()
+        if not retrying_points:
+            assert (site.parent / "site").is_dir()
         assert not site.exists()
         site.mkdir()
         alias_rendered.append(site)
 
     monkeypatch.setattr("cloudflare.draw_aliases.audit_draw_aliases", alias_audit)
     monkeypatch.setattr("cloudflare.build_website._render", render_new_site)
+    points_calls = []
+    if retrying_points:
+        monkeypatch.setenv("WTARG_POINTS_ENABLED", "1")
+
+        def prepare_points(*args, **kwargs):
+            points_calls.append(kwargs)
+            return {}, {}
+
+        monkeypatch.setattr("cloudflare.points_publication.prepare_points", prepare_points)
     monkeypatch.setattr(runner, "runtime_ranking_archives", lambda *args: {})
     monkeypatch.setattr("cloudflare.import_catalog.legacy_calendar_positions", lambda *args: {})
     catalog_keys = {filename: {"slots": [], "next": 1}
@@ -719,7 +732,7 @@ def test_runner_publishes_only_after_bounded_deltas_checkpoint_and_parts(
     monkeypatch.setattr(runner, "resources_from_site", read_resources)
     ranking_ref = {"schemaVersion": 1, "bundleId": "e" * 64,
                    "origin": "https://12345678.wtarg-ranking-files.pages.dev"}
-    monkeypatch.setattr(runner, "build_ranking_assets", lambda *args: {"bundle_id": ranking_ref["bundleId"]})
+    monkeypatch.setattr(runner, "build_ranking_assets", lambda *args, **kwargs: {"bundle_id": ranking_ref["bundleId"]})
 
     def publish_fixture(*args, **kwargs):
         if publication_failure == "ranking":
@@ -739,7 +752,7 @@ def test_runner_publishes_only_after_bounded_deltas_checkpoint_and_parts(
             if identity_only or repair_keys == []:
                 assert options == {"website_only": True}
             else:
-                assert options == ({"itf_only": True} if catching_up else {})
+                assert options == ({"itf_only": True} if unchanged_sources else {})
             return {"jobId": self.job_id, "leaseToken": self.lease_token, "baseSourceVersion": source["sourceVersion"],
                     "baseReleaseId": self.current["releaseId"], "repairing": False}
 
@@ -758,7 +771,7 @@ def test_runner_publishes_only_after_bounded_deltas_checkpoint_and_parts(
                 assert method == "GET"
                 return {"utcDate": "2026-11-14", "limit": 80000, "reserved": 1234, "remaining": 78766}
             if path == "/preflight":
-                expected_batches = 0 if catching_up else 1
+                expected_batches = 0 if unchanged_sources else 1
                 assert body["deltaBudget"]["operations"] == body["deltaBudget"]["batches"] == expected_batches
                 if publication_failure == "preflight":
                     raise CollectorError("Saved data kept; storage capacity exceeded.", status=507, write_reservation={
@@ -778,16 +791,17 @@ def test_runner_publishes_only_after_bounded_deltas_checkpoint_and_parts(
                 assert body["operations"][0]["after"]["display_name"] == "Updated"
                 return {"operationsHash": "d" * 64}
             if path == "/stage":
-                assert body["expectedBatches"] == (0 if catching_up else 1)
-                assert body["deltaHashes"] == ([] if catching_up else ["d" * 64])
+                assert body["expectedBatches"] == (0 if unchanged_sources else 1)
+                assert body["deltaHashes"] == ([] if unchanged_sources else ["d" * 64])
                 self.staged = body
             if path == "/commit":
-                assert body == {"outcome": outcome}
+                assert body == {"outcome": "success" if retrying_points else outcome}
                 self.current = self.staged["manifest"]
                 self.committed = True
             return {}
 
     def collect_fixture(work, client, heartbeat, **options):
+        assert not retrying_points
         (work / "site").mkdir()
         if scheduled_job == "history":
             retries = work / runner.RETRIES_FILENAME
@@ -808,11 +822,12 @@ def test_runner_publishes_only_after_bounded_deltas_checkpoint_and_parts(
     client = Client()
     result = runner.collect(
         client=client, pipeline=collect_fixture, asset_publisher=publish_fixture, repair_keys=repair_keys,
-        scheduled_itf_job=scheduled_job, identity_patch=patch_path,
+        scheduled_itf_job=None if retrying_points else scheduled_job, identity_patch=patch_path,
+        retry_points_coverage=retrying_points,
     )
     paths = [path for method, path, body in client.calls]
     assert paths[:3] == ["/gc", "/gc", "/storage"]
-    full_job = repair_keys is None and not catching_up and not identity_only
+    full_job = repair_keys is None and not unchanged_sources and not identity_only
     assert len(metric_calls) == (1 if full_job or repair_keys == [] else 0)
     assert len(draw_alias_calls) == (1 if full_job or scheduled_job == "draws" else 0)
     if publication_failure:
@@ -833,13 +848,17 @@ def test_runner_publishes_only_after_bounded_deltas_checkpoint_and_parts(
             assert "would leave **78,722 writes**" in report
             assert "Public data uploads (**4 reserved writes**)" in report
         return
-    assert result["published"] is True and result["status"] == ("degraded" if cleanup_fails else outcome)
+    assert result["published"] is True
+    assert result["status"] == ("success" if retrying_points else "degraded" if cleanup_fails else outcome)
     assert paths.index("/preflight") < paths.index("/stage") < paths.index("/part")
-    if catching_up:
+    if unchanged_sources:
         assert "/delta" not in paths
+    if catching_up:
         assert result["match_history_recovery"] is True
-    else:
+    if not unchanged_sources:
         assert paths.index("/preflight") < paths.index("/delta") < paths.index("/stage")
+    if retrying_points:
+        assert points_calls == [{"restored": None, "refresh_provider_matches": True, "retry_coverage": True}]
     assert paths.index("/part") < paths.index("/commit") < len(paths) - 1 and paths[-1] == "/gc"
     assert "/finish" not in paths
     assert "/rollback" not in paths
@@ -848,8 +867,9 @@ def test_runner_publishes_only_after_bounded_deltas_checkpoint_and_parts(
     assert accepted["catalogRowKeys"] == catalog_keys
     if scheduled_job == "history":
         assert accepted[runner.RETRIES_CHECKPOINT_KEY] == {"wta": {"1167/2026": retry_event}}
-    assert (accepted["sourceVersion"] == source["sourceVersion"]) == catching_up
-    expected_history_start = (STAMP if outcome == "success" and repair_keys is None and not identity_only
+    assert (accepted["sourceVersion"] == source["sourceVersion"]) == unchanged_sources
+    expected_history_start = (STAMP if outcome == "success" and repair_keys is None
+                              and not identity_only and not retrying_points
                               else source["matchHistorySince"])
     assert accepted["matchHistorySince"] == expected_history_start
     if identity_only:
