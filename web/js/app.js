@@ -2467,12 +2467,24 @@
                 return `rgba(${r},${g},${b},0.72)`;
             }
 
-            function sortEntryMenuByCategoryThenGm(rows) {
+            function sortTournamentsByCategoryThenGm(items, categoryFor, gmFor) {
                 // Match the generated Entry Lists order in utils.get_tournament_sort_order.
                 const categories = [
                     'GRANDSLAM', 'WTA1000', 'WTA500', 'WTA250', 'WTA125',
                     'W100', 'W75', 'W60', 'W50', 'W35', 'W25', 'W15',
                 ];
+                const categoryOrder = new Map(categories.map((category, index) => [category, index]));
+                const rows = items.map(item => {
+                    const category = String(categoryFor(item) || '').replace(/\s+/g, '').toUpperCase();
+                    if (!categoryOrder.has(category)) categoryOrder.set(category, categoryOrder.size);
+                    const gm = gmFor(item);
+                    return { item, category: categoryOrder.get(category), gm: Number.isFinite(gm) ? gm : Infinity };
+                });
+                rows.sort((a, b) => a.category - b.category || a.gm - b.gm);
+                return rows.map(({ item }) => item);
+            }
+
+            function sortEntryMenuByCategoryThenGm(rows) {
                 const gmByItem = new Map(rows.map(row => [row.item, row.gm]));
                 document.querySelectorAll('#view-entrylists .entry-menu-week').forEach(weekHeader => {
                     const items = [];
@@ -2483,27 +2495,8 @@
                     }
                     if (items.length < 2) return;
 
-                    const categoryOrder = new Map(categories.map((category, index) => [category, index]));
-                    const originalOrder = new Map();
-                    const categoryFor = item => String(item.getAttribute('data-level') || '')
-                        .replace(/\s+/g, '').toUpperCase();
-                    items.forEach((item, index) => {
-                        const category = categoryFor(item);
-                        if (!categoryOrder.has(category)) categoryOrder.set(category, categoryOrder.size);
-                        originalOrder.set(item, index);
-                    });
-                    items.sort((a, b) => {
-                        const categoryDiff = categoryOrder.get(categoryFor(a)) - categoryOrder.get(categoryFor(b));
-                        if (categoryDiff) return categoryDiff;
-                        const gmA = gmByItem.get(a);
-                        const gmB = gmByItem.get(b);
-                        const hasGmA = Number.isFinite(gmA);
-                        const hasGmB = Number.isFinite(gmB);
-                        if (hasGmA !== hasGmB) return hasGmA ? -1 : 1;
-                        if (hasGmA && gmA !== gmB) return gmA - gmB;
-                        return originalOrder.get(a) - originalOrder.get(b);
-                    });
-                    items.forEach(item => weekHeader.parentNode.insertBefore(item, nextWeek));
+                    sortTournamentsByCategoryThenGm(items, item => item.dataset.level, item => gmByItem.get(item))
+                        .forEach(item => weekHeader.parentNode.insertBefore(item, nextWeek));
                 });
             }
 
@@ -2528,6 +2521,15 @@
                 });
             }
 
+            function entryTournamentGm(players, key) {
+                if (!players?.length) return null;
+                const qualPlayers = players.filter(p => p && p.type === 'QUAL').sort(entryByPos);
+                if (key.includes('#qual')) return entryDrawStrengthGM(qualPlayers, key);
+                const isITF = !key.startsWith('http');
+                const main = entryGetDisplayMain(players, isITF);
+                return entryDrawStrengthGM(isITF ? entryFillITFMainPlaceholders(main, qualPlayers) : main, key);
+            }
+
             function updateEntryMenuLabels() {
                 const items = Array.from(document.querySelectorAll('#view-entrylists .entry-menu-item'));
                 const rows = [];
@@ -2535,11 +2537,7 @@
                     const key = item.getAttribute('data-key') || '';
                     const players = entryPlayers(key);
                     if (!players) return;
-                    const isITF = !key.startsWith('http');
-                    const qualPlayers = players.filter(p => p && p.type === 'QUAL').sort(entryByPos);
-                    const displayMain = key.includes('#qual') ? qualPlayers : entryGetDisplayMain(players, isITF);
-                    const gmPlayers = key.includes('#qual') ? displayMain : (isITF ? entryFillITFMainPlaceholders(displayMain, qualPlayers) : displayMain);
-                    const gm = entryDrawStrengthGM(gmPlayers, key);
+                    const gm = entryTournamentGm(players, key);
                     rows.push({ item, gm, gmEl: item.querySelector('.entry-menu-gm-value') });
                 });
                 const gmValues = rows.map(row => row.gm).filter(Number.isFinite);

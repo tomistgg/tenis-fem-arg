@@ -1501,6 +1501,7 @@ def generate_html(
                 selected = " selected"
             draws_dropdown_html += (
                 f'<option value="{escape(t_key, quote=True)}" '
+                f'data-level="{escape(tdata.get("level") or "", quote=True)}" '
                 f'data-country="{escape(t_country, quote=True)}"{selected}>'
                 f"{escape(t_name)}</option>"
             )
