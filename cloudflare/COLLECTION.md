@@ -377,11 +377,13 @@ recovery. It compares recent Argentine ITF singles results by tournament, draw t
 It lists archive-only and Cloudflare-only match IDs, dates and scores that differ, and unfinished
 draws within the Worker's retained draw-status window. Older draw statuses can be unknown.
 
-Dispatch **Collect Cloudflare Data** with `catch_up_itf_gaps` to recheck ended, unfinished singles
-draws identified by a fresh comparison. The catch-up uses the accepted calendar, requests only the
-identified draws, and appends newly observed matches through the usual publication checks.
-Existing scores, dates and the match-history coverage boundary are preserved. Review the report
-through a full tournament week with qualifying and late finishes before retiring routine collection.
+Dispatch **Collect Cloudflare Data** with `catch_up_itf_gaps` to recover archived gaps in ended
+singles draws. For a finished draw with results missing from the archive, the collector imports
+those matches and their recorded dates from Cloudflare's saved data. For an unfinished draw, it
+checks the selected draw for new results. Publication checks that every accepted match date and
+score survives. The catch-up preserves the match-history coverage boundary so the regular collector
+can continue. Review the report through a full tournament week with qualifying and late finishes
+before retiring routine collection.
 
 A successful full or catch-up transaction advances the boundary to its start. The collector also advances
 it when the only warnings concern missing singles WTN coverage. Other degraded runs keep the

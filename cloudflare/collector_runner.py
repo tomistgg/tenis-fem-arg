@@ -39,6 +39,7 @@ from cloudflare.itf_history_reconciliation import (
     ITF_GAP_PLAN_ENV,
     accepted_itf_matches,
     reconcile_itf_history,
+    verify_itf_history_append,
 )
 from cloudflare.itf_request_audit import install_itf_http_audit
 from cloudflare.prepare_read_release import digest, encoded, resources_from_site, text_parts
@@ -810,6 +811,8 @@ def collect(*, client: CollectorClient | None = None, pipeline=run_pipeline, ass
             if summary["status"] == "partial":
                 raise CollectorError("Provider data was incomplete. See the run issues in the report artifact.")
             raise CollectorError("Native collection or validation failed. See the run issues in the report artifact.")
+        if scheduled_itf_job == "itf-gaps":
+            summary["itf_history_append"] = verify_itf_history_append(work / "before", work / "data")
         if full_collection or recover_history or scheduled_itf_job == "itf-gaps":
             try:
                 summary["itf_history_reconciliation"] = itf_history_report(client, work / "data")

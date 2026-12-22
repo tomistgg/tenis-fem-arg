@@ -1257,17 +1257,31 @@ def recover_itf_history(targets):
             record_run_issue("itf-loader", error, severity="degraded")
             continue
         name = event["tournamentName"]
-        stale = get_cached_drawsheet(event_id, draw, week, allow_stale=True)
-        payload = stale if drawsheet_is_complete(stale) else fetch_api_data(
-            event_id, draw, week_number=week, tournament_name=name, retry_unfinished=True,
-        )
-        if not drawsheet_is_complete(payload):
-            _record_draw_outcome(event_id, draw, week, name, severity="degraded",
-                                 reason="targeted catch-up did not find a completed draw")
+        expected = target.get("match_dates")
+        if expected:
+            payload, _ = cloudflare_drawsheet(event_id, draw, week, accepted_only=True)
+        else:
+            stale = get_cached_drawsheet(event_id, draw, week, allow_stale=True)
+            payload = stale if drawsheet_is_complete(stale) else fetch_api_data(
+                event_id, draw, week_number=week, tournament_name=name, retry_unfinished=True,
+            )
+        recovered = set()
         for match in parse_drawsheet(payload, {**event, "tournamentId": event_id}, draw, week_offset=max(0, week - 1)):
             match_id = normalized_identifier(match["matchId"])
-            if match_id and (event_id, match_id) not in existing:
-                matches[(event_id, match_id)] = match
+            if not match_id or (expected and match_id not in expected):
+                continue
+            recovered.add(match_id)
+            if (event_id, match_id) in existing:
+                continue
+            if expected:
+                match["date"] = expected[match_id]
+            matches[(event_id, match_id)] = match
+        if expected and expected.keys() - recovered:
+            _record_draw_outcome(event_id, draw, week, name, severity="degraded",
+                                 reason="saved ITF draw did not contain every reported missing match")
+        elif not drawsheet_is_complete(payload):
+            _record_draw_outcome(event_id, draw, week, name, severity="degraded",
+                                 reason="targeted catch-up did not find a completed draw")
     _archive_itf_matches(list(matches.values()), min(starts), correct_existing_dates=False)
 
 
