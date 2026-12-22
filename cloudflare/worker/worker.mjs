@@ -6106,7 +6106,17 @@ async function drawIdentityPage(db, { source, key }, now) {
       return { event: scope, type, players: [...players.values()] };
     });
   });
-  return { draws, next: results.length > PAGE_SIZE3 ? results[PAGE_SIZE3 - 1].scope : null };
+  const page = { draws, next: results.length > PAGE_SIZE3 ? results[PAGE_SIZE3 - 1].scope : null };
+  const ids = [...new Set(draws.flatMap((draw) => draw.players.map((player2) => player2.id)))].filter((id) => /^[1-9][0-9]{0,14}$/.test(id) && (source !== "itf" || id.startsWith("800")));
+  try {
+    const { results: unregistered } = ids.length ? await db.prepare(`SELECT candidate.value AS id
+            FROM json_each(?) candidate WHERE NOT EXISTS (SELECT 1 FROM wtarg_player_ids saved
+                WHERE saved.source=? AND saved.source_id=candidate.value)`).bind(JSON.stringify(ids), source).all() : { results: [] };
+    page.unregisteredIds = unregistered.map((row) => row.id);
+  } catch (error) {
+    console.warn("The draw-ID shadow comparison could not read the accepted player index.", error.name);
+  }
+  return page;
 }
 
 // wtarg-collector.mjs

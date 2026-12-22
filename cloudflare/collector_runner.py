@@ -850,7 +850,7 @@ def collect(*, client: CollectorClient | None = None, pipeline=run_pipeline, ass
                 restored_points = restore_points_snapshot(work, source.get("rankingAssets"))
             summary["draw_aliases"] = audit_draw_aliases(
                 work / "data", client, ROOT / "data/points_archive_identities.json",
-                work / "points-matches.sqlite" if restored_points else None,
+                work / "points-matches.sqlite" if restored_points else None, work / "before",
             )
             if summary["draw_aliases"]["added"] or summary["draw_aliases"]["linked"]:
                 release_site = work / "site-with-aliases"
