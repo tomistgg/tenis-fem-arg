@@ -56,8 +56,8 @@ using the existing Pages archive for older weeks.
 | WTA entry lists and changes | Cloudflare refreshes every 30 minutes. The GitHub collector imports complete sections for saved entries and withdrawals. The Worker also collects current-week events on Mondays for WTARG. |
 | WTA calendar and changes | Cloudflare refreshes at 10:00 and 20:00 Madrid time. The GitHub collector combines the saved Worker calendar with ITF and manual calendar data. |
 | ITF match history and singles draws | The Cloudflare queue starts at :15 and :45 every Madrid hour when enabled. Each valid drawsheet stays fresh for one hour, including unchanged responses. The native collector reuses the same saved drawsheet for history and brackets. |
-| ITF acceptance lists and withdrawals | Cloudflare Worker at 06:00, 08:00 and 10:00 Madrid time, with the existing Wednesday withdrawal boundary. The native collector imports accepted Worker lists into its saved data. |
-| ITF calendar and changes | Cloudflare Worker at 07:00, 09:00, 11:00, and 19:00 Madrid time. The GitHub collector imports the complete Worker calendar for publishing, change emails and its other jobs. |
+| ITF acceptance lists and withdrawals | Cloudflare Worker at 06:00, 08:00 and 10:00 Madrid time, with the existing Wednesday withdrawal boundary. The Worker sends entry-list and withdrawal alerts. The regular collector imports the saved lists into the accepted release. |
+| ITF calendar and changes | Cloudflare Worker at 07:00, 09:00, 11:00, and 19:00 Madrid time. The Worker sends calendar alerts. The regular collector imports the complete saved calendar for publishing and its other jobs. |
 | ITF player details | The Worker pilot checks at 02:00 and 02:30 Madrid time. The native collector imports verified new details and fetches the remaining profiles at 02:00 with its existing retry rules. |
 | Singles WTN profiles | Part of the two-hour full cycle at :15 of even Madrid hours. Entry-list jobs can reuse published singles WTN values without requesting player profiles. |
 | WTA Ranking Strength | With `WTARG_RANKING_STRENGTH_ENABLED=true`, the Worker checks one completed singles draw at :07, :22, :37 and :52 using shared WTA results and accepted ranking weeks. With `WTARG_RANKING_STRENGTH_MANAGED=true` as well, GitHub imports the verified scores into the archive and skips its calculation. Keep the managed switch off when comparing the two calculations. |
@@ -141,11 +141,10 @@ seven-day limit. Store the client ID, secret and refresh token as `WTARG_GMAIL_C
 For a delivery test, insert a single `wtarg:itf_alert_pending` row with a unique test scope,
 `{"lines":["WTARG ITF email delivery test."]}` as `payload_json`, the current UTC ISO time with
 milliseconds as `fetched_at`, and `NULL` expiration. Check the recipient's inbox and the
-corresponding `wtarg:itf_alert_sent` row. Set `WTARG_ITF_ALERTS_FROM` to a UTC ISO cutoff to start
-sending alerts for newly saved observations. Preview rows from before the cutoff stay private.
-Compare live alerts and saved withdrawals with the existing GitHub reports before retiring the
-dedicated schedules. The full collector still imports those Worker snapshots into the accepted
-site release for the other jobs that use them.
+corresponding `wtarg:itf_alert_sent` row. `WTARG_ITF_ALERTS_FROM` sets the UTC cutoff for live
+delivery. Preview rows from before the cutoff stay private. The dedicated GitHub schedules have
+been retired. The full collector still imports the Worker snapshots into the accepted site release
+and reports changes in the general update email. The manual calendar import remains available.
 
 When the Worker enables the WTA draw source, the native collector reuses its verified saved brackets
 before requesting a PDF. Keep the PDF fallback until the live Worker matches qualifying and main
