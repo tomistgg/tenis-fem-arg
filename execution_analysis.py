@@ -345,22 +345,26 @@ def wtn_alert_lines(run_state: dict[str, Any] | None, main_draw_errors=None) -> 
     return alerts
 
 
-def render_status_markdown(
-    run_state: dict[str, Any] | None,
-    *,
-    deployment_status: str | None = None,
-    title: str = "Website Update Report",
-) -> str:
-    analysis = analyze_execution(run_state, deployment_status=deployment_status)
-    lines = [
-        f"# {title}",
-        "",
+def update_result_lines(analysis: dict[str, Any]) -> list[str]:
+    return [
         "## Update result",
         f"- **Result:** {analysis['outcome']}",
         f"- **Website:** {analysis['website']}",
         f"- **Publishing:** {analysis['publishing']}",
         f"- **What happened:** {analysis['summary']}",
     ]
+
+
+def render_status_markdown(
+    run_state: dict[str, Any] | None,
+    *,
+    deployment_status: str | None = None,
+    title: str = "Website Update Report",
+    update_result: list[str] | None = None,
+) -> str:
+    analysis = analyze_execution(run_state, deployment_status=deployment_status)
+    lines = [f"# {title}", ""]
+    lines.extend(update_result_lines(analysis) if update_result is None else update_result)
     if analysis["issues"]:
         lines.extend(["", "## What went wrong"])
         for issue in analysis["issues"]:

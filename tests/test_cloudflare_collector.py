@@ -1053,6 +1053,32 @@ def test_private_success_report_never_mutates_accepted_identities(tmp_path, monk
     assert (after / "player_aliases_wta_itf.json").read_bytes() == original
 
 
+@pytest.mark.parametrize("with_details", [False, True])
+def test_private_report_describes_failed_publication_after_successful_collection(tmp_path, monkeypatch, with_details):
+    import generate_run_report
+
+    email = tmp_path / "email.md"
+    monkeypatch.setattr(runner, "EMAIL", email)
+    monkeypatch.setattr(runner, "SUMMARY", tmp_path / "summary.json")
+    summary = {"status": "failed", "finished_at": STAMP, "published": False,
+               "run_status": {"status": "success", "finished_at": STAMP},
+               "error": "Cloudflare refused publication."}
+    if with_details:
+        (tmp_path / "before").mkdir()
+        (tmp_path / "data").mkdir()
+        summary["work_dir"] = str(tmp_path)
+        monkeypatch.setattr(generate_run_report, "compute_report", lambda *args, **kwargs: {})
+
+    runner.write_private_report(summary)
+
+    body = email.read_text(encoding="utf-8")
+    assert body.count("## Data publication") == 1
+    assert "The latest published data stays available." in body
+    assert "Cloudflare refused publication." in body
+    assert "Review the technical details" in body
+    assert "No action is required" not in body
+
+
 def test_legacy_approved_identity_seed_only_initializes_matching_git_hash():
     registry = {"name": "player_aliases_wta_itf.json", "rawSha256": "a" * 64}
     source = {"files": [registry]}

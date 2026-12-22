@@ -29,7 +29,7 @@ from canonical_data import (
     sync_wta_match_players,
 )
 from config import repair_name_text
-from execution_analysis import analyze_execution, effective_run_status
+from execution_analysis import analyze_execution, effective_run_status, update_result_lines
 from html_generator import country_flag_html
 from run_state import run_madrid_date
 from runtime_logging import get_logger
@@ -956,18 +956,16 @@ def _format_itf_empty_draw_status(draw_types):
     return "MD and QS are empty"
 
 
-def _append_execution_summary(lines, run_status, *, include_technical=True, include_wtn_alerts=True):
+def _append_execution_summary(
+    lines, run_status, *, include_technical=True, include_wtn_alerts=True, include_update_result=True,
+):
     from execution_analysis import wtn_alert_lines
 
     if not run_status:
         return
     analysis = analyze_execution(run_status)
-    lines.append("## Update result")
-    lines.append(f"- **Result:** {analysis['outcome']}")
-    lines.append(f"- **Website:** {analysis['website']}")
-    lines.append(f"- **Publishing:** {analysis['publishing']}")
-    lines.append(f"- **What happened:** {analysis['summary']}")
-    lines.append("")
+    if include_update_result:
+        lines.extend([*update_result_lines(analysis), ""])
 
     if analysis["issues"]:
         lines.append("## What went wrong")
@@ -1072,13 +1070,15 @@ def _append_points_audit(lines, audit):
         lines.append("")
 
 
-def render_email_markdown(report):
+def render_email_markdown(report, *, update_result=None):
     from execution_analysis import wtn_alert_lines, wtn_profile_deferral_limit
 
     now_utc = utc_now().strftime("%Y-%m-%d %H:%M:%S UTC")
     lines = []
     lines.append(f"# Website Update Alerts ({now_utc})")
     lines.append("")
+    if update_result is not None:
+        lines.extend([*update_result, ""])
 
     run_status = report.get("run_status") or {}
     status_name = effective_run_status(run_status)
@@ -1148,7 +1148,7 @@ def render_email_markdown(report):
         lines.append("None detected.")
         return "\n".join(lines).rstrip() + "\n"
 
-    _append_execution_summary(lines, run_status, include_wtn_alerts=False)
+    _append_execution_summary(lines, run_status, include_wtn_alerts=False, include_update_result=update_result is None)
 
     if draw_update_warning:
         lines.append("## Tournament draws that may be out of date")
