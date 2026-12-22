@@ -654,6 +654,29 @@ def test_wtn_collection_can_poll_early_wta_main_draws(monkeypatch):
     assert calls == [("123", "2026", "MDS"), ("123", "2026", "QS")]
 
 
+def test_wta_pdf_is_skipped_only_when_the_saved_wtn_roster_matches_the_edition(monkeypatch):
+    monkeypatch.setenv("WTARG_WTA_DRAW_SOURCE_ENABLED", "1")
+    monkeypatch.setenv("WTARG_SHARED_WTA_ORIGIN", "https://relay.example")
+    calls = []
+    key = "https://www.wtatennis.com/tournaments/123/test/2026/player-list"
+    draw = tournament(("A, Alice", "800000001"))["draws"]["MDS"]
+
+    def saved(url, timeout):
+        calls.append(url)
+        date_saved = "2026-10-12" if url.endswith("?roster=1") else "2026-10-05"
+        return SimpleNamespace(raise_for_status=lambda: None,
+                               json=lambda: {"snapshot": {"start_date": date_saved, "draw": draw}})
+
+    monkeypatch.setattr(draws.requests, "get", saved)
+    monkeypatch.setattr(draws, "fetch_draw_pdf_bytes", lambda *args: calls.append(args) or b"PDF")
+    monkeypatch.setattr(draws, "parse_draw_pdf", lambda _: draw)
+    options = {"start_date": "2026-10-12", "draw_types": ["MDS"], "poll_early": True}
+    assert draws.fetch_tournament_draws(key, "2026", purpose="wtn-roster", **options) == {"MDS": draw}
+    assert calls == ["https://relay.example/wtarg/v1/draw-results/wta/123/2026/MDS?roster=1"]
+    assert draws.fetch_tournament_draws(key, "2026", **options) == {"MDS": draw}
+    assert calls[-2:] == ["https://relay.example/wtarg/v1/draw-results/wta/123/2026/MDS", ("123", "2026", "MDS")]
+
+
 def test_wtn_calendar_includes_next_week_itf_events_on_weekdays(monkeypatch):
     monkeypatch.setattr(itf, "madrid_today", lambda: date(2026, 10, 5))
     monkeypatch.setattr(

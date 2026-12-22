@@ -902,13 +902,14 @@ def wta_draw_polling_open(start_date, *, today=None):
     return (tournament_start - (today or madrid_today())).days <= 2
 
 
-def fetch_cloudflare_wta_draw(tournament_id, year, start_date, draw_type):
+def fetch_cloudflare_wta_draw(tournament_id, year, start_date, draw_type, *, roster=False):
     """Read a saved Worker bracket for the requested tournament edition."""
     origin = os.getenv("WTARG_SHARED_WTA_ORIGIN", "").rstrip("/")
     if os.getenv("WTARG_WTA_DRAW_SOURCE_ENABLED") != "1" or not origin or not start_date:
         return None
     try:
-        response = requests.get(f"{origin}/wtarg/v1/draw-results/wta/{tournament_id}/{year}/{draw_type}", timeout=8)
+        url = f"{origin}/wtarg/v1/draw-results/wta/{tournament_id}/{year}/{draw_type}"
+        response = requests.get(url + ("?roster=1" if roster else ""), timeout=8)
         response.raise_for_status()
         snapshot = response.json().get("snapshot") or {}
         draw = snapshot.get("draw")
@@ -942,7 +943,8 @@ def fetch_tournament_draws(
     for dtype_code, dtype_label in _DRAW_TYPES:
         if dtype_code not in requested_types:
             continue
-        draw = fetch_cloudflare_wta_draw(tid, year, start_date, dtype_code)
+        draw = fetch_cloudflare_wta_draw(tid, year, start_date, dtype_code,
+                                       roster=purpose == "wtn-roster" and dtype_code in {"MDS", "QS"})
         if draw:
             draws[dtype_code] = draw
             record_wta_draw_source(tid, year, start_date, dtype_code, "cloudflare", purpose=purpose)
