@@ -104,7 +104,7 @@ export async function scheduledRankingStrength(env, { now = Date.now(), getWeek 
         rankingWeeks: { [ranking.date]: ranking.rows } });
     if (score.status !== "complete") return false;
     const payload = { ...edition, draw: job.draw, gm: score.gm, hm: score.hm, playerCount: score.playerCount,
-        rankingWeek: score.rankingWeek, verifiedRoster: true };
+        rankings: score.rankings, rankingWeek: score.rankingWeek, verifiedRoster: true };
     const saved = await db.prepare(`INSERT INTO wta_snapshots(kind,scope,payload_json,fetched_at)
         SELECT ?,?,?,? WHERE NOT EXISTS(SELECT 1 FROM wta_snapshots WHERE kind='wtarg:admin_lock' AND scope='global')
         ON CONFLICT(kind,scope) DO NOTHING`).bind(KIND, job.scope, JSON.stringify(payload), new Date(now).toISOString()).run();

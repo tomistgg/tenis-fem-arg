@@ -9,6 +9,7 @@ import time
 from datetime import date, datetime, timedelta
 
 from calendar_builder import get_previous_monday
+from cloudflare.collector_client import CollectorError
 from http_client import get_with_retry
 from pipeline_errors import DataValidationError, PipelineError
 from ranking_publication import accepted_ranking_dates, load_ranking_status
@@ -492,6 +493,53 @@ def merge_verified_strength(history, candidates):
         updates.append(record)
         indexed[key] = (record["metricVersion"], record)
     return [*history, *updates], updates
+
+
+def import_saved_ranking_strength(path, client, *, today):
+    """Keep the versioned strength archive current from verified Worker scores."""
+    history = expand_tstrength_cache(load_cache(path, strict=True), include_history=True)
+    current = {tstrength_cache_key(row): row for row in history}
+    candidates = []
+    for year in sorted({(today - timedelta(days=28)).year, today.year}):
+        try:
+            response = client.call("GET", f"/wtarg/v1/ranking-strength/{year}", public=True)
+        except CollectorError as exc:
+            logger.warning("Keeping the saved Tournament Strength archive for %s: %s", year, exc)
+            continue
+        snapshot = response.get("snapshot") or {}
+        for row in snapshot.get("rows", []):
+            if not isinstance(row, dict) or row.get("verifiedRoster") is not True:
+                continue
+            start, week = row.get("startDate"), row.get("rankingWeek")
+            level, draw = row.get("level"), row.get("draw")
+            if not (str(row.get("year")) == str(year) and re.fullmatch(r"[1-9]\d{0,9}", str(row.get("id")))
+                    and isinstance(row.get("name"), str) and row["name"].strip()
+                    and level in SINGLES_LEVELS and draw in _draws_for_edition(row)
+                    and all(isinstance(value, str) and re.fullmatch(r"\d{4}-\d{2}-\d{2}", value)
+                            for value in (start, week)) and week <= start <= today.isoformat()):
+                continue
+            ranks = row.get("rankings")
+            count = row.get("playerCount")
+            if not (type(count) is int and _has_valid_draw_player_count(draw, count, level)
+                    and isinstance(ranks, list) and len(ranks) == count <= 128
+                    and all(type(rank) is int and rank > 0 for rank in ranks)
+                    and any(rank != DEFAULT_RANK for rank in ranks)
+                    and all(type(row.get(field)) in (int, float) and 0 < row[field] <= max(ranks)
+                            for field in ("hm", "gm"))):
+                continue
+            if not _needs_refresh(current.get(tstrength_cache_key(row))):
+                continue
+            metadata = ("id", "name", "city", "surface", "country", "region")
+            candidates.append({
+                **{field: str(row.get(field) or "") for field in metadata},
+                "year": str(year), "startDate": start, "rankingWeek": week, "level": level, "draw": draw,
+                "rankings": ranks, "playerCount": count, "hm": row["hm"], "gm": row["gm"], "verifiedRoster": True,
+                "participantsLocked": True, "drawComplete": True, "wtnPlayerCount": 0, "wtn_hm": 0, "wtn_gm": 0,
+            })
+    history, updates = merge_verified_strength(history, candidates)
+    if updates:
+        save_json_file(path, compress_tstrength_cache(history))
+    return len(updates)
 
 
 def build_tstrength_data(from_year=None, full_backfill=False):

@@ -21,7 +21,7 @@ PUBLIC_DRAW_READ = re.compile(
     r"/wtarg/v1/draw-results/(?:itf/w-itf-[a-z]{3}-\d{4}-\d{1,6}/(?:MDS|QS)"
     r"|wta/[1-9]\d{0,9}/\d{4}(?:/(?:MDS|QS|MDD))?)",
 )
-PUBLIC_WTN_SCORE_READ = re.compile(r"/wtarg/v1/wtn-scores/20\d{2}")
+PUBLIC_SCORE_READ = re.compile(r"/wtarg/v1/(?:wtn-scores|ranking-strength)/20\d{2}")
 MAX_RESPONSE = 1_900_000
 LEASE_ERRORS = (
     "Collector lease expired or changed.",
@@ -108,7 +108,7 @@ class CollectorClient:
         if not path.startswith("/") or "?" in path or "#" in path or ".." in path:
             raise ValueError("Invalid private collector route.")
         if public and (method != "GET" or not (
-            path in PUBLIC_READS or PUBLIC_DRAW_READ.fullmatch(path) or PUBLIC_WTN_SCORE_READ.fullmatch(path)
+            path in PUBLIC_READS or PUBLIC_DRAW_READ.fullmatch(path) or PUBLIC_SCORE_READ.fullmatch(path)
         )):
             raise ValueError("The collector may only use its approved public read routes.")
         if params is not None:

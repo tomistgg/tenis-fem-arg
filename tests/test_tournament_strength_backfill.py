@@ -1,10 +1,12 @@
 import json
+from datetime import date
+from types import SimpleNamespace
 
 from canonical_data import PlayerIdentityIndex
 from cloudflare.import_operational import _Import
 from cloudflare.tournament_strength_backfill import apply_reviewed_metrics
 from html_generator import _wtn_tstrength_rows
-from tstrength import verified_draw_players
+from tstrength import import_saved_ranking_strength, verified_draw_players
 from utils import compress_tstrength_cache, expand_tstrength_cache
 
 
@@ -23,6 +25,31 @@ def test_main_strength_waits_for_the_declared_field_and_deduplicates_names_by_id
     players = verified_draw_players(edition, "MD", [*matches, final])
     assert len(players) == 24
     assert "Alternate spelling" not in players
+
+
+def test_worker_strength_import_preserves_accepted_scores_and_adds_verified_draws(tmp_path):
+    archive = tmp_path / "tstrength_cache.json"
+    accepted = {"id": "1072", "name": "LIMOGES 125", "year": "2026", "level": "WTA 125", "startDate": "2026-12-14",
+                "draw": "MD", "rankingWeek": "2026-12-14", "rankings": list(range(101, 133)), "playerCount": 32,
+                "gm": 116.1, "hm": 115.8, "participantsLocked": True, "drawComplete": True}
+    archive.write_text(json.dumps(compress_tstrength_cache([accepted])), encoding="utf-8")
+    qualifying = {**accepted, "draw": "Q", "rankingWeek": "2026-12-07", "rankings": [300] * 8,
+                  "playerCount": 8, "gm": 300, "hm": 300, "verifiedRoster": True}
+    invalid = {**qualifying, "id": "99", "rankings": []}
+
+    def read(method, path, *, public):
+        assert (method, path, public) == ("GET", "/wtarg/v1/ranking-strength/2026", True)
+        return {"snapshot": {"rows": [{**accepted, "verifiedRoster": True, "gm": 120}, invalid, qualifying]}}
+
+    client = SimpleNamespace(call=read)
+    today = date(2026, 12, 22)
+    assert import_saved_ranking_strength(archive, client, today=today) == 1
+    result = expand_tstrength_cache(json.loads(archive.read_bytes()))
+    assert len(result) == 2
+    assert result[0]["gm"] == accepted["gm"]
+    assert result[1]["rankings"] == qualifying["rankings"]
+    assert result[1]["rankingWeek"] == qualifying["rankingWeek"]
+    assert import_saved_ranking_strength(archive, client, today=today) == 0
 
 
 def test_reviewed_ranking_revision_is_additive_and_wtn_qualifying_is_separate(tmp_path):

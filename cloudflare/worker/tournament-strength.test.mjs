@@ -79,6 +79,8 @@ test("the scheduled job saves verified Slam draws and publishes them without a s
     const { snapshot } = await response.json();
     assert.deepEqual(snapshot.rows.map(({ draw, playerCount, rankingWeek }) => [draw, playerCount, rankingWeek]),
         [["MD", 128, week], ["Q", 128, "2026-10-26"]]);
+    assert.deepEqual(snapshot.rows.map(score => score.rankings), [players.map(player => player.rank),
+        players.map(player => player.rank)]);
 });
 
 test("WTN coverage excludes empty slots and separates recorded values from estimates", () => {

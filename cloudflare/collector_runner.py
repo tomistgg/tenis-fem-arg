@@ -745,6 +745,12 @@ def collect(*, client: CollectorClient | None = None, pipeline=run_pipeline, ass
             from cloudflare.tournament_strength_backfill import apply_reviewed_metrics
 
             summary["reviewed_tournament_metrics"] = apply_reviewed_metrics(work / "authored", work / "data")
+            if claim.get("rankingStrengthEnabled") is True:
+                from tstrength import import_saved_ranking_strength
+
+                summary["cloudflare_ranking_strength_imported"] = import_saved_ranking_strength(
+                    work / "data" / "tstrength_cache.json", client, today=run_madrid_date(),
+                )
         git_identity = reviewed_identity_hash(revision)
         from cloudflare.identity_patch import staged_identity_patch
 
