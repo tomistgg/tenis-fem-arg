@@ -3,7 +3,7 @@
 import csv
 import json
 import re
-from collections import defaultdict
+from collections import Counter, defaultdict
 from datetime import date, timedelta
 from pathlib import Path
 
@@ -44,6 +44,25 @@ def accepted_itf_matches(data_dir):
         return list(rows)
 
 
+def verify_itf_history_append(before_dir, after_dir):
+    """Prevent targeted recovery from removing or changing any accepted dates and scores."""
+    def records(data_dir):
+        return Counter(
+            (row["matchType"], row["draw"], row["tournamentId"], row["matchId"], row["date"], row["result"])
+            for row in accepted_itf_matches(data_dir)
+        )
+
+    before = records(before_dir)
+    after = records(after_dir)
+    if before - after:
+        raise ValueError("Targeted ITF recovery changed or removed an accepted match.")
+    added = after - before
+    if any(key[:2] not in {("ITF", "M"), ("ITF", "Q")} for key in added):
+        raise ValueError("Targeted ITF recovery added a row outside singles history.")
+    return {"preserved": before.total(), "added_main": sum(count for key, count in added.items() if key[1] == "M"),
+            "added_qualifying": sum(count for key, count in added.items() if key[1] == "Q")}
+
+
 def load_itf_history_targets(path):
     with Path(path).open(encoding="utf-8") as source:
         plan = json.load(source)
@@ -58,6 +77,13 @@ def load_itf_history_targets(path):
             raise ValueError("Invalid ITF singles draw in the results catch-up plan.")
         if date.fromisoformat(str(row.get("startDate"))).isoformat() != row["startDate"]:
             raise ValueError("Invalid tournament date in the ITF results catch-up plan.")
+        if "match_dates" in row:
+            dates = row["match_dates"]
+            if not isinstance(dates, dict) or not dates or any(
+                not _EVENT_ID.fullmatch(match_id) or not isinstance(played, str)
+                or date.fromisoformat(played).isoformat() != played for match_id, played in dates.items()
+            ):
+                raise ValueError("Invalid match dates in the ITF results catch-up plan.")
     return targets
 
 
@@ -116,19 +142,25 @@ def _worker_rosters(read):
     return rosters, coverage_since
 
 
-def _target(row, group, today, has_arg_result):
-    if (row.get("finished") is not False or date.fromisoformat(row["end_date"]) >= today
-            or not (row.get("players") or has_arg_result or row.get("complete") is False)):
+def _target(row, group, today, has_arg_result, missing):
+    if date.fromisoformat(row["end_date"]) >= today:
+        return None
+    finished = row.get("finished")
+    if finished is True:
+        if not missing:
+            return None
+    elif finished is not False or not (row.get("players") or has_arg_result or row.get("complete") is False):
         return None
     event_id, draw, week, start = group
     key = str(row.get("key") or "")
     if not _EVENT_KEY.fullmatch(key) or not _EVENT_ID.fullmatch(event_id):
         return None
-    return {"key": key, "tournamentId": event_id, "draw": draw, "week_number": week, "startDate": start.isoformat()}
+    return {"key": key, "tournamentId": event_id, "draw": draw, "week_number": week, "startDate": start.isoformat(),
+            **({"match_dates": missing} if finished is True else {})}
 
 
 def reconcile_itf_history(read, accepted_rows, today, *, since=None):
-    """Use accepted dates for existing matches and target only explicitly unfinished, ended draws."""
+    """Use accepted dates for existing matches and target gaps in ended singles draws."""
     since = since or _week_start(today) - timedelta(weeks=3)
     observed = _worker_results(read, since - timedelta(weeks=1))
     rosters, coverage_since = _worker_rosters(read)
@@ -179,16 +211,19 @@ def reconcile_itf_history(read, accepted_rows, today, *, since=None):
         if _score(row["result"]) != _score(live_score):
             out["score_conflicts"].append({"match_id": match[1], "accepted": row["result"], "cloudflare": live_score})
 
+    missing_dates = defaultdict(dict)
     for match, (group, row) in observed.items():
         if match not in accepted and since <= date.fromisoformat(row["DATE"]) <= today:
             row_for(group, row.get("TOURNAMENT"))["cloudflare_only"].append(match[1])
+            if _EVENT_ID.fullmatch(match[1]):
+                missing_dates[group][match[1]] = row["DATE"]
 
     targets = []
     arg_groups = archived_groups | {group for group, _ in observed.values()}
     for group, roster in rosters.items():
         if roster.get("players") or group in arg_groups or roster.get("complete") is False:
             row_for(group, roster.get("name"))
-        if coverage_since and (target := _target(roster, group, today, group in arg_groups)):
+        if coverage_since and (target := _target(roster, group, today, group in arg_groups, missing_dates.get(group))):
             targets.append(target)
 
     rows = sorted(report_rows.values(), key=lambda row: (row["week_of"], row["tournament_id"], row["draw"],
