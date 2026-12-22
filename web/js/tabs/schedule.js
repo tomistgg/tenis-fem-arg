@@ -25,7 +25,10 @@
     };
 
     function scheduleData(base, wta, itf, today, { itfEntries, wtaRosters, rankings } = {}) {
-        const first = monday(today) + (new Date(today).getUTCDay() === 1 ? 0 : 7 * DAY);
+        const currentWeek = monday(today);
+        const qualifyingThisWeek = [...manualQualifyingLists.values()].some(list =>
+            dateNumber(list.week) === currentWeek && today <= dateNumber(list.endDate));
+        const first = currentWeek + (new Date(today).getUTCDay() === 1 || qualifyingThisWeek ? 0 : 7 * DAY);
         const events = new Map(Object.entries(base.events));
         const wtaKeys = new Map([...events.keys()].flatMap(key => wtaId(key) ? [[wtaId(key), key]] : []));
         const excluded = new Set(base.wtaExcludedIds);
@@ -157,6 +160,24 @@
             events.set(key, event);
         }
 
+        for (const [edition, list] of manualQualifyingLists) {
+            const sameDraw = row => row.type === 'QUAL' && wtaId(row.key) === edition;
+            const confirmed = rows.filter(row => row.confirmed && sameDraw(row));
+            rows = rows.filter(row => !sameDraw(row));
+            if (dateNumber(list.week) < first) continue;
+
+            events.set(list.key, list);
+            rows.push(...confirmed.map(row => ({ ...row, key: list.key, week: list.week })));
+            const complete = wtaRosters?.some(draw => draw.type === 'QS' && draw.complete && wtaId(draw.key) === edition);
+            if (complete) continue;
+            const confirmedNames = new Set(confirmed.map(row => row.player));
+            list.qualifying.forEach(([name, country], index) => {
+                if (country === 'ARG' && !confirmedNames.has(nameKey(name))) {
+                    rows.push(rowFor(list, list.key, 'QUAL', getDisplayName(name.toUpperCase()), index + 1));
+                }
+            });
+        }
+
         for (const tournament of window.WTARG_DATA.manualTournaments?.schedule || []) {
             for (const week of tournament.weeks) {
                 if (dateNumber(week) < first) continue;
@@ -281,8 +302,9 @@
     window.refreshSchedule = async function () {
         const base = window.WTARG_DATA?.schedule;
         if (!base?.rows || _currentTabName !== 'upcoming') return;
-        const hasManualSchedule = Boolean(window.WTARG_DATA.manualTournaments?.schedule?.length);
-        // The bundled team entries are available before the live feeds finish.
+        const hasManualSchedule = manualQualifyingLists.size > 0 ||
+            Boolean(window.WTARG_DATA.manualTournaments?.schedule?.length);
+        // The bundled entries are available before the live feeds finish.
         if (hasManualSchedule && !lastPayload) updateSchedule(base);
         if (document.visibilityState === 'hidden') return;
         if (!active || Date.now() - lastCheck >= 120000) {

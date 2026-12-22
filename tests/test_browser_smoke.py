@@ -241,10 +241,34 @@ def test_generated_site_loads_rankings_bundle_offline(offline_generated_site):
                     qualifying: [{id: '90129', name: 'Qualifying Entry', rank: 110}],
                 });
                 applySharedWtaEntries(snapshot);
-                done(entryPlayers(key).map(player => [player.type, player.rank]));
+                const combined = entryPlayers(key).map(player => [player.type, player.rank]);
+                const qualifyingKey = key + '#qual';
+                const list = {key: qualifyingKey, week: '2081-01-13', name: 'Australian Open',
+                    label: 'Australian Open Qualifying', level: 'Grand Slam', country: 'AUS', surface: 'Hard',
+                    qualifying: [['Qualifying Entry', 'ARG', '110']],
+                    players: [{name: 'Qualifying Entry', type: 'QUAL', rank: '110', pos: '1', pos_num: 1}]};
+                manualQualifyingLists.set('901:2081', list);
+                manualEntryLists.set(qualifyingKey, list);
+                addManualEntryLists();
+                const item = document.querySelector(`.entry-menu-item[data-key="${qualifyingKey}"]`);
+                let week = item?.previousElementSibling;
+                while (week?.classList.contains('entry-menu-item')) week = week.previousElementSibling;
+                const result = {combined, main: entryPlayers(key).map(player => player.type),
+                    standalone: entryPlayers(qualifyingKey).map(player => player.type),
+                    qualifyingWeek: week?.dataset.entryWeek,
+                    qualifyingSlug: entryTournamentStateSlugFromKey(qualifyingKey)};
+                item?.remove();
+                if (!week?.nextElementSibling?.classList.contains('entry-menu-item')) week?.remove();
+                manualQualifyingLists.delete('901:2081');
+                manualEntryLists.delete(qualifyingKey);
+                done(result);
             }).catch(error => done({error: String(error)}));
         ''')
-        assert australian_open == [["MAIN", "*38"], ["QUAL", 110]]
+        assert australian_open == {
+            "combined": [["MAIN", "*38"], ["QUAL", 110]],
+            "main": ["MAIN"], "standalone": ["QUAL"], "qualifyingWeek": "2081-01-13",
+            "qualifyingSlug": "901-australian-open-2081-qualifying",
+        }
 
         driver.execute_script("switchTab('calendar')")
         changes_toggle = wait.until(
@@ -774,6 +798,11 @@ def test_generated_site_loads_rankings_bundle_offline(offline_generated_site):
                     key, player, type, week, priority: 1, position: 1, confirmed: false,
                 });
                 const nextWeek = new Date(date.getTime() + 7 * 86400000).toISOString().slice(0, 10);
+                manualQualifyingLists.clear();
+                manualQualifyingLists.set('90150:2026', {
+                    ...event('Fixture Open', 'Grand Slam'), key: wta + '#qual', endDate: week,
+                    qualifying: [['Fixture Ranked', 'ARG', '110'], ['Fixture Overseas', 'PER', '111']],
+                });
                 window.WTARG_DATA.manualTournaments.schedule = [{
                     id: 'fixture-team-cup', name: 'Fixture Team Cup', level: 'WTA 500', country: 'AUS', surface: 'Hard',
                     weeks: [week, nextWeek], players: ['Fixture Ranked', 'Fixture Team Player'],
@@ -790,9 +819,9 @@ def test_generated_site_loads_rankings_bundle_offline(offline_generated_site):
                 let finishRankings;
                 const pendingRankings = new Promise(resolve => { finishRankings = resolve; });
                 const entryLists = {saved_at: savedAt, models: [
-                    {player_list_path: wtaPath, week, name: 'Fixture Open', level: 'WTA 125', country: 'PER',
+                    {player_list_path: wtaPath, week: nextWeek, name: 'Fixture Open', level: 'WTA 125', country: 'PER',
                         verified: {main: true}, main: [{id: '90001', name: 'Fixture Ranked', country: 'ARG'}],
-                        qualifying: []},
+                        qualifying: [{id: '90001', name: 'Fixture Ranked', country: 'ARG'}]},
                     {player_list_path: '/tournaments/1166/philly/2026/player-list', week,
                         name: 'Philadelphia', level: 'WTA 125', verified: {main: true},
                         main: [{id: '90002', name: 'Fixture Manual', country: 'ARG'}]},
@@ -816,7 +845,9 @@ def test_generated_site_loads_rankings_bundle_offline(offline_generated_site):
                 finishRankings(null);
                 await refresh;
                 const weeks = document.querySelectorAll('#schedule-table th.col-week').length;
-                return {beforeRankings, rows: table(), weeks};
+                const qualifyingWeek = [...document.querySelectorAll('#tb tr[data-name="fixture ranked"] .col-week')]
+                    .findIndex(cell => cell.textContent.includes('Fixture Open (Q)'));
+                return {beforeRankings, rows: table(), weeks, qualifyingWeek};
             })().then(done).catch(error => done({error: String(error)}));
         ''')
         assert schedule_updates == {
@@ -825,11 +856,13 @@ def test_generated_site_loads_rankings_bundle_offline(offline_generated_site):
                 ["fixture team player", ["Fixture Team Cup", "Fixture Team Cup"]],
             ],
             "rows": [
-                ["fixture ranked", ["WTA 125 Fixture Open", "Fixture Team Cup", "W15 Lima (Q)", "Fixture Team Cup"]],
+                ["fixture ranked", ["Fixture Open (Q)", "Fixture Team Cup", "W15 Lima (Q)",
+                                    "WTA 125 Fixture Open", "Fixture Team Cup"]],
                 ["fixture late", ["W35 New Event"]],
                 ["fixture team player", ["Fixture Team Cup", "Fixture Team Cup"]],
             ],
             "weeks": 4,
+            "qualifyingWeek": 0,
         }
 
         driver.execute_script("switchTab('draws')")

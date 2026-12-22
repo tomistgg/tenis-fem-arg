@@ -105,7 +105,8 @@
                 const raw = (key == null ? '' : String(key)).trim();
                 if (!raw) return '';
                 const wta = raw.match(/\/tournaments\/([^\/?#]+)\/([^\/?#]+)\/([^\/?#]+)\/player-list/i);
-                if (wta) return slugStateValue(wta[1] + '-' + wta[2] + '-' + wta[3]);
+                if (wta) return slugStateValue(wta[1] + '-' + wta[2] + '-' + wta[3] +
+                    (raw.endsWith('#qual') ? '-qualifying' : ''));
                 return slugStateValue(raw);
             }
 
@@ -2617,7 +2618,12 @@
             const madridToday = new Intl.DateTimeFormat('en-CA', {
                 timeZone: 'Europe/Madrid', year: 'numeric', month: '2-digit', day: '2-digit',
             });
-            const manualEntryLists = new Map(Object.entries(window.WTARG_DATA.manualTournaments?.entryLists || {})
+            const manualEntryListData = Object.entries(window.WTARG_DATA.manualTournaments?.entryLists || {});
+            const manualQualifyingLists = new Map(manualEntryListData.flatMap(([key, list]) => {
+                const edition = key.endsWith('#qual') && wtaTournamentEdition(key.slice(0, -5));
+                return edition ? [[edition, { ...list, key }]] : [];
+            }));
+            const manualEntryLists = new Map(manualEntryListData
                 .filter(([, list]) => list.endDate >= madridToday.format(new Date()))
                 .map(([key, list]) => [key, { ...list,
                     players: [['MAIN', list.main], ['QUAL', list.qualifying]].flatMap(([type, players]) =>
@@ -2629,10 +2635,12 @@
             function entryPlayers(key) {
                 const players = _liveItfEntries.get(key)?.players || _sharedEntryPlayers.get(key) ||
                     window.WTARG_DATA.tournaments?.[key] || tournamentData[key];
+                const saved = manualQualifyingLists.has(wtaTournamentEdition(key))
+                    ? players?.filter(player => player.type !== 'QUAL') : players;
                 const manual = manualEntryLists.get(key)?.players;
-                if (!manual?.length) return players;
+                if (!manual?.length) return saved;
                 const manualDraws = new Set(manual.map(player => player.type));
-                return [...manual, ...(players || []).filter(player => !manualDraws.has(player.type))];
+                return [...manual, ...(saved || []).filter(player => !manualDraws.has(player.type))];
             }
 
             function wtaTournamentEdition(key) {
@@ -2754,7 +2762,10 @@
                 const saved = window.WTARG_DATA.tournaments || tournamentData;
                 const keys = new Map(Object.keys(saved).filter(key => wtaTournamentEdition(key))
                     .map(key => [wtaTournamentEdition(key), key]));
-                for (const key of manualEntryLists.keys()) keys.set(wtaTournamentEdition(key), key);
+                for (const key of manualEntryLists.keys()) {
+                    const edition = wtaTournamentEdition(key);
+                    if (edition) keys.set(edition, key);
+                }
                 const singlesWtn = window.WTARG_DATA.wtaSinglesWtn || {};
                 const visible = new Map([...menu.querySelectorAll('.entry-menu-item')].map(item => [item.dataset.key, item]));
                 const next = new Map();
