@@ -6,6 +6,7 @@ from canonical_data import PlayerIdentityIndex, PlayerRecord, load_player_rows, 
 from cloudflare.draw_aliases import (
     DrawPlayer,
     archive_players,
+    compare_draw_id_detection,
     draw_tournament_names,
     live_draw_players,
     saved_draw_players,
@@ -132,6 +133,28 @@ def test_provider_draw_ids_get_calendar_names_for_review(tmp_path):
     assert list(live_draw_players(DrawFeed(), "itf", names["itf"])) == [
         DrawPlayer("itf", "800100002", "Sample Player", "IND", "W35 Pune MDS"),
     ]
+    shadow = {"itf": set()}
+    assert list(live_draw_players(DrawFeed(), "itf", names["itf"], shadow))
+    assert shadow == {"itf": None}  # The old Worker still supplies the existing roster.
+
+
+def test_worker_detection_compares_same_live_ids_and_reports_native_only_reviews(tmp_path):
+    write_player_rows(tmp_path / "player_aliases_wta_itf.json", [
+        {"player_key": "itf:800100005", "display_name": "Known Player", "itf_id": "800100005",
+         "additional_itf_ids": ["800100001"]},
+    ])
+    live = [player("itf", identifier, name) for identifier, name in (
+        ("800100001", "Known Player"), ("800100002", "Worker And Collector"), ("800100003", "Collector Only"),
+        ("800886413", "Ignored Player"),
+    )]
+    shadow = {"itf": {"800100001", "800100002", "800886413"}, "wta": None}
+    review = [{"source": "itf", "id": identifier} for identifier in ("800100002", "800100004")]
+    assert compare_draw_id_detection(tmp_path, live, shadow, review) == {
+        "itf": {"status": "compared", "live_ids": 3, "worker_new_ids": 2, "collector_new_ids": 2,
+                "worker_only_ids": ["800100001"], "collector_only_ids": ["800100003"],
+                "worker_ids_for_review": ["800100002"], "review_ids_outside_worker_draws": ["800100004"]},
+        "wta": {"status": "unavailable"},
+    }
 
 
 def test_archive_uses_official_ids_and_skips_legacy_wta_slam_ids(tmp_path):

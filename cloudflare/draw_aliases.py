@@ -126,10 +126,16 @@ def saved_draw_players(directory, names=None):
                         yield draw_player(source, label, kind, person, label=True)
 
 
-def live_draw_players(client, source, names):
+def live_draw_players(client, source, names, shadow=None):
     cursor = ""
     for _ in range(128):
         page = client.call("GET", f"/draw-identities/{source}" + (f"/{cursor}" if cursor else ""))
+        if shadow is not None and shadow[source] is not None:
+            ids = page.get("unregisteredIds")
+            if isinstance(ids, list) and all(isinstance(value, str) and player_id(source, value) for value in ids):
+                shadow[source].update(ids)
+            else:
+                shadow[source] = None
         for draw in page["draws"]:
             event = draw["event"]
             label = names.get(event.split("_", 1)[0], event)
@@ -327,7 +333,34 @@ def update_draw_registry(path: Path, players, reviewed, archived=()):
             "missing_aliases": missing_rows, "unlinked": list(unlinked.values())}
 
 
-def audit_draw_aliases(data: Path, client: CollectorClient, reviewed_path: Path, singles_archive: Path | None = None):
+def compare_draw_id_detection(accepted_data, live_players, shadow, unlinked):
+    """Use the same Worker draws and accepted registry for both detection paths."""
+    index = PlayerIdentityIndex(load_player_rows(accepted_data / REGISTRY))
+    review_ids = {(row["source"], row["id"]) for row in unlinked
+                  if not index.resolve(row["source"], player_id=row["id"])}
+    sources = {}
+    for source, worker_ids in shadow.items():
+        if worker_ids is None:
+            sources[source] = {"status": "unavailable"}
+            continue
+        ignored = IGNORED_ITF_IDENTITY_IDS if source == "itf" else set()
+        seen = {player.identifier for player in live_players if player.source == source and player.identifier} - ignored
+        # The Worker checks provider IDs. The collector filters placeholder labels and reviewed exclusions.
+        worker_new = worker_ids & seen
+        collector_new = {identifier for identifier in seen if not index.resolve(source, player_id=identifier)}
+        new_for_review = {identifier for tour, identifier in review_ids if tour == source}
+        sources[source] = {
+            "status": "compared", "live_ids": len(seen), "worker_new_ids": len(worker_new),
+            "collector_new_ids": len(collector_new), "worker_only_ids": sorted(worker_new - collector_new),
+            "collector_only_ids": sorted(collector_new - worker_new),
+            "worker_ids_for_review": sorted(worker_new & new_for_review),
+            "review_ids_outside_worker_draws": sorted(new_for_review - seen),
+        }
+    return sources
+
+
+def audit_draw_aliases(data: Path, client: CollectorClient, reviewed_path: Path, singles_archive: Path | None = None,
+                       accepted_data: Path | None = None):
     # Native sheets preserve the official ITF name. Prefer them to labels in the old draw cache.
     names = draw_tournament_names(data)
     if client.itf_draw_source_enabled:
@@ -338,17 +371,22 @@ def audit_draw_aliases(data: Path, client: CollectorClient, reviewed_path: Path,
                     names["itf"].setdefault(str(draw["event_id"]), draw["name"])
     feeds = []
     unavailable = []
+    shadow = {}
     for source in OTHER:
         if not getattr(client, f"{source}_draw_source_enabled"):
             continue
+        shadow[source] = set()
         try:
-            feeds.extend(live_draw_players(client, source, names[source]))
+            feeds.extend(player for player in live_draw_players(client, source, names[source], shadow) if player)
         except CollectorError as error:
             unavailable.append(f"{source.upper()}: {error}")
-    feeds.extend(saved_draw_players(data, names))
+            shadow[source] = None
+    native = [player for player in saved_draw_players(data, names) if player]
     reviewed = [PlayerRecord.from_mapping(update["record"]) for update in json.loads(reviewed_path.read_bytes())]
     archived = archive_players(singles_archive) if singles_archive else ()
-    result = update_draw_registry(data / REGISTRY, [player for player in feeds if player], reviewed, archived)
+    result = update_draw_registry(data / REGISTRY, [*feeds, *native], reviewed, archived)
+    if accepted_data is not None:
+        result["shadow"] = compare_draw_id_detection(accepted_data, feeds, shadow, result["unlinked"])
     return {**result, "unavailable": unavailable}
 
 

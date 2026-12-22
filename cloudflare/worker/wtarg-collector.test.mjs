@@ -41,15 +41,21 @@ test("the private draw identity feed pages ITF sheets and returns both WTA doubl
     await add("wtarg:itf_drawsheet", "19_M_0", sheet, now - 1);
     const members = [{ id: "123456", name: "MARTIN, Sophie" }, { id: "123457", name: "Anne Jones" }];
     await add("wtarg:wta_bracket", "1072:2026", { draws: { MDD: { players: [{ members }] } } });
+    await f.db.prepare("INSERT INTO wtarg_players(player_key,display_name,name_key,updated_at) VALUES (?,?,?,?)")
+        .bind("wta:123456", "Sophie Martin", "sophie martin", new Date(now).toISOString()).run();
+    await f.db.prepare("INSERT INTO wtarg_player_ids(source,source_id,player_key,is_primary) VALUES (?,?,?,0)")
+        .bind("wta", "123456", "wta:123456").run();
     assert.equal((await f.call("draw-identities/itf", undefined, now, { headers: { Authorization: "" } })).status, 401);
     const itf = await f.call("draw-identities/itf");
     assert.equal(itf.data.draws.length, 8);
     assert.deepEqual(itf.data.draws[0].players, [{ id: "800100002", name: "Élise de Beaufort", country: "FRA" }]);
+    assert.deepEqual(itf.data.unregisteredIds, ["800100002"]);
     const rest = await f.call(`draw-identities/itf/${itf.data.next}`);
     assert.deepEqual(rest.data.draws.map(draw => draw.event), ["18_M_0"]);
     assert.equal(rest.data.next, null);
     const wta = await f.call("draw-identities/wta");
     assert.deepEqual(wta.data.draws[0].players.map(p => p.id), ["123456", "123457"]);
+    assert.deepEqual(wta.data.unregisteredIds, ["123457"]);
 });
 
 test("the default daily reserve can cover insertion and retirement of one measured ranking week", () => {
