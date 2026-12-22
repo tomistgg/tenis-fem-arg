@@ -61,7 +61,7 @@ using the existing Pages archive for older weeks.
 | ITF player details | The Worker pilot checks at 02:00 and 02:30 Madrid time. The native collector imports verified new details and fetches the remaining profiles at 02:00 with its existing retry rules. |
 | Singles WTN profiles | Part of the two-hour full cycle at :15 of even Madrid hours. Entry-list jobs can reuse published singles WTN values without requesting player profiles. |
 | WTA Ranking Strength | With `WTARG_RANKING_STRENGTH_ENABLED=true`, the Worker checks one completed singles draw at :07, :22, :37 and :52. It uses shared WTA results and accepted ranking weeks. WTARG reads new scores directly and retains the verified archive. The GitHub collector defers to the Worker when its claim confirms that the job is enabled. |
-| Main-draw WTN averages and draw sizes | The Worker can score recent saved singles rosters from D1. Schedule and points views use verified sizes from the saved brackets and live history. The native draw-size updater covers gaps during verification. |
+| Main-draw WTN averages and draw sizes | The Worker scores recent saved singles rosters from D1. The collector can import those scores and verified draw sizes into the published archives. |
 | BJK Cup match results | The native collector checks Argentina's current season once per Madrid day in April and November. Failed checks are retried on a later collector run. |
 | Grand Slam, Olympic and United Cup history | Manual imports. |
 
@@ -73,9 +73,9 @@ WTA backfill and a separate all-player ITF singles archive are outside this firs
 The WTN scoring job processes one recent saved main draw per scoring trigger. It uses the singles WTN
 observations already in D1 and uses 30.00 for a missing WTN when all
 slots are known. It honors frozen metrics for the same roster. A six-hour retry gate gives the native
-profile collector time to add observations. Set `WTARG_WTN_SCORES_MANAGED=true` on the Worker after
-verifying saved-roster coverage in production to retire the Python scoring job. The native singles
-WTN profile checks continue to supply observations.
+profile collector time to add observations. With `WTARG_WTN_SCORES_MANAGED=true`, the collector
+archives Worker scores for the saved site and preserves reviewed complete scores. The collector's
+singles profile checks continue to supply observations.
 
 ## Collection behavior
 
@@ -171,9 +171,9 @@ source for missing sheets, including later multi-week draws. It preserves the ar
 The saved ITF schedule feed includes an `entrant_count` when all groups have verified, distinct players
 or byes in every slot. Compare that count to the saved main and qualifying sizes for the same
 `event_id`, `week_number` and draw type. The feed also keeps `draw_size` for the existing bracket display.
-`WTARG_DRAW_SIZES_FROM_CLOUDFLARE=true` on GitHub skips the native draw-size updater after saved
-and live draw-size coverage has been checked. The settings currently default to the existing
-collector. The tournament-feed rollout above is required to exercise the complete live path.
+`WTARG_DRAW_SIZES_FROM_CLOUDFLARE=true` on GitHub imports verified sizes from the saved calendar
+and Worker brackets into the archive. Missing or incomplete source brackets leave existing sizes
+in place. This mode avoids the native updater's provider requests.
 
 ### ITF request audit
 

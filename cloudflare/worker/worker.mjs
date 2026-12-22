@@ -5582,6 +5582,8 @@ async function scheduledWtnScores(env, { now = Date.now() } = {}) {
   if (players.some((player2) => !bySlot.has(`slot:${player2.pos}`))) return false;
   const score = calculateWtnTournamentScore(players.map((player2) => bySlot.get(`slot:${player2.pos}`)), 0);
   if (!score?.wtn_gm) return false;
+  const previous = job.previous ? JSON.parse(job.previous) : null;
+  if (previous?.rosterHash === job.roster_hash && previous.wtnPlayerCount > score.wtnPlayerCount) return false;
   const key = qualifying ? job.source_key + "#qualifying" : job.source_key;
   const payload = JSON.stringify({
     key,

@@ -279,10 +279,9 @@ def _run_hourly_preflight(*, scheduled_itf=False, match_history_only=False):
         )
         if retry_wta_only and not load_result_retries().get("wta"):
             continue
-        if label == "draw sizes updater" and os.getenv("WTARG_DRAW_SIZES_FROM_CLOUDFLARE") == "true":
-            continue
-        logger.info(f"Running {label} preflight...")
         environment = _subprocess_env()
+        shared_draw_sizes = label == "draw sizes updater" and os.getenv("WTARG_DRAW_SIZES_FROM_CLOUDFLARE") == "true"
+        logger.info("Importing Cloudflare draw sizes..." if shared_draw_sizes else f"Running {label} preflight...")
         if match_history_only and label == "WTA loader":
             environment["WTARG_WTA_MATCH_CALENDAR_SAVED"] = "1"
         if retry_wta_only:
@@ -2717,18 +2716,24 @@ def main():
             today=wtn_today,
         )
 
-    if not skip_draws_fetch and not args.skip_wtn and os.getenv("WTARG_WTN_SCORES_MANAGED") != "1":
-        logger.info("Archiving singles WTN geometric means for main draws and WTA qualifying...")
-        refresh_main_draw_wtn(
-            main_draws,
-            os.path.join(DATA_DIR, ARCHIVE_FILENAME),
-            ITF_WTN_CACHE_FILE,
-            os.path.join(DATA_DIR, ERRORS_FILENAME),
-            entry_cache=entry_cache,
-            profile_failures=profile_failures,
-            recent_draws=[*draws_store.items(), *main_draws, *wtn_draw_history.items()],
-            today=wtn_today,
-        )
+    if not skip_draws_fetch and not args.skip_wtn:
+        archive_path = os.path.join(DATA_DIR, ARCHIVE_FILENAME)
+        if os.getenv("WTARG_WTN_SCORES_MANAGED") == "1":
+            from main_draw_wtn import import_cloudflare_wtn_scores
+
+            import_cloudflare_wtn_scores(archive_path, main_draws, today=wtn_today)
+        else:
+            logger.info("Archiving singles WTN geometric means for main draws and WTA qualifying...")
+            refresh_main_draw_wtn(
+                main_draws,
+                archive_path,
+                ITF_WTN_CACHE_FILE,
+                os.path.join(DATA_DIR, ERRORS_FILENAME),
+                entry_cache=entry_cache,
+                profile_failures=profile_failures,
+                recent_draws=[*draws_store.items(), *main_draws, *wtn_draw_history.items()],
+                today=wtn_today,
+            )
 
     # Preserve singles rosters for next week's WTN decisions without retaining old website draws.
     previous_monday = wtn_today - timedelta(days=wtn_today.weekday() + 7)

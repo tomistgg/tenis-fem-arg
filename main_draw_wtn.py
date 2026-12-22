@@ -4,9 +4,10 @@ import hashlib
 import json
 import math
 import re
-from datetime import date
+from datetime import date, timedelta
 from pathlib import Path
 
+from cloudflare.collector_client import CollectorClient, CollectorError
 from draws import fetch_itf_tournament_draws, fetch_tournament_draws
 from execution_analysis import wtn_profile_deferral_limit
 from itf_wtn import (
@@ -106,6 +107,59 @@ def _roster(draw):
         ).encode("utf-8")
     ).hexdigest()
     return players, unfilled, fingerprint
+
+
+def import_cloudflare_wtn_scores(archive_path, main_draws, *, today):
+    """Keep the saved draw archive populated with Worker-calculated singles scores."""
+    path = Path(archive_path)
+    archive = json.loads(path.read_text(encoding="utf-8-sig")) if path.exists() else {}
+    cutoff = (today - timedelta(days=21)).isoformat()
+    years = {cutoff[:4], str(today.year)}
+    changed = 0
+    try:
+        client = CollectorClient.from_environment()
+        for year in sorted(years):
+            snapshot = client.call("GET", f"/wtarg/v1/wtn-scores/{year}", public=True).get("snapshot") or {}
+            for score in snapshot.get("rows", []):
+                key, draw, start = score.get("key"), score.get("draw"), score.get("startDate")
+                if not (isinstance(key, str) and isinstance(start, str) and re.fullmatch(r"\d{4}-\d{2}-\d{2}", start)
+                        and cutoff <= start <= today.isoformat()
+                        and all(isinstance(score.get(field), str) and score[field] for field in ("name", "level"))):
+                    continue
+                is_wta = re.fullmatch(r"https://www\.wtatennis\.com/tournaments/\d+/[a-z\d-]+/20\d{2}/player-list"
+                                      r"(?:#qualifying)?", key, re.IGNORECASE)
+                is_itf = re.fullmatch(r"w-itf-[a-z]{3}-\d{4}-\d{1,6}", key)
+                kind = "QS" if key.endswith(QUALIFYING_SUFFIX) else "MDS"
+                if not (is_wta or is_itf) or draw != ("Q" if kind == "QS" else "MD"):
+                    continue
+                gm, player_count, covered = (score.get(field) for field in ("gm", "playerCount", "wtnPlayerCount"))
+                fingerprint = score.get("rosterHash")
+                if not (type(gm) in (int, float) and 0 < gm <= 40 and type(covered) is int
+                        and type(player_count) is int and 0 <= covered <= player_count <= 128 and player_count >= 2
+                        and isinstance(fingerprint, str) and re.fullmatch(r"[a-f\d]{64}", fingerprint)):
+                    continue
+                previous = archive.get(key) or {}
+                if previous.get("status") == "complete" or (
+                    previous.get("rosterHash") == fingerprint and (previous.get("wtnPlayerCount") or 0) > covered
+                ):
+                    continue
+                candidate = {**previous, "name": score["name"], "level": score["level"], "startDate": start,
+                             "draw": kind, "wtn_gm": gm, "playerCount": player_count, "wtnPlayerCount": covered,
+                             "unfilledPositions": 0, "status": "complete" if covered == player_count else "pending",
+                             "source": "ITF singles WTNs", "rosterHash": fingerprint}
+                if candidate != previous:
+                    archive[key] = candidate
+                    changed += 1
+    except (CollectorError, ValueError) as exc:
+        report_run_issue("main-draw-wtn", "import saved Cloudflare draw averages", exc, severity="notice")
+    if changed:
+        save_json_file(archive_path, archive)
+    logger.info("Imported %d updated Cloudflare draw WTN averages.", changed)
+    for key, tournament in main_draws:
+        for kind, draw in _score_draws(key, tournament):
+            previous = archive.get(_archive_key(key, kind)) or {}
+            if previous.get("rosterHash") == _roster(draw)[2]:
+                draw["wtn_gm"] = previous["wtn_gm"]
 
 
 def collect_main_draws(

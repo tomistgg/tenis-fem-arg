@@ -77,6 +77,8 @@ export async function scheduledWtnScores(env, { now = Date.now() } = {}) {
     if (players.some(player => !bySlot.has(`slot:${player.pos}`))) return false;
     const score = calculateWtnTournamentScore(players.map(player => bySlot.get(`slot:${player.pos}`)), 0);
     if (!score?.wtn_gm) return false;
+    const previous = job.previous ? JSON.parse(job.previous) : null;
+    if (previous?.rosterHash === job.roster_hash && previous.wtnPlayerCount > score.wtnPlayerCount) return false;
     const key = qualifying ? job.source_key + "#qualifying" : job.source_key;
     const payload = JSON.stringify({ key, name: job.name, level: job.category, surface: job.surface,
         startDate: job.start_date, year: job.start_date.slice(0, 4), draw: qualifying ? "Q" : "MD", gm: score.wtn_gm,

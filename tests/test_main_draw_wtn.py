@@ -80,6 +80,30 @@ def test_archive_uses_every_live_profile_and_freezes_mean_without_player_values(
     assert json.loads((tmp_path / "archive.json").read_text())["w-itf-usa-2026-044"]["wtn_gm"] == 8
 
 
+def test_import_worker_scores_preserves_frozen_values_and_applies_matching_roster(tmp_path, monkeypatch):
+    draw = tournament(("A, Alice", "800000001"), ("B, Bea", "800000002"))
+    key = "w-itf-usa-2026-044"
+    frozen_key = "w-itf-usa-2026-045"
+    fingerprint = main_draw_wtn._roster(draw["draws"]["MDS"])[2]
+    score = {"key": key, "draw": "MD", "name": draw["name"], "level": "W15", "startDate": "2026-10-05",
+             "gm": 8, "playerCount": 2, "wtnPlayerCount": 2, "rosterHash": fingerprint}
+    archive_path = tmp_path / "archive.json"
+    frozen = {"status": "complete", "wtn_gm": 10}
+    archive_path.write_text(json.dumps({frozen_key: frozen}), encoding="utf-8")
+    client = SimpleNamespace(call=lambda *args, **kwargs: {"snapshot": {"rows": [
+        score, {**score, "key": frozen_key}, {**score, "draw": "Q"}, {**score, "gm": 40.1},
+    ]}})
+    monkeypatch.setattr(main_draw_wtn.CollectorClient, "from_environment", lambda: client)
+
+    main_draw_wtn.import_cloudflare_wtn_scores(archive_path, [(key, draw)], today=date(2026, 10, 6))
+
+    archived = json.loads(archive_path.read_text(encoding="utf-8"))
+    assert archived[frozen_key] == frozen
+    assert archived[key]["status"] == "complete"
+    assert archived[key]["wtn_gm"] == draw["draws"]["MDS"]["wtn_gm"] == 8
+    assert archived[key]["rosterHash"] == fingerprint
+
+
 def test_missing_player_prevents_partial_gm_and_retries_then_clears_email_errors(tmp_path):
     draw = tournament(("A, Alice", "800000001"), ("B, Bea", "800000002"))
     before = tmp_path / "before"
