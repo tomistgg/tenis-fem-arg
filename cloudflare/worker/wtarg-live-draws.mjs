@@ -138,6 +138,47 @@ async function readWtaResults(db, route, start, end, now, useIds = false) {
     return { fetched_at: row.fetched_at, matches: results };
 }
 
+async function readArchivedWtaRoster(db, route, today) {
+    const row = await db.prepare("SELECT payload_json,fetched_at FROM wta_snapshots " +
+        "WHERE kind='wta_singles_archive' AND scope=?").bind(route.key).first();
+    if (!row) return null;
+    const { tournament, matches } = JSON.parse(row.payload_json);
+    const start = String(tournament?.startDate || "").slice(0, 10), end = String(tournament?.endDate || "").slice(0, 10);
+    if (![start, end].every(value => /^\d{4}-\d{2}-\d{2}$/.test(value)) || start > end || end >= today ||
+        `${tournament.tournamentGroup?.id}:${tournament.year}` !== route.key ||
+        !Array.isArray(matches) || matches.length > 512) return null;
+    const main = route.type === "MDS";
+    const singles = matches.filter(match => match?.DrawMatchType === "S" && match.DrawLevelType === (main ? "M" : "Q"));
+    const opening = singles.filter(match => match.RoundID === "1");
+    const drawSize = 2 * opening.length;
+    // A results-only roster can prove all players only when every opening slot is present.
+    if (![4, 8, 16, 32, 64, 128].includes(drawSize) || (main &&
+        (Number(tournament.singlesDrawSize) !== drawSize || singles.length !== drawSize - 1 ||
+            !singles.some(match => match.MatchID === "LS001" && match.RoundID === "F")))) return null;
+    const pattern = main ? /^LS0*([1-9]\d{0,2})$/ : /^RS0*([1-9]\d{0,2})$/;
+    const indexed = new Map(), ids = new Set(), players = [];
+    for (const match of singles) {
+        const node = Number(pattern.exec(match.MatchID)?.[1]);
+        if (!node || node >= drawSize || indexed.has(node) || match.MatchState !== "F") return null;
+        indexed.set(node, match);
+    }
+    for (let node = drawSize / 2; node < drawSize; node++) {
+        const match = indexed.get(node);
+        if (match?.RoundID !== "1") return null;
+        for (const side of ["A", "B"]) {
+            const id = String(match[`PlayerID${side}`] || "");
+            const given = String(match[`PlayerNameFirst${side}`] || "").trim();
+            const family = String(match[`PlayerNameLast${side}`] || "").trim();
+            const country = String(match[`PlayerCountry${side}`] || "").trim();
+            if (!playerId.test(id) || ids.has(id) || !given || !family || !/^[A-Z]{3}$/.test(country)) return null;
+            ids.add(id);
+            players.push({ pos: players.length + 1, name: `${family}, ${given}`, country, wta_id: id });
+        }
+    }
+    if (singles.some(match => !ids.has(String(match.PlayerIDA)) || !ids.has(String(match.PlayerIDB)))) return null;
+    return { fetched_at: row.fetched_at, start_date: start, draw: { draw_size: drawSize, players, byes: [], matches: [] } };
+}
+
 function addWtaSinglesScores(draw, results) {
     const roster = new Map(draw.players.map(player => [player.pos, player]));
     let players = Array.from({ length: draw.draw_size }, (_, index) => roster.get(index + 1));
@@ -204,17 +245,21 @@ export async function liveDrawResponse(request, env, headers, route, ctx) {
     const url = new URL(request.url);
     const forRankings = route.source === "itf" && !route.schedule && url.searchParams.get("rankings") === "1";
     const coverage = route.source === "itf" && route.schedule && url.searchParams.get("coverage") === "1";
+    const forRoster = route.source === "wta" && ["MDS", "QS"].includes(route.type) &&
+        wtaDrawSourceEnabled(env) && url.searchParams.get("roster") === "1";
     const cache = globalThis.caches?.default;
-    const key = new Request(`${url.origin}${url.pathname}${coverage ? "?coverage=1" : forRankings ? "?rankings=1" : ""}`);
+    const query = coverage ? "?coverage=1" : forRankings ? "?rankings=1" : forRoster ? "?roster=1" : "";
+    const key = new Request(`${url.origin}${url.pathname}${query}`);
     const cached = await cache?.match(key).catch(() => undefined);
     if (cached) return new Response(cached.body, { headers: { ...headers, "Content-Type": "application/json" } });
     const now = Date.now(), today = Date.parse(madrid.format(new Date(now)) + "T00:00:00Z");
     const start = day(today - (forRankings || coverage ? ITF_RANKING_LOOKBACK_DAYS : 1) * DAY);
     const end = day(today + 2 * DAY);
     const db = env.ENTRY_LISTS_DB;
-    const snapshot = route.source === "wta" ? await readWtaDraw(db, env, route, start, end, now)
+    let snapshot = route.source === "wta" ? await readWtaDraw(db, env, route, start, end, now)
         : route.index ? await readItfIndex(db, env, start, end, now, route.schedule, forRankings)
         : await readItfResults(db, env, route, start, end, now);
+    if (forRoster && !snapshot?.draw) snapshot = await readArchivedWtaRoster(db, route, day(today));
     const response = Response.json({ snapshot, ...(coverage && { coverage_since: start }) }, { headers });
     if (cache && ctx) {
         const copy = new Response(response.clone().body, {

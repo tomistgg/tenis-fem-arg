@@ -534,6 +534,35 @@ test("the live WTA singles bracket uses archived scores only for the two players
     assert.equal(complete.draw.complete, true);
 });
 
+test("the WTN roster request can use an ended WTA singles draw with every opening position", async t => {
+    t.mock.method(Date, "now", () => Date.parse("2026-11-18T18:00:00Z"));
+    const match = (id, level, round, a, b) => ({ MatchID: id, MatchState: "F", DrawLevelType: level,
+        DrawMatchType: "S", RoundID: round, PlayerIDA: a, PlayerIDB: b,
+        PlayerNameFirstA: "Ana", PlayerNameFirstB: "Bea", PlayerNameLastA: `Player ${a}`,
+        PlayerNameLastB: `Player ${b}`, PlayerCountryA: "ARG", PlayerCountryB: "ITA" });
+    const matches = [match("LS001", "M", "F", 20, 23), match("LS002", "M", "1", 20, 21),
+        match("LS003", "M", "1", 22, 23), match("RS002", "Q", "1", 30, 31), match("RS003", "Q", "1", 32, 33)];
+    const archive = { tournament: { ...tournament, singlesDrawSize: 4 }, matches };
+    const db = { prepare() { return { bind(key) {
+        if (key === "wtarg:wta_bracket") return { all: async () => ({ results: [] }) };
+        assert.equal(key, "10:2026");
+        return { first: async () => ({ fetched_at: "2026-11-16T10:00:00Z", payload_json: JSON.stringify(archive) }) };
+    } }; } };
+    const env = { ENTRY_LISTS_DB: db, WTARG_WTA_DRAW_SOURCE_ENABLED: "true" };
+    const path = "draw-results/wta/10/2026/";
+    assert.equal(await read(path + "MDS", env), null);
+    assert.equal(await read(path + "MDD?roster=1", env), null);
+    const main = await read(path + "MDS?roster=1", env);
+    const qualifying = await read(path + "QS?roster=1", env);
+    assert.equal(main.start_date, tournament.startDate);
+    assert.deepEqual(main.draw.players.map(player => [player.pos, player.wta_id]), [[1, "20"], [2, "21"], [3, "22"], [4, "23"]]);
+    assert.deepEqual(qualifying.draw.players.map(player => player.wta_id), ["30", "31", "32", "33"]);
+    matches[4].PlayerIDB = 31;
+    assert.equal(await read(path + "QS?roster=1", env), null);
+    matches.splice(2, 1);
+    assert.equal(await read(path + "MDS?roster=1", env), null);
+});
+
 test("the BJK Cup job waits for April or November and publishes verified ties once per Madrid day", async t => {
     const { env } = await setup(t);
     env.WTARG_BJKC_SOURCE_ENABLED = "true";
