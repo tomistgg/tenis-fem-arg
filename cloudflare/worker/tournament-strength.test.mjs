@@ -124,6 +124,10 @@ test("the Worker scores saved singles rosters without requesting profiles or ove
     const [{ gm, playerCount, wtnPlayerCount, drawSize }] = (await result.json()).snapshot.rows;
     assert.equal(gm, calculateWtnTournamentScore([10, ...Array(6).fill(null)], 0).wtn_gm);
     assert.deepEqual([playerCount, wtnPlayerCount, drawSize], [7, 1, 8]);
+    await db.prepare("DELETE FROM wtarg_player_wtn WHERE source='itf'").run();
+    assert.equal(await scheduledWtnScores(env, { now: times.now + 12 * 3600000 }), false);
+    const saved = await wtargDataResponse(new Request("https://local.test/wtarg/v1/wtn-scores/2026"), env);
+    assert.equal((await saved.json()).snapshot.rows[0].gm, gm);
     await db.prepare(`INSERT INTO wtarg_tournament_metrics(tournament_key,draw_code,metric,version,status,value,
         expected_count,covered_count,frozen,roster_hash,formula_version)
         VALUES (?,'MDS','wtn_gm',1,'complete',20,7,7,1,'roster','reviewed')`).bind(key).run();

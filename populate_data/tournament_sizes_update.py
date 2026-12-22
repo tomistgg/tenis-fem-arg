@@ -30,6 +30,7 @@ _REPO_ROOT = os.path.dirname(BASE_DIR)
 if _REPO_ROOT not in sys.path:
     sys.path.insert(0, _REPO_ROOT)
 
+from cloudflare.collector_client import CollectorClient, CollectorError
 from cloudflare.itf_request_audit import audit_itf_browser, enable_itf_browser_audit
 from config import ITF_CALENDAR_CACHE_FILE
 from draws import (
@@ -53,9 +54,11 @@ from time_utils import madrid_today
 DATA_DIR = str(RUNTIME_DATA_DIR)
 from utils import (
     compress_tournament_draw_sizes,
+    expand_draws_store_cache,
     expand_itf_calendar_cache,
     expand_points_distribution,
     expand_tournament_draw_sizes,
+    load_cache,
     save_json_array_one_line_per_item,
 )
 from wta_calendar_cache import get_shared_wta_calendar
@@ -244,11 +247,22 @@ def _wta_qualifying_bracket_size(draw) -> int | None:
     return None
 
 
-def wta_qualifying_draw_size(tournament_id, year, start_date) -> int | None:
+def wta_qualifying_draw_size(tournament_id, year, start_date, *, shared_only=False) -> int | None:
     draw = fetch_cloudflare_wta_draw(tournament_id, year, start_date, "QS")
     if (size := _wta_qualifying_bracket_size(draw)) is not None:
         record_wta_draw_source(tournament_id, year, start_date, "QS", "cloudflare", purpose="draw-size")
         return size
+    if shared_only:
+        # The separate WTA draw collector can already have an accepted PDF bracket.
+        key_pattern = rf"https://www\.wtatennis\.com/tournaments/{tournament_id}/[^/]+/{year}/player-list"
+        for filename in ("draws_store_cache.json", "wtn_singles_draw_history.json"):
+            events = expand_draws_store_cache(load_cache(os.path.join(DATA_DIR, filename)))
+            for key, event in events.items():
+                if not re.fullmatch(key_pattern, key) or (event.get("meta") or {}).get("startDate") != start_date:
+                    continue
+                if (size := _wta_qualifying_bracket_size((event.get("draws") or {}).get("QS"))) is not None:
+                    return size
+        return None
     if not wta_draw_polling_open(start_date):
         return None
     pdf = fetch_draw_pdf_bytes(tournament_id, year, "QS")
@@ -306,7 +320,8 @@ def _load_wta_calendar_cache(from_date, to_date):
         return []
 
 
-def fetch_wta_updates(from_date, to_date, desc_set, saved_size_aliases=None, *, deadline=float("inf")):
+def fetch_wta_updates(from_date, to_date, desc_set, saved_size_aliases=None, *,
+                      deadline=float("inf"), shared_only=False):
     logger.info("Fetching WTA tournaments...")
     saved_size_aliases = saved_size_aliases or set()
     tournaments = _load_wta_calendar_cache(from_date, to_date)
@@ -340,7 +355,12 @@ def fetch_wta_updates(from_date, to_date, desc_set, saved_size_aliases=None, *, 
             continue
         qual_size = 0
         if level == "WTA 125":
-            qual_size = wta_qualifying_draw_size(t_id, year, start_date) if t_id else None
+            if not t_id:
+                qual_size = None
+            elif shared_only:
+                qual_size = wta_qualifying_draw_size(t_id, year, start_date, shared_only=True)
+            else:
+                qual_size = wta_qualifying_draw_size(t_id, year, start_date)
             if qual_size is None:
                 if start_date[:10] <= today.isoformat():
                     _note_unverified_size(identity, "qualifying")
@@ -794,6 +814,57 @@ def fetch_itf_updates(from_date, to_date, itf_descs, saved_size_aliases=None, *,
 # ── Main ───────────────────────────────────────────────────────────────────────
 
 
+def cloudflare_itf_sizes(rosters, descriptions, saved_size_aliases=None):
+    """Convert verified entrant counts to archive rows without fetching providers."""
+    events = {}
+    for roster in rosters:
+        key, event_id, week = (roster.get(field) for field in ("key", "event_id", "week_number"))
+        start, name = roster.get("start_date"), roster.get("name")
+        kind, entrants = roster.get("type"), roster.get("entrant_count")
+        if not (isinstance(key, str) and re.fullmatch(r"w-itf-[a-z]{3}-\d{4}-\d{1,6}", key)
+                and str(event_id).isdigit() and type(week) is int and 0 <= week <= 10
+                and isinstance(name, str) and name and kind in {"MDS", "QS"} and isinstance(start, str)):
+            continue
+        try:
+            day = datetime.strptime(start, "%Y-%m-%d") + timedelta(weeks=max(0, week - 1))
+        except ValueError:
+            continue
+        monday = get_monday(day.date().isoformat())
+        name = f"{name} (Week {week})" if week else name
+        identity = {"source": "ITF", "date": monday, "tournamentKey": key, "tournamentName": name}
+        if _draw_size_is_saved(identity, saved_size_aliases):
+            continue
+        if entrants is None:
+            data, _ = cloudflare_drawsheet(str(event_id), "M" if kind == "MDS" else "Q", week, accepted_only=True)
+            entrants = itf_count_draw_size(data)
+        if type(entrants) is int and 1 <= entrants <= 256:
+            draws = events.setdefault((key, str(event_id), week, monday), {})
+            draws[kind] = (name, entrants)
+    for (key, _, _week, monday), draws in events.items():
+        if "MDS" not in draws or "QS" not in draws:
+            continue
+        name, main_size = draws["MDS"]
+        qual_size = draws["QS"][1]
+        category = get_itf_level(name)
+        yield {
+            "source": "ITF", "date": monday, "tournamentKey": key, "tournamentId": key,
+            "tournamentName": name,
+            "category": category, "mainDrawSize": main_size, "qualifyingSize": qual_size,
+            "description": itf_find_description(category, main_size, qual_size, descriptions),
+        }
+
+
+def read_cloudflare_itf_sizes(descriptions, saved_size_aliases):
+    try:
+        client = CollectorClient.from_environment()
+        response = client.call("GET", "/wtarg/v1/itf-schedule", public=True, params={"coverage": "1"})
+    except (CollectorError, ValueError) as exc:
+        report_run_issue("draw-sizes", "read saved Cloudflare draw sizes", exc, severity="notice")
+        return []
+    snapshot = response.get("snapshot") or {}
+    return list(cloudflare_itf_sizes(snapshot.get("rosters") or [], descriptions, saved_size_aliases))
+
+
 def main():
     with open(POINTS_DIST_PATH, encoding="utf-8") as f:
         points_dist = expand_points_distribution(json.load(f))
@@ -825,11 +896,19 @@ def main():
     updates = []
     deferred = None
     lookup_seconds = int(os.getenv("WTARG_DRAW_SIZE_LOOKUP_SECONDS", "210"))
+    shared_only = os.getenv("WTARG_DRAW_SIZES_FROM_CLOUDFLARE") == "true"
     try:
         with _lookup_budget(lookup_seconds) as deadline:
-            updates.extend(fetch_wta_updates(from_date, to_date, desc_set, saved_size_aliases, deadline=deadline))
+            if shared_only:
+                updates.extend(fetch_wta_updates(from_date, to_date, desc_set, saved_size_aliases,
+                                                 deadline=deadline, shared_only=True))
+            else:
+                updates.extend(fetch_wta_updates(from_date, to_date, desc_set, saved_size_aliases, deadline=deadline))
             _check_lookup_deadline(deadline)
-            updates.extend(fetch_itf_updates(from_date, to_date, itf_descs, saved_size_aliases, deadline=deadline))
+            if shared_only:
+                updates.extend(read_cloudflare_itf_sizes(itf_descs, saved_size_aliases))
+            else:
+                updates.extend(fetch_itf_updates(from_date, to_date, itf_descs, saved_size_aliases, deadline=deadline))
             _check_lookup_deadline(deadline)
     except DrawSizeLookupDeferred as exc:
         deferred = exc

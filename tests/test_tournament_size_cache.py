@@ -209,6 +209,40 @@ def test_wta_size_prefers_the_saved_qualifying_draw_when_it_covers_all_players(m
     assert sources == [(1072, 2026, "2026-08-17", "QS", "cloudflare" if worker_size else "pdf", "draw-size")]
 
 
+def test_cloudflare_sizes_pair_verified_counts_for_the_same_edition_and_week(monkeypatch):
+    fallback = []
+
+    def saved_draw(event_id, classification, week, *, accepted_only):
+        fallback.append((event_id, classification, week, accepted_only))
+        return "saved-bracket", False
+
+    monkeypatch.setattr(tournament_sizes_update, "cloudflare_drawsheet", saved_draw)
+    monkeypatch.setattr(tournament_sizes_update, "itf_count_draw_size", lambda sheet: 31 if sheet == "saved-bracket"
+                        else None)
+    edition = {"key": "w-itf-arg-2026-008", "event_id": "1100000000", "name": "W35 Example",
+               "start_date": "2026-08-17", "week_number": 2, "draw_size": 64}
+    rows = [
+        {**edition, "type": "MDS"},
+        {**edition, "type": "QS", "entrant_count": 40},
+        {**edition, "type": "QS", "entrant_count": 50, "week_number": 1},
+        {**edition, "type": "QS", "entrant_count": 51, "event_id": "1100000001"},
+    ]
+    sizes = list(tournament_sizes_update.cloudflare_itf_sizes(rows, {}))
+
+    assert fallback == [("1100000000", "M", 2, True)]
+    assert len(sizes) == 1
+    assert sizes[0]["date"] == "2026-08-24"
+    assert sizes[0]["mainDrawSize"] == 31
+    assert sizes[0]["qualifyingSize"] == 40
+
+
+def test_shared_wta_qualifying_size_never_downloads_a_provider_pdf(monkeypatch):
+    monkeypatch.setattr(tournament_sizes_update, "fetch_cloudflare_wta_draw", lambda *args: None)
+    monkeypatch.setattr(tournament_sizes_update, "fetch_draw_pdf_bytes",
+                        lambda *args: pytest.fail("Cloudflare-only import requested a PDF"))
+    assert tournament_sizes_update.wta_qualifying_draw_size(1072, 2026, "2026-08-17", shared_only=True) is None
+
+
 def test_saved_legacy_itf_size_skips_id_and_drawsheet_endpoints(monkeypatch):
     saved = {
         "source": "ITF",
