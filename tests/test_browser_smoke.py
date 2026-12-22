@@ -230,9 +230,11 @@ def test_generated_site_loads_rankings_bundle_offline(offline_generated_site):
 
         australian_open = driver.execute_async_script('''
             const done = arguments[arguments.length - 1];
-            window.readSharedWtaSnapshot('entries').then(snapshot => {
+            window.readSharedWtaSnapshot('entries').then(async snapshot => {
                 const key = 'https://www.wtatennis.com/tournaments/901/australian-open/2081/player-list';
-                manualEntryLists.set(key, {players: [{name: 'Protected Entry', type: 'MAIN', rank: '*38'}]});
+                const main = {week: '2081-01-20', endDate: '2081-02-02', level: 'Grand Slam',
+                    players: [{name: 'Protected Entry', type: 'MAIN', rank: '*38', pos: '1', pos_num: 1}]};
+                manualEntryLists.set(key, main);
                 snapshot.saved_at = new Date(Date.now() - 2000).toISOString();
                 snapshot.models.push({
                     player_list_path: '/tournaments/901/melbourne/2081/player-list',
@@ -243,7 +245,7 @@ def test_generated_site_loads_rankings_bundle_offline(offline_generated_site):
                 applySharedWtaEntries(snapshot);
                 const combined = entryPlayers(key).map(player => [player.type, player.rank]);
                 const qualifyingKey = key + '#qual';
-                const list = {key: qualifyingKey, week: '2081-01-13', name: 'Australian Open',
+                const list = {key: qualifyingKey, week: '2081-01-13', endDate: '2081-01-16', name: 'Australian Open',
                     label: 'Australian Open Qualifying', level: 'Grand Slam', country: 'AUS', surface: 'Hard',
                     qualifying: [['Qualifying Entry', 'ARG', '110']],
                     players: [{name: 'Qualifying Entry', type: 'QUAL', rank: '110', pos: '1', pos_num: 1}]};
@@ -257,6 +259,39 @@ def test_generated_site_loads_rankings_bundle_offline(offline_generated_site):
                     standalone: entryPlayers(qualifyingKey).map(player => player.type),
                     qualifyingWeek: week?.dataset.entryWeek,
                     qualifyingSlug: entryTournamentStateSlugFromKey(qualifyingKey)};
+
+                main.players.push({name: 'Main Two', type: 'MAIN', rank: '40', pos: '2', pos_num: 2});
+                list.players.push({name: 'Qual Two', type: 'QUAL', rank: '120', pos: '2', pos_num: 2});
+                const ranking = (date, names) => ({date, rows: [
+                    ...names, ...Array.from({length: 1000}, (_, i) => 'Other Player ' + i),
+                ].map((name, i) => ({name, rank: i + 1, points: 2000 - i, country: 'ARG', dob: ''}))});
+                const current = ranking('2080-12-30', ['Main Two', 'Qual Two', 'Protected Entry', 'Qualifying Entry']);
+                const weeks = {rankings: current};
+                const read = window.readSharedWtaSnapshot;
+                window.readSharedWtaSnapshot = async resource => weeks[resource] || null;
+                const drawSeeds = () => [main, list].map(draw => draw.players.map(player => player.seed));
+                try {
+                    await refreshManualEntrySeeds('2081-01-01');
+                    result.projectedSeeds = drawSeeds();
+                    updateEntryList(key, 'Australian Open');
+                    result.protectedEntry = [
+                        document.querySelector('#entry-body .entry-seed-col')?.textContent,
+                        document.querySelector('#entry-body .entry-rank-col')?.textContent,
+                    ];
+                    weeks['2081-01-06'] = ranking('2081-01-06', ['Qualifying Entry', 'Qual Two']);
+                    await refreshManualEntrySeeds('2081-01-07');
+                    result.qualifyingWeekSeeds = drawSeeds();
+                    weeks['2081-01-13'] = ranking('2081-01-13', ['Protected Entry', 'Main Two']);
+                    await refreshManualEntrySeeds('2081-01-13');
+                    result.mainWeekSeeds = drawSeeds();
+                    delete weeks['2081-01-06'];
+                    delete weeks['2081-01-13'];
+                    weeks.rankings = {...current, date: '2081-01-14'};
+                    await refreshManualEntrySeeds('2081-01-14');
+                    result.retainedSeeds = drawSeeds();
+                } finally {
+                    window.readSharedWtaSnapshot = read;
+                }
                 item?.remove();
                 if (!week?.nextElementSibling?.classList.contains('entry-menu-item')) week?.remove();
                 manualQualifyingLists.delete('901:2081');
@@ -268,6 +303,9 @@ def test_generated_site_loads_rankings_bundle_offline(offline_generated_site):
             "combined": [["MAIN", "*38"], ["QUAL", 110]],
             "main": ["MAIN"], "standalone": ["QUAL"], "qualifyingWeek": "2081-01-13",
             "qualifyingSlug": "901-australian-open-2081-qualifying",
+            "projectedSeeds": [[2, 1], [2, 1]], "protectedEntry": ["2", "*38"],
+            "qualifyingWeekSeeds": [[2, 1], [1, 2]],
+            "mainWeekSeeds": [[1, 2], [1, 2]], "retainedSeeds": [[1, 2], [1, 2]],
         }
 
         driver.execute_script("switchTab('calendar')")
