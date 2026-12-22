@@ -3,6 +3,7 @@ import { readFile } from "node:fs/promises";
 import test from "node:test";
 import { build } from "esbuild";
 import { Miniflare } from "miniflare";
+import { sendPendingItfAlerts } from "./itf-alerts.mjs";
 import { normalizeItfAcceptance, scheduledItfCalendarEntries } from "./itf-calendar-entries.mjs";
 import { scheduledItfDrawSource } from "./itf-draw-source.mjs";
 import { scheduledBjkcSource } from "./bjkc-source.mjs";
@@ -181,7 +182,7 @@ test("Order of Play rotates through ITF editions before draws publish and preser
 });
 
 test("only a complete calendar becomes visible and a blocked page preserves accepted dates", async t => {
-    const { env } = await setup(t);
+    const { env, db } = await setup(t);
     const advance = (when, fetcher) => scheduledItfCalendarEntries(env, { now: Date.parse(when), fetcher });
     const older = { ...event, tournamentKey: "W-ITF-ARG-2026-003", tournamentName: "W35 Earlier" };
     await advance("2026-11-08T06:00:00Z", async url => {
@@ -200,6 +201,62 @@ test("only a complete calendar becomes visible and a blocked page preserves acce
     assert.deepEqual(await read("itf-calendar", env), accepted);
     await advance("2026-11-08T18:15:00Z", async () => calendar([{ ...older, surfaceDesc: "Hard" }, event]));
     assert.deepEqual((await read("itf-calendar", env)).changes[0].changes[0].fields, ["surface"]);
+    const alert = await db.prepare("SELECT payload_json FROM wta_snapshots WHERE kind='wtarg:itf_alert_preview'").first("payload_json");
+    assert.deepEqual(JSON.parse(alert).lines, ["Changed on the ITF calendar: W35 Earlier (2026-11-09), surface from Clay to Hard."]);
+});
+
+test("verified ITF cancellations and Argentine withdrawals are batched and retried after a mail failure", async t => {
+    const { env, db } = await setup(t);
+    const stamp = "2026-11-08T06:00:00Z";
+    const now = Date.parse(stamp);
+    const prior = { ...event, tournamentKey: "W-ITF-ARG-2026-003", tournamentName: "W35 Earlier",
+        startDate: "2026-12-07", endDate: "2026-12-13" };
+    const advance = (when, payload) => scheduledItfCalendarEntries(env, { now: Date.parse(when), fetcher: () => payload });
+    await advance(stamp, calendar([prior, event]));
+    const initial = await acceptance("27 Oct 2026").json();
+    initial[0].entryClassifications[0].entries.push(entry("2", player(801, "Muñoz", "ARG")));
+    await advance("2026-11-08T07:00:00Z", Response.json(initial));
+    const next = await acceptance().json();
+    next[0].entryClassifications[1].entries[0].players = [player(801, "Muñoz", "ARG")];
+    env.WTARG_ITF_ALERTS_FROM = stamp;
+    await advance("2026-11-08T08:00:00Z", calendar());
+    await advance("2026-11-08T09:00:00Z", Response.json(next));
+    const alerts = () => db.prepare("SELECT kind,scope,payload_json FROM wta_snapshots WHERE kind LIKE 'wtarg:itf_alert_%' ORDER BY scope").all();
+    const events = (await alerts()).results;
+    assert.deepEqual(events.map(row => row.kind), ["wtarg:itf_alert_preview", "wtarg:itf_alert_pending", "wtarg:itf_alert_pending"]);
+    assert.deepEqual(events.slice(1).flatMap(row => JSON.parse(row.payload_json).lines), [
+        "Cancelled on the ITF calendar: W35 Earlier (2026-12-07).",
+        "Ana Muñoz withdrew from W35 Nuevo (2026-11-09) on 2026-11-04.",
+    ]);
+    await sendPendingItfAlerts(env, { now: now + 4 * 3600000, fetcher: () => assert.fail("Gmail is not configured") });
+    Object.assign(env, { WTARG_GMAIL_SENDER: "sender@example.test", WTARG_ALERT_RECIPIENT: "alerts@example.test",
+        WTARG_GMAIL_CLIENT_ID: "client", WTARG_GMAIL_CLIENT_SECRET: "client-secret", WTARG_GMAIL_REFRESH_TOKEN: "refresh" });
+    const messages = [];
+    const fetcher = async (url, options) => {
+        if (url === "https://oauth2.googleapis.com/token") {
+            assert.equal(options.body.get("grant_type"), "refresh_token");
+            return Response.json({ access_token: "access" });
+        }
+        assert.equal(url, "https://gmail.googleapis.com/gmail/v1/users/me/messages/send");
+        assert.equal(options.headers.Authorization, "Bearer access");
+        messages.push(JSON.parse(options.body).raw);
+        return messages.length === 1 ? new Response(null, { status: 503 }) : Response.json({ id: "gmail-accepted" });
+    };
+    const delivery = time => sendPendingItfAlerts(env, { now: now + time * 60000, fetcher });
+    t.mock.method(console, "warn", () => {});
+    await Promise.all([delivery(181), delivery(181)]);
+    await pruneSharedData(db, now + 182 * 60000);
+    await delivery(182);
+    assert.equal(messages.length, 1);
+    assert.equal(await delivery(186), 2);
+    await delivery(187);
+    assert.equal(messages.length, 2);
+    assert.equal(messages[0], messages[1]);
+    const [headers, body] = Buffer.from(messages[1], "base64url").toString().split("\r\n\r\n");
+    assert.match(headers, /To: alerts@example\.test/);
+    assert.match(Buffer.from(body, "base64").toString(), /Ana Muñoz withdrew/);
+    assert.deepEqual((await alerts()).results.map(row => row.kind),
+        ["wtarg:itf_alert_preview", "wtarg:itf_alert_sent", "wtarg:itf_alert_sent"]);
 });
 
 test("the Browser Run calendar survives cleanup and checks three Madrid morning slots", async t => {

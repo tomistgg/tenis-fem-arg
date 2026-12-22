@@ -350,6 +350,40 @@ def test_managed_itf_entries_reuse_worker_lists_and_keep_saved_data_on_failure(m
     assert [row["player_id"] for row in unavailable[key]] == ["8003", "8002"]
 
 
+def test_managed_itf_entries_keep_worker_withdrawals_when_qualifying_is_published(monkeypatch):
+    now = datetime(2026, 12, 19, 12, tzinfo=UTC)
+    fetched_at = datetime(2026, 12, 18, 8, tzinfo=UTC)
+    key, start = "w-itf-arg-2026-004", "2026-12-21"
+    groups = {"Week": {key: {"name": "W15 Example", "level": "W15", "startDate": start}}}
+    player = {"player_id": "8001", "name": "Ana Uno", "country": "ARG", "type": "MAIN", "pos": "1", "pos_num": 1}
+    model = {
+        "sections": ["MAIN"],
+        "players": [{**player, "player_id": "8002", "name": "Ana Dos"}],
+        "withdrawals": [{**player, "date": "2026-12-18"}],
+    }
+    state = {key: {"last_fetched_date": "2026-12-17"}}
+    monkeypatch.setenv("WTARG_CLOUDFLARE_PACING", "1")
+    monkeypatch.setenv("WTARG_ITF_ENTRIES_MANAGED", "1")
+    monkeypatch.setattr(main, "read_cloudflare_itf_entries", lambda now: {key: (fetched_at, model)})
+    monkeypatch.setattr(main, "utc_now", lambda: now)
+    monkeypatch.setattr(main, "_load_acceptance_state", lambda: state)
+    monkeypatch.setattr(main, "_save_acceptance_state", lambda state: None)
+    monkeypatch.setattr(main, "get_wta_rankings_cached", lambda *args, **kwargs: [])
+    monkeypatch.setattr(main, "get_itf_players", lambda *args, **kwargs: pytest.fail("GitHub fetched World Tennis"))
+
+    for _ in range(2):
+        _, updated = main.process_tournaments(None, groups, {start: "Week"}, {key: [player]},
+                                              qualifying_draw_available_keys={key}, use_saved_itf_entries=True)
+        assert [row["player_id"] for row in updated[key]] == ["8001"]
+        withdrawals = json.loads(main.Path(main.ENTRY_WITHDRAWALS_FILE).read_text(encoding="utf-8"))[key]
+        assert withdrawals["last_checked_date"] == "2026-12-18"
+        assert [(row["player_id"], row["pos"], row["date"]) for row in withdrawals["withdrawals"]] == [
+            ("8001", "1", "2026-12-18"),
+        ]
+        assert state[key]["last_worker_fetch"] == fetched_at.isoformat()
+        assert state[key]["last_fetched_date"] == "2026-12-17"
+
+
 @pytest.mark.parametrize("reported_rank", ["WTN 12.30", "99"])
 def test_saved_itf_entries_use_the_deadline_ranking_only_if_no_wta_rank_is_reported(monkeypatch, reported_rank):
     key, start = "w-itf-arg-2027-001", "2027-01-04"

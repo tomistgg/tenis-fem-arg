@@ -4451,6 +4451,164 @@ async function liveDrawResponse(request, env, headers, route, ctx) {
   return response;
 }
 
+// itf-alerts.mjs
+var ALERT_DAY = 864e5;
+var MINUTE = 6e4;
+var PREVIEW = "wtarg:itf_alert_preview";
+var PENDING = "wtarg:itf_alert_pending";
+var SENT = "wtarg:itf_alert_sent";
+var DELIVERY = "wtarg:itf_alert_delivery";
+var alertStamp = (now) => new Date(now).toISOString();
+var emailAddress = /^[^<>\s@,;]+@[^<>\s@,;]+\.[^<>\s@,;]+$/;
+function itfEntryAlertLines(previous, current) {
+  const label = `${current.name} (${current.startDate})`;
+  const lines = [];
+  if (!previous) {
+    const players = current.players.filter((player2) => player2.player_id).length;
+    lines.push(`Entry list published for ${label}. ${players} players listed.`);
+  }
+  const previouslyListed = new Set((previous?.players || []).map((row) => row.player_id));
+  const known = new Set((previous?.withdrawals || []).filter((row) => !previouslyListed.has(row.player_id)).map((row) => `${row.player_id}:${row.date}`));
+  const listed = new Set(current.players.map((row) => row.player_id));
+  for (const row of current.withdrawals) {
+    if (row.country === "ARG" && !listed.has(row.player_id) && !known.has(`${row.player_id}:${row.date}`)) {
+      lines.push(`${row.name} withdrew from ${label} on ${row.date}.`);
+    }
+  }
+  return lines;
+}
+function itfCalendarAlertLines(records) {
+  const labels = {
+    name: "name",
+    startDate: "start date",
+    endDate: "end date",
+    level: "category",
+    surface: "surface",
+    country: "country"
+  };
+  return records.map(({ action, before, after, fields }) => {
+    const label = `${(after || before).name} (${(after || before).startDate})`;
+    if (action === "added") return `Added to the ITF calendar: ${label}.`;
+    if (action === "cancelled") return `Cancelled on the ITF calendar: ${label}.`;
+    const changes = fields.map((field) => `${labels[field]} from ${before[field] || "unknown"} to ${after[field] || "unknown"}`);
+    return `Changed on the ITF calendar: ${label}, ${changes.join(", ")}.`;
+  });
+}
+function itfAlertCheckpoint(db, env, { kind, key, time, token, lines, calendar }) {
+  if (!lines.length) return null;
+  const beginsAt = Date.parse(env.WTARG_ITF_ALERTS_FROM || "");
+  const live = time >= beginsAt;
+  const ready = calendar ? time : Math.ceil(time / (3 * MINUTE)) * 3 * MINUTE;
+  return db.prepare(`INSERT OR IGNORE INTO wta_snapshots(kind,scope,payload_json,fetched_at,expires_at)
+        SELECT ?,?,?,?,? WHERE EXISTS(SELECT 1 FROM wta_snapshots WHERE kind=? AND scope=? AND fetched_at=?)
+        AND EXISTS(SELECT 1 FROM wta_refresh_state WHERE kind=? AND scope='global' AND lease_token=?)`).bind(
+    live ? PENDING : PREVIEW,
+    `${alertStamp(time)}/${key}`,
+    JSON.stringify({ lines }),
+    alertStamp(ready),
+    live ? null : time + 7 * ALERT_DAY,
+    kind,
+    key,
+    alertStamp(time),
+    kind,
+    token
+  );
+}
+function fromEnv(env) {
+  const {
+    WTARG_GMAIL_SENDER: from,
+    WTARG_ALERT_RECIPIENT: to,
+    WTARG_GMAIL_CLIENT_ID: client_id,
+    WTARG_GMAIL_CLIENT_SECRET: client_secret,
+    WTARG_GMAIL_REFRESH_TOKEN: refresh_token
+  } = env;
+  return emailAddress.test(from || "") && emailAddress.test(to || "") && client_id && client_secret && refresh_token ? { from, to, client_id, client_secret, refresh_token } : null;
+}
+function base64(value) {
+  let bytes3 = "";
+  for (const byte of new TextEncoder().encode(value)) bytes3 += String.fromCharCode(byte);
+  return btoa(bytes3);
+}
+async function gmailSend(config, lines, reference, fetcher) {
+  const { from, to, ...credentials } = config;
+  const token = await fetcher("https://oauth2.googleapis.com/token", {
+    method: "POST",
+    body: new URLSearchParams({ ...credentials, grant_type: "refresh_token" }),
+    redirect: "error",
+    signal: AbortSignal.timeout(1e4)
+  });
+  if (!token.ok) throw new Error(`Gmail authorization returned HTTP ${token.status}.`);
+  const { access_token } = await token.json();
+  if (typeof access_token !== "string" || !access_token) throw new Error("Gmail did not return an access token.");
+  const body = base64([...lines, "", "https://wtarg.com"].join("\r\n")).match(/.{1,76}/g).join("\r\n");
+  const mail = [
+    `From: WTARG <${from}>`,
+    `To: ${to}`,
+    "Subject: WTARG ITF update",
+    `Message-ID: <itf-alert-${reference.replace(/[^\w.-]/g, "-")}@wtarg.com>`,
+    "MIME-Version: 1.0",
+    "Content-Type: text/plain; charset=UTF-8",
+    "Content-Transfer-Encoding: base64",
+    "",
+    body
+  ];
+  const sent = await fetcher("https://gmail.googleapis.com/gmail/v1/users/me/messages/send", {
+    method: "POST",
+    headers: { Authorization: `Bearer ${access_token}`, "Content-Type": "application/json" },
+    body: JSON.stringify({ raw: base64(mail.join("\r\n")).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "") }),
+    redirect: "error",
+    signal: AbortSignal.timeout(1e4)
+  });
+  if (!sent.ok) throw new Error(`Gmail delivery returned HTTP ${sent.status}.`);
+  const { id } = await sent.json();
+  if (typeof id !== "string" || !id) throw new Error("Gmail did not confirm delivery acceptance.");
+  return id;
+}
+async function sendPendingItfAlerts(env, { now = Date.now(), fetcher = fetch } = {}) {
+  const db = env.ENTRY_LISTS_DB;
+  const config = fromEnv(env);
+  if (!db || !config) return;
+  const token = crypto.randomUUID();
+  const lease = await db.prepare(`INSERT INTO wta_refresh_state(kind,scope,lease_until,lease_token)
+        SELECT ?,'global',?,? WHERE EXISTS(SELECT 1 FROM wta_snapshots WHERE kind=? AND fetched_at<=?)
+        ON CONFLICT(kind,scope) DO UPDATE SET lease_until=excluded.lease_until,lease_token=excluded.lease_token
+        WHERE lease_until<=? AND next_refresh_at<=? RETURNING job_json`).bind(DELIVERY, now + 9e4, token, PENDING, alertStamp(now), now, now).first();
+  if (!lease) return;
+  const finish2 = (retry, error, success) => db.prepare(`UPDATE wta_refresh_state SET lease_token=NULL,lease_until=0,
+        next_refresh_at=?,error=?,last_success_at=coalesce(?,last_success_at),job_json=CASE WHEN ? THEN NULL ELSE job_json END,
+        job_expires_at=CASE WHEN ? THEN 0 ELSE job_expires_at END WHERE kind=? AND scope='global' AND lease_token=?`).bind(retry, error, success, !retry, !retry, DELIVERY, token);
+  try {
+    const retry = JSON.parse(lease.job_json || "null");
+    const { results } = retry ? await db.prepare(`SELECT scope,payload_json FROM wta_snapshots
+            WHERE kind=? AND scope IN (SELECT value FROM json_each(?)) ORDER BY scope`).bind(PENDING, lease.job_json).all() : await db.prepare(`SELECT scope,payload_json FROM wta_snapshots WHERE kind=? AND fetched_at<=?
+                ORDER BY scope LIMIT 12`).bind(PENDING, alertStamp(now)).all();
+    if (!results.length) {
+      await finish2(0, null, null).run();
+      return;
+    }
+    if (!retry) await db.prepare(`UPDATE wta_refresh_state SET job_json=?,job_expires_at=?
+            WHERE kind=? AND scope='global' AND lease_token=?`).bind(JSON.stringify(results.map((row) => row.scope)), now + 7 * ALERT_DAY, DELIVERY, token).run();
+    const lines = results.flatMap((row) => JSON.parse(row.payload_json).lines);
+    const gmailId = await gmailSend(config, lines, results[0].scope, fetcher);
+    await db.batch([
+      ...results.map((row) => db.prepare(`UPDATE wta_snapshots SET kind=?,payload_json=?,expires_at=?
+                WHERE kind=? AND scope=?`).bind(
+        SENT,
+        JSON.stringify({ lines: JSON.parse(row.payload_json).lines, gmailId }),
+        now + 7 * ALERT_DAY,
+        PENDING,
+        row.scope
+      )),
+      finish2(0, null, alertStamp(now))
+    ]);
+    return results.length;
+  } catch (error) {
+    const reason = /^Gmail (authorization|delivery) returned HTTP \d{3}\.$/.test(error.message) ? error.message : "Gmail delivery could not be confirmed.";
+    await finish2(now + 5 * MINUTE, reason, null).run();
+    console.warn(reason);
+  }
+}
+
 // tournament-strength.mjs
 var levels = /* @__PURE__ */ new Set(["WTA 125", "WTA 250", "WTA 500", "WTA 1000", "Grand Slam", "WTA Finals", "Finals"]);
 var decoder = new TextDecoder("utf-8", { fatal: true });
@@ -4672,10 +4830,10 @@ function normalizeItfCalendarPage(page, job) {
 }
 function calendarChanges(previous, current, day6) {
   const changes = (previous?.changes || []).filter((group) => group.date >= addDays(day6, -2) && group.date <= day6);
-  if (!previous) return changes;
+  const records = [];
+  if (!previous) return { changes, records };
   const before = new Map(previous.items.map((event) => [event.key, event]));
   const after = new Map(current.items.map((event) => [event.key, event]));
-  const records = [];
   for (const [key, event] of before) {
     const newer = after.get(key);
     if (event.cancelled || event.endDate < day6) continue;
@@ -4695,7 +4853,7 @@ function calendarChanges(previous, current, day6) {
     if (existing) existing.changes.push(...records);
     else changes.push({ date: day6, changes: records });
   }
-  return changes;
+  return { changes, records };
 }
 var mainCodes = /* @__PURE__ */ new Set(["MDA", "DA", "CA", "JR", "JA", "JE", "SE", "WC"]);
 var months = "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split(" ");
@@ -4886,10 +5044,11 @@ async function snapshot(db, kind, key = "global") {
   const value = await db.prepare("SELECT payload_json FROM wta_snapshots WHERE kind=? AND scope=?").bind(kind, key).first("payload_json");
   return value ? JSON.parse(value) : null;
 }
-function upsert(db, kind, key, payload, now, expires = null) {
-  return db.prepare(`INSERT INTO wta_snapshots(kind,scope,payload_json,fetched_at,expires_at) VALUES (?,?,?,?,?)
+function upsert(db, kind, key, payload, now, expires, token) {
+  return db.prepare(`INSERT INTO wta_snapshots(kind,scope,payload_json,fetched_at,expires_at)
+        SELECT ?,?,?,?,? WHERE EXISTS(SELECT 1 FROM wta_refresh_state WHERE kind=? AND scope='global' AND lease_token=?)
         ON CONFLICT(kind,scope) DO UPDATE SET payload_json=excluded.payload_json,fetched_at=excluded.fetched_at,expires_at=excluded.expires_at
-        WHERE wta_snapshots.fetched_at<excluded.fetched_at`).bind(kind, key, JSON.stringify(payload), iso3(now), expires);
+        WHERE wta_snapshots.fetched_at<excluded.fetched_at`).bind(kind, key, JSON.stringify(payload), iso3(now), expires, kind, token);
 }
 var CALENDAR_BROWSER_SCRIPT = String.raw`async ({ page }, path) => {
     await page.goto("https://www.world.tennis/en/tournament-calendar/womens-world-tennis-tour-calendar/",
@@ -4953,15 +5112,13 @@ async function advanceCalendar(db, fetcher, job, slot, now, env, attempts) {
   const next = normalizeItfCalendarPage(page, state);
   if (next.offset !== next.total) return { job: next };
   const previous = await snapshot(db, ITF_LIVE_CALENDAR);
-  const data = {
-    schema_version: 1,
-    fetched_at: iso3(now),
-    from: next.from,
-    to: next.to,
-    items: next.items,
-    changes: calendarChanges(previous, next, slot.day)
+  const { changes, records } = calendarChanges(previous, next, slot.day);
+  return {
+    key: "global",
+    expires: null,
+    alerts: itfCalendarAlertLines(records),
+    data: { schema_version: 1, fetched_at: iso3(now), from: next.from, to: next.to, items: next.items, changes }
   };
-  return { publish: upsert(db, ITF_LIVE_CALENDAR, "global", data, now), growth: storageCharge(payloadBytes(data)) };
 }
 async function acceptanceQueue(db, slot) {
   const upcoming = (await snapshot(db, ITF_LIVE_CALENDAR))?.items;
@@ -4989,7 +5146,8 @@ async function advanceEntries(db, fetcher, job, slot, now, env, attempts) {
   const parameters = { tournamentKey: event.key, circuitCode: "WT" };
   try {
     const data = retryInBrowser && env.ITF_BROWSER ? await browserTournamentData(env.ITF_BROWSER, "GetAcceptanceList", parameters, now, attempts) : await providerJson(db, fetcher, now, "GetAcceptanceList", parameters);
-    const accepted = normalizeItfAcceptance(data, event, await snapshot(db, ITF_LIVE_ENTRIES, event.key), slot.day);
+    const previous = await snapshot(db, ITF_LIVE_ENTRIES, event.key);
+    const accepted = normalizeItfAcceptance(data, event, previous, slot.day);
     const entryWeek = missingEntryRankingWeek(accepted);
     const [week, deadline] = await Promise.all([
       readSeedingWeek(env, monday(event.startDate), slot.day).catch(() => null),
@@ -5013,8 +5171,10 @@ async function advanceEntries(db, fetcher, job, slot, now, env, attempts) {
     }
     return {
       job: remaining.length ? remaining : null,
-      growth: storageCharge(payloadBytes(accepted)),
-      publish: upsert(db, ITF_LIVE_ENTRIES, event.key, accepted, now, Date.parse(event.endDate) + 2 * DAY9)
+      key: event.key,
+      data: accepted,
+      alerts: itfEntryAlertLines(previous, accepted),
+      expires: Date.parse(event.endDate) + 2 * DAY9
     };
   } catch (error) {
     const reason = attempts.at(-1)?.reason;
@@ -5056,7 +5216,7 @@ async function scheduledItfCalendarEntries(env, {
   let result;
   try {
     result = await (calendarSlot ? advanceCalendar : advanceEntries)(db, fetcher, job, slot, now, env, attempts);
-    if (result.publish) await requireWtargStorage(db, env, result.growth);
+    if (result.data) await requireWtargStorage(db, env, storageCharge(payloadBytes(result.data)) + (result.alerts.length ? storageCharge(payloadBytes({ lines: result.alerts })) : 0));
   } catch (error) {
     const year = Number(slot.day.slice(0, 4));
     result = {
@@ -5071,12 +5231,25 @@ async function scheduledItfCalendarEntries(env, {
     JSON.stringify({ slot: slot.id, queue: result.job || null }),
     now + HOUR4,
     result.retry || 0,
-    result.publish ? iso3(now) : null,
+    result.data ? iso3(now) : null,
     result.error || null,
     kind,
     token
   );
-  await db.batch(result.publish ? [result.publish, finish2] : [finish2]);
+  const statements = [];
+  if (result.data) {
+    statements.push(upsert(db, kind, result.key, result.data, now, result.expires, token));
+    const alert = itfAlertCheckpoint(db, env, {
+      kind,
+      key: result.key,
+      time: now,
+      token,
+      lines: result.alerts,
+      calendar: Boolean(calendarSlot)
+    });
+    if (alert) statements.push(alert);
+  }
+  await db.batch([...statements, finish2]);
   return reservation.not_before;
 }
 async function itfCalendarEntriesResponse(request, env, headers) {
@@ -8219,6 +8392,9 @@ var worker_source_default = {
     }));
     ctx.waitUntil(scheduledBjkcSource(env).catch(() => {
       console.warn("The BJK Cup source could not advance its seasonal job.");
+    }));
+    ctx.waitUntil(sendPendingItfAlerts(env).catch(() => {
+      console.warn("The ITF alert delivery job could not advance.");
     }));
   }
 };

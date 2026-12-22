@@ -1,4 +1,5 @@
 import { addDays, monday } from "./entry-utils.mjs";
+import { itfAlertCheckpoint, itfCalendarAlertLines, itfEntryAlertLines } from "./itf-alerts.mjs";
 import { ITF_LIVE_CALENDAR as CALENDAR, reserveItf } from "./itf-draw-source.mjs";
 import { strengthNameKey } from "./tournament-strength.mjs";
 import { payloadBytes, requireWtargStorage, storageCharge } from "./wtarg-storage.mjs";
@@ -69,10 +70,10 @@ export function normalizeItfCalendarPage(page, job) {
 
 function calendarChanges(previous, current, day) {
     const changes = (previous?.changes || []).filter(group => group.date >= addDays(day, -2) && group.date <= day);
-    if (!previous) return changes;
+    const records = [];
+    if (!previous) return { changes, records };
     const before = new Map(previous.items.map(event => [event.key, event]));
     const after = new Map(current.items.map(event => [event.key, event]));
-    const records = [];
     for (const [key, event] of before) {
         const newer = after.get(key);
         if (event.cancelled || event.endDate < day) continue;
@@ -93,7 +94,7 @@ function calendarChanges(previous, current, day) {
         if (existing) existing.changes.push(...records);
         else changes.push({ date: day, changes: records });
     }
-    return changes;
+    return { changes, records };
 }
 
 const mainCodes = new Set(["MDA", "DA", "CA", "JR", "JA", "JE", "SE", "WC"]);
@@ -267,10 +268,11 @@ async function snapshot(db, kind, key = "global") {
     return value ? JSON.parse(value) : null;
 }
 
-function upsert(db, kind, key, payload, now, expires = null) {
-    return db.prepare(`INSERT INTO wta_snapshots(kind,scope,payload_json,fetched_at,expires_at) VALUES (?,?,?,?,?)
+function upsert(db, kind, key, payload, now, expires, token) {
+    return db.prepare(`INSERT INTO wta_snapshots(kind,scope,payload_json,fetched_at,expires_at)
+        SELECT ?,?,?,?,? WHERE EXISTS(SELECT 1 FROM wta_refresh_state WHERE kind=? AND scope='global' AND lease_token=?)
         ON CONFLICT(kind,scope) DO UPDATE SET payload_json=excluded.payload_json,fetched_at=excluded.fetched_at,expires_at=excluded.expires_at
-        WHERE wta_snapshots.fetched_at<excluded.fetched_at`).bind(kind, key, JSON.stringify(payload), iso(now), expires);
+        WHERE wta_snapshots.fetched_at<excluded.fetched_at`).bind(kind, key, JSON.stringify(payload), iso(now), expires, kind, token);
 }
 
 const CALENDAR_BROWSER_SCRIPT = String.raw`async ({ page }, path) => {
@@ -320,9 +322,9 @@ async function advanceCalendar(db, fetcher, job, slot, now, env, attempts) {
     const next = normalizeItfCalendarPage(page, state);
     if (next.offset !== next.total) return { job: next };
     const previous = await snapshot(db, CALENDAR);
-    const data = { schema_version: 1, fetched_at: iso(now), from: next.from, to: next.to, items: next.items,
-        changes: calendarChanges(previous, next, slot.day) };
-    return { publish: upsert(db, CALENDAR, "global", data, now), growth: storageCharge(payloadBytes(data)) };
+    const { changes, records } = calendarChanges(previous, next, slot.day);
+    return { key: "global", expires: null, alerts: itfCalendarAlertLines(records),
+        data: { schema_version: 1, fetched_at: iso(now), from: next.from, to: next.to, items: next.items, changes } };
 }
 
 async function acceptanceQueue(db, slot) {
@@ -357,7 +359,8 @@ async function advanceEntries(db, fetcher, job, slot, now, env, attempts) {
         const data = retryInBrowser && env.ITF_BROWSER
             ? await browserTournamentData(env.ITF_BROWSER, "GetAcceptanceList", parameters, now, attempts)
             : await providerJson(db, fetcher, now, "GetAcceptanceList", parameters);
-        const accepted = normalizeItfAcceptance(data, event, await snapshot(db, ITF_LIVE_ENTRIES, event.key), slot.day);
+        const previous = await snapshot(db, ITF_LIVE_ENTRIES, event.key);
+        const accepted = normalizeItfAcceptance(data, event, previous, slot.day);
         const entryWeek = missingEntryRankingWeek(accepted);
         const [week, deadline] = await Promise.all([
             readSeedingWeek(env, monday(event.startDate), slot.day).catch(() => null),
@@ -379,8 +382,8 @@ async function advanceEntries(db, fetcher, job, slot, now, env, attempts) {
                 projectSeeds(main, main.length <= 24 ? 8 : 16);
             }
         }
-        return { job: remaining.length ? remaining : null, growth: storageCharge(payloadBytes(accepted)),
-            publish: upsert(db, ITF_LIVE_ENTRIES, event.key, accepted, now, Date.parse(event.endDate) + 2 * DAY) };
+        return { job: remaining.length ? remaining : null, key: event.key, data: accepted,
+            alerts: itfEntryAlertLines(previous, accepted), expires: Date.parse(event.endDate) + 2 * DAY };
     } catch (error) {
         const reason = attempts.at(-1)?.reason;
         if (!retryInBrowser && env.ITF_BROWSER && error.retryInBrowser && (!reason || reason === "unexpected_html")) {
@@ -420,7 +423,8 @@ export async function scheduledItfCalendarEntries(env, {
     let result;
     try {
         result = await (calendarSlot ? advanceCalendar : advanceEntries)(db, fetcher, job, slot, now, env, attempts);
-        if (result.publish) await requireWtargStorage(db, env, result.growth);
+        if (result.data) await requireWtargStorage(db, env, storageCharge(payloadBytes(result.data)) +
+            (result.alerts.length ? storageCharge(payloadBytes({ lines: result.alerts })) : 0));
     } catch (error) {
         // Keep the accepted snapshot after interrupted or blocked calendar pagination.
         const year = Number(slot.day.slice(0, 4));
@@ -432,8 +436,15 @@ export async function scheduledItfCalendarEntries(env, {
         last_success_at=coalesce(?,last_success_at),
         lease_token=NULL,lease_until=0,error=? WHERE kind=? AND scope='global' AND lease_token=?`)
         .bind(JSON.stringify({ slot: slot.id, queue: result.job || null }), now + HOUR, result.retry || 0,
-            result.publish ? iso(now) : null, result.error || null, kind, token);
-    await db.batch(result.publish ? [result.publish, finish] : [finish]);
+            result.data ? iso(now) : null, result.error || null, kind, token);
+    const statements = [];
+    if (result.data) {
+        statements.push(upsert(db, kind, result.key, result.data, now, result.expires, token));
+        const alert = itfAlertCheckpoint(db, env, { kind, key: result.key, time: now, token,
+            lines: result.alerts, calendar: Boolean(calendarSlot) });
+        if (alert) statements.push(alert);
+    }
+    await db.batch([...statements, finish]);
     return reservation.not_before;
 }
 
