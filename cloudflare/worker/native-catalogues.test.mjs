@@ -27,10 +27,10 @@ const acceptance = (withdrawn = "04 Nov 2026") => Response.json([{ playerTypeDes
     { entryClassificationCode: "W", entries: [entry("1", player(801, "Uno", "ITA"), `Withdrawal ${withdrawn}`)] },
 ] }]);
 
-async function setup(t, script) {
+async function setup(t, script, options = {}) {
     const mf = new Miniflare({ modules: true, script: script || "export default {fetch() {return new Response('local')}}",
         compatibilityDate: "2026-07-30", d1Databases: { ENTRY_LISTS_DB: "native-catalogues" },
-        bindings: { WTARG_WTA_DRAW_SOURCE_ENABLED: "true" } });
+        bindings: { WTARG_WTA_DRAW_SOURCE_ENABLED: "true" }, ...options });
     t.after(() => mf.dispose());
     const db = await mf.getD1Database("ENTRY_LISTS_DB");
     for (const name of ["shared-schema.sql", "../schema.sql"]) {
@@ -234,7 +234,7 @@ test("verified ITF cancellations and Argentine withdrawals are batched and retri
     const messages = [];
     const fetcher = async (url, options) => {
         if (url === "https://oauth2.googleapis.com/token") {
-            assert.equal(options.body.get("grant_type"), "refresh_token");
+            assert.equal(new URLSearchParams(options.body).get("grant_type"), "refresh_token");
             return Response.json({ access_token: "access" });
         }
         assert.equal(url, "https://gmail.googleapis.com/gmail/v1/users/me/messages/send");
@@ -257,6 +257,43 @@ test("verified ITF cancellations and Argentine withdrawals are batched and retri
     assert.match(Buffer.from(body, "base64").toString(), /Ana Muñoz withdrew/);
     assert.deepEqual((await alerts()).results.map(row => row.kind),
         ["wtarg:itf_alert_preview", "wtarg:itf_alert_sent", "wtarg:itf_alert_sent"]);
+});
+
+test("the Worker runtime makes Gmail token and delivery requests with its bound fetch", async t => {
+    const bundle = await build({ stdin: { resolveDir: import.meta.dirname, contents: `
+        import { sendPendingItfAlerts } from './itf-alerts.mjs';
+        export default { async fetch(request, env) { return Response.json((await sendPendingItfAlerts(env)) ?? 0); } };
+    ` }, bundle: true, format: "esm", write: false });
+    const requests = [];
+    const { mf, db } = await setup(t, bundle.outputFiles[0].text, {
+        bindings: { WTARG_GMAIL_SENDER: "sender@example.test", WTARG_ALERT_RECIPIENT: "alerts@example.test",
+            WTARG_GMAIL_CLIENT_ID: "client", WTARG_GMAIL_CLIENT_SECRET: "client-secret", WTARG_GMAIL_REFRESH_TOKEN: "refresh" },
+        async outboundService(request) {
+            requests.push(request.url);
+            if (request.url === "https://oauth2.googleapis.com/token") {
+                assert.equal(request.headers.get("content-type"), "application/x-www-form-urlencoded");
+                assert.equal(new URLSearchParams(await request.text()).get("grant_type"), "refresh_token");
+                return Response.json({ access_token: "access" });
+            }
+            assert.equal(request.headers.get("authorization"), "Bearer access");
+            if (requests.length === 2) {
+                return Response.json({ error: { details: [{ reason: "SERVICE_DISABLED" }] } }, { status: 403 });
+            }
+            return Response.json({ id: "gmail-accepted" });
+        },
+    });
+    await db.prepare(`INSERT INTO wta_snapshots(kind,scope,payload_json,fetched_at)
+        VALUES('wtarg:itf_alert_pending','test',?,?)`).bind(JSON.stringify({ lines: ["Delivery test"] }),
+        "2026-01-01T00:00:00.000Z").run();
+    const rejected = await mf.dispatchFetch("https://fixture.example/");
+    assert.equal(await rejected.json(), 0);
+    const error = await db.prepare("SELECT error FROM wta_refresh_state WHERE kind='wtarg:itf_alert_delivery'").first("error");
+    assert.equal(error, "Gmail delivery could not proceed because the Gmail API is disabled.");
+    await db.prepare("UPDATE wta_refresh_state SET next_refresh_at=0 WHERE kind='wtarg:itf_alert_delivery'").run();
+    const response = await mf.dispatchFetch("https://fixture.example/");
+    assert.equal(await response.json(), 1);
+    const calls = ["https://oauth2.googleapis.com/token", "https://gmail.googleapis.com/gmail/v1/users/me/messages/send"];
+    assert.deepEqual(requests, [...calls, ...calls]);
 });
 
 test("the Browser Run calendar survives cleanup and checks three Madrid morning slots", async t => {

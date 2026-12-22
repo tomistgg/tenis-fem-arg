@@ -4460,6 +4460,8 @@ var SENT = "wtarg:itf_alert_sent";
 var DELIVERY = "wtarg:itf_alert_delivery";
 var alertStamp = (now) => new Date(now).toISOString();
 var emailAddress = /^[^<>\s@,;]+@[^<>\s@,;]+\.[^<>\s@,;]+$/;
+var GmailAlertError = class extends Error {
+};
 function itfEntryAlertLines(previous, current) {
   const label = `${current.name} (${current.startDate})`;
   const lines = [];
@@ -4529,17 +4531,37 @@ function base64(value) {
   for (const byte of new TextEncoder().encode(value)) bytes3 += String.fromCharCode(byte);
   return btoa(bytes3);
 }
+async function gmailJson(fetcher, operation, url, options) {
+  let response;
+  try {
+    response = await fetcher(url, { ...options, method: "POST", redirect: "manual", signal: AbortSignal.timeout(1e4) });
+  } catch (error) {
+    const reason = error.name === "TimeoutError" || error.name === "AbortError" ? "timed out" : "could not reach Google";
+    throw new GmailAlertError(`Gmail ${operation} ${reason}.`);
+  }
+  if (!response.ok) {
+    if (operation === "delivery" && response.status === 403) {
+      const body = await response.json().catch(() => null);
+      const reasons = [...body?.error?.details || [], ...body?.error?.errors || []];
+      if (reasons.some(({ reason }) => reason === "SERVICE_DISABLED" || reason === "accessNotConfigured")) {
+        throw new GmailAlertError("Gmail delivery could not proceed because the Gmail API is disabled.");
+      }
+    }
+    throw new GmailAlertError(`Gmail ${operation} returned HTTP ${response.status}.`);
+  }
+  try {
+    return await response.json();
+  } catch {
+    throw new GmailAlertError(`Gmail ${operation} returned invalid JSON.`);
+  }
+}
 async function gmailSend(config, lines, reference, fetcher) {
   const { from, to, ...credentials } = config;
-  const token = await fetcher("https://oauth2.googleapis.com/token", {
-    method: "POST",
-    body: new URLSearchParams({ ...credentials, grant_type: "refresh_token" }),
-    redirect: "error",
-    signal: AbortSignal.timeout(1e4)
+  const { access_token } = await gmailJson(fetcher, "authorization", "https://oauth2.googleapis.com/token", {
+    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({ ...credentials, grant_type: "refresh_token" }).toString()
   });
-  if (!token.ok) throw new Error(`Gmail authorization returned HTTP ${token.status}.`);
-  const { access_token } = await token.json();
-  if (typeof access_token !== "string" || !access_token) throw new Error("Gmail did not return an access token.");
+  if (typeof access_token !== "string" || !access_token) throw new GmailAlertError("Gmail authorization did not return an access token.");
   const body = base64([...lines, "", "https://wtarg.com"].join("\r\n")).match(/.{1,76}/g).join("\r\n");
   const mail = [
     `From: WTARG <${from}>`,
@@ -4552,19 +4574,14 @@ async function gmailSend(config, lines, reference, fetcher) {
     "",
     body
   ];
-  const sent = await fetcher("https://gmail.googleapis.com/gmail/v1/users/me/messages/send", {
-    method: "POST",
+  const { id } = await gmailJson(fetcher, "delivery", "https://gmail.googleapis.com/gmail/v1/users/me/messages/send", {
     headers: { Authorization: `Bearer ${access_token}`, "Content-Type": "application/json" },
-    body: JSON.stringify({ raw: base64(mail.join("\r\n")).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "") }),
-    redirect: "error",
-    signal: AbortSignal.timeout(1e4)
+    body: JSON.stringify({ raw: base64(mail.join("\r\n")).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "") })
   });
-  if (!sent.ok) throw new Error(`Gmail delivery returned HTTP ${sent.status}.`);
-  const { id } = await sent.json();
-  if (typeof id !== "string" || !id) throw new Error("Gmail did not confirm delivery acceptance.");
+  if (typeof id !== "string" || !id) throw new GmailAlertError("Gmail delivery did not return a message ID.");
   return id;
 }
-async function sendPendingItfAlerts(env, { now = Date.now(), fetcher = fetch } = {}) {
+async function sendPendingItfAlerts(env, { now = Date.now(), fetcher = (url, options) => fetch(url, options) } = {}) {
   const db = env.ENTRY_LISTS_DB;
   const config = fromEnv(env);
   if (!db || !config) return;
@@ -4577,6 +4594,7 @@ async function sendPendingItfAlerts(env, { now = Date.now(), fetcher = fetch } =
   const finish2 = (retry, error, success) => db.prepare(`UPDATE wta_refresh_state SET lease_token=NULL,lease_until=0,
         next_refresh_at=?,error=?,last_success_at=coalesce(?,last_success_at),job_json=CASE WHEN ? THEN NULL ELSE job_json END,
         job_expires_at=CASE WHEN ? THEN 0 ELSE job_expires_at END WHERE kind=? AND scope='global' AND lease_token=?`).bind(retry, error, success, !retry, !retry, DELIVERY, token);
+  let accepted = false;
   try {
     const retry = JSON.parse(lease.job_json || "null");
     const { results } = retry ? await db.prepare(`SELECT scope,payload_json FROM wta_snapshots
@@ -4590,6 +4608,7 @@ async function sendPendingItfAlerts(env, { now = Date.now(), fetcher = fetch } =
             WHERE kind=? AND scope='global' AND lease_token=?`).bind(JSON.stringify(results.map((row) => row.scope)), now + 7 * ALERT_DAY, DELIVERY, token).run();
     const lines = results.flatMap((row) => JSON.parse(row.payload_json).lines);
     const gmailId = await gmailSend(config, lines, results[0].scope, fetcher);
+    accepted = true;
     await db.batch([
       ...results.map((row) => db.prepare(`UPDATE wta_snapshots SET kind=?,payload_json=?,expires_at=?
                 WHERE kind=? AND scope=?`).bind(
@@ -4603,7 +4622,7 @@ async function sendPendingItfAlerts(env, { now = Date.now(), fetcher = fetch } =
     ]);
     return results.length;
   } catch (error) {
-    const reason = /^Gmail (authorization|delivery) returned HTTP \d{3}\.$/.test(error.message) ? error.message : "Gmail delivery could not be confirmed.";
+    const reason = accepted ? "Gmail accepted the alert, but D1 could not save its receipt." : error instanceof GmailAlertError ? error.message : "The saved ITF alert batch could not be sent.";
     await finish2(now + 5 * MINUTE, reason, null).run();
     console.warn(reason);
   }
