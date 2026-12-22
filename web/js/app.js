@@ -323,7 +323,10 @@
                     if (shown) updateEntryList();
                     else shown = renderSelection(false);
                 });
-                await Promise.allSettled([...refreshLists, refreshDraws]);
+                const refreshSeeds = refreshManualEntrySeeds().then(changed => {
+                    if (changed && shown && stillViewing()) updateEntryList();
+                });
+                await Promise.allSettled([...refreshLists, refreshDraws, refreshSeeds]);
                 if (!stillViewing()) return;
                 if (!shown && !renderSelection(true)) setEntryListState('empty');
                 void fillEntryMenuSurfaces();
@@ -2632,6 +2635,78 @@
                         }))),
                 }]));
 
+            function applyManualEntrySeeds(list, rankings) {
+                const nameKey = name => normalizeSearchText(getDisplayName(name)).replace(/[^\p{L}\p{N}]/gu, '');
+                const byName = new Map();
+                for (const row of rankings) {
+                    if (!Number.isInteger(row.r) || row.r < 1) continue;
+                    const key = nameKey(row.n);
+                    if (!byName.has(key)) byName.set(key, []);
+                    byName.get(key).push(row);
+                }
+                const candidates = list.players.flatMap(player => {
+                    const matches = byName.get(nameKey(player.name)) || [];
+                    const sameCountry = matches.length > 1 ? matches.filter(row => row.c === player.country) : matches;
+                    return sameCountry.length === 1 ? [{player, rank: sameCountry[0].r}] : [];
+                });
+                const seeds = new Map();
+                for (const type of ['MAIN', 'QUAL']) {
+                    candidates.filter(({player}) => player.type === type)
+                        .sort((a, b) => a.rank - b.rank || a.player.name.localeCompare(b.player.name))
+                        .slice(0, 32).forEach(({player}, index) => seeds.set(player, index + 1));
+                }
+                let changed = false;
+                for (const player of list.players) {
+                    const seed = seeds.get(player);
+                    if (player.seed !== seed) changed = true;
+                    player.seed = seed;
+                }
+                return changed;
+            }
+
+            async function refreshManualEntrySeeds(today = madridToday.format(new Date())) {
+                const lists = [...manualEntryLists.values()].filter(list => list.level === 'Grand Slam' &&
+                    list.endDate >= today);
+                let current;
+                const currentRanking = async () => {
+                    const snapshot = await window.readSharedWtaSnapshot?.('rankings');
+                    if (snapshot?.date >= (_rankingsLatestDate || '') && snapshot.date <= today) {
+                        const players = rankingPlayers(snapshot);
+                        if (players) return {date: snapshot.date, players};
+                    }
+                    const date = _rankingsLatestDate;
+                    const bundle = date && await _loadRankingDataForDate(date).catch(() => null);
+                    return {date, players: bundle?.[date]};
+                };
+                const changed = await Promise.all(lists.map(async list => {
+                    const monday = new Date(`${list.week}T00:00:00Z`);
+                    monday.setUTCDate(monday.getUTCDate() - 7);
+                    const target = monday.toISOString().slice(0, 10);
+                    let date = target;
+                    let players;
+                    if (target <= today) {
+                        const snapshot = await window.readSharedWtaSnapshot?.(target);
+                        if (snapshot?.date === target) players = rankingPlayers(snapshot);
+                        const [year, month, day] = target.split('-').map(Number);
+                        if (!players?.length && _rankingsDatesIndex[year]?.[month]?.includes(day)) {
+                            const bundle = await _loadRankingDataForDate(target).catch(() => null);
+                            players = bundle?.[target];
+                        }
+                    }
+                    if (!players?.length) {
+                        if (list.seedRankingDate === target) return false;
+                        ({date, players} = await (current ||= currentRanking()));
+                        if (date !== target && (list.seedRankingDate === target || date < (list.seedRankingDate || ''))) {
+                            return false;
+                        }
+                    }
+                    if (!players?.length) return false;
+                    list.seedRankingDate = date;
+                    return applyManualEntrySeeds(list, players);
+                }));
+                return changed.some(Boolean);
+            }
+
             function entryPlayers(key) {
                 const players = _liveItfEntries.get(key)?.players || _sharedEntryPlayers.get(key) ||
                     window.WTARG_DATA.tournaments?.[key] || tournamentData[key];
@@ -2879,16 +2954,17 @@
                     Date.now() - _sharedViewCheckedAt < 300000) return;
                 _sharedViewCheckedAt = Date.now();
                 const resources = tab === 'entrylists' ? ['entries', 'itfEntries'] : ['rankings', 'rankingWeeks'];
-                const [snapshot, other, draws] = await Promise.all([
+                const [snapshot, other, draws, seedsChanged] = await Promise.all([
                     ...resources.map(resource => window.readSharedWtaSnapshot?.(resource)),
                     tab === 'entrylists' ? window.readLiveDrawCatalogue?.('wta') : null,
+                    tab === 'entrylists' ? refreshManualEntrySeeds() : false,
                 ]);
                 if (_currentTabName !== tab) return;
                 if (tab === 'entrylists') {
                     const drawsChanged = hidePublishedWtaEntries(draws);
                     const wtaChanged = snapshot && applySharedWtaEntries(snapshot);
                     const itfChanged = other && applySharedItfEntries(other);
-                    if (drawsChanged || wtaChanged || itfChanged) updateEntryList();
+                    if (drawsChanged || wtaChanged || itfChanged || seedsChanged) updateEntryList();
                     await fillEntryMenuSurfaces();
                 } else {
                     addRankingWeeks(other);
