@@ -1575,6 +1575,14 @@ def process_tournaments(
                         else:
                             last_day = state_entry.get("last_fetched_date") or ""
                             poll_due = worker_day >= last_day and version > last_version
+                        if poll_due and list_available:
+                            # A published draw freezes the roster, but already observed withdrawals still count.
+                            observed_date = worker_day
+                            worker_withdrawals = worker_model["withdrawals"]
+                            state_entry = acceptance_state.setdefault(store_key, {})
+                            if version != last_version:
+                                state_entry["last_worker_fetch"] = version
+                                acceptance_state_dirty = True
                 elif use_saved_itf_entries:
                     poll_due = False
                 elif cloudflare_collection or scheduled_itf_entry_hour is not None:
@@ -1609,7 +1617,6 @@ def process_tournaments(
                     tourney_players_list = list(cached_players)
                 else:
                     if worker_model is not None:
-                        observed_date = worker_day
                         profile_urls = {
                             p.get("player_id"): p["profile_url"] for p in cached_players if p.get("profile_url")
                         }
@@ -1619,7 +1626,6 @@ def process_tournaments(
                                 if profile_url := profile_urls.get(player.get("player_id")):
                                     accepted["profile_url"] = profile_url
                                 fresh_players.append(accepted)
-                        worker_withdrawals = worker_model["withdrawals"]
                     else:
                         itf_entries = get_itf_players(key, driver, has_saved_list=bool(cached_players))
                         try:
@@ -1631,10 +1637,10 @@ def process_tournaments(
                         fresh_itf_entry_lists[key] = copy.deepcopy(fresh_players)
                     # Record attempts so each daily polling window runs once, even without changes.
                     state_entry = acceptance_state.setdefault(store_key, {})
-                    if worker_model is not None:
-                        state_entry["last_worker_fetch"] = fetched_at.isoformat()
-                        acceptance_state_dirty = True
-                    elif itf_poll_slot and state_entry.get("last_cloudflare_poll_slot") != itf_poll_slot:
+                    if (
+                        worker_model is None and itf_poll_slot
+                        and state_entry.get("last_cloudflare_poll_slot") != itf_poll_slot
+                    ):
                         state_entry["last_cloudflare_poll_slot"] = itf_poll_slot
                         acceptance_state_dirty = True
                     if state_entry.get("last_fetched_date") != observed_date:

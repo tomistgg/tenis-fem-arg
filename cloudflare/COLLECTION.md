@@ -123,6 +123,30 @@ and seeding. An unavailable or unchanged Worker observation keeps the existing n
 An unexpected HTML response gets one Browser Run retry after the shared cooldown. Explicit HTTP 403
 and 429 responses use the existing backoff.
 
+### ITF calendar and entry-list emails
+
+When a verified Worker snapshot is saved, D1 also records calendar additions, changes and
+cancellations, new entry lists, and newly dated Argentine withdrawals. With delivery off, the
+private `wtarg:itf_alert_preview` rows retain the proposed emails for seven days. The production
+Worker can send calendar alerts on the next minute tick and groups entry-list changes into
+three-minute windows. Failed batches stay queued for retry.
+
+To connect the Gmail account that sends the existing WTARG update, enable Gmail API and authorize a
+Desktop OAuth client with `https://www.googleapis.com/auth/gmail.send` and offline access.
+For ongoing delivery, use a client whose refresh token can outlast the external Testing project's
+seven-day limit. Store the client ID, secret and refresh token as `WTARG_GMAIL_CLIENT_ID`,
+`WTARG_GMAIL_CLIENT_SECRET` and `WTARG_GMAIL_REFRESH_TOKEN`. Store the addresses as
+`WTARG_GMAIL_SENDER` and `WTARG_ALERT_RECIPIENT`. Set those values as Worker secrets.
+
+For a delivery test, insert a single `wtarg:itf_alert_pending` row with a unique test scope,
+`{"lines":["WTARG ITF email delivery test."]}` as `payload_json`, the current UTC ISO time with
+milliseconds as `fetched_at`, and `NULL` expiration. Check the recipient's inbox and the
+corresponding `wtarg:itf_alert_sent` row. Set `WTARG_ITF_ALERTS_FROM` to a UTC ISO cutoff to start
+sending alerts for newly saved observations. Preview rows from before the cutoff stay private.
+Compare live alerts and saved withdrawals with the existing GitHub reports before retiring the
+dedicated schedules. The full collector still imports those Worker snapshots into the accepted
+site release for the other jobs that use them.
+
 When the Worker enables the WTA draw source, the native collector reuses its verified saved brackets
 before requesting a PDF. Keep the PDF fallback until the live Worker matches qualifying and main
 draw coverage at the start of a tournament week. The separate `WTARG_WTA_HISTORY_MANAGED` binding
