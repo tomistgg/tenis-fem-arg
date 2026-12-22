@@ -548,9 +548,19 @@ def write_budget_lines(summary: dict) -> list[str]:
 def write_private_report(summary: dict) -> None:
     from execution_analysis import render_status_markdown, wtn_alert_lines
 
-    state = summary.get("run_status") or {"status": summary["status"], "finished_at": summary.get("finished_at")}
-    report = render_status_markdown(state, deployment_status="success" if summary.get("published") else "failure",
-                                    title="WTARG Cloudflare update report")
+    state = {**(summary.get("run_status") or {}), "status": summary["status"],
+             "finished_at": summary.get("finished_at")}
+    if summary.get("published"):
+        warnings = " with warnings" if summary["status"] == "degraded" else ""
+        publication = f"Published to Cloudflare{warnings}. The live site loads compatible data updates automatically."
+    elif summary.get("unchanged"):
+        publication = "The check finished with no changes to publish. The current data release stays active."
+    elif summary["status"] == "skipped":
+        publication = "The collector skipped this run. The current data release stays active."
+    else:
+        publication = "No new data release was published. The latest published data stays available."
+    update_result = ["## Data publication", "", publication]
+    report = render_status_markdown(state, title="WTARG Cloudflare data update", update_result=update_result)
     full_report = False
     work = Path(summary["work_dir"]) if summary.get("work_dir") else None
     if work and (work / "before").is_dir() and (work / "data").is_dir():
@@ -573,7 +583,7 @@ def write_private_report(summary: dict) -> None:
                     if any(points_audit.get(key) for key in ("differences", "deductions", "unlinked", "error")):
                         summary["notification_needed"] = True
             alerts["run_status"] = state
-            report = render_email_markdown(alerts)
+            report = render_email_markdown(alerts, update_result=update_result)
             full_report = True
             changed = fingerprints(work / "before") != fingerprints(work / "data")
             if changed and not report.rstrip().endswith("None detected."):
@@ -581,8 +591,7 @@ def write_private_report(summary: dict) -> None:
         except Exception:
             summary["report_warning"] = "The detailed private report could not be completed; run issues are retained."
             summary["notification_needed"] = True
-    lines = [report, "", "## Cloudflare data publication",
-             "- Accepted saved update." if summary.get("published") else "- No new data release was published."]
+    lines = [report, ""]
     if summary.get("error"):
         lines.append("- " + summary["error"])
     if not full_report:
