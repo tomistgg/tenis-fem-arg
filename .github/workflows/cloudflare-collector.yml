@@ -210,6 +210,7 @@ jobs:
 
           summary_path = Path(".run_state/cloudflare-latest.json")
           report_path = Path(".run_snapshot/cloudflare_email_report.md")
+          review_path = report_path.with_name("draw-player-review.html")
           pending_path = Path(".run_state/cloudflare-wtn-pending.json")
           recovery_path = Path(".run_state/cloudflare-recovery.json")
           recovery_required = os.environ.get("REPAIR_ITF_ENTRIES") != "website"
@@ -284,6 +285,8 @@ jobs:
           artifact.mkdir(parents=True, exist_ok=True)
           (artifact / "cloudflare-latest.json").write_bytes(summary_path.read_bytes())
           (artifact / "email_report.md").write_bytes(report_path.read_bytes())
+          if (summary.get("draw_aliases") or {}).get("unlinked") and review_path.is_file():
+              (artifact / review_path.name).write_bytes(review_path.read_bytes())
           if recovery_required and pending_path.exists():
               (artifact / "cloudflare-wtn-pending.json").write_bytes(pending_path.read_bytes())
           if recovery_required and not recovery_known:

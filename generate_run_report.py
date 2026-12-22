@@ -957,7 +957,7 @@ def _format_itf_empty_draw_status(draw_types):
 
 
 def _append_execution_summary(
-    lines, run_status, *, include_technical=True, include_wtn_alerts=True, include_update_result=True,
+    lines, run_status, *, include_technical=True, include_wtn_alerts=True, include_update_result=True, next_step=None,
 ):
     from execution_analysis import wtn_alert_lines
 
@@ -977,7 +977,7 @@ def _append_execution_summary(
     if include_wtn_alerts:
         lines.extend(wtn_alert_lines(run_status))
     lines.append("## What happens next")
-    lines.append(f"- **Next step:** {analysis['next_step']}")
+    lines.append(f"- **Next step:** {next_step or analysis['next_step']}")
     lines.append("")
 
     if not include_technical:
@@ -1070,6 +1070,19 @@ def _append_points_audit(lines, audit):
         lines.append("")
 
 
+def new_draw_player_lines(players, review_url):
+    if not players:
+        return []
+    lines = ["## New players to review", ""]
+    for player in players:
+        lines.append(f"- {player['name'] or 'Name missing'} · {player['country'] or 'Country missing'} · "
+                     f"{player['source'].upper()} {player['id']} · {player['draw']}")
+    if review_url:
+        lines.extend(["", f"Open [this run’s artifacts]({review_url}) and download the collector report. "
+                      "Open `draw-player-review.html` to review the players."])
+    return [*lines, ""]
+
+
 def render_email_markdown(report, *, update_result=None):
     from execution_analysis import wtn_alert_lines, wtn_profile_deferral_limit
 
@@ -1082,6 +1095,7 @@ def render_email_markdown(report, *, update_result=None):
 
     run_status = report.get("run_status") or {}
     status_name = effective_run_status(run_status)
+    new_draw_players = report.get("new_draw_players") or []
     deferred_wtn = [
         player
         for notice in run_status.get("notices") or []
@@ -1141,6 +1155,7 @@ def render_email_markdown(report, *, update_result=None):
             bool(report.get("points_warnings")),
             bool(report.get("player_identity_links")),
             bool(report.get("player_identity_review_candidates")),
+            bool(new_draw_players),
             status_name in {"failed", "partial", "degraded"},
         ]
     )
@@ -1148,7 +1163,10 @@ def render_email_markdown(report, *, update_result=None):
         lines.append("None detected.")
         return "\n".join(lines).rstrip() + "\n"
 
-    _append_execution_summary(lines, run_status, include_wtn_alerts=False, include_update_result=update_result is None)
+    next_step = "Review the new players listed below." if status_name == "success" and new_draw_players else None
+    _append_execution_summary(lines, run_status, include_wtn_alerts=False, include_update_result=update_result is None,
+                              next_step=next_step)
+    lines.extend(new_draw_player_lines(new_draw_players, report.get("draw_review_url")))
 
     if draw_update_warning:
         lines.append("## Tournament draws that may be out of date")

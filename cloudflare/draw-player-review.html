@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>WTARG player review</title>
+<style>
+  body { margin: 2rem auto; padding: 0 1rem; max-width: 62rem; font: 1rem/1.5 system-ui, sans-serif; color: #172433; }
+  input, select, button { font: inherit; margin: .25rem; }
+  .table { overflow-x: auto; }
+  table { width: 100%; border-collapse: collapse; }
+  th, td { padding: .6rem; border-bottom: 1px solid #d7dfe6; text-align: left; vertical-align: top; }
+  thead { background: #eaf0f4; }
+</style>
+<h1>WTARG player review</h1>
+<p>New players appear first. Share the downloaded decisions to apply your changes.</p>
+<label>Filter players <input id="filter" type="search"></label>
+<button id="download" type="button" disabled>Download decisions</button>
+<output id="count" aria-live="polite"></output>
+<div class="table">
+  <table>
+    <thead><tr><th>Player</th><th>Country</th><th>Tournament</th><th>Provider ID</th><th>Possible match</th></tr></thead>
+    <tbody id="players"></tbody>
+  </table>
+</div>
+<script type="application/json" id="rows">__DRAW_REVIEW_ROWS__</script>
+<script>
+  const rows = JSON.parse(document.getElementById('rows').textContent);
+  const body = document.getElementById('players');
+  const filter = document.getElementById('filter');
+  const download = document.getElementById('download');
+  const count = document.getElementById('count');
+  const decisions = new Map();
+  const storageKey = 'wtarg-draw-player-review-v1';
+  try {
+    for (const [key, decision] of JSON.parse(localStorage.getItem(storageKey) || '[]')) {
+      if (decision === 'accept' || decision === 'reject') decisions.set(key, decision);
+    }
+  } catch { /* Decisions can still be downloaded when browser storage is unavailable. */ }
+
+  function matchKey(player, candidate) {
+    return player.source === 'itf' ? `${player.id}:${candidate}` : `${candidate}:${player.id}`;
+  }
+
+  function addDecision(cell, player, candidate, other) {
+    const key = matchKey(player, candidate);
+    const label = document.createElement('label');
+    label.textContent = `${other} ${candidate} `;
+    const menu = document.createElement('select');
+    menu.dataset.match = key;
+    for (const option of ['Review', 'Accept', 'Reject']) menu.add(new Option(option, option.toLowerCase()));
+    menu.value = decisions.get(key) || 'review';
+    menu.addEventListener('change', () => {
+      if (menu.value === 'review') decisions.delete(key);
+      else decisions.set(key, menu.value);
+      for (const otherMenu of body.querySelectorAll('select')) {
+        if (otherMenu.dataset.match === key) otherMenu.value = menu.value;
+      }
+      try { localStorage.setItem(storageKey, JSON.stringify([...decisions])); } catch { /* Export remains available. */ }
+      download.disabled = !exportDecisions().length;
+    });
+    label.append(menu);
+    cell.append(label);
+  }
+
+  function exportDecisions() {
+    const pairs = new Set(rows.flatMap(player => (player.candidate_ids || []).map(id => matchKey(player, id))));
+    return Array.from(pairs).filter(pair => decisions.has(pair)).map(pair => {
+      const [itf_id, wta_id] = pair.split(':');
+      return {itf_id, wta_id, decision: decisions.get(pair)};
+    });
+  }
+
+  function render() {
+    const search = filter.value.trim().toLowerCase();
+    const shown = rows.filter(player => [player.name, player.country, player.draw, player.id, player.source,
+      ...(player.candidate_ids || [])].some(value => value.toLowerCase().includes(search)));
+    body.replaceChildren();
+    for (const player of shown) {
+      const row = body.insertRow();
+      const source = player.source.toUpperCase();
+      const values = [player.name + (player.new ? ' (new)' : ''), player.country || '—', player.draw,
+        `${source} ${player.id}`];
+      for (const value of values) row.insertCell().textContent = value;
+      const cell = row.insertCell();
+      const candidates = player.candidate_ids || [];
+      if (!candidates.length) cell.textContent = 'No match found';
+      for (const candidate of candidates) addDecision(cell, player, candidate, source === 'ITF' ? 'WTA' : 'ITF');
+    }
+    count.value = `${shown.length} of ${rows.length} players`;
+    download.disabled = !exportDecisions().length;
+  }
+
+  filter.addEventListener('input', render);
+  download.addEventListener('click', () => {
+    const link = document.createElement('a');
+    link.href = URL.createObjectURL(new Blob([JSON.stringify(exportDecisions(), null, 2)], {type: 'application/json'}));
+    link.download = 'wtarg-player-decisions.json';
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 0);
+  });
+  render();
+</script>
+</html>
