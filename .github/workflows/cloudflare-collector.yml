@@ -8,14 +8,6 @@ on:
       timezone: "Europe/Madrid"
     - cron: "45 * * * *"
       timezone: "Europe/Madrid"
-    - cron: "0 6 * * *"
-      timezone: "Europe/Madrid"
-    - cron: "0 8 * * *"
-      timezone: "Europe/Madrid"
-    - cron: "0 10 * * *"
-      timezone: "Europe/Madrid"
-    - cron: "0 7,19 * * *"
-      timezone: "Europe/Madrid"
     - cron: "0 2 * * *"
       timezone: "Europe/Madrid"
   workflow_dispatch:
@@ -29,7 +21,7 @@ on:
         type: boolean
         required: false
       refresh_itf_calendar:
-        description: "Retry the scheduled ITF calendar refresh."
+        description: "Retry importing the saved ITF calendar."
         type: boolean
         required: false
       refresh_draws:
@@ -167,10 +159,6 @@ jobs:
           case "$TRIGGER_SCHEDULE" in
             '15 */2 * * *') args+=(--scheduled-itf-job=full) ;;
             '15 1-23/2 * * *'|'45 * * * *') args+=(--scheduled-itf-job=draws) ;;
-            '0 6 * * *') args+=(--scheduled-itf-job=entries06) ;;
-            '0 8 * * *') args+=(--scheduled-itf-job=entries08) ;;
-            '0 10 * * *') args+=(--scheduled-itf-job=entries10) ;;
-            '0 7,19 * * *') args+=(--scheduled-itf-job=calendar) ;;
             '0 2 * * *') args+=(--scheduled-itf-job=details) ;;
             '')
               manual_jobs=()
