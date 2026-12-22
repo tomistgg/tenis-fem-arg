@@ -1079,6 +1079,52 @@ def test_private_report_describes_failed_publication_after_successful_collection
     assert "No action is required" not in body
 
 
+def test_new_draw_player_triggers_email_once_and_stays_in_review(tmp_path, monkeypatch):
+    import generate_run_report
+
+    email = tmp_path / "email.md"
+    before = tmp_path / "before"
+    before.mkdir()
+    (tmp_path / "data").mkdir()
+    registry = before / "player_aliases_wta_itf.json"
+    known = {"source": "wta", "id": "123457", "name": "Amy Hill", "country": "GBR", "draw": "WTA 125 Limoges QS"}
+    new = {"source": "itf", "id": "800000002", "name": "Ana <Green>", "country": "ARG", "draw": "W35 Pune MDS",
+           "candidate_ids": ["123458"]}
+    old_row = {"player_key": "wta:123456", "display_name": "Amy Hill", "wta_id": "123456",
+               "additional_wta_ids": [known["id"]]}
+    registry.write_text(json.dumps([old_row]), encoding="utf-8")
+    monkeypatch.setattr(runner, "EMAIL", email)
+    monkeypatch.setattr(runner, "SUMMARY", tmp_path / "summary.json")
+    monkeypatch.setattr(runner, "fingerprints", lambda directory: [])
+    monkeypatch.setattr(generate_run_report, "compute_report", lambda *args, **kwargs: {})
+    monkeypatch.setenv("GITHUB_REPOSITORY", "owner/repo")
+    monkeypatch.setenv("GITHUB_RUN_ID", "7654")
+    summary = {"status": "success", "finished_at": STAMP, "published": True, "work_dir": str(tmp_path),
+               "notification_needed": False, "run_status": {"status": "success", "finished_at": STAMP},
+               "draw_aliases": {"checked": 2, "added": 1, "linked": 0, "missing_aliases": [],
+                                "unlinked": [known, new], "unavailable": []}}
+
+    runner.write_private_report(summary)
+    body = email.read_text(encoding="utf-8")
+    assert summary["notification_needed"] is True
+    assert "## New players to review" in body
+    assert "Ana <Green> · ARG · ITF 800000002 · W35 Pune MDS" in body
+    assert "Amy Hill" not in body
+    assert "https://github.com/owner/repo/actions/runs/7654#artifacts" in body
+    assert "No action is required" not in body
+    assert "None detected." not in body
+    review = email.with_name("draw-player-review.html").read_text(encoding="utf-8")
+    assert "Amy Hill" in review and r"Ana \u003cGreen>" in review and "Ana <Green>" not in review
+
+    new_row = {"player_key": "itf:800000002", "display_name": "Ana Green", "itf_id": new["id"]}
+    registry.write_text(json.dumps([old_row, new_row]), encoding="utf-8")
+    summary["notification_needed"] = False
+    runner.write_private_report(summary)
+    assert summary["notification_needed"] is False
+    assert "## New players to review" not in email.read_text(encoding="utf-8")
+    assert "800000002" in email.with_name("draw-player-review.html").read_text(encoding="utf-8")
+
+
 def test_legacy_approved_identity_seed_only_initializes_matching_git_hash():
     registry = {"name": "player_aliases_wta_itf.json", "rawSha256": "a" * 64}
     source = {"files": [registry]}

@@ -548,6 +548,7 @@ def write_budget_lines(summary: dict) -> list[str]:
 
 def write_private_report(summary: dict) -> None:
     from execution_analysis import render_status_markdown, wtn_alert_lines
+    from generate_run_report import new_draw_player_lines
 
     state = {**(summary.get("run_status") or {}), "status": summary["status"],
              "finished_at": summary.get("finished_at")}
@@ -564,6 +565,21 @@ def write_private_report(summary: dict) -> None:
     report = render_status_markdown(state, title="WTARG Cloudflare data update", update_result=update_result)
     full_report = False
     work = Path(summary["work_dir"]) if summary.get("work_dir") else None
+    aliases = summary.get("draw_aliases") or {}
+    new_draw_players = []
+    review_url = None
+    if unlinked := aliases.get("unlinked"):
+        from cloudflare.draw_aliases import REVIEW_FILE, new_unlinked_draw_players, write_draw_review
+
+        if work and (summary.get("published") or summary.get("unchanged")):
+            new_draw_players = new_unlinked_draw_players(work / "before", unlinked)
+        EMAIL.parent.mkdir(parents=True, exist_ok=True)
+        write_draw_review(EMAIL.with_name(REVIEW_FILE), unlinked, new_draw_players)
+        repository, run_id = os.getenv("GITHUB_REPOSITORY", ""), os.getenv("GITHUB_RUN_ID", "")
+        if re.fullmatch(r"[\w.-]+/[\w.-]+", repository) and re.fullmatch(r"[0-9]+", run_id):
+            review_url = f"https://github.com/{repository}/actions/runs/{run_id}#artifacts"
+        if new_draw_players:
+            summary["notification_needed"] = True
     if work and (work / "before").is_dir() and (work / "data").is_dir():
         try:
             from generate_run_report import compute_report, render_email_markdown
@@ -584,6 +600,8 @@ def write_private_report(summary: dict) -> None:
                     if any(points_audit.get(key) for key in ("differences", "deductions", "unlinked", "error")):
                         summary["notification_needed"] = True
             alerts["run_status"] = state
+            alerts["new_draw_players"] = new_draw_players
+            alerts["draw_review_url"] = review_url
             report = render_email_markdown(alerts, update_result=update_result)
             full_report = True
             changed = fingerprints(work / "before") != fingerprints(work / "data")
@@ -597,11 +615,12 @@ def write_private_report(summary: dict) -> None:
         lines.append("- " + summary["error"])
     if not full_report:
         lines.extend(wtn_alert_lines(state))
+        lines.extend(new_draw_player_lines(new_draw_players, review_url))
     if summary.get("pending_wtn_observations"):
         lines.append(f"- {len(summary['pending_wtn_observations'])} verified singles WTN observations "
                      "remain in private recovery.")
     lines.extend(write_budget_lines(summary))
-    if aliases := summary.get("draw_aliases"):
+    if aliases:
         missing, unlinked = aliases["missing_aliases"], aliases["unlinked"]
         lines.extend(["", "## Draw player aliases",
                       f"- Checked {aliases['checked']} player IDs, added {aliases['added']} aliases "

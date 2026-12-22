@@ -3,7 +3,14 @@ import sqlite3
 from contextlib import closing
 
 from canonical_data import PlayerIdentityIndex, PlayerRecord, load_player_rows, write_player_rows
-from cloudflare.draw_aliases import DrawPlayer, archive_players, saved_draw_players, update_draw_registry
+from cloudflare.draw_aliases import (
+    DrawPlayer,
+    archive_players,
+    draw_tournament_names,
+    live_draw_players,
+    saved_draw_players,
+    update_draw_registry,
+)
 
 
 def player(source, identifier, name, country="FRA"):
@@ -102,6 +109,29 @@ def test_saved_draws_read_official_itf_spelling_and_both_doubles_members(tmp_pat
     assert {(p.identifier, p.name) for p in saved_draw_players(tmp_path)} == {
         ("800100002", "Élise de Beaufort"), ("123456", "Sophie Martin"), ("123457", "Anne Jones"),
     }
+
+
+def test_provider_draw_ids_get_calendar_names_for_review(tmp_path):
+    itf_key = "w-itf-ind-2026-021"
+    calendar = [
+        {"source": "ITF", "tournamentKey": itf_key, "name": "W35 Pune"},
+        {"source": "WTA", "tournamentKey": "wta:1072:2026", "name": "WTA 125 Limoges"},
+    ]
+    (tmp_path / "calendar_snapshot.json").write_text(json.dumps(calendar), encoding="utf-8")
+    (tmp_path / "itf_event_filters_cache.json").write_text(json.dumps({itf_key: 1100205943}), encoding="utf-8")
+
+    class DrawFeed:
+        def call(self, method, path):
+            assert (method, path) == ("GET", "/draw-identities/itf")
+            return {"draws": [{"event": "1100205943_M_0", "type": "MDS",
+                               "players": [{"id": "800100002", "name": "Sample Player", "country": "IND"}]}],
+                    "next": None}
+
+    names = draw_tournament_names(tmp_path)
+    assert names["wta"]["1072:2026"] == "WTA 125 Limoges"
+    assert list(live_draw_players(DrawFeed(), "itf", names["itf"])) == [
+        DrawPlayer("itf", "800100002", "Sample Player", "IND", "W35 Pune MDS"),
+    ]
 
 
 def test_archive_uses_official_ids_and_skips_legacy_wta_slam_ids(tmp_path):
