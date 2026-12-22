@@ -324,6 +324,18 @@ test("scheduled claims adopt a legacy queue and enforce a two-hour provider-star
     assert.notEqual((await f.claim(now + 2 * 60 * 60 * 1000)).jobId, lease.jobId);
 });
 
+test("Tournament Strength shadow scores keep the native collector active", async t => {
+    const f = await setup(t);
+    f.env.WTARG_RANKING_STRENGTH_ENABLED = "true";
+    const first = await f.claim();
+    assert.equal(first.rankingStrengthEnabled, false);
+    assert.equal((await f.call("finish", { ...first, state: "failed" }, now + 1000)).status, 200);
+    f.env.WTARG_RANKING_STRENGTH_MANAGED = "true";
+    const second = await f.call("claim", { websiteOnly: true }, now + 2000);
+    assert.equal(second.status, 200);
+    assert.equal(second.data.rankingStrengthEnabled, true);
+});
+
 test("GitHub hands off ITF entries after the Worker's first accepted queue finishes", async t => {
     const f = await setup(t);
     f.env.WTARG_ITF_ENTRIES_ENABLED = "true";

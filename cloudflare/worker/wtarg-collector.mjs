@@ -314,7 +314,7 @@ async function claim(db, env, body, now) {
         bjkcSourceEnabled: env.WTARG_BJKC_SOURCE_ENABLED === "true",
         wtaDrawSourceEnabled: env.WTARG_WTA_DRAW_SOURCE_ENABLED === "true",
         wtnScoresManaged: env.WTARG_WTN_SCORES_MANAGED === "true" && env.WTARG_WTN_SCORES_ENABLED === "true",
-        rankingStrengthEnabled: rankingStrengthEnabled(env),
+        rankingStrengthEnabled: rankingStrengthEnabled(env) && env.WTARG_RANKING_STRENGTH_MANAGED === "true",
         nextCollectionAt: startsFullCollection ? now + INTERVAL : gate.not_before };
 }
 
