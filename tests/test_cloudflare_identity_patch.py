@@ -75,6 +75,25 @@ def test_bulk_additions_can_include_verified_updates_within_the_existing_record_
         corrected(rows, patch)
 
 
+def test_grouped_patch_limits_each_batch_and_validates_ids_across_the_whole_release():
+    rows = [player(number, f"Reviewed Player {number}") for number in range(1, 102)]
+    updates = [patch_for([row])["updates"][0] for row in rows]
+    patch = {"schemaVersion": 3, "gitRegistrySha256": "d" * 64, "registrySha256": "c" * 64,
+             "sourceRevision": REVISION, "batches": [{"updates": updates[:100]}, {"updates": updates[100:]}]}
+
+    def apply():
+        return identities.patched_registry(rows, patch, accepted_source_version=SOURCE, registry_sha256="c" * 64,
+                                           source_revision=REVISION, git_registry_sha256="d" * 64)
+
+    assert apply() == [update["record"] for update in updates]
+    patch["batches"][1]["updates"].append(updates[0])
+    with pytest.raises(ValueError, match="identity update is duplicated"):
+        apply()
+    patch["batches"][0]["updates"].append(updates[100])
+    with pytest.raises(ValueError, match="at most 100 existing"):
+        apply()
+
+
 def test_reviewed_merge_keeps_both_source_ids_and_requires_the_duplicate_hash():
     primary = player(1, "WTA Player")
     duplicate = {**player(2, "ITF Full Name"), "player_key": "itf:800000002", "wta_id": "", "wta_name": "",

@@ -563,10 +563,12 @@ The identity registry contains both authored corrections and automatic discoveri
 patch under `cloudflare/identity-patches/` alongside registry changes. Use `updates` for full records
 with the exact previous name and hash and `additions` for new records. Version 1 pins the accepted
 source and registry hashes. Version 2 pins the accepted registry and the proposed Git registry hashes,
-so updates to other checkpoint files can continue while the patch awaits approval. Scheduled collection
-uses the previously approved registry until the dedicated patch run accepts the proposed Git revision.
+so updates to other checkpoint files can continue while the patch awaits approval. Version 3 groups
+up to ten bounded batches under the same pins and publishes them together after validation. Each batch
+can affect up to 256 records, including up to 100 existing records. Scheduled collection uses the
+previously approved registry until the dedicated patch run accepts the proposed Git revision.
 
-A version 2 update can include `mergeFrom` with the exact previous name and hash of a provider
+A version 2 or 3 update can include `mergeFrom` with the exact previous name and hash of a provider
 duplicate. A WTA-only duplicate requires the same birth date and country as the surviving WTA record
 and preserves its primary WTA ID. The surviving record retains every provider ID and previous name.
 Publication moves the duplicate's IDs and updates normalized references while retaining previous
