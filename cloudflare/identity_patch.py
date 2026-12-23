@@ -1,6 +1,6 @@
 """Apply explicitly reviewed canonical identity changes in isolated collector data.
 
-An identity patch affects at most 256 records, including at most 100 existing records, against the
+Each group of changes affects at most 256 records, including at most 100 existing records, against the
 accepted registry/source hashes. ``canonicalName`` identifies the exact current ``display_name`` for a
 replacement, and ``record_sha256`` computes each sorted-key compact JSON before hash.
 The patch pins its reviewed Git revision. Backend WTARG_AUTHORED_REVISION approval remains required.
@@ -51,7 +51,7 @@ def git_identity_hash(revision: str) -> str:
 def staged_identity_patch(git_hash: str) -> bool:
     for path in (ROOT / "cloudflare/identity-patches").glob("*.json"):
         patch = json.loads(path.read_bytes())
-        if patch.get("schemaVersion") == 2 and patch.get("gitRegistrySha256") == git_hash:
+        if patch.get("schemaVersion") in (2, 3) and patch.get("gitRegistrySha256") == git_hash:
             return True
     return False
 
@@ -71,6 +71,31 @@ def _detach_wta_id(donor: dict, reference: dict, before: PlayerRecord, after: Pl
             "aliases": [alias for alias in donor["aliases"] if normalized_name(alias) != wta_name]}
 
 
+def _patch_changes(patch: dict) -> tuple[list[dict], list[dict]]:
+    if patch["schemaVersion"] == 3:
+        batches = patch["batches"]
+        if not isinstance(batches, list) or not 1 <= len(batches) <= 10:
+            raise ValueError("A grouped identity patch must include between 1 and 10 batches.")
+    else:
+        batches = [{"updates": patch["updates"], "additions": patch.get("additions", [])}]
+    updates, additions = [], []
+    for batch in batches:
+        if not isinstance(batch, dict) or set(batch) - {"additions"} != {"updates"}:
+            raise ValueError("An identity patch batch must list updates and optionally additions.")
+        changed, added = batch["updates"], batch.get("additions", [])
+        if not isinstance(changed, list) or not isinstance(added, list):
+            raise ValueError("The reviewed identity patch must list updates and additions.")
+        existing = len(changed) + sum(
+            isinstance(update, dict) and bool({"mergeFrom", "transferWtaFrom"} & update.keys())
+            for update in changed
+        )
+        if existing > 100 or not 1 <= existing + len(added) <= 256:
+            raise ValueError("A reviewed identity batch must affect between 1 and 256 records, at most 100 existing.")
+        updates.extend(changed)
+        additions.extend(added)
+    return updates, additions
+
+
 def patched_registry(rows: list[dict], patch: dict, *, accepted_source_version: str,
                      registry_sha256: str, source_revision: str, git_registry_sha256: str | None = None) -> list[dict]:
     """Return a validated correction without mutating the input or merging by an approximate name."""
@@ -79,25 +104,22 @@ def patched_registry(rows: list[dict], patch: dict, *, accepted_source_version: 
         raise ValueError("Identity review requires accepted source and registry hashes.")
     required = {"schemaVersion", "expectedSourceVersion", "registrySha256", "sourceRevision", "updates"}
     version = patch.get("schemaVersion") if isinstance(patch, dict) else None
-    if version == 2:
+    if version in (2, 3):
         required = required - {"expectedSourceVersion"} | {"gitRegistrySha256"}
-    if (type(version) is not int or version not in (1, 2) or set(patch) - {"additions"} != required
+    allowed = {"additions"}
+    if version == 3:
+        required = required - {"updates"} | {"batches"}
+        allowed = set()
+    if (type(version) is not int or version not in (1, 2, 3) or set(patch) - allowed != required
             or (version == 1 and patch.get("expectedSourceVersion") != accepted_source_version)
-            or (version == 2 and (not git_registry_sha256 or not HASH.fullmatch(git_registry_sha256)
-                                 or patch.get("gitRegistrySha256") != git_registry_sha256))
+            or (version in (2, 3) and (not git_registry_sha256 or not HASH.fullmatch(git_registry_sha256)
+                                      or patch.get("gitRegistrySha256") != git_registry_sha256))
             or patch.get("registrySha256") != registry_sha256 or patch.get("sourceRevision") != source_revision
             or not isinstance(source_revision, str) or not REVISION.fullmatch(source_revision)):
         raise ValueError("The reviewed identity patch differs from its accepted source or Git revision.")
-    updates = patch["updates"]
-    additions = patch.get("additions", [])
-    if not isinstance(updates, list) or not isinstance(additions, list):
-        raise ValueError("The reviewed identity patch must list updates and additions.")
-    existing = len(updates) + sum(isinstance(update, dict) and bool({"mergeFrom", "transferWtaFrom"} & update.keys())
-                                  for update in updates)
-    if existing > 100 or not 1 <= existing + len(additions) <= 256:
-        raise ValueError("The reviewed identity patch must affect between 1 and 256 records, at most 100 existing.")
     if len(json.dumps(patch, ensure_ascii=False, allow_nan=False).encode("utf-8")) > MAX_PATCH_BYTES:
         raise ValueError("The reviewed identity patch exceeds its bounded size.")
+    updates, additions = _patch_changes(patch)
     schema = Draft202012Validator(json.loads(SCHEMA.read_text(encoding="utf-8")))
     if not isinstance(rows, list) or next(schema.iter_errors(rows), None) is not None:
         raise ValueError("The accepted identity registry fails its canonical schema.")
@@ -105,7 +127,7 @@ def patched_registry(rows: list[dict], patch: dict, *, accepted_source_version: 
     positions = {row["display_name"]: position for position, row in enumerate(rows)}
     result, seen, retired = copy.deepcopy(rows), set(), set()
     for update in updates:
-        optional = {"mergeFrom", "transferWtaFrom"} if version == 2 else set()
+        optional = {"mergeFrom", "transferWtaFrom"} if version in (2, 3) else set()
         if (not isinstance(update, dict) or set(update) - optional != {"canonicalName", "beforeSha256", "record"}
                 or len(optional & update.keys()) > 1):
             raise ValueError("Identity updates must be complete, explicit record replacements.")
@@ -208,12 +230,13 @@ def apply_identity_patch(target_data_dir: Path, patch: dict, *, accepted_source_
     finally:
         if temporary is not None:
             temporary.unlink(missing_ok=True)
+    updates, additions = _patch_changes(patch)
     keys = {row["display_name"]: row["player_key"] for row in rows}
     merges = {keys[update["mergeFrom"]["canonicalName"]]: update["record"]["player_key"]
-              for update in patch["updates"] if "mergeFrom" in update}
+              for update in updates if "mergeFrom" in update}
     transfers = {update["record"]["wta_id"]: (
         keys[update["transferWtaFrom"]["canonicalName"]], update["record"]["player_key"],
-    ) for update in patch["updates"] if "transferWtaFrom" in update}
-    return {"updated": len(patch["updates"]), "added": len(patch.get("additions", [])), "merges": merges,
+    ) for update in updates if "transferWtaFrom" in update}
+    return {"updated": len(updates), "added": len(additions), "merges": merges,
             "wtaTransfers": transfers, "registrySha256": hashlib.sha256(body).hexdigest(),
             "sourceRevision": source_revision}
