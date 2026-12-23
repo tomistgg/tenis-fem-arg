@@ -32,6 +32,22 @@ CREATE TABLE IF NOT EXISTS wtarg_player_ids (
 CREATE UNIQUE INDEX IF NOT EXISTS wtarg_player_primary_id
 ON wtarg_player_ids(player_key, source) WHERE is_primary = 1;
 
+-- Reviewed merges retain the old player row for history and move its provider IDs.
+CREATE VIEW IF NOT EXISTS wtarg_player_id_coverage AS
+WITH coverage AS (
+    SELECT player_key, max(source = 'wta') AS has_wta, max(source = 'itf') AS has_itf
+    FROM wtarg_player_ids
+    GROUP BY player_key
+)
+SELECT p.player_key, coalesce(nullif(p.presentation_name, ''), p.display_name) AS name, p.country,
+       coalesce(c.has_wta, 0) AS has_wta, coalesce(c.has_itf, 0) AS has_itf
+FROM wtarg_players p
+LEFT JOIN coverage c ON c.player_key = p.player_key
+LEFT JOIN wtarg_player_ids moved ON moved.source IN ('itf', 'wta')
+    AND moved.source = substr(p.player_key, 1, 3) AND substr(p.player_key, 4, 1) = ':'
+    AND moved.source_id = substr(p.player_key, 5) AND moved.player_key <> p.player_key
+WHERE c.player_key IS NOT NULL OR moved.player_key IS NULL;
+
 CREATE TABLE IF NOT EXISTS wtarg_player_aliases (
     player_key TEXT NOT NULL REFERENCES wtarg_players(player_key),
     alias TEXT NOT NULL CHECK (length(trim(alias)) > 0),

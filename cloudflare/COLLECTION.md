@@ -569,6 +569,9 @@ uses the previously approved registry until the dedicated patch run accepts the 
 A version 2 update can include `mergeFrom` with the exact previous name and hash of an ITF-only
 duplicate. The WTA record retains both provider IDs and every previous name. Publication moves the ITF
 ID and updates normalized references while retaining previous database records used by historical data.
+Use the `wtarg_player_id_coverage` view for WTA and ITF ID counts. It excludes historical merge records
+whose exact provider ID now resolves to a different player, and still shows active players with missing
+IDs. Collection rejects a normalized WTA or ITF player key with neither lookup link before publication.
 
 After approving the exact `main` revision with `WTARG_AUTHORED_REVISION`, manually dispatch **Collect
 Cloudflare Data** with `identity_patch` set to the plan's file name without `.json`. The workflow

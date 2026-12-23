@@ -18,7 +18,7 @@ def _overrides(value: dict) -> dict[str, str]:
         if any(not isinstance(key, str) or not 1 <= len(key) <= 250 or key.strip() != key
                or any(ord(character) < 32 or ord(character) == 127 for character in key) for key in (old, new)):
             raise ValueError("Canonical key overrides contain an invalid player key.")
-    result = {}
+    result: dict[str, str] = {}
     for start in value:
         path, seen, following = [], set(), start
         while following in value and following not in result:
@@ -90,10 +90,20 @@ def reconcile_canonical_keys(before_model: Path, after_model: Path, previous_ove
     transfers = dict(reviewed_wta_transfers or {})
     with (closing(_connect(before_model, readonly=True)) as before,
           closing(_connect(after_model, readonly=True)) as after):
+        unlinked = after.execute("""
+            SELECT player_key FROM wtarg_player_id_coverage
+            WHERE has_wta=0 AND has_itf=0
+                AND (player_key GLOB 'itf:800[0-9]*' OR player_key GLOB 'wta:[0-9]*')
+            ORDER BY player_key LIMIT 1
+        """).fetchone()
+        if unlinked:
+            raise ValueError(f"Normalized player {unlinked[0]} has no WTA or ITF ID link.")
         known = {(source, identifier): key for source, identifier, key in before.execute(
             "SELECT source,source_id,player_key FROM wtarg_player_ids",
         )}
-        matches = {row[0]: set() for row in after.execute("SELECT player_key FROM wtarg_players")}
+        matches: dict[str, set[str]] = {
+            row[0]: set() for row in after.execute("SELECT player_key FROM wtarg_players")
+        }
         for source, identifier, key in after.execute("SELECT source,source_id,player_key FROM wtarg_player_ids"):
             owner = known.get((source, identifier))
             transfer = transfers.pop(identifier, None) if source == "wta" else None
