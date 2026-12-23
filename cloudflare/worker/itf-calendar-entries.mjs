@@ -2,7 +2,7 @@ import { addDays, monday } from "./entry-utils.mjs";
 import { ITF_LIVE_CALENDAR as CALENDAR, reserveItf } from "./itf-draw-source.mjs";
 import { strengthNameKey } from "./tournament-strength.mjs";
 import { payloadBytes, requireWtargStorage, storageCharge } from "./wtarg-storage.mjs";
-import { projectSeeds, readRankingWeek, readSeedingWeek, wtaIdsForItfPlayers } from "./wta-ranking-weeks.mjs";
+import { activePlayerAlias, projectSeeds, readRankingWeek, readSeedingWeek, wtaIdsForItfPlayers } from "./wta-ranking-weeks.mjs";
 
 const DAY = 86400000;
 const HOUR = 3600000;
@@ -127,8 +127,7 @@ async function itfEntryRankingIds(db, players) {
             FROM wtarg_player_aliases a JOIN wtarg_players p USING (player_key)
             WHERE a.normalized_alias=r.name AND length(r.country)=3
                 AND (p.country='' OR CASE p.country WHEN 'GRC' THEN 'GRE' WHEN 'PRT' THEN 'POR' ELSE p.country END=r.country)
-                AND (a.player_key NOT GLOB 'itf:*' OR EXISTS (SELECT 1 FROM wtarg_player_ids id
-                    WHERE id.player_key=a.player_key AND id.source='itf' AND id.is_primary=1))
+                AND ${activePlayerAlias}
         )) AS player_key
         FROM requested r LEFT JOIN wtarg_player_ids i ON i.source='itf' AND i.source_id=r.id
     )

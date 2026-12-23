@@ -1,0 +1,33 @@
+{
+  "schemaVersion": 2,
+  "gitRegistrySha256": "c3ade48029de0a7c7cf282c4d90e4b5538110b5feb20688d724656054fd60efc",
+  "registrySha256": "1d72a0dc0edeca8ebc8060107ada0016169f8af8923e7bd624e24595c4e1129b",
+  "updates": [
+    {
+      "canonicalName": "Marianne Angel Gonzalez",
+      "beforeSha256": "1ffa96021f83623c49630116bdd357024bca8680ff38a75c1dfbc49bec2e8868",
+      "record": {
+        "player_key": "wta:336402",
+        "display_name": "Marianne Angel Gonzalez",
+        "country": "MEX",
+        "dob": "2008-01-28",
+        "wta_id": "336402",
+        "wta_name": "Marianne Angel Gonzalez",
+        "itf_id": "800655687",
+        "itf_name": "Marianne Angel",
+        "bjkc_id": "",
+        "bjkc_name": "",
+        "aliases": [],
+        "additional_wta_ids": [
+          "336746"
+        ],
+        "additional_itf_ids": [],
+        "additional_bjkc_ids": []
+      },
+      "mergeFrom": {
+        "canonicalName": "Marianne Angel",
+        "beforeSha256": "c0b100f42fb6cde84b071a17bac7365363846284f3e208065de81ba70ce74ebd"
+      }
+    }
+  ]
+}

@@ -94,10 +94,40 @@ def test_reviewed_merge_keeps_both_source_ids_and_requires_the_duplicate_hash():
 
     assert apply() == [replacement]
     duplicate["aliases"] = ["Earlier ITF Name"]
-    with pytest.raises(ValueError, match="exact ITF-only duplicate"):
+    with pytest.raises(ValueError, match="exact duplicate"):
         apply()
     patch["updates"][0]["mergeFrom"]["beforeSha256"] = identities.record_sha256(duplicate)
-    with pytest.raises(ValueError, match="preserve the exact ITF-only duplicate"):
+    with pytest.raises(ValueError, match="preserve the exact duplicate"):
+        apply()
+
+
+def test_reviewed_duplicate_wta_profile_retains_secondary_id_and_primary_identity():
+    primary = {**player(1, "Full WTA Name"), "dob": "2000-02-29"}
+    duplicate = {**player(2, "Short WTA Name"), "dob": primary["dob"]}
+    patch = patch_for([primary, duplicate])
+    del patch["expectedSourceVersion"]
+    patch.update(schemaVersion=2, gitRegistrySha256="d" * 64)
+    update = patch["updates"][0]
+    update["mergeFrom"] = {"canonicalName": duplicate["display_name"],
+                           "beforeSha256": identities.record_sha256(duplicate)}
+    record = update["record"]
+    record.update(additional_wta_ids=["2"], aliases=["Short WTA Name"], itf_id="800000002")
+
+    def apply():
+        return identities.patched_registry([primary, duplicate], patch, accepted_source_version=SOURCE,
+                                           registry_sha256="c" * 64, source_revision=REVISION,
+                                           git_registry_sha256="d" * 64)
+
+    assert apply() == [record]
+    for field, invalid in (("dob", "2000-03-01"), ("country", "BRA"), ("aliases", []),
+                           ("additional_wta_ids", [])):
+        value = record[field]
+        record[field] = invalid
+        with pytest.raises(ValueError, match="preserve the exact duplicate"):
+            apply()
+        record[field] = value
+    record.update(wta_id="2", additional_wta_ids=["1"])
+    with pytest.raises(ValueError, match="preserve the exact duplicate"):
         apply()
 
 
