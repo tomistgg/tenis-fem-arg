@@ -4,7 +4,7 @@ An identity patch affects at most 256 records, including at most 100 existing re
 accepted registry/source hashes. ``canonicalName`` identifies the exact current ``display_name`` for a
 replacement, and ``record_sha256`` computes each sorted-key compact JSON before hash.
 The patch pins its reviewed Git revision. Backend WTARG_AUTHORED_REVISION approval remains required.
-An explicit merge can retire an ITF-only duplicate after preserving all of its aliases and provider
+An explicit merge can retire a one-provider duplicate after preserving all of its aliases and provider
 IDs on the reviewed WTA record. An explicit transfer can move a misassigned WTA ID between two
 existing ITF identities. Other identities and discoveries are retained.
 """
@@ -132,19 +132,26 @@ def patched_registry(rows: list[dict], patch: dict, *, accepted_source_version: 
         duplicate = update.get("mergeFrom")
         if "mergeFrom" in update:
             if not isinstance(duplicate, dict) or set(duplicate) != {"canonicalName", "beforeSha256"}:
-                raise ValueError("A merge requires an exact ITF-only duplicate record.")
+                raise ValueError("A merge requires an exact duplicate record.")
             duplicate_name = duplicate["canonicalName"]
             if not isinstance(duplicate_name, str) or duplicate_name not in positions or duplicate_name in seen:
                 raise ValueError("A reviewed merge must name a distinct existing record once.")
             old = rows[positions[duplicate_name]]
             old_identity = PlayerRecord.from_mapping(old)
-            if (duplicate["beforeSha256"] != record_sha256(old) or not old["itf_id"] or not original["wta_id"]
-                    or old["player_key"] != f'itf:{old["itf_id"]}'
-                    or old["wta_id"] or old["additional_wta_ids"] or old["bjkc_id"] or old["additional_bjkc_ids"]
+            itf_duplicate = (old_identity.itf_id and old_identity.player_key == f"itf:{old_identity.itf_id}"
+                             and not old_identity.source_ids("wta"))
+            wta_duplicate = (old_identity.wta_id and old_identity.player_key == f"wta:{old_identity.wta_id}"
+                             and not old_identity.source_ids("itf") and not old_identity.additional_wta_ids
+                             and before.dob and before.dob == old_identity.dob == after.dob
+                             and before.country and before.country == old_identity.country == after.country
+                             and after.wta_id == before.wta_id)
+            if (duplicate["beforeSha256"] != record_sha256(old) or not before.wta_id
+                    or not (itf_duplicate or wta_duplicate) or old_identity.source_ids("bjkc")
                     or old["country"] != replacement["country"] or old["dob"] not in ("", replacement["dob"])
-                    or not set(old_identity.source_ids("itf")) <= set(after.source_ids("itf"))
+                    or any(not set(old_identity.source_ids(source)) <= set(after.source_ids(source))
+                           for source in ("wta", "itf"))
                     or not {normalized_name(alias) for alias in old_identity.names()} <= new_names):
-                raise ValueError("A reviewed merge must preserve the exact ITF-only duplicate's identity.")
+                raise ValueError("A reviewed merge must preserve the exact duplicate's identity.")
             seen.add(duplicate_name)
             retired.add(positions[duplicate_name])
         if replacement["dob"]:

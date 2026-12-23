@@ -7,6 +7,11 @@ const madridDate = new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Madrid",
 export const madridRankingWeek = now => monday(madridDate.format(new Date(now)));
 const playerId = value => /^[1-9]\d{0,14}$/.test(value);
 
+// Published merges retain historical player rows after moving their provider IDs.
+export const activePlayerAlias = `((a.player_key NOT GLOB 'itf:*' AND a.player_key NOT GLOB 'wta:*')
+    OR EXISTS (SELECT 1 FROM wtarg_player_ids id WHERE id.player_key=a.player_key AND id.is_primary=1
+        AND (a.player_key NOT GLOB 'itf:*' OR id.source='itf')))`;
+
 export async function readPublishedRankingWeek(db, week) {
     const row = await db.prepare(`SELECT payload_json FROM wta_snapshots WHERE kind='rankings_public' AND scope='global'
         AND json_extract(payload_json,'$.date')=? UNION ALL
