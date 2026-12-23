@@ -3,7 +3,6 @@ import { readFile } from "node:fs/promises";
 import test from "node:test";
 import { build } from "esbuild";
 import { Miniflare } from "miniflare";
-import { sendPendingItfAlerts } from "./itf-alerts.mjs";
 import { normalizeItfAcceptance, scheduledItfCalendarEntries } from "./itf-calendar-entries.mjs";
 import { scheduledItfDrawSource } from "./itf-draw-source.mjs";
 import { scheduledBjkcSource } from "./bjkc-source.mjs";
@@ -201,99 +200,77 @@ test("only a complete calendar becomes visible and a blocked page preserves acce
     assert.deepEqual(await read("itf-calendar", env), accepted);
     await advance("2026-11-08T18:15:00Z", async () => calendar([{ ...older, surfaceDesc: "Hard" }, event]));
     assert.deepEqual((await read("itf-calendar", env)).changes[0].changes[0].fields, ["surface"]);
-    const alert = await db.prepare("SELECT payload_json FROM wta_snapshots WHERE kind='wtarg:itf_alert_preview'").first("payload_json");
-    assert.deepEqual(JSON.parse(alert).lines, ["Changed on the ITF calendar: W35 Earlier (2026-11-09), surface from Clay to Hard."]);
+    const emails = await db.prepare("SELECT COUNT(*) AS n FROM wta_snapshots WHERE kind LIKE '%_email_pending' OR kind='wtarg:itf_alert_pending'").first("n");
+    assert.equal(emails, 0);
 });
 
-test("verified ITF cancellations and Argentine withdrawals are batched and retried after a mail failure", async t => {
-    const { env, db } = await setup(t);
-    const stamp = "2026-11-08T06:00:00Z";
-    const now = Date.parse(stamp);
-    const prior = { ...event, tournamentKey: "W-ITF-ARG-2026-003", tournamentName: "W35 Earlier",
-        startDate: "2026-12-07", endDate: "2026-12-13" };
-    const advance = (when, payload) => scheduledItfCalendarEntries(env, { now: Date.parse(when), fetcher: () => payload });
-    await advance(stamp, calendar([prior, event]));
-    const initial = await acceptance("27 Oct 2026").json();
-    initial[0].entryClassifications[0].entries.push(entry("2", player(801, "Muñoz", "ARG")));
-    await advance("2026-11-08T07:00:00Z", Response.json(initial));
-    const next = await acceptance().json();
-    next[0].entryClassifications[1].entries[0].players = [player(801, "Muñoz", "ARG")];
-    env.WTARG_ITF_ALERTS_FROM = stamp;
-    await advance("2026-11-08T08:00:00Z", calendar());
-    await advance("2026-11-08T09:00:00Z", Response.json(next));
-    const alerts = () => db.prepare("SELECT kind,scope,payload_json FROM wta_snapshots WHERE kind LIKE 'wtarg:itf_alert_%' ORDER BY scope").all();
-    const events = (await alerts()).results;
-    assert.deepEqual(events.map(row => row.kind), ["wtarg:itf_alert_preview", "wtarg:itf_alert_pending", "wtarg:itf_alert_pending"]);
-    assert.deepEqual(events.slice(1).flatMap(row => JSON.parse(row.payload_json).lines), [
-        "Cancelled on the ITF calendar: W35 Earlier (2026-12-07).",
-        "Ana Muñoz withdrew from W35 Nuevo (2026-11-09) on 2026-11-04.",
-    ]);
-    await sendPendingItfAlerts(env, { now: now + 4 * 3600000, fetcher: () => assert.fail("Gmail is not configured") });
-    Object.assign(env, { WTARG_GMAIL_SENDER: "sender@example.test", WTARG_ALERT_RECIPIENT: "alerts@example.test",
-        WTARG_GMAIL_CLIENT_ID: "client", WTARG_GMAIL_CLIENT_SECRET: "client-secret", WTARG_GMAIL_REFRESH_TOKEN: "refresh" });
-    const messages = [];
-    const fetcher = async (url, options) => {
-        if (url === "https://oauth2.googleapis.com/token") {
-            assert.equal(new URLSearchParams(options.body).get("grant_type"), "refresh_token");
-            return Response.json({ access_token: "access" });
-        }
-        assert.equal(url, "https://gmail.googleapis.com/gmail/v1/users/me/messages/send");
-        assert.equal(options.headers.Authorization, "Bearer access");
-        messages.push(JSON.parse(options.body).raw);
-        return messages.length === 1 ? new Response(null, { status: 503 }) : Response.json({ id: "gmail-accepted" });
-    };
-    const delivery = time => sendPendingItfAlerts(env, { now: now + time * 60000, fetcher });
-    t.mock.method(console, "warn", () => {});
-    await Promise.all([delivery(181), delivery(181)]);
-    await pruneSharedData(db, now + 182 * 60000);
-    await delivery(182);
-    assert.equal(messages.length, 1);
-    assert.equal(await delivery(186), 2);
-    await delivery(187);
-    assert.equal(messages.length, 2);
-    assert.equal(messages[0], messages[1]);
-    const [headers, body] = Buffer.from(messages[1], "base64url").toString().split("\r\n\r\n");
-    assert.match(headers, /To: alerts@example\.test/);
-    assert.match(Buffer.from(body, "base64").toString(), /Ana Muñoz withdrew/);
-    assert.deepEqual((await alerts()).results.map(row => row.kind),
-        ["wtarg:itf_alert_preview", "wtarg:itf_alert_sent", "wtarg:itf_alert_sent"]);
-});
-
-test("the Worker runtime makes Gmail token and delivery requests with its bound fetch", async t => {
+test("Cloudflare sends one complete collector report with the original subject and body", async t => {
     const bundle = await build({ stdin: { resolveDir: import.meta.dirname, contents: `
-        import { sendPendingItfAlerts } from './itf-alerts.mjs';
-        export default { async fetch(request, env) { return Response.json((await sendPendingItfAlerts(env)) ?? 0); } };
+        import worker from './worker-source.mjs';
+        import { sendPendingUpdateEmail } from './update-email.mjs';
+        export default {
+            async fetch(request, env, ctx) {
+                if (new URL(request.url).pathname === '/delivery-test') {
+                    return Response.json(Boolean(await sendPendingUpdateEmail(env)));
+                }
+                return worker.fetch(request, env, ctx);
+            },
+        };
     ` }, bundle: true, format: "esm", write: false });
-    const requests = [];
+    const authorized = "collector-fixture-token-with-thirty-two-characters";
+    const messages = [];
     const { mf, db } = await setup(t, bundle.outputFiles[0].text, {
-        bindings: { WTARG_GMAIL_SENDER: "sender@example.test", WTARG_ALERT_RECIPIENT: "alerts@example.test",
-            WTARG_GMAIL_CLIENT_ID: "client", WTARG_GMAIL_CLIENT_SECRET: "client-secret", WTARG_GMAIL_REFRESH_TOKEN: "refresh" },
+        bindings: { WTARG_COLLECTOR_TOKEN: authorized, WTARG_GMAIL_SENDER: "sender@example.test",
+            WTARG_ALERT_RECIPIENT: "alerts@example.test", WTARG_GMAIL_CLIENT_ID: "client",
+            WTARG_GMAIL_CLIENT_SECRET: "client-secret", WTARG_GMAIL_REFRESH_TOKEN: "refresh" },
         async outboundService(request) {
-            requests.push(request.url);
             if (request.url === "https://oauth2.googleapis.com/token") {
                 assert.equal(request.headers.get("content-type"), "application/x-www-form-urlencoded");
                 assert.equal(new URLSearchParams(await request.text()).get("grant_type"), "refresh_token");
                 return Response.json({ access_token: "access" });
             }
+            assert.equal(request.url, "https://gmail.googleapis.com/gmail/v1/users/me/messages/send");
             assert.equal(request.headers.get("authorization"), "Bearer access");
-            if (requests.length === 2) {
+            messages.push((await request.json()).raw);
+            if (messages.length === 1) {
                 return Response.json({ error: { details: [{ reason: "SERVICE_DISABLED" }] } }, { status: 403 });
             }
             return Response.json({ id: "gmail-accepted" });
         },
     });
-    await db.prepare(`INSERT INTO wta_snapshots(kind,scope,payload_json,fetched_at)
-        VALUES('wtarg:itf_alert_pending','test',?,?)`).bind(JSON.stringify({ lines: ["Delivery test"] }),
-        "2026-01-01T00:00:00.000Z").run();
-    const rejected = await mf.dispatchFetch("https://fixture.example/");
-    assert.equal(await rejected.json(), 0);
-    const error = await db.prepare("SELECT error FROM wta_refresh_state WHERE kind='wtarg:itf_alert_delivery'").first("error");
+    const report = { id: "github-1234-1", subject: "WTARG Cloudflare Data Update - owner/tennis - Run #5",
+        body: "# Website Update Alerts\n\n## Argentine Withdrawals\n- Ana Mu?oz\n\n### Write budget\n- 607 writes.\n" };
+    const submit = (body = report, token = authorized) => mf.dispatchFetch("https://fixture.example/wtarg/internal/v1/update-email", {
+        method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+        body: JSON.stringify(body),
+    });
+    assert.equal((await submit(report, "invalid")).status, 401);
+    const queued = await submit();
+    assert.equal(queued.status, 202);
+    assert.deepEqual(await queued.json(), { state: "queued" });
+    assert.equal((await submit()).status, 202);
+    assert.equal((await submit({ ...report, body: "Different report" })).status, 409);
+    assert.deepEqual(messages, []);
+
+    const deliver = async () => (await mf.dispatchFetch("https://fixture.example/delivery-test")).json();
+    assert.equal(await deliver(), false);
+    const error = await db.prepare("SELECT error FROM wta_refresh_state WHERE kind='wtarg:update_email_delivery'").first("error");
     assert.equal(error, "Gmail delivery could not proceed because the Gmail API is disabled.");
-    await db.prepare("UPDATE wta_refresh_state SET next_refresh_at=0 WHERE kind='wtarg:itf_alert_delivery'").run();
-    const response = await mf.dispatchFetch("https://fixture.example/");
-    assert.equal(await response.json(), 1);
-    const calls = ["https://oauth2.googleapis.com/token", "https://gmail.googleapis.com/gmail/v1/users/me/messages/send"];
-    assert.deepEqual(requests, [...calls, ...calls]);
+    assert.equal(await deliver(), false);
+    await db.prepare("UPDATE wta_refresh_state SET next_refresh_at=0 WHERE kind='wtarg:update_email_delivery'").run();
+    const attempts = await Promise.all([deliver(), deliver()]);
+    assert.equal(attempts.filter(Boolean).length, 1);
+    assert.equal(messages.length, 2);
+    assert.equal(messages[0], messages[1]);
+    const [headers, body] = Buffer.from(messages[1], "base64url").toString().split("\r\n\r\n");
+    assert.ok(headers.split("\r\n").includes(`Subject: ${report.subject}`));
+    assert.ok(headers.split("\r\n").includes("To: alerts@example.test"));
+    assert.deepEqual(Buffer.from(body, "base64"), Buffer.from(report.body));
+    const sent = await submit();
+    assert.equal(sent.status, 200);
+    assert.deepEqual(await sent.json(), { state: "sent" });
+    assert.equal(await deliver(), false);
+    assert.equal(messages.length, 2);
 });
 
 test("the Browser Run calendar survives cleanup and checks three Madrid morning slots", async t => {

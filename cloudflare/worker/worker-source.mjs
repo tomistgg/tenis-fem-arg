@@ -7,7 +7,7 @@ import { getWtargCollectorRoute, wtargCollectorResponse } from "./wtarg-collecto
 import { scheduledItfDrawSource } from "./itf-draw-source.mjs";
 import { scheduledWtaDrawSource } from "./wta-draw-source.mjs";
 import { scheduledItfCalendarEntries } from "./itf-calendar-entries.mjs";
-import { sendPendingItfAlerts } from "./itf-alerts.mjs";
+import { sendPendingUpdateEmail } from "./update-email.mjs";
 import { scheduledItfProfiles } from "./itf-profile-source.mjs";
 import { attemptStatements, auditItfFetch } from "./itf-request-audit.mjs";
 import { scheduledBjkcSource } from "./bjkc-source.mjs";
@@ -296,8 +296,8 @@ export default {
         ctx.waitUntil(scheduledBjkcSource(env).catch(() => {
             console.warn("The BJK Cup source could not advance its seasonal job.");
         }));
-        ctx.waitUntil(sendPendingItfAlerts(env).catch(() => {
-            console.warn("The ITF alert delivery job could not advance.");
+        ctx.waitUntil(sendPendingUpdateEmail(env).catch(() => {
+            console.warn("The website update email job could not advance.");
         }));
     },
 };
