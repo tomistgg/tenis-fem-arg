@@ -715,10 +715,12 @@ def test_runner_publishes_only_after_bounded_deltas_checkpoint_and_parts(
         output.mkdir(parents=True)
         path = output / "model.sqlite"
         model(path)
-        if '"updated"' in (directory / "settings.json").read_text(encoding="utf-8-sig"):
-            with closing(sqlite3.connect(path)) as db:
+        with closing(sqlite3.connect(path)) as db:
+            db.execute("INSERT INTO wtarg_player_ids(source,source_id,player_key,is_primary) "
+                       "VALUES('wta','1','wta:1',1)")
+            if '"updated"' in (directory / "settings.json").read_text(encoding="utf-8-sig"):
                 db.execute("UPDATE wtarg_players SET display_name='Updated'")
-                db.commit()
+            db.commit()
         return path
 
     monkeypatch.setattr(runner, "normalized_model", normalized)

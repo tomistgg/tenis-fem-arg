@@ -169,6 +169,23 @@ def test_reviewed_itf_merge_preserves_the_existing_wta_key(tmp_path):
         assert db.execute("PRAGMA foreign_key_check").fetchall() == []
 
 
+def test_provider_coverage_tracks_retained_merge_rows_and_genuine_gaps(tmp_path):
+    itf_id = OLD_KEY.split(":")[1]
+    missing_key = "itf:800000002"
+    path = model(tmp_path / "live.sqlite", [player(NEW_KEY, "WTA Profile", wta_id="123"),
+                                            player(OLD_KEY, "ITF Profile", itf_id=itf_id),
+                                            player(missing_key, "Missing Link")])
+    coverage = "SELECT player_key,has_wta,has_itf FROM wtarg_player_id_coverage ORDER BY player_key"
+    with closing(sqlite3.connect(path)) as db:
+        assert db.execute(coverage).fetchall() == [(OLD_KEY, 0, 1), (missing_key, 0, 0), (NEW_KEY, 1, 0)]
+        db.execute("UPDATE wtarg_player_ids SET player_key=? WHERE source='itf' AND source_id=?", (NEW_KEY, itf_id))
+        db.commit()
+        assert db.execute(coverage).fetchall() == [(missing_key, 0, 0), (NEW_KEY, 1, 1)]
+        assert db.execute("SELECT 1 FROM wtarg_players WHERE player_key=?", (OLD_KEY,)).fetchone() == (1,)
+    with pytest.raises(ValueError, match=f"{missing_key} has no WTA or ITF ID link"):
+        reconcile_canonical_keys(path, path, {})
+
+
 def test_reviewed_wta_transfer_moves_the_source_id_without_merging_players(tmp_path):
     donor = player(NEW_KEY, "First", wta_id="123", itf_id="800000002")
     recipient = player(OLD_KEY, "Second", itf_id="800000001")
