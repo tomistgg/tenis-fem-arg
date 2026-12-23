@@ -56,8 +56,8 @@ using the existing Pages archive for older weeks.
 | WTA entry lists and changes | Cloudflare refreshes every 30 minutes. The GitHub collector imports complete sections for saved entries and withdrawals. The Worker also collects current-week events on Mondays for WTARG. |
 | WTA calendar and changes | Cloudflare refreshes at 10:00 and 20:00 Madrid time. The GitHub collector combines the saved Worker calendar with ITF and manual calendar data. |
 | ITF match history and singles draws | The Cloudflare queue starts at :15 and :45 every Madrid hour when enabled. Each valid drawsheet stays fresh for one hour, including unchanged responses. The native collector reuses the same saved drawsheet for history and brackets. |
-| ITF acceptance lists and withdrawals | Cloudflare Worker at 06:00, 08:00 and 10:00 Madrid time, with the existing Wednesday withdrawal boundary. The Worker sends entry-list and withdrawal alerts. The regular collector imports the saved lists into the accepted release. |
-| ITF calendar and changes | Cloudflare Worker at 07:00, 09:00, 11:00, and 19:00 Madrid time. The Worker sends calendar alerts. The regular collector imports the complete saved calendar for publishing and its other jobs. |
+| ITF acceptance lists and withdrawals | Cloudflare Worker at 06:00, 08:00 and 10:00 Madrid time, with the existing Wednesday withdrawal boundary. The regular collector imports the saved lists into the accepted release and reports changes in the website update email. |
+| ITF calendar and changes | Cloudflare Worker at 07:00, 09:00, 11:00, and 19:00 Madrid time. The regular collector imports the complete saved calendar for publishing and reports changes in the website update email. |
 | ITF player details | The Worker pilot checks at 02:00 and 02:30 Madrid time. The native collector imports verified new details and fetches the remaining profiles at 02:00 with its existing retry rules. |
 | Singles WTN profiles | Part of the two-hour full cycle at :15 of even Madrid hours. Entry-list jobs can reuse published singles WTN values without requesting player profiles. |
 | WTA Ranking Strength | With `WTARG_RANKING_STRENGTH_ENABLED=true`, the Worker checks one completed singles draw at :07, :22, :37 and :52 using shared WTA results and accepted ranking weeks. With `WTARG_RANKING_STRENGTH_MANAGED=true` as well, GitHub imports the verified scores into the archive and skips its calculation. Keep the managed switch off when comparing the two calculations. |
@@ -123,13 +123,13 @@ and seeding. An unavailable or unchanged Worker observation keeps the existing n
 An unexpected HTML response gets one Browser Run retry after the shared cooldown. Explicit HTTP 403
 and 429 responses use the existing backoff.
 
-### ITF calendar and entry-list emails
+### Website update emails
 
-When a verified Worker snapshot is saved, D1 also records calendar additions, changes and
-cancellations, new entry lists, and newly dated Argentine withdrawals. With delivery off, the
-private `wtarg:itf_alert_preview` rows retain the proposed emails for seven days. The production
-Worker can send calendar alerts on the next minute tick and groups entry-list changes into
-three-minute windows. Failed batches stay queued for retry.
+The regular collector prepares its usual report. The notification job queues its existing subject
+and complete report body through the private `/wtarg/internal/v1/update-email` endpoint. The
+Worker sends it on its next minute tick through Gmail. A retry of the same report artifact reuses
+its queue ID. Failed deliveries stay queued for retry and the private `wtarg:update_email_sent`
+rows retain delivery receipts for seven days.
 
 To connect the Gmail account that sends the existing WTARG update, enable Gmail API and authorize a
 Desktop OAuth client with `https://www.googleapis.com/auth/gmail.send` and offline access.
@@ -138,13 +138,8 @@ seven-day limit. Store the client ID, secret and refresh token as `WTARG_GMAIL_C
 `WTARG_GMAIL_CLIENT_SECRET` and `WTARG_GMAIL_REFRESH_TOKEN`. Store the addresses as
 `WTARG_GMAIL_SENDER` and `WTARG_ALERT_RECIPIENT`. Set those values as Worker secrets.
 
-For a delivery test, insert a single `wtarg:itf_alert_pending` row with a unique test scope,
-`{"lines":["WTARG ITF email delivery test."]}` as `payload_json`, the current UTC ISO time with
-milliseconds as `fetched_at`, and `NULL` expiration. Check the recipient's inbox and the
-corresponding `wtarg:itf_alert_sent` row. `WTARG_ITF_ALERTS_FROM` sets the UTC cutoff for live
-delivery. Preview rows from before the cutoff stay private. The dedicated GitHub schedules have
-been retired. The full collector still imports the Worker snapshots into the accepted site release
-and reports changes in the general update email. The manual calendar import remains available.
+The regular collector imports the Worker snapshots into the accepted site release. The manual
+calendar import remains available.
 
 When the Worker enables the WTA draw source, the native collector reuses its verified saved brackets
 before requesting a PDF. Keep the PDF fallback until the live Worker matches qualifying and main
@@ -554,9 +549,9 @@ checkpoint. Recovery validates bounded ZIP members and signed redirects without 
 GitHub token to storage hosts. It stops before providers if recovery is uncertain or more than
 1,000 artifact metadata records would need scanning.
 
-Existing meaningful-change emails and failure/degraded alerts retain the SMTP integration,
-including affected singles-player profile links and reasons. Public status receives generic
-summaries, not those diagnostics. No email is sent by the local rehearsal.
+The Cloudflare Worker delivers meaningful-change emails and failure or degraded alerts, including
+affected singles-player profile links and reasons. Public status receives generic summaries. The
+local rehearsal keeps reports in its local artifacts.
 
 ## Reviewed authored corrections
 

@@ -305,14 +305,34 @@ jobs:
           name: ${{ needs.collect.outputs.artifact_name }}
           path: .run_snapshot/cloudflare-collector-report
 
-      - name: Send the existing private update alert
-        uses: dawidd6/action-send-mail@4226df7daafa6fc901a43789c49bf7ab309066e7 # v3
-        with:
-          server_address: smtp.gmail.com
-          server_port: 465
-          username: ${{ secrets.MAIL_USERNAME }}
-          password: ${{ secrets.MAIL_PASSWORD }}
-          subject: "WTARG Cloudflare Data Update - ${{ github.repository }} - Run #${{ github.run_number }}"
-          to: ${{ secrets.RECEIVE_ALERT }}
-          from: WTARG
-          body: file://.run_snapshot/cloudflare-collector-report/email_report.md
+      - name: Queue the existing private update email in Cloudflare
+        env:
+          WTARG_API_URL: ${{ vars.WTARG_API_URL }}
+          WTARG_COLLECTOR_TOKEN: ${{ secrets.WTARG_COLLECTOR_TOKEN }}
+          WTARG_ALERT_ARTIFACT: ${{ needs.collect.outputs.artifact_name }}
+        run: |
+          python - <<'PY'
+          import json
+          import os
+          import re
+          from pathlib import Path
+
+          match = re.fullmatch(r"wtarg-cloudflare-(?:report|diagnostic)-(\d+)-(\d+)", os.environ["WTARG_ALERT_ARTIFACT"])
+          if not match:
+              raise SystemExit("The update email must use the collector's report artifact.")
+          directory = Path(".run_snapshot/cloudflare-collector-report")
+          payload = {
+              "id": f"github-{match[1]}-{match[2]}",
+              "subject": f"WTARG Cloudflare Data Update - {os.environ['GITHUB_REPOSITORY']} - Run #{os.environ['GITHUB_RUN_NUMBER']}",
+              "body": (directory / "email_report.md").read_bytes().decode("utf-8"),
+          }
+          (directory / "update-email.json").write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+          PY
+          receipt=$(curl --silent --show-error --fail --retry 3 --retry-all-errors --retry-max-time 90 --max-time 30 \
+            --proto '=https' --header "Authorization: Bearer $WTARG_COLLECTOR_TOKEN" \
+            --header 'Content-Type: application/json' --data-binary @.run_snapshot/cloudflare-collector-report/update-email.json \
+            "${WTARG_API_URL%/}/wtarg/internal/v1/update-email")
+          case "$receipt" in
+            '{"state":"queued"}'|'{"state":"sent"}') echo "Cloudflare accepted the website update email." ;;
+            *) echo "::error::Cloudflare did not return an update email receipt."; exit 1 ;;
+          esac

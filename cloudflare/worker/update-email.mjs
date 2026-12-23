@@ -1,0 +1,137 @@
+import { payloadBytes, storageCharge, wtargStorage } from "./wtarg-storage.mjs";
+
+const ALERT_DAY = 86400000;
+const MINUTE = 60000;
+const PENDING = "wtarg:update_email_pending";
+const SENT = "wtarg:update_email_sent";
+const DELIVERY = "wtarg:update_email_delivery";
+const alertStamp = now => new Date(now).toISOString();
+const emailAddress = /^[^<>\s@,;]+@[^<>\s@,;]+\.[^<>\s@,;]+$/;
+class GmailAlertError extends Error {}
+
+function fromEnv(env) {
+    const { WTARG_GMAIL_SENDER: from, WTARG_ALERT_RECIPIENT: to, WTARG_GMAIL_CLIENT_ID: client_id,
+        WTARG_GMAIL_CLIENT_SECRET: client_secret, WTARG_GMAIL_REFRESH_TOKEN: refresh_token } = env;
+    return emailAddress.test(from || "") && emailAddress.test(to || "") && client_id && client_secret && refresh_token
+        ? { from, to, client_id, client_secret, refresh_token } : null;
+}
+
+export async function queueUpdateEmail(db, env, { id, subject, body }, now) {
+    if (typeof id !== "string" || !/^github-\d{1,20}-\d{1,8}$/.test(id) || typeof subject !== "string" ||
+        !/^WTARG Cloudflare Data Update - [A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+ - Run #\d{1,12}$/.test(subject) ||
+        typeof body !== "string" || !body.trim()) {
+        throw Object.assign(new Error("Invalid website update email."), { status: 400 });
+    }
+    const stored = JSON.stringify({ subject, body });
+    const read = () => db.prepare("SELECT kind,payload_json FROM wta_snapshots WHERE kind IN (?,?) AND scope=? LIMIT 1")
+        .bind(PENDING, SENT, id).first();
+    let existing = await read();
+    if (!existing) {
+        if (!fromEnv(env)) throw Object.assign(new Error("Website update email is unavailable."), { status: 503 });
+        const storage = await wtargStorage(db, env);
+        if (storage.databaseBytes + storageCharge(payloadBytes(stored)) > storage.limitBytes) {
+            throw Object.assign(new Error("Website update email storage is full."), { status: 507 });
+        }
+        await db.prepare(`INSERT OR IGNORE INTO wta_snapshots(kind,scope,payload_json,fetched_at)
+            SELECT ?,?,?,? WHERE NOT EXISTS(SELECT 1 FROM wta_snapshots WHERE kind IN (?,?) AND scope=?)`)
+            .bind(PENDING, id, stored, alertStamp(now), PENDING, SENT, id).run();
+        existing = await read();
+    }
+    const saved = JSON.parse(existing.payload_json);
+    if (saved.subject !== subject || saved.body !== body) {
+        throw Object.assign(new Error("This update email ID already has a different report."), { status: 409 });
+    }
+    return { state: existing.kind === SENT ? "sent" : "queued" };
+}
+
+function base64(value) {
+    const bytes = new TextEncoder().encode(value);
+    let binary = "";
+    for (let offset = 0; offset < bytes.length; offset += 8192) {
+        binary += String.fromCharCode(...bytes.subarray(offset, offset + 8192));
+    }
+    return btoa(binary);
+}
+
+async function gmailJson(fetcher, operation, url, options) {
+    let response;
+    try {
+        response = await fetcher(url, { ...options, method: "POST", redirect: "manual", signal: AbortSignal.timeout(10000) });
+    } catch (error) {
+        const reason = error.name === "TimeoutError" || error.name === "AbortError" ? "timed out" : "could not reach Google";
+        throw new GmailAlertError(`Gmail ${operation} ${reason}.`);
+    }
+    if (!response.ok) {
+        if (operation === "delivery" && response.status === 403) {
+            const body = await response.json().catch(() => null);
+            const reasons = [...(body?.error?.details || []), ...(body?.error?.errors || [])];
+            if (reasons.some(({ reason }) => reason === "SERVICE_DISABLED" || reason === "accessNotConfigured")) {
+                throw new GmailAlertError("Gmail delivery could not proceed because the Gmail API is disabled.");
+            }
+        }
+        throw new GmailAlertError(`Gmail ${operation} returned HTTP ${response.status}.`);
+    }
+    try {
+        return await response.json();
+    } catch {
+        throw new GmailAlertError(`Gmail ${operation} returned invalid JSON.`);
+    }
+}
+
+async function gmailSend(config, report, reference, fetcher) {
+    const { from, to, ...credentials } = config;
+    const { access_token } = await gmailJson(fetcher, "authorization", "https://oauth2.googleapis.com/token", {
+        headers: { "Content-Type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams({ ...credentials, grant_type: "refresh_token" }).toString(),
+    });
+    if (typeof access_token !== "string" || !access_token) throw new GmailAlertError("Gmail authorization did not return an access token.");
+    const body = base64(report.body).match(/.{1,76}/g).join("\r\n");
+    const mail = [`From: WTARG <${from}>`, `To: ${to}`, `Subject: ${report.subject}`,
+        `Message-ID: <update-${reference}@wtarg.com>`,
+        "MIME-Version: 1.0", "Content-Type: text/plain; charset=UTF-8", "Content-Transfer-Encoding: base64", "", body];
+    const { id } = await gmailJson(fetcher, "delivery", "https://gmail.googleapis.com/gmail/v1/users/me/messages/send", {
+        headers: { Authorization: `Bearer ${access_token}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ raw: base64(mail.join("\r\n")).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "") }),
+    });
+    if (typeof id !== "string" || !id) throw new GmailAlertError("Gmail delivery did not return a message ID.");
+    return id;
+}
+
+export async function sendPendingUpdateEmail(env, { now = Date.now(), fetcher = (url, options) => fetch(url, options) } = {}) {
+    const db = env.ENTRY_LISTS_DB;
+    const config = fromEnv(env);
+    if (!db || !config) return;
+    const token = crypto.randomUUID();
+    const lease = await db.prepare(`INSERT INTO wta_refresh_state(kind,scope,lease_until,lease_token)
+        SELECT ?,'global',?,? WHERE EXISTS(SELECT 1 FROM wta_snapshots WHERE kind=? AND fetched_at<=?)
+        ON CONFLICT(kind,scope) DO UPDATE SET lease_until=excluded.lease_until,lease_token=excluded.lease_token
+        WHERE lease_until<=? AND next_refresh_at<=? RETURNING lease_token`)
+        .bind(DELIVERY, now + 90_000, token, PENDING, alertStamp(now), now, now).first();
+    if (!lease) return;
+    const finish = (retry, error, success) => db.prepare(`UPDATE wta_refresh_state SET lease_token=NULL,lease_until=0,
+        next_refresh_at=?,error=?,last_success_at=coalesce(?,last_success_at) WHERE kind=? AND scope='global' AND lease_token=?`)
+        .bind(retry, error, success, DELIVERY, token);
+    let accepted = false;
+    try {
+        const row = await db.prepare(`SELECT scope,payload_json FROM wta_snapshots WHERE kind=? AND fetched_at<=?
+            ORDER BY fetched_at,scope LIMIT 1`).bind(PENDING, alertStamp(now)).first();
+        if (!row) {
+            await finish(0, null, null).run();
+            return;
+        }
+        const gmailId = await gmailSend(config, JSON.parse(row.payload_json), row.scope, fetcher);
+        accepted = true;
+        await db.batch([
+            db.prepare(`UPDATE wta_snapshots SET kind=?,payload_json=json_set(payload_json,'$.gmailId',?),expires_at=?
+                WHERE kind=? AND scope=?`).bind(SENT, gmailId, now + 7 * ALERT_DAY, PENDING, row.scope),
+            finish(0, null, alertStamp(now)),
+        ]);
+        return true;
+    } catch (error) {
+        // A retry keeps the original message ID if Gmail's response was lost.
+        const reason = accepted ? "Gmail accepted the alert, but D1 could not save its receipt."
+            : error instanceof GmailAlertError ? error.message : "The saved website update email could not be sent.";
+        await finish(now + 5 * MINUTE, reason, null).run();
+        console.warn(reason);
+    }
+}

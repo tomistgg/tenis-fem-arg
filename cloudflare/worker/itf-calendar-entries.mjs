@@ -1,5 +1,4 @@
 import { addDays, monday } from "./entry-utils.mjs";
-import { itfAlertCheckpoint, itfCalendarAlertLines, itfEntryAlertLines } from "./itf-alerts.mjs";
 import { ITF_LIVE_CALENDAR as CALENDAR, reserveItf } from "./itf-draw-source.mjs";
 import { strengthNameKey } from "./tournament-strength.mjs";
 import { payloadBytes, requireWtargStorage, storageCharge } from "./wtarg-storage.mjs";
@@ -71,7 +70,7 @@ export function normalizeItfCalendarPage(page, job) {
 function calendarChanges(previous, current, day) {
     const changes = (previous?.changes || []).filter(group => group.date >= addDays(day, -2) && group.date <= day);
     const records = [];
-    if (!previous) return { changes, records };
+    if (!previous) return changes;
     const before = new Map(previous.items.map(event => [event.key, event]));
     const after = new Map(current.items.map(event => [event.key, event]));
     for (const [key, event] of before) {
@@ -94,7 +93,7 @@ function calendarChanges(previous, current, day) {
         if (existing) existing.changes.push(...records);
         else changes.push({ date: day, changes: records });
     }
-    return { changes, records };
+    return changes;
 }
 
 const mainCodes = new Set(["MDA", "DA", "CA", "JR", "JA", "JE", "SE", "WC"]);
@@ -322,9 +321,9 @@ async function advanceCalendar(db, fetcher, job, slot, now, env, attempts) {
     const next = normalizeItfCalendarPage(page, state);
     if (next.offset !== next.total) return { job: next };
     const previous = await snapshot(db, CALENDAR);
-    const { changes, records } = calendarChanges(previous, next, slot.day);
-    return { key: "global", expires: null, alerts: itfCalendarAlertLines(records),
-        data: { schema_version: 1, fetched_at: iso(now), from: next.from, to: next.to, items: next.items, changes } };
+    return { key: "global", expires: null,
+        data: { schema_version: 1, fetched_at: iso(now), from: next.from, to: next.to, items: next.items,
+            changes: calendarChanges(previous, next, slot.day) } };
 }
 
 async function acceptanceQueue(db, slot) {
@@ -359,8 +358,7 @@ async function advanceEntries(db, fetcher, job, slot, now, env, attempts) {
         const data = retryInBrowser && env.ITF_BROWSER
             ? await browserTournamentData(env.ITF_BROWSER, "GetAcceptanceList", parameters, now, attempts)
             : await providerJson(db, fetcher, now, "GetAcceptanceList", parameters);
-        const previous = await snapshot(db, ITF_LIVE_ENTRIES, event.key);
-        const accepted = normalizeItfAcceptance(data, event, previous, slot.day);
+        const accepted = normalizeItfAcceptance(data, event, await snapshot(db, ITF_LIVE_ENTRIES, event.key), slot.day);
         const entryWeek = missingEntryRankingWeek(accepted);
         const [week, deadline] = await Promise.all([
             readSeedingWeek(env, monday(event.startDate), slot.day).catch(() => null),
@@ -383,7 +381,7 @@ async function advanceEntries(db, fetcher, job, slot, now, env, attempts) {
             }
         }
         return { job: remaining.length ? remaining : null, key: event.key, data: accepted,
-            alerts: itfEntryAlertLines(previous, accepted), expires: Date.parse(event.endDate) + 2 * DAY };
+            expires: Date.parse(event.endDate) + 2 * DAY };
     } catch (error) {
         const reason = attempts.at(-1)?.reason;
         if (!retryInBrowser && env.ITF_BROWSER && error.retryInBrowser && (!reason || reason === "unexpected_html")) {
@@ -423,8 +421,7 @@ export async function scheduledItfCalendarEntries(env, {
     let result;
     try {
         result = await (calendarSlot ? advanceCalendar : advanceEntries)(db, fetcher, job, slot, now, env, attempts);
-        if (result.data) await requireWtargStorage(db, env, storageCharge(payloadBytes(result.data)) +
-            (result.alerts.length ? storageCharge(payloadBytes({ lines: result.alerts })) : 0));
+        if (result.data) await requireWtargStorage(db, env, storageCharge(payloadBytes(result.data)));
     } catch (error) {
         // Keep the accepted snapshot after interrupted or blocked calendar pagination.
         const year = Number(slot.day.slice(0, 4));
@@ -437,14 +434,7 @@ export async function scheduledItfCalendarEntries(env, {
         lease_token=NULL,lease_until=0,error=? WHERE kind=? AND scope='global' AND lease_token=?`)
         .bind(JSON.stringify({ slot: slot.id, queue: result.job || null }), now + HOUR, result.retry || 0,
             result.data ? iso(now) : null, result.error || null, kind, token);
-    const statements = [];
-    if (result.data) {
-        statements.push(upsert(db, kind, result.key, result.data, now, result.expires, token));
-        const alert = itfAlertCheckpoint(db, env, { kind, key: result.key, time: now, token,
-            lines: result.alerts, calendar: Boolean(calendarSlot) });
-        if (alert) statements.push(alert);
-    }
-    await db.batch([...statements, finish]);
+    await db.batch(result.data ? [upsert(db, kind, result.key, result.data, now, result.expires, token), finish] : [finish]);
     return reservation.not_before;
 }
 
