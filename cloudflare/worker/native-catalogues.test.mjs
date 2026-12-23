@@ -26,6 +26,22 @@ const acceptance = (withdrawn = "04 Nov 2026") => Response.json([{ playerTypeDes
     { entryClassificationCode: "W", entries: [entry("1", player(801, "Uno", "ITA"), `Withdrawal ${withdrawn}`)] },
 ] }]);
 
+test("ITF qualifying and alternate MDO positions come from the provider row order", () => {
+    const data = [{ playerTypeDesc: "Women's", entryClassifications: ["Q", "A"].map((code, index) => ({
+        entryClassificationCode: code,
+        entries: [
+            entry("1", { ...player(800 + index * 3, "Uno", "ARG"), atpWtaRank: 827 }),
+            entry("MDO", { ...player(801 + index * 3, "Dos", "ARG"), atpWtaRank: 1406 }),
+            entry("3", { ...player(802 + index * 3, "Tres", "ARG"), atpWtaRank: 508 }),
+        ],
+    })) }];
+    const accepted = normalizeItfAcceptance(data, { key: "w-itf-arg-2026-004", startDate: "2026-11-09" }, null, "2026-11-08");
+    assert.deepEqual(accepted.players.map(row => [row.type, row.pos, row.pos_num, row.rank]), [
+        ["QUAL", "1", 1, "827"], ["QUAL", "MDO", 2, "1406"], ["QUAL", "3", 3, "508"],
+        ["ALT", "1", 1, "827"], ["ALT", "MDO", 2, "1406"], ["ALT", "3", 3, "508"],
+    ]);
+});
+
 async function setup(t, script, options = {}) {
     const mf = new Miniflare({ modules: true, script: script || "export default {fetch() {return new Response('local')}}",
         compatibilityDate: "2026-07-30", d1Databases: { ENTRY_LISTS_DB: "native-catalogues" },

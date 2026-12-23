@@ -2041,13 +2041,14 @@
                 :is(#view-entrylists, .op-entry-preview) td { font-size: 10px; padding: 4px 4px; }
                 :is(#entrylists-table, .op-entry-table) .entry-pos-col {
                     box-sizing: border-box;
-                    width: 32px !important;
-                    min-width: 32px !important;
-                    max-width: 32px !important;
+                    width: var(--entry-pos-width, 32px) !important;
+                    min-width: var(--entry-pos-width, 32px) !important;
+                    max-width: var(--entry-pos-width, 32px) !important;
                     padding-left: 3px;
                     padding-right: 3px;
                     white-space: nowrap;
                 }
+                :is(#entrylists-table, .op-entry-table).entry-itf { --entry-pos-width: 40px; }
                 :is(#entrylists-table, .op-entry-table) .entry-pr-col {
                     box-sizing: border-box;
                     width: 28px !important;
