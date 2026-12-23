@@ -189,13 +189,14 @@ export function normalizeItfAcceptance(data, event, previous, day) {
         if (!type && code !== "W") continue;
         if (!Array.isArray(group.entries) || group.entries.length > 2000) throw new Error("Incomplete ITF acceptance section.");
         if (type) sections.add(type);
-        for (const entry of group.entries) {
+        for (const [index, entry] of group.entries.entries()) {
             if (!entry || (entry.players != null && (!Array.isArray(entry.players) || entry.players.length > 1))) {
                 throw new Error("Invalid ITF singles entry.");
             }
             const player = entry.players?.[0];
             const pos = text(entry.positionDisplay, 12) || "-";
-            const pos_num = Number(pos.replace(/\D/g, "")) || 999;
+            // ITF displays MDO in place of the position but keeps the row in order.
+            const pos_num = pos === "MDO" ? index + 1 : Number(pos.replace(/\D/g, "")) || 999;
             const priority = text(entry.priority, 4);
             if (!player) {
                 if (type && (entry.isAvailableSlot || entry.isExemption)) players.push({ pos, pos_num, priority, type,

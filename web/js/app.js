@@ -2296,49 +2296,12 @@
                     || String(a.name || '').localeCompare(String(b.name || ''));
             }
 
-            function entrySortEL(list) {
-                const byRank = (a, b) => {
-                    const rankScore = p => {
-                        const r = String(p.rank || '');
-                        const m = r.match(/\d+(\.\d+)?/);
-                        const n = m ? parseFloat(m[0]) : 9999;
-                        if (r.startsWith('WTN')) return [2, n];
-                        if (r.startsWith('ITF')) return [1, n];
-                        return [0, n];
-                    };
-                    const [ta, na] = rankScore(a);
-                    const [tb, nb] = rankScore(b);
-                    return (ta - tb) || (na - nb) || String(a.name || '').localeCompare(String(b.name || ''));
-                };
-                const mdo = list.filter(p => p.pos === 'MDO').sort(byRank);
-                const numbered = list.filter(p => p.pos !== 'MDO').sort(entryByPos);
-                if (mdo.length === 0) return numbered;
-                const used = new Set(numbered.map(p => p.pos_num));
-                const maxPos = numbered.length > 0 ? Math.max(...numbered.map(p => p.pos_num)) : 0;
-                const gaps = [];
-                for (let i = 1; i <= maxPos; i++) { if (!used.has(i)) gaps.push(i); }
-                const result = [];
-                let mi = 0, gi = 0, overflow = 1;
-                for (const p of numbered) {
-                    while (mi < mdo.length && byRank(mdo[mi], p) < 0) {
-                        const pos_num = gi < gaps.length ? gaps[gi++] : maxPos + overflow++;
-                        result.push({...mdo[mi++], pos_num});
-                    }
-                    result.push(p);
-                }
-                while (mi < mdo.length) {
-                    const pos_num = gi < gaps.length ? gaps[gi++] : maxPos + overflow++;
-                    result.push({...mdo[mi++], pos_num});
-                }
-                return result;
-            }
-
             function entryGetDisplayMain(players, isITF) {
                 const safe = (players || []).filter(Boolean);
                 const main = safe.filter(p => p.type === 'MAIN').sort(entryByPos);
                 if (!_prioFilterActive || !isITF) return main;
-                const qual = entrySortEL(safe.filter(p => p.type === 'QUAL'));
-                const alt = entrySortEL(safe.filter(p => p.type === 'ALT'));
+                const qual = safe.filter(p => p.type === 'QUAL').sort(entryByPos);
+                const alt = safe.filter(p => p.type === 'ALT').sort(entryByPos);
                 const mainJRPrio1 = main.filter(p => (p.entry === 'JR' || p.entry === 'JA') && p.priority === '1');
                 const mainRegular = main.filter(p => p.entry !== 'JR' && p.entry !== 'JA');
                 const regularSpots = main.length - mainJRPrio1.length;
@@ -3074,8 +3037,8 @@
                 const showSeed = players.some(player => Number.isInteger(player.seed));
                 const cols = (isITF ? 4 : 3) + (showSeed ? 1 : 0);
                 const main = players.filter(player => player.type === 'MAIN').sort(entryByPos);
-                const qual = entrySortEL(players.filter(player => player.type === 'QUAL'));
-                const alt = entrySortEL(players.filter(player => player.type === 'ALT'));
+                const qual = players.filter(player => player.type === 'QUAL').sort(entryByPos);
+                const alt = players.filter(player => player.type === 'ALT').sort(entryByPos);
                 let rows = renderRows(main, true, isITF, false, showSeed, null, false);
                 if (qual.length) {
                     if (!key.endsWith('#qual')) rows += `<tr class="divider-row"><td colspan="${cols}">QUALIFYING</td></tr>`;
@@ -3085,7 +3048,7 @@
                     rows += `<tr class="divider-row"><td colspan="${cols}">ALTERNATES</td></tr>`;
                     rows += renderRows(alt, false, isITF, false, showSeed, null, false);
                 }
-                return '<table class="op-entry-table"><thead><tr>'
+                return `<table class="op-entry-table${isITF ? ' entry-itf' : ''}"><thead><tr>`
                     + '<th class="entry-pos-col" style="width:35px;min-width:35px">#</th>'
                     + '<th class="entry-player-col">PLAYER</th>'
                     + (showSeed ? '<th class="entry-seed-col" style="width:35px">S</th>' : '')
@@ -3133,7 +3096,9 @@
                     ? entryWithdrawalLabel()
                     : (_prioFilterActive ? 'Show All' : 'Show Prio 1');
                 btn.setAttribute('aria-pressed', String(_entryWithdrawalsActive || _prioFilterActive));
-                document.getElementById('entrylists-table').classList.toggle('entry-withdrawals', _entryWithdrawalsActive);
+                const table = document.getElementById('entrylists-table');
+                table.classList.toggle('entry-itf', isITF);
+                table.classList.toggle('entry-withdrawals', _entryWithdrawalsActive);
                 document.getElementById('entry-rank-header').textContent = 'E-Rank';
                 document.getElementById('entry-date-header').style.display = _entryWithdrawalsActive ? '' : 'none';
                 const showSeed = players.some(p => Number.isInteger(p.seed));
@@ -3161,34 +3126,9 @@
                     const [tb, nb] = rankScore(b);
                     return (ta - tb) || (na - nb) || String(a.name || '').localeCompare(String(b.name || ''));
                 };
-                const byPos = (a, b) => (Number(a.pos_num ?? 999) - Number(b.pos_num ?? 999))
-                    || String(a.name || '').localeCompare(String(b.name || ''));
-                const sortEL = list => {
-                    const mdo = list.filter(p => p.pos === 'MDO').sort(byRank);
-                    const numbered = list.filter(p => p.pos !== 'MDO').sort(byPos);
-                    if (mdo.length === 0) return numbered;
-                    const used = new Set(numbered.map(p => p.pos_num));
-                    const maxPos = numbered.length > 0 ? Math.max(...numbered.map(p => p.pos_num)) : 0;
-                    const gaps = [];
-                    for (let i = 1; i <= maxPos; i++) { if (!used.has(i)) gaps.push(i); }
-                    const result = [];
-                    let mi = 0, gi = 0, overflow = 1;
-                    for (const p of numbered) {
-                        while (mi < mdo.length && byRank(mdo[mi], p) < 0) {
-                            const pos_num = gi < gaps.length ? gaps[gi++] : maxPos + overflow++;
-                            result.push({...mdo[mi++], pos_num});
-                        }
-                        result.push(p);
-                    }
-                    while (mi < mdo.length) {
-                        const pos_num = gi < gaps.length ? gaps[gi++] : maxPos + overflow++;
-                        result.push({...mdo[mi++], pos_num});
-                    }
-                    return result;
-                };
-                const main = players.filter(p => p.type === 'MAIN').sort(byPos);
-                const qual = sortEL(players.filter(p => p.type === 'QUAL'));
-                const alt = sortEL(players.filter(p => p.type === 'ALT'));
+                const main = players.filter(p => p.type === 'MAIN').sort(entryByPos);
+                const qual = players.filter(p => p.type === 'QUAL').sort(entryByPos);
+                const alt = players.filter(p => p.type === 'ALT').sort(entryByPos);
                 const cols = (isITF ? 4 : 3) + (_entryWtnVisible ? 1 : 0) + (showSeed ? 1 : 0);
                 const qualifyingDivider = key.endsWith('#qual')
                     ? ''
@@ -3258,7 +3198,7 @@
                     }
                 }
                 body.innerHTML = html || `<tr><td colspan="${cols}" class="cell-state-info">No entry list available yet.</td></tr>`;
-                setEntryDrawStrength(displayMain, key, players, byPos);
+                setEntryDrawStrength(displayMain, key, players, entryByPos);
                 updateEntryMenuLabels();
                 syncEntryMenuToggle();
                 syncUrlStateForTab('entrylists');

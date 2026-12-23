@@ -242,12 +242,13 @@ def parse_itf_entry_list(itf_entries):
         else:
             continue
 
-        for entry in classification.get("entries") or []:
+        for position, entry in enumerate(classification.get("entries") or [], 1):
             pos = entry.get("positionDisplay", "-")
             entry_players = entry.get("players") or []
 
             try:
-                pos_digits = "".join(filter(str.isdigit, str(pos)))
+                # ITF displays MDO in place of the position but keeps the row in order.
+                pos_digits = str(position) if pos == "MDO" else "".join(filter(str.isdigit, str(pos)))
                 pos_num = int(pos_digits) if pos_digits else 999
             except (TypeError, ValueError):
                 pos_num = 999

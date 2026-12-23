@@ -312,6 +312,20 @@ def test_itf_entry_rank_uses_acceptance_list_wta_then_itf_then_wtn():
         assert players[0]["rank"] == expected
 
 
+def test_itf_acceptance_parser_preserves_mdo_position():
+    players = parse_itf_entry_list([{
+        "entryClassificationCode": "A",
+        "entries": [
+            {"positionDisplay": label, "players": [{"givenName": name, "atpWtaRank": rank}]}
+            for label, name, rank in (("1", "First", 827), ("MDO", "Second", 1406), ("3", "Third", 508))
+        ],
+    }])
+
+    assert [(row["pos"], row["pos_num"], row["rank"]) for row in players] == [
+        ("1", 1, "827"), ("MDO", 2, "1406"), ("3", 3, "508"),
+    ]
+
+
 def test_itf_acceptance_wtn_rank_stays_put_when_profile_wtn_changes():
     key = "w-itf-usa-2026-049"
     players = parse_itf_entry_list([{

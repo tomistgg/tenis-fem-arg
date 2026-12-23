@@ -4787,13 +4787,13 @@ function normalizeItfAcceptance(data, event, previous, day6) {
     if (!type && code !== "W") continue;
     if (!Array.isArray(group.entries) || group.entries.length > 2e3) throw new Error("Incomplete ITF acceptance section.");
     if (type) sections.add(type);
-    for (const entry of group.entries) {
+    for (const [index, entry] of group.entries.entries()) {
       if (!entry || entry.players != null && (!Array.isArray(entry.players) || entry.players.length > 1)) {
         throw new Error("Invalid ITF singles entry.");
       }
       const player2 = entry.players?.[0];
       const pos = text2(entry.positionDisplay, 12) || "-";
-      const pos_num = Number(pos.replace(/\D/g, "")) || 999;
+      const pos_num = pos === "MDO" ? index + 1 : Number(pos.replace(/\D/g, "")) || 999;
       const priority = text2(entry.priority, 4);
       if (!player2) {
         if (type && (entry.isAvailableSlot || entry.isExemption)) players.push({
