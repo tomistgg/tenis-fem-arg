@@ -8,7 +8,7 @@ import { saveNativeItfAudit } from "./itf-request-audit.mjs";
 import { readOrderOfPlay, saveOrderOfPlay } from "./order-of-play-store.mjs";
 import { rankingStrengthEnabled } from "./tournament-strength-store.mjs";
 import { drawIdentityPage } from "./draw-identities.mjs";
-import { queueUpdateEmail } from "./update-email.mjs";
+import { queueUpdateEmail, recentItfAlerts } from "./update-email.mjs";
 import { RANKING_SOURCE_FILES, rankingSourceBlob, validRankingAssetRef, validateRankingAssets,
     validateRankingWeekIndex } from "./wtarg-ranking-assets.mjs";
 
@@ -106,7 +106,7 @@ export function getWtargCollectorRoute(pathname) {
     if (pathname === "/wtarg/internal/v1/write-budget") return { operation: "write-budget", method: "GET", public: false };
     if (pathname === "/wtarg/internal/v1/itf-request-audit") return { operation: "itf-request-audit", method: "POST", public: false };
     if (pathname === "/wtarg/internal/v1/itf-player-details") return { operation: "itf-player-details", method: "GET", public: false };
-    if (pathname === "/wtarg/internal/v1/update-email") return { operation: "update-email", method: "POST", public: false };
+    if (pathname === "/wtarg/internal/v1/update-email") return { operation: "update-email", method: "GET, POST", public: false };
     if (pathname === "/wtarg/internal/v1/order-of-play") return { operation: "order-of-play", method: "GET, POST", public: false };
     if (pathname === "/wtarg/internal/v1/tournament-source-baselines") {
         return { operation: "tournament-source-baselines", method: "POST", public: false };
@@ -991,6 +991,7 @@ export async function wtargCollectorResponse(request, env, headers = {}, now = D
         const db = env.ENTRY_LISTS_DB;
         if (route.operation === "status") return reply(await statusState(db, env, now));
         if (route.operation === "update-email") {
+            if (request.method === "GET") return reply(await recentItfAlerts(db));
             const result = await queueUpdateEmail(db, env, await readBody(request), now);
             return reply(result, result.state === "queued" ? 202 : 200);
         }

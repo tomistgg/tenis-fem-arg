@@ -546,7 +546,44 @@ def write_budget_lines(summary: dict) -> list[str]:
     return lines
 
 
-def write_private_report(summary: dict) -> None:
+def omit_worker_alerts(report: dict, events: list[dict], data_dir: Path) -> None:
+    """Keep the other changes in a mixed report, including unconfirmed withdrawals."""
+    from calendar_changes import _normalized_calendar_field
+    from generate_run_report import load_json, normalize_name
+
+    entries = {event["key"] for event in events if event["action"] == "entry"}
+    report["new_entry_lists"] = [row for row in report["new_entry_lists"] if row["tournament_key"] not in entries]
+    withdrawals = {(event["key"], normalize_name(event["player"]), event["date"])
+                   for event in events if event["action"] == "withdrawal"}
+    if withdrawals:
+        history = load_json(data_dir / "entry_withdrawals.json") or {}
+        for row in report["withdrawals"]:
+            key = row["tournament_key"]
+            confirmed = {normalize_name(player["name"]) for player in history.get(key, {}).get("withdrawals", [])
+                         if (key, normalize_name(player["name"]), player["date"]) in withdrawals}
+            row["players"] = [name for name in row["players"] if name not in confirmed]
+        report["withdrawals"] = [row for row in report["withdrawals"] if row["players"]]
+
+    for action in ("added", "cancelled"):
+        notified = {(event["key"], event["startDate"]) for event in events if event["action"] == action}
+        section = f"{action}_calendar_tournaments"
+        report[section] = [row for row in report[section]
+                           if (row.get("calendarKey"), row.get("startDate")) not in notified]
+
+    def transition(key, change):
+        field = change["field"]
+        return (key, field, *(_normalized_calendar_field({"column": "itf", field: change[side]}, field)
+                              for side in ("before", "after")))
+
+    changes = {transition(event["key"], change) for event in events if event["action"] == "changed"
+               for change in event["changes"]}
+    for row in report["changed_calendar_tournaments"]:
+        key = row["after"].get("calendarKey")
+        row["changes"] = [change for change in row["changes"] if transition(key, change) not in changes]
+    report["changed_calendar_tournaments"] = [row for row in report["changed_calendar_tournaments"] if row["changes"]]
+
+
+def write_private_report(summary: dict, client: CollectorClient | None = None) -> None:
     from execution_analysis import render_status_markdown, wtn_alert_lines
     from generate_run_report import new_draw_player_lines
 
@@ -602,6 +639,14 @@ def write_private_report(summary: dict) -> None:
             alerts["run_status"] = state
             alerts["new_draw_players"] = new_draw_players
             alerts["draw_review_url"] = review_url
+            itf_sections = ("new_entry_lists", "withdrawals", "added_calendar_tournaments",
+                            "changed_calendar_tournaments", "cancelled_calendar_tournaments")
+            if client and any(alerts.get(key) for key in itf_sections):
+                # Older Workers and transient read failures fall back to the full report.
+                with suppress(CollectorError):
+                    events = client.call("GET", "/update-email").get("events")
+                    if events:
+                        omit_worker_alerts(alerts, events, work / "data")
             report = render_email_markdown(alerts, update_result=update_result)
             full_report = True
             changed = fingerprints(work / "before") != fingerprints(work / "data")
@@ -1078,7 +1123,7 @@ def collect(*, client: CollectorClient | None = None, pipeline=run_pipeline, ass
             summary["pending_recovery_error"] = "The private WTN recovery file could not be validated."
         if summary["pending_wtn_observations"] and summary["status"] == "success":
             summary.update(status="degraded", notification_needed=True)
-        write_private_report(summary)
+        write_private_report(summary, client if claim else None)
 
 
 def main() -> None:

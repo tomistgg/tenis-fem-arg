@@ -16,6 +16,38 @@ function fromEnv(env) {
         ? { from, to, client_id, client_secret, refresh_token } : null;
 }
 
+// Keep the event details with the queued message so the collector can match individual
+// changes even when Gmail is retrying or the next calendar refresh has already run.
+export async function itfUpdateEmail(env, { kind, key, token, now, events, calendar }) {
+    if (!events?.length || !fromEnv(env)) return null;
+    const db = env.ENTRY_LISTS_DB;
+    // The entry collector handles one tournament per minute. Finish the batch before delivery can start.
+    const ready = calendar ? now : (Math.floor(now / (3 * MINUTE)) + 1) * 3 * MINUTE;
+    const id = `itf-${ready}-${calendar ? "calendar" : "entries"}`;
+    if (!calendar) {
+        const batch = await db.prepare("SELECT payload_json FROM wta_snapshots WHERE kind=? AND scope=?")
+            .bind(PENDING, id).first("payload_json");
+        if (batch) events = [...JSON.parse(batch).events, ...events];
+    }
+    const subject = calendar ? "WTARG ITF calendar update" : "WTARG ITF entry list update";
+    const body = events.map(event => event.text).join("\n") + "\n";
+    const payload = JSON.stringify({ subject, body, events });
+    const statement = db.prepare(`INSERT INTO wta_snapshots(kind,scope,payload_json,fetched_at)
+        SELECT ?,?,?,? WHERE EXISTS(SELECT 1 FROM wta_snapshots WHERE kind=? AND scope=? AND fetched_at=?)
+        AND EXISTS(SELECT 1 FROM wta_refresh_state WHERE kind=? AND scope='global' AND lease_token=?)
+        AND NOT EXISTS(SELECT 1 FROM wta_snapshots WHERE kind=? AND scope=?)
+        ON CONFLICT(kind,scope) DO UPDATE SET payload_json=excluded.payload_json`)
+        .bind(PENDING, id, payload, alertStamp(ready), kind, key, alertStamp(now), kind, token, SENT, id);
+    return { statement, bytes: payloadBytes(payload) };
+}
+
+export async function recentItfAlerts(db) {
+    const { results } = await db.prepare(`SELECT json_extract(payload_json,'$.events') AS events
+        FROM wta_snapshots WHERE kind IN (?,?) AND scope GLOB 'itf-*' ORDER BY fetched_at,scope`)
+        .bind(PENDING, SENT).all();
+    return { events: results.flatMap(row => JSON.parse(row.events)) };
+}
+
 export async function queueUpdateEmail(db, env, { id, subject, body }, now) {
     if (typeof id !== "string" || !/^github-\d{1,20}-\d{1,8}$/.test(id) || typeof subject !== "string" ||
         !/^WTARG Cloudflare Data Update - [A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+ - Run #\d{1,12}$/.test(subject) ||
