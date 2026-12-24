@@ -5,6 +5,7 @@ import { calendarDue, nextRankingAttempt, rankingDue } from "./wta-schedule.mjs"
 import { DEFAULT_WTARG_STORAGE_LIMIT, storageCharge, WTARG_RECOVERY_RESERVE } from "./wtarg-storage.mjs";
 import { changedHistory, LIVE_HISTORY, wtaHistoryEvents } from "./wtarg-live-history.mjs";
 import { updateWtaCalendarChanges } from "./wta-calendar-changes.mjs";
+import { calendarAlerts, matchAlerts, sourceEmail } from "./update-email.mjs";
 import { RANKING_WEEK, readPublishedRankingWeek } from "./wta-ranking-weeks.mjs";
 
 const DAY = 86400000;
@@ -157,7 +158,7 @@ function snapshotStatement(db, route, token, kind, scope, payload, fetchedAt, ex
         .bind(kind, scope, jsonText(payload), fetchedAt, expiresAt, ...stateKey(route), token, Number(renew));
 }
 
-async function singlesArchiveUpdates(db, route, token, events, recoveredHistory, fetchedAt, now) {
+async function singlesArchiveUpdates(db, route, token, events, recoveredHistory, fetchedAt, now, alerts) {
     const active = events.map(({ tournament, matches }) => ({
         scope: `${tournament.tournamentGroup.id}:${tournament.year}`, tournament,
         finals: matches.filter(match => match.MatchState === "F" && match.MatchID && match.PlayerIDA && match.PlayerIDB),
@@ -184,6 +185,7 @@ async function singlesArchiveUpdates(db, route, token, events, recoveredHistory,
     if (!Number.isSafeInteger(bytes) || bytes < 1 || bytes + growth + WTARG_RECOVERY_RESERVE > DEFAULT_WTARG_STORAGE_LIMIT) {
         return [];
     }
+    alerts.push(...matchAlerts(updates.flatMap(update => update.added || []), now));
     return updates.map(({ kind, scope, payload }) => snapshotStatement(db, route, token, kind, scope, payload,
         kind === LIVE_HISTORY ? iso(now) : fetchedAt));
 }
@@ -216,16 +218,19 @@ function playerUpdates(previous, rankings, rankingDate, previousDate, nameIndex,
     });
 }
 
-async function publishResult(db, route, token, result, job, now) {
+async function publishResult(env, route, token, result, job, now) {
+    const db = env.ENTRY_LISTS_DB;
     const fetchedAt = job.started_at || iso(now);
-    const statements = [];
+    const statements = [], alerts = [];
     const add = (kind, scope, payload, expiry = null, renew = false) => statements.push(snapshotStatement(
         db, route, token, kind, scope, payload, fetchedAt, expiry, renew));
     if (route.kind === "calendar") {
         const [old, saved] = await Promise.all([snapshotRow(db, "calendar"), snapshotRow(db, "calendar_source")]);
         const fallback = saved || await snapshotRow(db, "wtarg:calendar_previous");
-        const calendar = { ...result.calendar_source, changes: updateWtaCalendarChanges(
-            fallback ? JSON.parse(fallback.payload_json) : null, result.calendar_source, now) };
+        const { history, records } = updateWtaCalendarChanges(
+            fallback ? JSON.parse(fallback.payload_json) : null, result.calendar_source, now);
+        const calendar = { ...result.calendar_source, changes: history };
+        alerts.push(...calendarAlerts(records));
         add("calendar_source", "global", calendar, null, true);
         add("calendar", "global", mergeCalendar(old ? JSON.parse(old.payload_json) : null, calendar));
     } else if (route.kind === "players") {
@@ -288,7 +293,7 @@ async function publishResult(db, route, token, result, job, now) {
         add("results", "global", { matches: result.results.matches });
         add("draws", "global", { date: result.draws.date, tournaments: result.draws.tournaments });
         statements.push(...await singlesArchiveUpdates(db, route, token, result.event_matches,
-            result.recovered_history || [], fetchedAt, now));
+            result.recovered_history || [], fetchedAt, now, alerts));
         add("title_tracking", "global", result.title_tracking);
         for (const title of result.champions) statements.push(db.prepare(
             "INSERT INTO wta_titles (tournament_id, year, champion_id, end_date, title_json) SELECT ?, ?, ?, ?, ? " +
@@ -311,6 +316,12 @@ async function publishResult(db, route, token, result, job, now) {
         delete metadata.updated_at;
         add("champions", "metadata", metadata);
     } else add("player_form", route.scope, result, now + 300000);
+    if (alerts.length) {
+        const subject = route.kind === "calendar" ? "WTARG WTA calendar update" : "WTARG WTA match results";
+        const email = sourceEmail(env, `wta-${now}-${route.kind}`, subject, alerts, now,
+            "EXISTS(SELECT 1 FROM wta_refresh_state WHERE kind=? AND scope=? AND lease_token=?)", [...stateKey(route), token]);
+        if (email) statements.push(email.statement);
+    }
     statements.push(db.prepare("UPDATE wta_refresh_state SET next_refresh_at = max(next_refresh_at, ?), job_json = NULL, job_expires_at = 0, " +
         "lease_token = NULL, lease_until = 0, last_success_at = ?, error = NULL WHERE kind = ? AND scope = ? AND lease_token = ?")
         .bind(now + COOLDOWN, route.kind === "matches" ? fetchedAt : iso(now), ...stateKey(route), token));
@@ -325,7 +336,8 @@ async function knownTitleEditions(db, editions) {
     return results.map(title => `${title.tournament_id}:${title.year}`);
 }
 
-async function advanceRefresh(db, route, ioFactory, now = Date.now(), automatic = false) {
+async function advanceRefresh(env, route, ioFactory, now = Date.now(), automatic = false) {
+    const db = env.ENTRY_LISTS_DB;
     if (route.kind === "player_form" && !await db.prepare("SELECT player_id FROM wta_players WHERE player_id = ?")
         .bind(route.scope).first()) return { status: 404, state: { snapshot: null, refreshing: false,
         next_refresh_at: 0, progress: "", error: "This player is not in the saved WTA directory." } };
@@ -360,7 +372,7 @@ async function advanceRefresh(db, route, ioFactory, now = Date.now(), automatic 
         const collected = await advanceSharedJob(job, {
             ...ioFactory(db), knownTitleEditions: editions => knownTitleEditions(db, editions),
         });
-        if (collected.done) await publishResult(db, route, token, collected.result, collected.job, Date.now());
+        if (collected.done) await publishResult(env, route, token, collected.result, collected.job, Date.now());
         else await db.prepare("UPDATE wta_refresh_state SET job_json = ?, job_expires_at = ?, lease_token = NULL, lease_until = 0, " +
             "error = NULL WHERE kind = ? AND scope = ? AND lease_token = ?")
             .bind(jsonText(collected.job), Date.now() + JOB_LIFETIME, ...stateKey(route), token).run();
@@ -394,7 +406,7 @@ export async function sharedDataResponse(request, env, headers = {}, ioFactory =
             return response;
         }
         if (!route.refresh) return json(await publicState(env.ENTRY_LISTS_DB, route));
-        const result = await advanceRefresh(env.ENTRY_LISTS_DB, route, ioFactory);
+        const result = await advanceRefresh(env, route, ioFactory);
         const response = json(result.state, result.status || (result.failed ? 502 : result.state.refreshing ? 202 : 200));
         if (result.status === 429) response.headers.set("Retry-After", String(BACKOFF / 1000));
         return response;
@@ -457,7 +469,7 @@ export async function scheduledSharedRefresh(env, ioFactory = createSharedIO) {
         }
         candidates.sort((a, b) => a.nextRefresh - b.nextRefresh);
         if (candidates.length) {
-            await advanceRefresh(db, candidates[0].route, ioFactory, now, true);
+            await advanceRefresh(env, candidates[0].route, ioFactory, now, true);
             return true;
         }
     } catch {

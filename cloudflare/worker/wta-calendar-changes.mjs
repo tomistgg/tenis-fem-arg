@@ -44,13 +44,17 @@ export function updateWtaCalendarChanges(previous, source, now) {
             }
         }
     }
+    const records = [];
     if (changes.length) {
         const day = visible.get(date) || [];
         for (const change of changes) {
-            if (!day.some(saved => JSON.stringify(saved) === JSON.stringify(change))) day.push(change);
+            if (day.some(saved => JSON.stringify(saved) === JSON.stringify(change))) continue;
+            day.push(change);
+            records.push(change);
         }
         visible.set(date, day);
     }
-    return [...visible.entries()].sort(([a], [b]) => a.localeCompare(b))
+    const history = [...visible.entries()].sort(([a], [b]) => a.localeCompare(b))
         .map(([groupDate, entries]) => ({ date: groupDate, changes: entries }));
+    return { history, records };
 }

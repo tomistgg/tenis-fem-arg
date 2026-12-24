@@ -5,13 +5,14 @@ import { Miniflare } from "miniflare";
 import { getSharedRoute, pruneSharedData, scheduledSharedRefresh, sharedDataResponse } from "./shared-store.mjs";
 import { createSharedJob } from "./shared-collector.mjs";
 import { CALENDAR_TTL } from "./shared-io.mjs";
+import { recentSourceAlerts } from "./update-email.mjs";
 
 const now = Date.parse("2026-11-12T12:00:00Z");
 const tournament = { tournamentGroup: { id: 100, name: "Example" }, year: 2026, level: "WTA 250",
     title: "Example Open", city: "Example", startDate: "2026-11-09", endDate: "2026-11-15" };
 const source = { from: "2025-12-01", to: "2027-12-31", items: [tournament] };
 const final = { DrawMatchType: "S", DrawLevelType: "M", RoundID: "F", MatchID: "LS001", MatchState: "F", Winner: "2",
-    MatchTimeStamp: "2026-11-12T10:00:00Z", MatchTimeTotal: "00:30:00", PlayerIDA: "1", PlayerIDB: "2",
+    MatchTimeStamp: "2026-11-12T10:00:00Z", MatchTimeTotal: "00:30:00", PlayerIDA: "1", PlayerIDB: "2", ScoreString: "64,63",
     PlayerNameFirstA: "Main", PlayerNameLastA: "Player", PlayerNameFirstB: "Other", PlayerNameLastB: "Player",
     PlayerCountryA: "ARG", PlayerCountryB: "FRA", ScoreSet1A: 6, ScoreSet1B: 4, ScoreSet2A: 6, ScoreSet2B: 3 };
 const profile = { id: "1", name: "Main Player", display_name: "Chosen Name", aliases: ["Existing Alias"],
@@ -46,8 +47,10 @@ async function setup(t, clock = () => now) {
 }
 
 function service(db, io) {
+    const env = { ENTRY_LISTS_DB: db, WTARG_GMAIL_SENDER: "sender@example.test", WTARG_ALERT_RECIPIENT: "alerts@example.test",
+        WTARG_GMAIL_CLIENT_ID: "client", WTARG_GMAIL_CLIENT_SECRET: "secret", WTARG_GMAIL_REFRESH_TOKEN: "refresh" };
     const call = (pathname, method = "GET") => sharedDataResponse(new Request("https://example.workers.dev" + pathname,
-        { method, headers: { Origin: "https://tomistgg.github.io" } }), { ENTRY_LISTS_DB: db }, {}, () => io);
+        { method, headers: { Origin: "https://tomistgg.github.io" } }), env, {}, () => io);
     return { call, async finish(pathname) {
         for (let step = 0; step < 100; step++) {
             const response = await call(pathname, "POST");
@@ -131,6 +134,9 @@ test("one match refresh serves results, draws, champions, visitors and reloads w
     const repeated = await db.prepare("SELECT kind, payload_json, fetched_at FROM wta_snapshots " +
         "WHERE kind IN ('results', 'draws', 'title_tracking') ORDER BY kind").all();
     assert.deepEqual(repeated.results, unchanged.results);
+    const alerts = (await recentSourceAlerts(db)).events;
+    assert.deepEqual(alerts.map(row => row.key), ["wta|100:2026:LS001"]);
+    assert.match(alerts[0].text, /Main Player def\. Other Player 6-4 6-3/);
     assert.equal((await (await api.call("/data/results")).json()).snapshot.updated_at, new Date(time).toISOString());
     assert.equal((await (await api.call("/data/champions")).json()).snapshot.through, "2026-12-31",
         "a later saved coverage date must never move backward");
@@ -464,6 +470,9 @@ test("calendar changes persist across refreshes and respect coverage and retenti
     assert.deepEqual(initial[0].changes[0].fields, ["startDate", "endDate"]);
     time += 86400000;
     assert.deepEqual(await check(), initial);
+    const alerts = (await recentSourceAlerts(db)).events;
+    assert.deepEqual(alerts.map(event => event.action), ["changed", "cancelled", "added"]);
+    assert.equal(alerts[2].key, "wta:103:2026");
     time += 2 * 86400000;
     await pruneSharedData(db, time);
     assert.deepEqual(await check(), []);

@@ -8,7 +8,7 @@ import { saveNativeItfAudit } from "./itf-request-audit.mjs";
 import { readOrderOfPlay, saveOrderOfPlay } from "./order-of-play-store.mjs";
 import { rankingStrengthEnabled } from "./tournament-strength-store.mjs";
 import { drawIdentityPage } from "./draw-identities.mjs";
-import { queueUpdateEmail, recentItfAlerts } from "./update-email.mjs";
+import { queueUpdateEmail, recentSourceAlerts } from "./update-email.mjs";
 import { RANKING_SOURCE_FILES, rankingSourceBlob, validRankingAssetRef, validateRankingAssets,
     validateRankingWeekIndex } from "./wtarg-ranking-assets.mjs";
 
@@ -991,7 +991,7 @@ export async function wtargCollectorResponse(request, env, headers = {}, now = D
         const db = env.ENTRY_LISTS_DB;
         if (route.operation === "status") return reply(await statusState(db, env, now));
         if (route.operation === "update-email") {
-            if (request.method === "GET") return reply(await recentItfAlerts(db));
+            if (request.method === "GET") return reply(await recentSourceAlerts(db));
             const result = await queueUpdateEmail(db, env, await readBody(request), now);
             return reply(result, result.state === "queued" ? 202 : 200);
         }

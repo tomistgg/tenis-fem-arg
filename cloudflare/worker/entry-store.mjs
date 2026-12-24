@@ -1,5 +1,6 @@
 import { createEntryJob, advanceEntryJob } from "./entry-collector.mjs";
-import { previousEntryModels, withEntryHistory, withLegacyHistory } from "./entry-history.mjs";
+import { previousEntryModels, withEntryHistory, withLegacyHistory, wtaEntryAlerts } from "./entry-history.mjs";
+import { sourceEmail } from "./update-email.mjs";
 import { addDays } from "./entry-utils.mjs";
 import { createSharedIO } from "./shared-io.mjs";
 import { rankingEntrySpecialRankings } from "./wtarg-ranking-assets.mjs";
@@ -46,10 +47,11 @@ async function includeLegacyHistory(db, state) {
         withLegacyHistory(model, legacy.get(model.id + ":" + model.week) || [], snapshot.saved_at)) } };
 }
 
-export async function saveEntrySnapshot(db, snapshot, token) {
+export async function saveEntrySnapshot(db, snapshot, token, email = null) {
     const keys = JSON.stringify(snapshot.models.map(({ id, week }) => ({ id, week })));
     // Retired editions are deleted in the same transaction that publishes their replacement.
     await db.batch([
+        ...(email ? [email.statement] : []),
         db.prepare("DELETE FROM entry_legacy_history WHERE (tournament_id, week) NOT IN " +
             "(SELECT json_extract(value, '$.id'), json_extract(value, '$.week') FROM json_each(?)) " +
             "AND EXISTS (SELECT 1 FROM entry_list_state WHERE id = 1 AND lease_token = ?)").bind(keys, token),
@@ -188,7 +190,10 @@ async function advanceStoredRefresh(env) {
             const snapshot = { schema_version: 1, fetched_at: result.job.started_at,
                 saved_at: new Date(completedAt).toISOString(), window_start: result.job.window_start,
                 window_end: result.job.window_end, models };
-            await saveEntrySnapshot(db, snapshot, token);
+            const email = sourceEmail(env, `wta-${completedAt}-entries`, "WTARG WTA entry list update",
+                wtaEntryAlerts(models, previous), completedAt,
+                "EXISTS(SELECT 1 FROM entry_list_state WHERE id=1 AND lease_token=?)", [token]);
+            await saveEntrySnapshot(db, snapshot, token, email);
             await db.prepare("DELETE FROM entry_ranking_cache WHERE expires_at <= ?").bind(completedAt).run().catch(() => {});
         } else {
             await db.prepare("UPDATE entry_list_state SET job = ?, job_expires_at = ?, lease_token = NULL, " +

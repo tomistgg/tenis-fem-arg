@@ -1113,6 +1113,51 @@ def test_collector_omits_only_itf_changes_already_queued_by_worker(tmp_path, mon
     assert "Monastir" in runner.EMAIL.read_text(encoding="utf-8")
 
 
+def test_wta_alert_filter_keeps_other_withdrawals_and_unreported_calendar_changes(tmp_path):
+    key = "https://www.wtatennis.com/tournaments/100/example/2027/player-list"
+    calendar_key = "wta:100:2027"
+    move = {"field": "startDate", "before": "2027-03-01", "after": "2027-03-08"}
+    surface = {"field": "surface", "before": "Clay", "after": "Hard"}
+    report = {
+        "new_entry_lists": [{"tournament_key": key}],
+        "withdrawals": [{"tournament_key": key, "players": ["ANA DOS", "BEA UNO"]}],
+        "added_calendar_tournaments": [], "cancelled_calendar_tournaments": [],
+        "changed_calendar_tournaments": [{"after": {"calendarKey": calendar_key}, "changes": [move, surface]}],
+    }
+    runner.omit_worker_alerts(report, [
+        {"action": "entry", "key": key}, {"action": "wta-withdrawal", "key": key, "player": "Ana Dos"},
+        {"action": "changed", "key": calendar_key, "changes": [move]},
+    ], tmp_path)
+    assert report["new_entry_lists"] == []
+    assert report["withdrawals"][0]["players"] == ["BEA UNO"]
+    assert report["changed_calendar_tournaments"][0]["changes"] == [surface]
+
+
+def test_worker_results_and_draws_keep_only_unreported_changes_and_identity_diagnostics(tmp_path):
+    from generate_run_report import compute_report, render_email_markdown
+
+    before, after = tmp_path / "before", tmp_path / "after"
+    before.mkdir()
+    after.mkdir()
+    key = "w-itf-tun-2027-009"
+    (after / "player_aliases_wta_itf.json").write_text("[]", encoding="utf-8")
+    header = "matchId,date,tournamentId,winnerId,winnerName,loserId,loserName,result\n"
+    (before / "itf_matches_arg.csv").write_text(header, encoding="utf-8")
+    (after / "itf_matches_arg.csv").write_text(
+        header + "9,2027-03-01,100,800123,Ana Dos,2,Bea Uno,6-0\n"
+        "10,2027-03-02,100,1,New Player,2,Bea Uno,6-1\n", encoding="utf-8",
+    )
+    (after / "draws_snapshot.json").write_text(json.dumps({key: ["W15 Monastir", ["MDS", "QS"]]}), encoding="utf-8")
+    events = [{"action": "match", "key": "itf|100:2027:9"}, {"action": "draw", "key": key, "type": "MDS"}]
+    report = compute_report(before, after, worker_events=events, sync_identities=False)
+    assert report["new_draws"] == [{"name": "W15 Monastir", "types": ["Qualifying"]}]
+    assert report["added_matches"]["itf_matches_arg.csv"]["count"] == 1
+    body = render_email_markdown(report)
+    assert "New Player def. Bea Uno" in body
+    assert "Ana Dos def. Bea Uno" not in body
+    assert "Ana Dos (itf_id 800123)" in body
+
+
 def test_new_draw_player_triggers_email_once_and_stays_in_review(tmp_path, monkeypatch):
     import generate_run_report
 

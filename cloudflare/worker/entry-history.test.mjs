@@ -1,11 +1,26 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { previousEntryModels, withEntryHistory, withLegacyHistory } from "./entry-history.mjs";
+import { previousEntryModels, withEntryHistory, withLegacyHistory, wtaEntryAlerts } from "./entry-history.mjs";
 
 const time = Date.parse("2026-11-11T12:00:00Z");
 const player = (id, name = "Player " + id) => ({ id: String(id), name, country: "ARG", rank: Number(id) });
 const model = (main = [player(1)], qualifying = [player(2)]) => ({ id: "EXAMPLE", week: "2026-11-16", main, qualifying });
 const snapshot = models => ({ models });
+
+test("WTA alerts use the whole singles list and ignore incomplete, retained or renamed sections", () => {
+    const old = model([player(1), player(3)], [player(2)]);
+    const current = { ...model([player(1), player(2)], [player(4)]), complete: { main: true, qualifying: true },
+        label: "WTA Example", player_list_path: "/tournaments/10/example/2026/player-list" };
+    const alerts = wtaEntryAlerts([current], snapshot([old]));
+    assert.deepEqual(alerts.map(row => [row.action, row.player]), [["wta-withdrawal", "Player 3"]]);
+    assert.deepEqual(wtaEntryAlerts([{ ...current, main_retained: true }], snapshot([old])), []);
+    assert.deepEqual(wtaEntryAlerts([{ ...current, complete: { main: true } }], snapshot([old])), []);
+    assert.deepEqual(wtaEntryAlerts([current], null), []);
+    assert.deepEqual(wtaEntryAlerts([current], snapshot([current])), []);
+    assert.deepEqual(wtaEntryAlerts([current], snapshot([model([], [])])).map(row => row.action), ["entry"]);
+    const missing = withEntryHistory([model([], [])], snapshot([old]), time);
+    assert.deepEqual(wtaEntryAlerts([current], snapshot(missing)), []);
+});
 
 test("the first snapshot and newly published lists establish baselines without fake additions", () => {
     const first = withEntryHistory([model()], null, time);

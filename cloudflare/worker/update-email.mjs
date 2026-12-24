@@ -16,8 +16,45 @@ function fromEnv(env) {
         ? { from, to, client_id, client_secret, refresh_token } : null;
 }
 
-// Keep the event details with the queued message so the collector can match individual
-// changes even when Gmail is retrying or the next calendar refresh has already run.
+// The caller adds this statement to the same D1 batch as the verified source update.
+export function sourceEmail(env, id, subject, events, ready, guard, bindings) {
+    if (!events.length || !fromEnv(env)) return null;
+    const body = events.map(event => event.text).join("\n") + "\n";
+    const payload = JSON.stringify({ subject, body, events });
+    const statement = env.ENTRY_LISTS_DB.prepare(`INSERT INTO wta_snapshots(kind,scope,payload_json,fetched_at)
+        SELECT ?,?,?,? WHERE ${guard} AND NOT EXISTS(SELECT 1 FROM wta_snapshots WHERE kind=? AND scope=?)
+        ON CONFLICT(kind,scope) DO UPDATE SET payload_json=excluded.payload_json`)
+        .bind(PENDING, id, payload, alertStamp(ready), ...bindings, SENT, id);
+    return { statement, bytes: payloadBytes(payload) };
+}
+
+export function calendarAlerts(records) {
+    const labels = { name: "name", city: "city", startDate: "start date", endDate: "end date", level: "category",
+        surface: "surface", country: "country" };
+    return records.map(({ action, before, after, fields = [] }) => {
+        const { key, name, city, level, startDate } = after || before;
+        const changes = fields.map(field => ({ field, before: before[field], after: after[field] }));
+        const details = changes.map(change => `${labels[change.field]} from ${change.before || "unknown"} to ${change.after || "unknown"}`);
+        const suffix = details.length ? `, ${details.join(", ")}` : "";
+        return { key, action, startDate, changes, text: `${name || level + " " + city} (${startDate}) — ${action}${suffix}` };
+    });
+}
+
+export function drawAlert(key, name, startDate, type) {
+    const label = { MDS: "Main draw", QS: "Qualifying draw", MDD: "Doubles draw" }[type];
+    return { action: "draw", key, type, text: `${name} (${startDate}) — ${label} published` };
+}
+
+export function matchAlerts(rows, now) {
+    // Archive recovery also imports past seasons. Only alert on recent results.
+    const cutoff = alertStamp(now - 7 * ALERT_DAY).slice(0, 10);
+    return rows.filter(row => row.DATE >= cutoff).map(row => {
+        const key = `${row.MATCH_TYPE.toLowerCase()}|${row.TOURNAMENT_ID}:${row.DATE.slice(0, 4)}:${row._matchId}`;
+        const text = `${row.TOURNAMENT} (${row.DATE}) — ${row.ROUND}: ${row._winnerName} def. ${row._loserName} ${row.SCORE}`;
+        return { action: "match", key, text };
+    });
+}
+
 export async function itfUpdateEmail(env, { kind, key, token, now, events, calendar }) {
     if (!events?.length || !fromEnv(env)) return null;
     const db = env.ENTRY_LISTS_DB;
@@ -30,20 +67,14 @@ export async function itfUpdateEmail(env, { kind, key, token, now, events, calen
         if (batch) events = [...JSON.parse(batch).events, ...events];
     }
     const subject = calendar ? "WTARG ITF calendar update" : "WTARG ITF entry list update";
-    const body = events.map(event => event.text).join("\n") + "\n";
-    const payload = JSON.stringify({ subject, body, events });
-    const statement = db.prepare(`INSERT INTO wta_snapshots(kind,scope,payload_json,fetched_at)
-        SELECT ?,?,?,? WHERE EXISTS(SELECT 1 FROM wta_snapshots WHERE kind=? AND scope=? AND fetched_at=?)
-        AND EXISTS(SELECT 1 FROM wta_refresh_state WHERE kind=? AND scope='global' AND lease_token=?)
-        AND NOT EXISTS(SELECT 1 FROM wta_snapshots WHERE kind=? AND scope=?)
-        ON CONFLICT(kind,scope) DO UPDATE SET payload_json=excluded.payload_json`)
-        .bind(PENDING, id, payload, alertStamp(ready), kind, key, alertStamp(now), kind, token, SENT, id);
-    return { statement, bytes: payloadBytes(payload) };
+    const guard = `EXISTS(SELECT 1 FROM wta_snapshots WHERE kind=? AND scope=? AND fetched_at=?)
+        AND EXISTS(SELECT 1 FROM wta_refresh_state WHERE kind=? AND scope='global' AND lease_token=?)`;
+    return sourceEmail(env, id, subject, events, ready, guard, [kind, key, alertStamp(now), kind, token]);
 }
 
-export async function recentItfAlerts(db) {
+export async function recentSourceAlerts(db) {
     const { results } = await db.prepare(`SELECT json_extract(payload_json,'$.events') AS events
-        FROM wta_snapshots WHERE kind IN (?,?) AND scope GLOB 'itf-*' ORDER BY fetched_at,scope`)
+        FROM wta_snapshots WHERE kind IN (?,?) AND (scope GLOB 'itf-*' OR scope GLOB 'wta-*') ORDER BY fetched_at,scope`)
         .bind(PENDING, SENT).all();
     return { events: results.flatMap(row => JSON.parse(row.events)) };
 }

@@ -2,6 +2,7 @@ import { payloadBytes, requireWtargStorage, storageCharge } from "./wtarg-storag
 import { itfDrawRoster } from "./itf-draw-roster.mjs";
 import { attemptHour, attemptStatements, auditItfFetch, itfBlockReason, ITF_ATTEMPTS, ITF_LOG_RETENTION } from "./itf-request-audit.mjs";
 import { changedHistory, itfHistoryEvents } from "./wtarg-live-history.mjs";
+import { drawAlert, matchAlerts, sourceEmail } from "./update-email.mjs";
 
 const KIND = "wtarg:itf_drawsheet";
 const FAILED = "wtarg:itf_drawsheet_failed";
@@ -334,7 +335,8 @@ function drawIndexStatement(db, job, key, data, now, confirmedAt) {
         WHERE (wta_snapshots.payload_json<>excluded.payload_json OR wta_snapshots.expires_at<>excluded.expires_at)
         AND (? OR coalesce(json_extract(wta_snapshots.payload_json, '$.complete'), 0)=0)`)
         .bind(ITF_DRAW_INDEX, key, index, iso(now), ends + DRAW_RETENTION, ...saved, Number(complete));
-    return { statement, charge: storageCharge(payloadBytes(index)) };
+    const alert = players.length ? drawAlert(event.key, event.name, event.start_date, job.code === "M" ? "MDS" : "QS") : null;
+    return { statement, charge: storageCharge(payloadBytes(index)), alert };
 }
 
 async function collectDrawsheet(db, env, queue, fetcher, now, attempts) {
@@ -368,17 +370,30 @@ async function collectDrawsheet(db, env, queue, fetcher, now, attempts) {
                 ON CONFLICT(kind,scope) DO UPDATE SET payload_json=excluded.payload_json,
                 fetched_at=excluded.fetched_at,expires_at=excluded.expires_at WHERE fetched_at<=excluded.fetched_at`)
                 .bind(KIND, key, payload, stamp, now + DRAW_RETENTION));
+            const alerts = [];
+            if (index?.alert) {
+                const seen = await db.prepare("SELECT 1 FROM wta_snapshots WHERE kind=? AND scope=? " +
+                    "AND (json_array_length(payload_json,'$.players')>0 OR json_extract(payload_json,'$.complete')=1)")
+                    .bind(ITF_DRAW_INDEX, key).first();
+                if (!seen) alerts.push(index.alert);
+            }
             if (index) statements.push(index.statement);
             const [history] = await changedHistory(db, itfHistoryEvents(job, result.data, now));
             const growth = (unchanged ? 0 : storageCharge(payloadBytes(payload))) + (index?.charge || 0);
             const storage = growth || history ? await requireWtargStorage(db, env, growth) : null;
             if (history && storage.projectedBytes + history.charge <= storage.limitBytes) {
+                alerts.push(...matchAlerts(history.added, now));
                 statements.push(db.prepare(`INSERT INTO wta_snapshots(kind,scope,payload_json,fetched_at)
                     SELECT ?,?,?,? WHERE EXISTS (
                         SELECT 1 FROM wta_snapshots WHERE kind=? AND scope=? AND fetched_at=?)
                     ON CONFLICT(kind,scope) DO UPDATE SET payload_json=excluded.payload_json,fetched_at=excluded.fetched_at
                     WHERE wta_snapshots.fetched_at<=excluded.fetched_at AND wta_snapshots.payload_json<>excluded.payload_json`)
                     .bind(history.kind, history.scope, history.serialized, stamp, KIND, key, confirmedAt));
+            }
+            const email = sourceEmail(env, `itf-${now}-draw-${key}`, "WTARG ITF draws and results", alerts, now,
+                "EXISTS(SELECT 1 FROM wta_snapshots WHERE kind=? AND scope=? AND fetched_at=?)", [KIND, key, confirmedAt]);
+            if (email && storage.projectedBytes + (history?.charge || 0) + storageCharge(email.bytes) <= storage.limitBytes) {
+                statements.push(email.statement);
             }
             if (statements.length) {
                 const [saved] = statements.length > 1 ? await db.batch(statements) : [await statements[0].run()];

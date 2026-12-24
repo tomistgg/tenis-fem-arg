@@ -2,6 +2,7 @@ import { decodeHTML } from "entities";
 import { addDays, slug } from "./entry-utils.mjs";
 import { deferTournamentScan, tournamentScanDeferred } from "./tournament-scan.mjs";
 import { payloadBytes, requireWtargStorage, storageCharge } from "./wtarg-storage.mjs";
+import { drawAlert, sourceEmail } from "./update-email.mjs";
 
 const TYPES = { LS: "MDS", RS: "QS", LD: "MDD" };
 const KIND = "wtarg:wta_bracket";
@@ -229,17 +230,26 @@ export async function scheduledWtaDrawSource(env, { now = Date.now(), fetcher = 
     }
     const saved = JSON.parse(row);
     const first_seen_at = saved.first_seen_at || {};
+    const alerts = [];
     for (const [type, draw] of Object.entries(draws)) {
-        if (!Object.hasOwn(saved.draws, type)) first_seen_at[type] = fetchedAt;
+        if (!Object.hasOwn(saved.draws, type)) {
+            first_seen_at[type] = fetchedAt;
+            alerts.push(drawAlert(initial.key, initial.name, start, type));
+        }
         if (draw.matches.length >= (saved.draws[type]?.matches.length || 0)) saved.draws[type] = draw;
     }
     // Keep checking for newly published draw types until the edition ends.
     const complete = (Object.keys(saved.draws).length === Object.keys(TYPES).length || end < today) &&
         Object.values(saved.draws).every(draw => draw.complete);
     const payload = JSON.stringify({ ...initial, draws: saved.draws, complete, saved_at: fetchedAt, first_seen_at });
-    await requireWtargStorage(db, env, storageCharge(Math.max(0, payloadBytes(payload) - payloadBytes(row))));
-    await db.prepare("UPDATE wta_snapshots SET payload_json=?,expires_at=? WHERE kind=? AND scope=? AND fetched_at=?")
-        .bind(payload, expires, KIND, key, fetchedAt).run();
+    const email = sourceEmail(env, `wta-${now}-draw-${id}-${year}`, "WTARG WTA draws", alerts, now,
+        "EXISTS(SELECT 1 FROM wta_snapshots WHERE kind=? AND scope=? AND fetched_at=? AND json_extract(payload_json,'$.saved_at')=?)",
+        [KIND, key, fetchedAt, fetchedAt]);
+    const growth = Math.max(0, payloadBytes(payload) - payloadBytes(row)) + (email?.bytes || 0);
+    await requireWtargStorage(db, env, storageCharge(growth, email ? 2 : 1));
+    const save = db.prepare("UPDATE wta_snapshots SET payload_json=?,expires_at=? WHERE kind=? AND scope=? AND fetched_at=?")
+        .bind(payload, expires, KIND, key, fetchedAt);
+    await db.batch(email ? [save, email.statement] : [save]);
 }
 
 export async function readWtaBrackets(db, key, start, end) {

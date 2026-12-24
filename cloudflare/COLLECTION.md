@@ -123,16 +123,21 @@ and seeding. An unavailable or unchanged Worker observation keeps the existing n
 An unexpected HTML response gets one Browser Run retry after the shared cooldown. Explicit HTTP 403
 and 429 responses use the existing backoff.
 
-### ITF alerts and website update emails
+### Live tennis alerts and website update emails
 
-The Worker saves each ITF alert with the verified snapshot in the same D1 transaction. The first
+The Worker saves each live alert with the verified snapshot in the same D1 transaction. The first
 complete calendar establishes the baseline. Later refreshes include only newly detected changes.
-The Worker can send a calendar alert on the next minute tick, independently of GitHub Actions.
+The next minute tick can send WTA and ITF calendar changes, new WTA entry lists and Argentine
+withdrawals, published WTA draws, ITF singles draws with Argentine players and new Argentine
+singles results. ITF entry lists and dated withdrawals use three-minute batches. WTA withdrawals
+require complete sections and absence from the entire singles list. A move between sections
+does not trigger a withdrawal.
 
 The regular collector imports the saved snapshots. It checks pending and sent alerts through the
 private `GET /wtarg/internal/v1/update-email` endpoint before writing the report. It omits matching
-ITF changes and keeps other alerts, including withdrawals without a matching dated ITF record.
-If the lookup fails, it keeps the full report.
+changes by tournament, draw type or match identity. It keeps identity issues, singles WTN failures,
+points checks, other diagnostics and changes only the collector observed. If the lookup fails,
+it keeps the full report.
 
 The regular collector prepares its usual report. The notification job queues its existing subject
 and complete report body through the private `/wtarg/internal/v1/update-email` endpoint. The

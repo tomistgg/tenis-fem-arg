@@ -23,6 +23,35 @@ export function previousEntryModels(snapshot) {
     return snapshot?.models || [];
 }
 
+export function wtaEntryAlerts(models, previous) {
+    if (!previous) return [];
+    const edition = model => `${model.wta_id || model.id}:${model.year}:${model.week}`;
+    const saved = new Map(previousEntryModels(previous).map(model => [edition(model), model]));
+    const events = [];
+    for (const model of models) {
+        const old = saved.get(edition(model));
+        const complete = model.complete || model.verified || {};
+        const current = [...model.main, ...model.qualifying];
+        const prior = [...(old?.main || []), ...(old?.qualifying || [])];
+        const hadList = prior.length || old?.change_baselines?.main?.length || old?.change_baselines?.qualifying?.length;
+        const label = `${model.label} (week of ${model.week})`;
+        const key = "https://www.wtatennis.com" + model.player_list_path;
+        if (!hadList && (complete.main || complete.qualifying)) {
+            events.push({ action: "entry", key, text: `Entry list published for ${label}. ${current.length} players listed.` });
+        }
+        // A missing section, a retained list or a move between sections cannot establish a withdrawal.
+        if (!prior.length || model.main_retained || ["main", "qualifying"].some(side =>
+            (old[side]?.length || model[side].length) && !complete[side])) continue;
+        const listed = new Set(current.map(player => player.id));
+        for (const player of prior) {
+            if (player.country !== "ARG" || listed.has(player.id)) continue;
+            events.push({ action: "wta-withdrawal", key, player: player.name,
+                text: `${player.name} withdrew from ${label}.` });
+        }
+    }
+    return events;
+}
+
 export function withEntryHistory(models, previous, detectedAt) {
     const at = new Date(detectedAt).toISOString();
     const parts = Object.fromEntries(new Intl.DateTimeFormat("en", {
