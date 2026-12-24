@@ -228,6 +228,47 @@ def test_generated_site_loads_rankings_bundle_offline(offline_generated_site):
         ''')
         assert published_entry == {"qualifying": True, "main": False, "stale": False, "other": True}
 
+        itf_entries = driver.execute_async_script('''
+            const done = arguments[arguments.length - 1];
+            (async () => {
+                const original = window.readLiveDrawCatalogue;
+                const readSnapshot = window.readSharedWtaSnapshot;
+                const week = '2026-12-21';
+                const pune = 'w-itf-ind-2026-021';
+                const nextPune = 'w-itf-ind-2026-020';
+                const models = [
+                    {key: pune, name: 'W35 Pune', startDate: week},
+                    {key: 'w-itf-tun-2026-047', name: 'W15 Monastir', startDate: week},
+                    {key: 'w-itf-tur-2026-034', name: 'W15 Antalya', startDate: week},
+                    {key: nextPune, name: 'W35 Pune', startDate: '2026-12-28'},
+                ].map(model => ({...model, level: model.name.split(' ')[0],
+                    players: [{name: 'Fixture Entrant', type: 'MAIN', player_id: '98901', country: 'ARG'}]}));
+                const snapshot = {schema_version: 1, saved_at: 'first', models};
+                const draws = models.map(({key}) => ({key, types: ['QS']}));
+                window.readLiveDrawCatalogue = async source => source === 'itf' ? draws : [];
+                window.readSharedWtaSnapshot = async resource => resource === 'itfEntries' ? snapshot : null;
+                try {
+                    await restoreEntryListUrlState(new URLSearchParams({t: pune}));
+                    const qualifying = _entrySelectedKey === pune;
+                    draws.slice(0, 3).forEach(draw => draw.types.push('MDS'));
+                    _sharedViewCheckedAt = 0;
+                    await window.refreshSharedWtaView();
+                    const selected = _entrySelectedKey;
+                    snapshot.saved_at = 'later';
+                    await restoreEntryListUrlState(new URLSearchParams({t: pune}));
+                    const visible = [...document.querySelectorAll('[data-shared-itf]')].map(item => item.dataset.key);
+                    const hasWeek = !!document.querySelector(`[data-entry-week="${week}"]`);
+                    return {qualifying, selected, visible, hasWeek};
+                } finally {
+                    window.readLiveDrawCatalogue = original;
+                    window.readSharedWtaSnapshot = readSnapshot;
+                }
+            })().then(done).catch(error => done({error: String(error)}));
+        ''')
+        assert itf_entries == {
+            "qualifying": True, "selected": "w-itf-ind-2026-020", "visible": ["w-itf-ind-2026-020"], "hasWeek": False,
+        }
+
         australian_open = driver.execute_async_script('''
             const done = arguments[arguments.length - 1];
             window.readSharedWtaSnapshot('entries').then(async snapshot => {

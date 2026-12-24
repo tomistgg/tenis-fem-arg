@@ -317,9 +317,9 @@
                             else shown = renderSelection(false);
                         }
                     });
-                const refreshDraws = window.readLiveDrawCatalogue?.('wta')?.then(async draws => {
+                const refreshDraws = readEntryDraws().then(async draws => {
                     await window.__WTARG_APP_READY__;
-                    if (!stillViewing() || !hidePublishedWtaEntries(draws)) return;
+                    if (!stillViewing() || !hidePublishedEntries(draws)) return;
                     if (shown) updateEntryList();
                     else shown = renderSelection(false);
                 });
@@ -2580,7 +2580,7 @@
             let _sharedEntriesSavedAt = '';
             let _liveItfEntries = new Map();
             let _itfEntriesVersion = '';
-            const publishedWtaMainDraws = new Set();
+            const publishedMainDraws = new Set();
             const madridToday = new Intl.DateTimeFormat('en-CA', {
                 timeZone: 'Europe/Madrid', year: 'numeric', month: '2-digit', day: '2-digit',
             });
@@ -2686,15 +2686,23 @@
                     ?.slice(1).join(':');
             }
 
-            function hidePublishedWtaEntries(draws) {
+            async function readEntryDraws() {
+                const catalogues = await Promise.all(['wta', 'itf'].map(source => window.readLiveDrawCatalogue?.(source)));
+                return catalogues.flatMap(draws => draws || []);
+            }
+
+            function entryDrawKey(key) {
+                return wtaTournamentEdition(key) || key;
+            }
+
+            function hidePublishedEntries(draws) {
                 if (!draws?.length) return false;
                 for (const draw of draws) {
-                    const edition = wtaTournamentEdition(draw.key);
-                    if (edition && draw.types.includes('MDS')) publishedWtaMainDraws.add(edition);
+                    if (draw.types.includes('MDS')) publishedMainDraws.add(entryDrawKey(draw.key));
                 }
                 const menu = document.querySelector('#view-entrylists .entry-menu');
                 const hidden = [...menu.querySelectorAll('.entry-menu-item')]
-                    .filter(item => publishedWtaMainDraws.has(wtaTournamentEdition(item.dataset.key)));
+                    .filter(item => publishedMainDraws.has(entryDrawKey(item.dataset.key)));
                 if (!hidden.length) return false;
                 for (const item of hidden) item.remove();
                 for (const heading of menu.querySelectorAll('.entry-menu-week')) {
@@ -2750,7 +2758,7 @@
                 const menu = document.querySelector('#view-entrylists .entry-menu');
                 const visible = new Map([...menu.querySelectorAll('.entry-menu-item')].map(item => [item.dataset.key, item]));
                 for (const [key, list] of manualEntryLists) {
-                    if (publishedWtaMainDraws.has(wtaTournamentEdition(key))) continue;
+                    if (publishedMainDraws.has(entryDrawKey(key))) continue;
                     const item = visible.get(key) || addLiveEntryMenuItem(menu, key, new Date(list.week + 'T00:00:00Z'),
                         list, 'manualEntryList');
                     setEntryMenuSurface(item, list.surface);
@@ -2812,7 +2820,7 @@
                     const sourceKey = `https://www.wtatennis.com${model?.player_list_path || ''}`;
                     const id = wtaTournamentEdition(sourceKey);
                     const week = Date.parse(model?.week + 'T00:00:00Z');
-                    if (!id || publishedWtaMainDraws.has(id) || !(week >= nextWeek) ||
+                    if (!id || publishedMainDraws.has(id) || !(week >= nextWeek) ||
                         typeof model.name !== 'string' || typeof model.level !== 'string' ||
                         !Array.isArray(model.main) || !Array.isArray(model.qualifying)) continue;
                     const key = keys.get(id) || sourceKey;
@@ -2893,6 +2901,7 @@
                             wtn: previous?.wtn && previous.wtn !== '-' ? previous.wtn : player.wtn };
                     });
                     entries.set(model.key, { ...model, players });
+                    if (publishedMainDraws.has(model.key) || window.WTARG_DATA.schedule?.events?.[model.key]?.closed) continue;
                     start.setUTCDate(start.getUTCDate() - (start.getUTCDay() + 6) % 7);
                     const item = visible.get(model.key) || addLiveEntryMenuItem(menu, model.key, start, model, 'sharedItf');
                     visible.set(model.key, item);
@@ -2919,12 +2928,12 @@
                 const resources = tab === 'entrylists' ? ['entries', 'itfEntries'] : ['rankings', 'rankingWeeks'];
                 const [snapshot, other, draws, seedsChanged] = await Promise.all([
                     ...resources.map(resource => window.readSharedWtaSnapshot?.(resource)),
-                    tab === 'entrylists' ? window.readLiveDrawCatalogue?.('wta') : null,
+                    tab === 'entrylists' ? readEntryDraws() : null,
                     tab === 'entrylists' ? refreshManualEntrySeeds() : false,
                 ]);
                 if (_currentTabName !== tab) return;
                 if (tab === 'entrylists') {
-                    const drawsChanged = hidePublishedWtaEntries(draws);
+                    const drawsChanged = hidePublishedEntries(draws);
                     const wtaChanged = snapshot && applySharedWtaEntries(snapshot);
                     const itfChanged = other && applySharedItfEntries(other);
                     if (drawsChanged || wtaChanged || itfChanged || seedsChanged) updateEntryList();
