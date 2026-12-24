@@ -4,6 +4,7 @@ import { readFile } from "node:fs/promises";
 import { Miniflare } from "miniflare";
 import { createEntryJob } from "./entry-collector.mjs";
 import { entryListResponse, pruneExpiredEntryData, saveEntrySnapshot, scheduledEntryRefresh } from "./entry-store.mjs";
+import { recentSourceAlerts } from "./update-email.mjs";
 
 const origin = "https://tomistgg.github.io";
 const request = (path, options = {}) => new Request("https://example.workers.dev" + path,
@@ -23,7 +24,7 @@ test("D1 persists authoritative snapshots, coordinates visitors, and keeps the p
     let mainId = 1, qualifierId = 2;
     let holdCalendar, enteredCalendar;
     const worker = await readFile(new URL("worker.mjs", import.meta.url), "utf8");
-    const mf = new Miniflare({
+    const options = {
         script: `Date.now = () => ${fixtureNow};\n${worker}`, modules: true, compatibilityDate: "2026-07-30",
         d1Databases: { ENTRY_LISTS_DB: "entry-test" },
         async outboundService(request) {
@@ -49,7 +50,8 @@ test("D1 persists authoritative snapshots, coordinates visitors, and keeps the p
             });
             return Response.json({ pageInfo: { page, numEntries: rankingCount }, content });
         },
-    });
+    };
+    const mf = new Miniflare(options);
     t.after(() => mf.dispose());
     const db = await mf.getD1Database("ENTRY_LISTS_DB");
     const dispatch = async request => mf.dispatchFetch(request.url, { method: request.method,
@@ -267,6 +269,24 @@ test("D1 persists authoritative snapshots, coordinates visitors, and keeps the p
         assert.ok(Date.parse((await (await get()).json()).snapshot.saved_at) > Date.parse(old.saved_at));
         fetchMock.mock.restore();
         clock.mock.restore();
+    });
+
+    await t.test("only a saved WTA entry change queues a withdrawal email", async () => {
+        const bindings = { WTARG_GMAIL_SENDER: "sender@example.test", WTARG_ALERT_RECIPIENT: "alerts@example.test",
+            WTARG_GMAIL_CLIENT_ID: "client", WTARG_GMAIL_CLIENT_SECRET: "secret", WTARG_GMAIL_REFRESH_TOKEN: "refresh" };
+        await mf.setOptions({ ...options, bindings });
+        const db = await mf.getD1Database("ENTRY_LISTS_DB");
+        const shared = await readFile(new URL("shared-schema.sql", import.meta.url), "utf8");
+        for (const sql of shared.split(";").filter(part => part.trim())) await db.prepare(sql).run();
+        await db.prepare("UPDATE entry_list_state SET snapshot = ?, next_refresh_at = 0 WHERE id = 1")
+            .bind(JSON.stringify(firstSnapshot)).run();
+        mainId = 3;
+        qualifierId = 5;
+        assert.equal((await finish()).response.status, 200);
+        await db.prepare("UPDATE entry_list_state SET next_refresh_at = 0 WHERE id = 1").run();
+        assert.equal((await finish()).response.status, 200);
+        const alerts = (await recentSourceAlerts(db)).events;
+        assert.deepEqual(alerts.map(event => event.player), ["Main Player", "Qualifier"]);
     });
 });
 

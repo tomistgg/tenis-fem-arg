@@ -555,13 +555,16 @@ def omit_worker_alerts(report: dict, events: list[dict], data_dir: Path) -> None
     report["new_entry_lists"] = [row for row in report["new_entry_lists"] if row["tournament_key"] not in entries]
     withdrawals = {(event["key"], normalize_name(event["player"]), event["date"])
                    for event in events if event["action"] == "withdrawal"}
-    if withdrawals:
-        history = load_json(data_dir / "entry_withdrawals.json") or {}
+    wta_withdrawals = {(event["key"], normalize_name(event["player"]))
+                       for event in events if event["action"] == "wta-withdrawal"}
+    if withdrawals or wta_withdrawals:
+        history = (load_json(data_dir / "entry_withdrawals.json") or {}) if withdrawals else {}
         for row in report["withdrawals"]:
             key = row["tournament_key"]
             confirmed = {normalize_name(player["name"]) for player in history.get(key, {}).get("withdrawals", [])
                          if (key, normalize_name(player["name"]), player["date"]) in withdrawals}
-            row["players"] = [name for name in row["players"] if name not in confirmed]
+            row["players"] = [name for name in row["players"]
+                              if name not in confirmed and (key, name) not in wta_withdrawals]
         report["withdrawals"] = [row for row in report["withdrawals"] if row["players"]]
 
     for action in ("added", "cancelled"):
@@ -572,7 +575,8 @@ def omit_worker_alerts(report: dict, events: list[dict], data_dir: Path) -> None
 
     def transition(key, change):
         field = change["field"]
-        return (key, field, *(_normalized_calendar_field({"column": "itf", field: change[side]}, field)
+        column = "itf" if key and key.startswith("itf:") else "wta"
+        return (key, field, *(_normalized_calendar_field({"column": column, field: change[side]}, field)
                               for side in ("before", "after")))
 
     changes = {transition(event["key"], change) for event in events if event["action"] == "changed"
@@ -621,8 +625,20 @@ def write_private_report(summary: dict, client: CollectorClient | None = None) -
         try:
             from generate_run_report import compute_report, render_email_markdown
 
+            before = {row["name"]: row["sha256"] for row in fingerprints(work / "before")}
+            after = {row["name"]: row["sha256"] for row in fingerprints(work / "data")}
+            changed = before != after
+            live_files = ("calendar_snapshot.json", "entry_lists_cache.json", "draws_snapshot.json",
+                          "wta_matches_arg.csv", "itf_matches_arg.csv")
+            events = []
+            if client and any(before.get(name) != after.get(name) for name in live_files):
+                # Older Workers and transient read failures fall back to the full report.
+                with suppress(CollectorError):
+                    events = client.call("GET", "/update-email").get("events") or []
             alerts = compute_report(str(work / "before"), str(work / "data"), sync_identities=False,
-                                    today=run_madrid_date(state))
+                                    today=run_madrid_date(state), worker_events=events)
+            if events:
+                omit_worker_alerts(alerts, events, work / "data")
             if summary.get("published") and os.environ.get("WTARG_POINTS_ENABLED") == "1":
                 for key in ("points_audits", "points_commitment_notices", "points_warnings"):
                     if summary.get(key):
@@ -639,17 +655,8 @@ def write_private_report(summary: dict, client: CollectorClient | None = None) -
             alerts["run_status"] = state
             alerts["new_draw_players"] = new_draw_players
             alerts["draw_review_url"] = review_url
-            itf_sections = ("new_entry_lists", "withdrawals", "added_calendar_tournaments",
-                            "changed_calendar_tournaments", "cancelled_calendar_tournaments")
-            if client and any(alerts.get(key) for key in itf_sections):
-                # Older Workers and transient read failures fall back to the full report.
-                with suppress(CollectorError):
-                    events = client.call("GET", "/update-email").get("events")
-                    if events:
-                        omit_worker_alerts(alerts, events, work / "data")
             report = render_email_markdown(alerts, update_result=update_result)
             full_report = True
-            changed = fingerprints(work / "before") != fingerprints(work / "data")
             if changed and not report.rstrip().endswith("None detected."):
                 summary["notification_needed"] = True
         except Exception:

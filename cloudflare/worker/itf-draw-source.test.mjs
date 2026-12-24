@@ -5,6 +5,7 @@ import { Miniflare } from "miniflare";
 import { ITF_DRAW_INDEX, readItfDrawSource, scheduledItfDrawSource } from "./itf-draw-source.mjs";
 import { pruneSharedData } from "./shared-store.mjs";
 import { getWtargCollectorRoute } from "./wtarg-collector.mjs";
+import { recentSourceAlerts } from "./update-email.mjs";
 import worker from "./worker-source.mjs";
 
 const now = Date.parse("2026-11-12T12:15:00Z");
@@ -108,6 +109,8 @@ test("the draw queue includes tournaments regardless of acceptance-list national
 
 test("public draws include tournaments with no ARG singles players and rankings retain recent results", async t => {
     const env = await setup(t);
+    Object.assign(env, { WTARG_GMAIL_SENDER: "sender@example.test", WTARG_ALERT_RECIPIENT: "alerts@example.test",
+        WTARG_GMAIL_CLIENT_ID: "client", WTARG_GMAIL_CLIENT_SECRET: "secret", WTARG_GMAIL_REFRESH_TOKEN: "refresh" });
     let time = Date.parse("2026-11-16T12:15:00Z");
     t.mock.method(Date, "now", () => time);
     const db = env.ENTRY_LISTS_DB;
@@ -145,6 +148,10 @@ test("public draws include tournaments with no ARG singles players and rankings 
         await runAt(env, time, fetcher);
     }
     assert.deepEqual((await indexRows()).results, original);
+    const alerts = (await recentSourceAlerts(db)).events;
+    assert.deepEqual(alerts.map(row => row.action), ["draw", "match", "draw", "match"]);
+    assert.deepEqual(alerts.filter(row => row.action === "match").map(row => row.key),
+        ["itf|100:2026:900", "itf|100:2026:901"]);
     const schedule = await worker.fetch(new Request("https://relay.example/wtarg/v1/itf-schedule",
         { headers: { Origin: "https://wtarg.com" } }), env);
     assert.equal(schedule.headers.get("Access-Control-Allow-Origin"), "https://wtarg.com");

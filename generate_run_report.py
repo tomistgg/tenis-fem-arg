@@ -474,9 +474,11 @@ def build_row_key(row, headers, source=None):
     return None
 
 
-def compute_report(before_dir, after_dir, *, sync_identities=True, today=None):
+def compute_report(before_dir, after_dir, *, sync_identities=True, today=None, worker_events=()):
     from main_draw_wtn import _archive_key
 
+    notified_matches = {event["key"] for event in worker_events if event["action"] == "match"}
+    notified_draws = {(event["key"], event["type"]) for event in worker_events if event["action"] == "draw"}
     report = {
         "withdrawals": [],
         "new_entry_lists": [],
@@ -742,7 +744,7 @@ def compute_report(before_dir, after_dir, *, sync_identities=True, today=None):
                 continue
             if key not in before_map:
                 match_line = format_match_line(row)
-                added.append({"line": match_line, "row": row})
+                added.append({"line": match_line, "row": row, "notified": key in notified_matches})
 
         if added:
             added_rows_by_csv[csv_name] = added
@@ -774,8 +776,15 @@ def compute_report(before_dir, after_dir, *, sync_identities=True, today=None):
                             f"{record.itf_name or player_name} (itf_id {player_id}) "
                             f"has no verified WTA crosswalk{suffix}."
                         )
+                if item["notified"]:
+                    # Preserve identity diagnostics without repeating the match result.
+                    if issues:
+                        report.setdefault("match_identity_issues", []).extend(issues)
+                    continue
                 processed.append({"line": item.get("line", ""), "issues": issues})
 
+            if not processed:
+                continue
             report["added_matches"][csv_name] = {
                 "count": len(processed),
                 "items": processed[:MAX_MATCH_LINES_PER_FILE],
@@ -815,7 +824,7 @@ def compute_report(before_dir, after_dir, *, sync_identities=True, today=None):
         before_types = set()
         if t_key in before_draws:
             before_types = set(before_draws[t_key].get("types", []))
-        new_types = after_types - before_types
+        new_types = {kind for kind in after_types - before_types if (t_key, kind) not in notified_draws}
         if new_types:
             type_labels = {"MDS": "Main Draw", "QS": "Qualifying"}
             labels = [type_labels.get(t, t) for t in sorted(new_types)]
@@ -1139,6 +1148,7 @@ def render_email_markdown(report, *, update_result=None):
             bool(entry_wtn),
             bool(main_draw_wtn),
             bool(report.get("added_matches")),
+            bool(report.get("match_identity_issues")),
             bool(report.get("new_draws")),
             bool(report.get("added_calendar_tournaments")),
             bool(report.get("changed_calendar_tournaments")),
@@ -1310,6 +1320,11 @@ def render_email_markdown(report, *, update_result=None):
                 f"- {item['name']}: {item['name_without_category']} has "
                 f"{item['character_count']} characters without counting the category."
             )
+        lines.append("")
+
+    if report.get("match_identity_issues"):
+        lines.append("## Match player identities to review")
+        lines.extend(f"- {issue}" for issue in dict.fromkeys(report["match_identity_issues"]))
         lines.append("")
 
     for csv_name, payload in (report.get("added_matches") or {}).items():

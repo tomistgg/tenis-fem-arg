@@ -9,7 +9,7 @@ import { scheduledBjkcSource } from "./bjkc-source.mjs";
 import { scheduledItfProfiles } from "./itf-profile-source.mjs";
 import { refreshItfOrderOfPlay, refreshOrderOfPlay } from "./order-of-play-source.mjs";
 import { pruneSharedData } from "./shared-store.mjs";
-import { sendPendingUpdateEmail } from "./update-email.mjs";
+import { recentSourceAlerts, sendPendingUpdateEmail } from "./update-email.mjs";
 import { wtaIdsForItfPlayers } from "./wta-ranking-weeks.mjs";
 import worker from "./worker-source.mjs";
 
@@ -598,7 +598,7 @@ test("the official WTA draw page supplies new qualifying and main brackets witho
                 return worker.fetch(request, env);
             } };
         ` } });
-    const { mf, db } = await setup(t, bundle.outputFiles[0].text);
+    const { mf, db } = await setup(t, bundle.outputFiles[0].text, { bindings: { ...mailBindings, WTARG_WTA_DRAW_SOURCE_ENABLED: "true" } });
     const saveCalendar = (items, time) => db.prepare(`INSERT INTO wta_snapshots(kind,scope,payload_json,fetched_at)
         VALUES('wtarg:calendar_previous','global',?,?) ON CONFLICT(kind,scope) DO UPDATE
         SET payload_json=excluded.payload_json,fetched_at=excluded.fetched_at`)
@@ -617,6 +617,8 @@ test("the official WTA draw page supplies new qualifying and main brackets witho
     assert.deepEqual(menu.snapshot.tournaments[0].types, ["MDS", "QS"]);
     assert.deepEqual(menu.snapshot.tournaments[0].first_seen_at,
         { MDS: new Date(now).toISOString(), QS: new Date(now).toISOString() });
+    const alerts = (await recentSourceAlerts(db)).events;
+    assert.deepEqual(alerts.map(event => event.type), ["MDS", "QS"]);
     const result = await (await mf.dispatchFetch("https://relay.example/wtarg/v1/draw-results/wta/10/2026/QS")).json();
     assert.equal(result.snapshot.draw.matches[0].score, "64");
     assert.equal(result.snapshot.draw.matches[0].winner_pos, 2);

@@ -1086,6 +1086,36 @@ function withLegacyHistory(model, legacy, savedAt) {
 function previousEntryModels(snapshot3) {
   return snapshot3?.models || [];
 }
+function wtaEntryAlerts(models, previous) {
+  if (!previous) return [];
+  const edition2 = (model) => `${model.wta_id || model.id}:${model.year}:${model.week}`;
+  const saved = new Map(previousEntryModels(previous).map((model) => [edition2(model), model]));
+  const events2 = [];
+  for (const model of models) {
+    const old = saved.get(edition2(model));
+    const complete = model.complete || model.verified || {};
+    const current = [...model.main, ...model.qualifying];
+    const prior = [...old?.main || [], ...old?.qualifying || []];
+    const hadList = prior.length || old?.change_baselines?.main?.length || old?.change_baselines?.qualifying?.length;
+    const label = `${model.label} (week of ${model.week})`;
+    const key = "https://www.wtatennis.com" + model.player_list_path;
+    if (!hadList && (complete.main || complete.qualifying)) {
+      events2.push({ action: "entry", key, text: `Entry list published for ${label}. ${current.length} players listed.` });
+    }
+    if (!prior.length || model.main_retained || ["main", "qualifying"].some((side) => (old[side]?.length || model[side].length) && !complete[side])) continue;
+    const listed = new Set(current.map((player2) => player2.id));
+    for (const player2 of prior) {
+      if (player2.country !== "ARG" || listed.has(player2.id)) continue;
+      events2.push({
+        action: "wta-withdrawal",
+        key,
+        player: player2.name,
+        text: `${player2.name} withdrew from ${label}.`
+      });
+    }
+  }
+  return events2;
+}
 function withEntryHistory(models, previous, detectedAt) {
   const at = new Date(detectedAt).toISOString();
   const parts = Object.fromEntries(new Intl.DateTimeFormat("en", {
@@ -1129,6 +1159,238 @@ function withEntryHistory(models, previous, detectedAt) {
     }
     return { ...model, changes: [...changes, ...old?.changes || []], change_baselines: baselines };
   });
+}
+
+// wtarg-storage.mjs
+var DEFAULT_WTARG_STORAGE_LIMIT = 4e8;
+var MAX_WTARG_STORAGE_LIMIT = 45e7;
+var WTARG_RECOVERY_RESERVE = 32 * 1024 * 1024;
+var encoder = new TextEncoder();
+var failure = (message, status = 507) => Object.assign(new Error(message), { status });
+var payloadBytes = (value) => encoder.encode(typeof value === "string" ? value : JSON.stringify(value)).length;
+var storageCharge = (bytes3, rows = 1) => Math.ceil(bytes3 * 1.25) + rows * 8192;
+async function wtargStorage(db, env) {
+  const limitBytes = Number(env.WTARG_STORAGE_LIMIT_BYTES || DEFAULT_WTARG_STORAGE_LIMIT);
+  if (!Number.isSafeInteger(limitBytes) || limitBytes < 1e6 || limitBytes > MAX_WTARG_STORAGE_LIMIT) {
+    throw failure("The collector storage ceiling is not configured safely.", 503);
+  }
+  const result = await db.prepare("SELECT 1 AS storage_probe").run();
+  const databaseBytes = result.meta?.size_after;
+  if (result.success !== true || !Number.isSafeInteger(databaseBytes) || databaseBytes < 1) {
+    throw failure("The database size could not be verified; collection remains stopped.", 503);
+  }
+  return {
+    databaseBytes,
+    limitBytes,
+    recoveryReserveBytes: WTARG_RECOVERY_RESERVE,
+    availableBytes: Math.max(0, limitBytes - databaseBytes - WTARG_RECOVERY_RESERVE)
+  };
+}
+async function requireWtargStorage(db, env, growth = 0) {
+  if (!Number.isSafeInteger(growth) || growth < 0) throw failure("Invalid collector storage projection.", 400);
+  const state = await wtargStorage(db, env);
+  if (growth > state.availableBytes || state.databaseBytes + WTARG_RECOVERY_RESERVE >= state.limitBytes) {
+    throw failure("The free storage reserve would be exceeded. Saved data was kept; review collection storage before retrying.");
+  }
+  return {
+    ...state,
+    projectedGrowthBytes: growth,
+    projectedBytes: state.databaseBytes + growth + WTARG_RECOVERY_RESERVE
+  };
+}
+
+// update-email.mjs
+var ALERT_DAY = 864e5;
+var MINUTE = 6e4;
+var PENDING = "wtarg:update_email_pending";
+var SENT = "wtarg:update_email_sent";
+var DELIVERY = "wtarg:update_email_delivery";
+var alertStamp = (now) => new Date(now).toISOString();
+var emailAddress = /^[^<>\s@,;]+@[^<>\s@,;]+\.[^<>\s@,;]+$/;
+var GmailAlertError = class extends Error {
+};
+function fromEnv(env) {
+  const {
+    WTARG_GMAIL_SENDER: from,
+    WTARG_ALERT_RECIPIENT: to,
+    WTARG_GMAIL_CLIENT_ID: client_id,
+    WTARG_GMAIL_CLIENT_SECRET: client_secret,
+    WTARG_GMAIL_REFRESH_TOKEN: refresh_token
+  } = env;
+  return emailAddress.test(from || "") && emailAddress.test(to || "") && client_id && client_secret && refresh_token ? { from, to, client_id, client_secret, refresh_token } : null;
+}
+function sourceEmail(env, id, subject, events2, ready, guard, bindings) {
+  if (!events2.length || !fromEnv(env)) return null;
+  const body = events2.map((event) => event.text).join("\n") + "\n";
+  const payload = JSON.stringify({ subject, body, events: events2 });
+  const statement = env.ENTRY_LISTS_DB.prepare(`INSERT INTO wta_snapshots(kind,scope,payload_json,fetched_at)
+        SELECT ?,?,?,? WHERE ${guard} AND NOT EXISTS(SELECT 1 FROM wta_snapshots WHERE kind=? AND scope=?)
+        ON CONFLICT(kind,scope) DO UPDATE SET payload_json=excluded.payload_json`).bind(PENDING, id, payload, alertStamp(ready), ...bindings, SENT, id);
+  return { statement, bytes: payloadBytes(payload) };
+}
+function calendarAlerts(records) {
+  const labels = {
+    name: "name",
+    city: "city",
+    startDate: "start date",
+    endDate: "end date",
+    level: "category",
+    surface: "surface",
+    country: "country"
+  };
+  return records.map(({ action, before, after, fields = [] }) => {
+    const { key, name, city, level, startDate } = after || before;
+    const changes = fields.map((field) => ({ field, before: before[field], after: after[field] }));
+    const details = changes.map((change) => `${labels[change.field]} from ${change.before || "unknown"} to ${change.after || "unknown"}`);
+    const suffix = details.length ? `, ${details.join(", ")}` : "";
+    return { key, action, startDate, changes, text: `${name || level + " " + city} (${startDate}) \u2014 ${action}${suffix}` };
+  });
+}
+function drawAlert(key, name, startDate, type) {
+  const label = { MDS: "Main draw", QS: "Qualifying draw", MDD: "Doubles draw" }[type];
+  return { action: "draw", key, type, text: `${name} (${startDate}) \u2014 ${label} published` };
+}
+function matchAlerts(rows, now) {
+  const cutoff = alertStamp(now - 7 * ALERT_DAY).slice(0, 10);
+  return rows.filter((row) => row.DATE >= cutoff).map((row) => {
+    const key = `${row.MATCH_TYPE.toLowerCase()}|${row.TOURNAMENT_ID}:${row.DATE.slice(0, 4)}:${row._matchId}`;
+    const text5 = `${row.TOURNAMENT} (${row.DATE}) \u2014 ${row.ROUND}: ${row._winnerName} def. ${row._loserName} ${row.SCORE}`;
+    return { action: "match", key, text: text5 };
+  });
+}
+async function itfUpdateEmail(env, { kind, key, token, now, events: events2, calendar }) {
+  if (!events2?.length || !fromEnv(env)) return null;
+  const db = env.ENTRY_LISTS_DB;
+  const ready = calendar ? now : (Math.floor(now / (3 * MINUTE)) + 1) * 3 * MINUTE;
+  const id = `itf-${ready}-${calendar ? "calendar" : "entries"}`;
+  if (!calendar) {
+    const batch = await db.prepare("SELECT payload_json FROM wta_snapshots WHERE kind=? AND scope=?").bind(PENDING, id).first("payload_json");
+    if (batch) events2 = [...JSON.parse(batch).events, ...events2];
+  }
+  const subject = calendar ? "WTARG ITF calendar update" : "WTARG ITF entry list update";
+  const guard = `EXISTS(SELECT 1 FROM wta_snapshots WHERE kind=? AND scope=? AND fetched_at=?)
+        AND EXISTS(SELECT 1 FROM wta_refresh_state WHERE kind=? AND scope='global' AND lease_token=?)`;
+  return sourceEmail(env, id, subject, events2, ready, guard, [kind, key, alertStamp(now), kind, token]);
+}
+async function recentSourceAlerts(db) {
+  const { results } = await db.prepare(`SELECT json_extract(payload_json,'$.events') AS events
+        FROM wta_snapshots WHERE kind IN (?,?) AND (scope GLOB 'itf-*' OR scope GLOB 'wta-*') ORDER BY fetched_at,scope`).bind(PENDING, SENT).all();
+  return { events: results.flatMap((row) => JSON.parse(row.events)) };
+}
+async function queueUpdateEmail(db, env, { id, subject, body }, now) {
+  if (typeof id !== "string" || !/^github-\d{1,20}-\d{1,8}$/.test(id) || typeof subject !== "string" || !/^WTARG Cloudflare Data Update - [A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+ - Run #\d{1,12}$/.test(subject) || typeof body !== "string" || !body.trim()) {
+    throw Object.assign(new Error("Invalid website update email."), { status: 400 });
+  }
+  const stored = JSON.stringify({ subject, body });
+  const read = () => db.prepare("SELECT kind,payload_json FROM wta_snapshots WHERE kind IN (?,?) AND scope=? LIMIT 1").bind(PENDING, SENT, id).first();
+  let existing = await read();
+  if (!existing) {
+    if (!fromEnv(env)) throw Object.assign(new Error("Website update email is unavailable."), { status: 503 });
+    const storage = await wtargStorage(db, env);
+    if (storage.databaseBytes + storageCharge(payloadBytes(stored)) > storage.limitBytes) {
+      throw Object.assign(new Error("Website update email storage is full."), { status: 507 });
+    }
+    await db.prepare(`INSERT OR IGNORE INTO wta_snapshots(kind,scope,payload_json,fetched_at)
+            SELECT ?,?,?,? WHERE NOT EXISTS(SELECT 1 FROM wta_snapshots WHERE kind IN (?,?) AND scope=?)`).bind(PENDING, id, stored, alertStamp(now), PENDING, SENT, id).run();
+    existing = await read();
+  }
+  const saved = JSON.parse(existing.payload_json);
+  if (saved.subject !== subject || saved.body !== body) {
+    throw Object.assign(new Error("This update email ID already has a different report."), { status: 409 });
+  }
+  return { state: existing.kind === SENT ? "sent" : "queued" };
+}
+function base64(value) {
+  const bytes3 = new TextEncoder().encode(value);
+  let binary = "";
+  for (let offset = 0; offset < bytes3.length; offset += 8192) {
+    binary += String.fromCharCode(...bytes3.subarray(offset, offset + 8192));
+  }
+  return btoa(binary);
+}
+async function gmailJson(fetcher, operation, url, options) {
+  let response;
+  try {
+    response = await fetcher(url, { ...options, method: "POST", redirect: "manual", signal: AbortSignal.timeout(1e4) });
+  } catch (error) {
+    const reason = error.name === "TimeoutError" || error.name === "AbortError" ? "timed out" : "could not reach Google";
+    throw new GmailAlertError(`Gmail ${operation} ${reason}.`);
+  }
+  if (!response.ok) {
+    if (operation === "delivery" && response.status === 403) {
+      const body = await response.json().catch(() => null);
+      const reasons = [...body?.error?.details || [], ...body?.error?.errors || []];
+      if (reasons.some(({ reason }) => reason === "SERVICE_DISABLED" || reason === "accessNotConfigured")) {
+        throw new GmailAlertError("Gmail delivery could not proceed because the Gmail API is disabled.");
+      }
+    }
+    throw new GmailAlertError(`Gmail ${operation} returned HTTP ${response.status}.`);
+  }
+  try {
+    return await response.json();
+  } catch {
+    throw new GmailAlertError(`Gmail ${operation} returned invalid JSON.`);
+  }
+}
+async function gmailSend(config, report, reference, fetcher) {
+  const { from, to, ...credentials } = config;
+  const { access_token } = await gmailJson(fetcher, "authorization", "https://oauth2.googleapis.com/token", {
+    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({ ...credentials, grant_type: "refresh_token" }).toString()
+  });
+  if (typeof access_token !== "string" || !access_token) throw new GmailAlertError("Gmail authorization did not return an access token.");
+  const body = base64(report.body).match(/.{1,76}/g).join("\r\n");
+  const mail = [
+    `From: WTARG <${from}>`,
+    `To: ${to}`,
+    `Subject: ${report.subject}`,
+    `Message-ID: <update-${reference}@wtarg.com>`,
+    "MIME-Version: 1.0",
+    "Content-Type: text/plain; charset=UTF-8",
+    "Content-Transfer-Encoding: base64",
+    "",
+    body
+  ];
+  const { id } = await gmailJson(fetcher, "delivery", "https://gmail.googleapis.com/gmail/v1/users/me/messages/send", {
+    headers: { Authorization: `Bearer ${access_token}`, "Content-Type": "application/json" },
+    body: JSON.stringify({ raw: base64(mail.join("\r\n")).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "") })
+  });
+  if (typeof id !== "string" || !id) throw new GmailAlertError("Gmail delivery did not return a message ID.");
+  return id;
+}
+async function sendPendingUpdateEmail(env, { now = Date.now(), fetcher = (url, options) => fetch(url, options) } = {}) {
+  const db = env.ENTRY_LISTS_DB;
+  const config = fromEnv(env);
+  if (!db || !config) return;
+  const token = crypto.randomUUID();
+  const lease = await db.prepare(`INSERT INTO wta_refresh_state(kind,scope,lease_until,lease_token)
+        SELECT ?,'global',?,? WHERE EXISTS(SELECT 1 FROM wta_snapshots WHERE kind=? AND fetched_at<=?)
+        ON CONFLICT(kind,scope) DO UPDATE SET lease_until=excluded.lease_until,lease_token=excluded.lease_token
+        WHERE lease_until<=? AND next_refresh_at<=? RETURNING lease_token`).bind(DELIVERY, now + 9e4, token, PENDING, alertStamp(now), now, now).first();
+  if (!lease) return;
+  const finish2 = (retry, error, success) => db.prepare(`UPDATE wta_refresh_state SET lease_token=NULL,lease_until=0,
+        next_refresh_at=?,error=?,last_success_at=coalesce(?,last_success_at) WHERE kind=? AND scope='global' AND lease_token=?`).bind(retry, error, success, DELIVERY, token);
+  let accepted = false;
+  try {
+    const row = await db.prepare(`SELECT scope,payload_json FROM wta_snapshots WHERE kind=? AND fetched_at<=?
+            ORDER BY fetched_at,scope LIMIT 1`).bind(PENDING, alertStamp(now)).first();
+    if (!row) {
+      await finish2(0, null, null).run();
+      return;
+    }
+    const gmailId = await gmailSend(config, JSON.parse(row.payload_json), row.scope, fetcher);
+    accepted = true;
+    await db.batch([
+      db.prepare(`UPDATE wta_snapshots SET kind=?,payload_json=json_set(payload_json,'$.gmailId',?),expires_at=?
+                WHERE kind=? AND scope=?`).bind(SENT, gmailId, now + 7 * ALERT_DAY, PENDING, row.scope),
+      finish2(0, null, alertStamp(now))
+    ]);
+    return true;
+  } catch (error) {
+    const reason = accepted ? "Gmail accepted the alert, but D1 could not save its receipt." : error instanceof GmailAlertError ? error.message : "The saved website update email could not be sent.";
+    await finish2(now + 5 * MINUTE, reason, null).run();
+    console.warn(reason);
+  }
 }
 
 // shared-io.mjs
@@ -1422,9 +1684,10 @@ async function includeLegacyHistory(db, state) {
   const legacy = new Map(rows.results.map((row) => [row.tournament_id + ":" + row.week, JSON.parse(row.rows_json)]));
   return { ...state, snapshot: { ...snapshot3, models: snapshot3.models.map((model) => withLegacyHistory(model, legacy.get(model.id + ":" + model.week) || [], snapshot3.saved_at)) } };
 }
-async function saveEntrySnapshot(db, snapshot3, token) {
+async function saveEntrySnapshot(db, snapshot3, token, email = null) {
   const keys = JSON.stringify(snapshot3.models.map(({ id, week }) => ({ id, week })));
   await db.batch([
+    ...email ? [email.statement] : [],
     db.prepare("DELETE FROM entry_legacy_history WHERE (tournament_id, week) NOT IN (SELECT json_extract(value, '$.id'), json_extract(value, '$.week') FROM json_each(?)) AND EXISTS (SELECT 1 FROM entry_list_state WHERE id = 1 AND lease_token = ?)").bind(keys, token),
     db.prepare("UPDATE entry_list_state SET snapshot = ?, next_refresh_at = ?, job = NULL, job_expires_at = 0, lease_token = NULL, lease_until = 0, error = NULL WHERE id = 1 AND lease_token = ?").bind(storedJSON(snapshot3), Date.parse(snapshot3.saved_at) + COOLDOWN, token)
   ]);
@@ -1557,7 +1820,16 @@ async function advanceStoredRefresh(env) {
         window_end: result.job.window_end,
         models
       };
-      await saveEntrySnapshot(db, snapshot3, token);
+      const email = sourceEmail(
+        env,
+        `wta-${completedAt2}-entries`,
+        "WTARG WTA entry list update",
+        wtaEntryAlerts(models, previous),
+        completedAt2,
+        "EXISTS(SELECT 1 FROM entry_list_state WHERE id=1 AND lease_token=?)",
+        [token]
+      );
+      await saveEntrySnapshot(db, snapshot3, token, email);
       await db.prepare("DELETE FROM entry_ranking_cache WHERE expires_at <= ?").bind(completedAt2).run().catch(() => {
       });
     } else {
@@ -1854,44 +2126,6 @@ function compactMatches(matches) {
   return matches.filter((match) => match.DrawMatchType === "S").map((match) => Object.fromEntries(MATCH_FIELDS.filter((field) => Object.hasOwn(match, field)).map((field) => [field, match[field]])));
 }
 
-// wtarg-storage.mjs
-var DEFAULT_WTARG_STORAGE_LIMIT = 4e8;
-var MAX_WTARG_STORAGE_LIMIT = 45e7;
-var WTARG_RECOVERY_RESERVE = 32 * 1024 * 1024;
-var encoder = new TextEncoder();
-var failure = (message, status = 507) => Object.assign(new Error(message), { status });
-var payloadBytes = (value) => encoder.encode(typeof value === "string" ? value : JSON.stringify(value)).length;
-var storageCharge = (bytes3, rows = 1) => Math.ceil(bytes3 * 1.25) + rows * 8192;
-async function wtargStorage(db, env) {
-  const limitBytes = Number(env.WTARG_STORAGE_LIMIT_BYTES || DEFAULT_WTARG_STORAGE_LIMIT);
-  if (!Number.isSafeInteger(limitBytes) || limitBytes < 1e6 || limitBytes > MAX_WTARG_STORAGE_LIMIT) {
-    throw failure("The collector storage ceiling is not configured safely.", 503);
-  }
-  const result = await db.prepare("SELECT 1 AS storage_probe").run();
-  const databaseBytes = result.meta?.size_after;
-  if (result.success !== true || !Number.isSafeInteger(databaseBytes) || databaseBytes < 1) {
-    throw failure("The database size could not be verified; collection remains stopped.", 503);
-  }
-  return {
-    databaseBytes,
-    limitBytes,
-    recoveryReserveBytes: WTARG_RECOVERY_RESERVE,
-    availableBytes: Math.max(0, limitBytes - databaseBytes - WTARG_RECOVERY_RESERVE)
-  };
-}
-async function requireWtargStorage(db, env, growth = 0) {
-  if (!Number.isSafeInteger(growth) || growth < 0) throw failure("Invalid collector storage projection.", 400);
-  const state = await wtargStorage(db, env);
-  if (growth > state.availableBytes || state.databaseBytes + WTARG_RECOVERY_RESERVE >= state.limitBytes) {
-    throw failure("The free storage reserve would be exceeded. Saved data was kept; review collection storage before retrying.");
-  }
-  return {
-    ...state,
-    projectedGrowthBytes: growth,
-    projectedBytes: state.databaseBytes + growth + WTARG_RECOVERY_RESERVE
-  };
-}
-
 // itf-draw-roster.mjs
 var entries = { DA: "", WC: "WC", Q: "Q", LL: "LL", PR: "PR", SE: "SE", ALT: "ALT" };
 function itfDrawRoster(rounds) {
@@ -2124,9 +2358,11 @@ async function changedHistory(db, events2) {
   for (const [scope, rows] of byScope) {
     const old = saved.get(scope);
     const merged = new Map((old ? JSON.parse(old) : []).map((row) => [row._matchId, row]));
+    const added = [];
     for (const row of rows.values()) {
       const previous = merged.get(row._matchId);
       const next = { ...previous, ...row };
+      if (!previous) added.push(next);
       if (previous && row.MATCH_TYPE === "ITF") next.DATE = previous.DATE;
       if (!previous || previous._rankingWeek === "" || previous._rankingWeek && previous._rankingWeek !== monday(next.DATE)) {
         next._rankingWeek = "";
@@ -2136,11 +2372,11 @@ async function changedHistory(db, events2) {
       }
       merged.set(row._matchId, next);
     }
-    mergedEvents.push({ scope, old, rows: [...merged.values()] });
+    mergedEvents.push({ scope, old, rows: [...merged.values()], added });
   }
   await rankNewMatches(db, candidates);
   const changed = [];
-  for (const { scope, old, rows } of mergedEvents) {
+  for (const { scope, old, rows, added } of mergedEvents) {
     const payload = rows.sort((a, b) => a._matchId.localeCompare(b._matchId));
     const serialized = JSON.stringify(payload);
     const bytes3 = payloadBytes(serialized);
@@ -2148,6 +2384,7 @@ async function changedHistory(db, events2) {
       kind: LIVE_HISTORY,
       scope,
       payload,
+      added,
       serialized,
       charge: storageCharge(bytes3)
     });
@@ -2665,14 +2902,18 @@ function updateWtaCalendarChanges(previous, source, now) {
       }
     }
   }
+  const records = [];
   if (changes.length) {
     const day6 = visible.get(date4) || [];
     for (const change of changes) {
-      if (!day6.some((saved) => JSON.stringify(saved) === JSON.stringify(change))) day6.push(change);
+      if (day6.some((saved) => JSON.stringify(saved) === JSON.stringify(change))) continue;
+      day6.push(change);
+      records.push(change);
     }
     visible.set(date4, day6);
   }
-  return [...visible.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([groupDate, entries2]) => ({ date: groupDate, changes: entries2 }));
+  const history = [...visible.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([groupDate, entries2]) => ({ date: groupDate, changes: entries2 }));
+  return { history, records };
 }
 
 // shared-store.mjs
@@ -2839,7 +3080,7 @@ async function publicState2(db, route, now = Date.now()) {
 function snapshotStatement(db, route, token, kind, scope, payload, fetchedAt, expiresAt = null, renew = false) {
   return db.prepare("INSERT INTO wta_snapshots (kind, scope, payload_json, fetched_at, expires_at) SELECT ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM wta_refresh_state WHERE kind = ? AND scope = ? AND lease_token = ?) ON CONFLICT(kind, scope) DO UPDATE SET payload_json = excluded.payload_json, fetched_at = excluded.fetched_at, expires_at = excluded.expires_at WHERE wta_snapshots.payload_json IS NOT excluded.payload_json OR wta_snapshots.expires_at IS NOT excluded.expires_at OR ?").bind(kind, scope, jsonText(payload), fetchedAt, expiresAt, ...stateKey(route), token, Number(renew));
 }
-async function singlesArchiveUpdates(db, route, token, events2, recoveredHistory, fetchedAt, now) {
+async function singlesArchiveUpdates(db, route, token, events2, recoveredHistory, fetchedAt, now, alerts) {
   const active = events2.map(({ tournament: tournament2, matches }) => ({
     scope: `${tournament2.tournamentGroup.id}:${tournament2.year}`,
     tournament: tournament2,
@@ -2869,6 +3110,7 @@ async function singlesArchiveUpdates(db, route, token, events2, recoveredHistory
   if (!Number.isSafeInteger(bytes3) || bytes3 < 1 || bytes3 + growth + WTARG_RECOVERY_RESERVE > DEFAULT_WTARG_STORAGE_LIMIT) {
     return [];
   }
+  alerts.push(...matchAlerts(updates.flatMap((update) => update.added || []), now));
   return updates.map(({ kind, scope, payload }) => snapshotStatement(
     db,
     route,
@@ -2924,9 +3166,10 @@ function playerUpdates(previous, rankings2, rankingDate, previousDate, nameIndex
     };
   });
 }
-async function publishResult(db, route, token, result, job, now) {
+async function publishResult(env, route, token, result, job, now) {
+  const db = env.ENTRY_LISTS_DB;
   const fetchedAt = job.started_at || iso(now);
-  const statements = [];
+  const statements = [], alerts = [];
   const add = (kind, scope, payload, expiry = null, renew = false) => statements.push(snapshotStatement(
     db,
     route,
@@ -2941,11 +3184,13 @@ async function publishResult(db, route, token, result, job, now) {
   if (route.kind === "calendar") {
     const [old, saved] = await Promise.all([snapshotRow(db, "calendar"), snapshotRow(db, "calendar_source")]);
     const fallback = saved || await snapshotRow(db, "wtarg:calendar_previous");
-    const calendar = { ...result.calendar_source, changes: updateWtaCalendarChanges(
+    const { history, records } = updateWtaCalendarChanges(
       fallback ? JSON.parse(fallback.payload_json) : null,
       result.calendar_source,
       now
-    ) };
+    );
+    const calendar = { ...result.calendar_source, changes: history };
+    alerts.push(...calendarAlerts(records));
     add("calendar_source", "global", calendar, null, true);
     add("calendar", "global", mergeCalendar(old ? JSON.parse(old.payload_json) : null, calendar));
   } else if (route.kind === "players") {
@@ -3010,7 +3255,8 @@ async function publishResult(db, route, token, result, job, now) {
       result.event_matches,
       result.recovered_history || [],
       fetchedAt,
-      now
+      now,
+      alerts
     ));
     add("title_tracking", "global", result.title_tracking);
     for (const title of result.champions) statements.push(db.prepare(
@@ -3036,6 +3282,19 @@ async function publishResult(db, route, token, result, job, now) {
     delete metadata.updated_at;
     add("champions", "metadata", metadata);
   } else add("player_form", route.scope, result, now + 3e5);
+  if (alerts.length) {
+    const subject = route.kind === "calendar" ? "WTARG WTA calendar update" : "WTARG WTA match results";
+    const email = sourceEmail(
+      env,
+      `wta-${now}-${route.kind}`,
+      subject,
+      alerts,
+      now,
+      "EXISTS(SELECT 1 FROM wta_refresh_state WHERE kind=? AND scope=? AND lease_token=?)",
+      [...stateKey(route), token]
+    );
+    if (email) statements.push(email.statement);
+  }
   statements.push(db.prepare("UPDATE wta_refresh_state SET next_refresh_at = max(next_refresh_at, ?), job_json = NULL, job_expires_at = 0, lease_token = NULL, lease_until = 0, last_success_at = ?, error = NULL WHERE kind = ? AND scope = ? AND lease_token = ?").bind(now + COOLDOWN2, route.kind === "matches" ? fetchedAt : iso(now), ...stateKey(route), token));
   await db.batch(statements);
 }
@@ -3045,7 +3304,8 @@ async function knownTitleEditions(db, editions) {
         CROSS JOIN wta_titles t ON t.tournament_id=json_extract(e.value,'$[0]') AND t.year=json_extract(e.value,'$[1]')`).bind(JSON.stringify(editions)).all();
   return results.map((title) => `${title.tournament_id}:${title.year}`);
 }
-async function advanceRefresh(db, route, ioFactory, now = Date.now(), automatic = false) {
+async function advanceRefresh(env, route, ioFactory, now = Date.now(), automatic = false) {
+  const db = env.ENTRY_LISTS_DB;
   if (route.kind === "player_form" && !await db.prepare("SELECT player_id FROM wta_players WHERE player_id = ?").bind(route.scope).first()) return { status: 404, state: {
     snapshot: null,
     refreshing: false,
@@ -3092,7 +3352,7 @@ async function advanceRefresh(db, route, ioFactory, now = Date.now(), automatic 
       ...ioFactory(db),
       knownTitleEditions: (editions) => knownTitleEditions(db, editions)
     });
-    if (collected.done) await publishResult(db, route, token, collected.result, collected.job, Date.now());
+    if (collected.done) await publishResult(env, route, token, collected.result, collected.job, Date.now());
     else await db.prepare("UPDATE wta_refresh_state SET job_json = ?, job_expires_at = ?, lease_token = NULL, lease_until = 0, error = NULL WHERE kind = ? AND scope = ? AND lease_token = ?").bind(jsonText(collected.job), Date.now() + JOB_LIFETIME2, ...stateKey(route), token).run();
     return { state: await publicState2(db, route), failed: false };
   } catch {
@@ -3122,7 +3382,7 @@ async function sharedDataResponse(request, env, headers = {}, ioFactory = create
       return response2;
     }
     if (!route.refresh) return json3(await publicState2(env.ENTRY_LISTS_DB, route));
-    const result = await advanceRefresh(env.ENTRY_LISTS_DB, route, ioFactory);
+    const result = await advanceRefresh(env, route, ioFactory);
     const response = json3(result.state, result.status || (result.failed ? 502 : result.state.refreshing ? 202 : 200));
     if (result.status === 429) response.headers.set("Retry-After", String(BACKOFF / 1e3));
     return response;
@@ -3173,7 +3433,7 @@ async function scheduledSharedRefresh(env, ioFactory = createSharedIO) {
     }
     candidates.sort((a, b) => a.nextRefresh - b.nextRefresh);
     if (candidates.length) {
-      await advanceRefresh(db, candidates[0].route, ioFactory, now, true);
+      await advanceRefresh(env, candidates[0].route, ioFactory, now, true);
       return true;
     }
   } catch {
@@ -3711,7 +3971,8 @@ function drawIndexStatement(db, job, key, data, now, confirmedAt) {
         fetched_at=excluded.fetched_at,expires_at=excluded.expires_at
         WHERE (wta_snapshots.payload_json<>excluded.payload_json OR wta_snapshots.expires_at<>excluded.expires_at)
         AND (? OR coalesce(json_extract(wta_snapshots.payload_json, '$.complete'), 0)=0)`).bind(ITF_DRAW_INDEX, key, index, iso2(now), ends + DRAW_RETENTION, ...saved, Number(complete));
-  return { statement, charge: storageCharge(payloadBytes(index)) };
+  const alert = players.length ? drawAlert(event.key, event.name, event.start_date, job.code === "M" ? "MDS" : "QS") : null;
+  return { statement, charge: storageCharge(payloadBytes(index)), alert };
 }
 async function collectDrawsheet(db, env, queue, fetcher, now, attempts) {
   const job = queue[0], key = drawKey(job);
@@ -3745,16 +4006,34 @@ async function collectDrawsheet(db, env, queue, fetcher, now, attempts) {
       if (!unchanged) statements.push(db.prepare(`INSERT INTO wta_snapshots(kind,scope,payload_json,fetched_at,expires_at) VALUES(?,?,?,?,?)
                 ON CONFLICT(kind,scope) DO UPDATE SET payload_json=excluded.payload_json,
                 fetched_at=excluded.fetched_at,expires_at=excluded.expires_at WHERE fetched_at<=excluded.fetched_at`).bind(KIND, key, payload, stamp, now + DRAW_RETENTION));
+      const alerts = [];
+      if (index?.alert) {
+        const seen = await db.prepare("SELECT 1 FROM wta_snapshots WHERE kind=? AND scope=? AND (json_array_length(payload_json,'$.players')>0 OR json_extract(payload_json,'$.complete')=1)").bind(ITF_DRAW_INDEX, key).first();
+        if (!seen) alerts.push(index.alert);
+      }
       if (index) statements.push(index.statement);
       const [history] = await changedHistory(db, itfHistoryEvents(job, result.data, now));
       const growth = (unchanged ? 0 : storageCharge(payloadBytes(payload))) + (index?.charge || 0);
       const storage = growth || history ? await requireWtargStorage(db, env, growth) : null;
       if (history && storage.projectedBytes + history.charge <= storage.limitBytes) {
+        alerts.push(...matchAlerts(history.added, now));
         statements.push(db.prepare(`INSERT INTO wta_snapshots(kind,scope,payload_json,fetched_at)
                     SELECT ?,?,?,? WHERE EXISTS (
                         SELECT 1 FROM wta_snapshots WHERE kind=? AND scope=? AND fetched_at=?)
                     ON CONFLICT(kind,scope) DO UPDATE SET payload_json=excluded.payload_json,fetched_at=excluded.fetched_at
                     WHERE wta_snapshots.fetched_at<=excluded.fetched_at AND wta_snapshots.payload_json<>excluded.payload_json`).bind(history.kind, history.scope, history.serialized, stamp, KIND, key, confirmedAt));
+      }
+      const email = sourceEmail(
+        env,
+        `itf-${now}-draw-${key}`,
+        "WTARG ITF draws and results",
+        alerts,
+        now,
+        "EXISTS(SELECT 1 FROM wta_snapshots WHERE kind=? AND scope=? AND fetched_at=?)",
+        [KIND, key, confirmedAt]
+      );
+      if (email && storage.projectedBytes + (history?.charge || 0) + storageCharge(email.bytes) <= storage.limitBytes) {
+        statements.push(email.statement);
       }
       if (statements.length) {
         const [saved] = statements.length > 1 ? await db.batch(statements) : [await statements[0].run()];
@@ -4143,14 +4422,29 @@ async function scheduledWtaDrawSource(env, { now = Date.now(), fetcher = fetch }
   }
   const saved = JSON.parse(row);
   const first_seen_at = saved.first_seen_at || {};
+  const alerts = [];
   for (const [type, draw] of Object.entries(draws)) {
-    if (!Object.hasOwn(saved.draws, type)) first_seen_at[type] = fetchedAt;
+    if (!Object.hasOwn(saved.draws, type)) {
+      first_seen_at[type] = fetchedAt;
+      alerts.push(drawAlert(initial.key, initial.name, start, type));
+    }
     if (draw.matches.length >= (saved.draws[type]?.matches.length || 0)) saved.draws[type] = draw;
   }
   const complete = (Object.keys(saved.draws).length === Object.keys(TYPES).length || end < today2) && Object.values(saved.draws).every((draw) => draw.complete);
   const payload = JSON.stringify({ ...initial, draws: saved.draws, complete, saved_at: fetchedAt, first_seen_at });
-  await requireWtargStorage(db, env, storageCharge(Math.max(0, payloadBytes(payload) - payloadBytes(row))));
-  await db.prepare("UPDATE wta_snapshots SET payload_json=?,expires_at=? WHERE kind=? AND scope=? AND fetched_at=?").bind(payload, expires, KIND3, key, fetchedAt).run();
+  const email = sourceEmail(
+    env,
+    `wta-${now}-draw-${id}-${year}`,
+    "WTARG WTA draws",
+    alerts,
+    now,
+    "EXISTS(SELECT 1 FROM wta_snapshots WHERE kind=? AND scope=? AND fetched_at=? AND json_extract(payload_json,'$.saved_at')=?)",
+    [KIND3, key, fetchedAt, fetchedAt]
+  );
+  const growth = Math.max(0, payloadBytes(payload) - payloadBytes(row)) + (email?.bytes || 0);
+  await requireWtargStorage(db, env, storageCharge(growth, email ? 2 : 1));
+  const save = db.prepare("UPDATE wta_snapshots SET payload_json=?,expires_at=? WHERE kind=? AND scope=? AND fetched_at=?").bind(payload, expires, KIND3, key, fetchedAt);
+  await db.batch(email ? [save, email.statement] : [save]);
 }
 async function readWtaBrackets(db, key, start, end) {
   const { results } = key ? await db.prepare("SELECT payload_json FROM wta_snapshots WHERE kind=? AND scope=?").bind(KIND3, key).all() : await db.prepare("SELECT payload_json FROM wta_snapshots WHERE kind=? LIMIT 36").bind(KIND3).all();
@@ -4597,166 +4891,6 @@ function calculateWtnTournamentScore(values, unfilledPositions) {
   };
 }
 
-// update-email.mjs
-var ALERT_DAY = 864e5;
-var MINUTE = 6e4;
-var PENDING = "wtarg:update_email_pending";
-var SENT = "wtarg:update_email_sent";
-var DELIVERY = "wtarg:update_email_delivery";
-var alertStamp = (now) => new Date(now).toISOString();
-var emailAddress = /^[^<>\s@,;]+@[^<>\s@,;]+\.[^<>\s@,;]+$/;
-var GmailAlertError = class extends Error {
-};
-function fromEnv(env) {
-  const {
-    WTARG_GMAIL_SENDER: from,
-    WTARG_ALERT_RECIPIENT: to,
-    WTARG_GMAIL_CLIENT_ID: client_id,
-    WTARG_GMAIL_CLIENT_SECRET: client_secret,
-    WTARG_GMAIL_REFRESH_TOKEN: refresh_token
-  } = env;
-  return emailAddress.test(from || "") && emailAddress.test(to || "") && client_id && client_secret && refresh_token ? { from, to, client_id, client_secret, refresh_token } : null;
-}
-async function itfUpdateEmail(env, { kind, key, token, now, events: events2, calendar }) {
-  if (!events2?.length || !fromEnv(env)) return null;
-  const db = env.ENTRY_LISTS_DB;
-  const ready = calendar ? now : (Math.floor(now / (3 * MINUTE)) + 1) * 3 * MINUTE;
-  const id = `itf-${ready}-${calendar ? "calendar" : "entries"}`;
-  if (!calendar) {
-    const batch = await db.prepare("SELECT payload_json FROM wta_snapshots WHERE kind=? AND scope=?").bind(PENDING, id).first("payload_json");
-    if (batch) events2 = [...JSON.parse(batch).events, ...events2];
-  }
-  const subject = calendar ? "WTARG ITF calendar update" : "WTARG ITF entry list update";
-  const body = events2.map((event) => event.text).join("\n") + "\n";
-  const payload = JSON.stringify({ subject, body, events: events2 });
-  const statement = db.prepare(`INSERT INTO wta_snapshots(kind,scope,payload_json,fetched_at)
-        SELECT ?,?,?,? WHERE EXISTS(SELECT 1 FROM wta_snapshots WHERE kind=? AND scope=? AND fetched_at=?)
-        AND EXISTS(SELECT 1 FROM wta_refresh_state WHERE kind=? AND scope='global' AND lease_token=?)
-        AND NOT EXISTS(SELECT 1 FROM wta_snapshots WHERE kind=? AND scope=?)
-        ON CONFLICT(kind,scope) DO UPDATE SET payload_json=excluded.payload_json`).bind(PENDING, id, payload, alertStamp(ready), kind, key, alertStamp(now), kind, token, SENT, id);
-  return { statement, bytes: payloadBytes(payload) };
-}
-async function recentItfAlerts(db) {
-  const { results } = await db.prepare(`SELECT json_extract(payload_json,'$.events') AS events
-        FROM wta_snapshots WHERE kind IN (?,?) AND scope GLOB 'itf-*' ORDER BY fetched_at,scope`).bind(PENDING, SENT).all();
-  return { events: results.flatMap((row) => JSON.parse(row.events)) };
-}
-async function queueUpdateEmail(db, env, { id, subject, body }, now) {
-  if (typeof id !== "string" || !/^github-\d{1,20}-\d{1,8}$/.test(id) || typeof subject !== "string" || !/^WTARG Cloudflare Data Update - [A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+ - Run #\d{1,12}$/.test(subject) || typeof body !== "string" || !body.trim()) {
-    throw Object.assign(new Error("Invalid website update email."), { status: 400 });
-  }
-  const stored = JSON.stringify({ subject, body });
-  const read = () => db.prepare("SELECT kind,payload_json FROM wta_snapshots WHERE kind IN (?,?) AND scope=? LIMIT 1").bind(PENDING, SENT, id).first();
-  let existing = await read();
-  if (!existing) {
-    if (!fromEnv(env)) throw Object.assign(new Error("Website update email is unavailable."), { status: 503 });
-    const storage = await wtargStorage(db, env);
-    if (storage.databaseBytes + storageCharge(payloadBytes(stored)) > storage.limitBytes) {
-      throw Object.assign(new Error("Website update email storage is full."), { status: 507 });
-    }
-    await db.prepare(`INSERT OR IGNORE INTO wta_snapshots(kind,scope,payload_json,fetched_at)
-            SELECT ?,?,?,? WHERE NOT EXISTS(SELECT 1 FROM wta_snapshots WHERE kind IN (?,?) AND scope=?)`).bind(PENDING, id, stored, alertStamp(now), PENDING, SENT, id).run();
-    existing = await read();
-  }
-  const saved = JSON.parse(existing.payload_json);
-  if (saved.subject !== subject || saved.body !== body) {
-    throw Object.assign(new Error("This update email ID already has a different report."), { status: 409 });
-  }
-  return { state: existing.kind === SENT ? "sent" : "queued" };
-}
-function base64(value) {
-  const bytes3 = new TextEncoder().encode(value);
-  let binary = "";
-  for (let offset = 0; offset < bytes3.length; offset += 8192) {
-    binary += String.fromCharCode(...bytes3.subarray(offset, offset + 8192));
-  }
-  return btoa(binary);
-}
-async function gmailJson(fetcher, operation, url, options) {
-  let response;
-  try {
-    response = await fetcher(url, { ...options, method: "POST", redirect: "manual", signal: AbortSignal.timeout(1e4) });
-  } catch (error) {
-    const reason = error.name === "TimeoutError" || error.name === "AbortError" ? "timed out" : "could not reach Google";
-    throw new GmailAlertError(`Gmail ${operation} ${reason}.`);
-  }
-  if (!response.ok) {
-    if (operation === "delivery" && response.status === 403) {
-      const body = await response.json().catch(() => null);
-      const reasons = [...body?.error?.details || [], ...body?.error?.errors || []];
-      if (reasons.some(({ reason }) => reason === "SERVICE_DISABLED" || reason === "accessNotConfigured")) {
-        throw new GmailAlertError("Gmail delivery could not proceed because the Gmail API is disabled.");
-      }
-    }
-    throw new GmailAlertError(`Gmail ${operation} returned HTTP ${response.status}.`);
-  }
-  try {
-    return await response.json();
-  } catch {
-    throw new GmailAlertError(`Gmail ${operation} returned invalid JSON.`);
-  }
-}
-async function gmailSend(config, report, reference, fetcher) {
-  const { from, to, ...credentials } = config;
-  const { access_token } = await gmailJson(fetcher, "authorization", "https://oauth2.googleapis.com/token", {
-    headers: { "Content-Type": "application/x-www-form-urlencoded" },
-    body: new URLSearchParams({ ...credentials, grant_type: "refresh_token" }).toString()
-  });
-  if (typeof access_token !== "string" || !access_token) throw new GmailAlertError("Gmail authorization did not return an access token.");
-  const body = base64(report.body).match(/.{1,76}/g).join("\r\n");
-  const mail = [
-    `From: WTARG <${from}>`,
-    `To: ${to}`,
-    `Subject: ${report.subject}`,
-    `Message-ID: <update-${reference}@wtarg.com>`,
-    "MIME-Version: 1.0",
-    "Content-Type: text/plain; charset=UTF-8",
-    "Content-Transfer-Encoding: base64",
-    "",
-    body
-  ];
-  const { id } = await gmailJson(fetcher, "delivery", "https://gmail.googleapis.com/gmail/v1/users/me/messages/send", {
-    headers: { Authorization: `Bearer ${access_token}`, "Content-Type": "application/json" },
-    body: JSON.stringify({ raw: base64(mail.join("\r\n")).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "") })
-  });
-  if (typeof id !== "string" || !id) throw new GmailAlertError("Gmail delivery did not return a message ID.");
-  return id;
-}
-async function sendPendingUpdateEmail(env, { now = Date.now(), fetcher = (url, options) => fetch(url, options) } = {}) {
-  const db = env.ENTRY_LISTS_DB;
-  const config = fromEnv(env);
-  if (!db || !config) return;
-  const token = crypto.randomUUID();
-  const lease = await db.prepare(`INSERT INTO wta_refresh_state(kind,scope,lease_until,lease_token)
-        SELECT ?,'global',?,? WHERE EXISTS(SELECT 1 FROM wta_snapshots WHERE kind=? AND fetched_at<=?)
-        ON CONFLICT(kind,scope) DO UPDATE SET lease_until=excluded.lease_until,lease_token=excluded.lease_token
-        WHERE lease_until<=? AND next_refresh_at<=? RETURNING lease_token`).bind(DELIVERY, now + 9e4, token, PENDING, alertStamp(now), now, now).first();
-  if (!lease) return;
-  const finish2 = (retry, error, success) => db.prepare(`UPDATE wta_refresh_state SET lease_token=NULL,lease_until=0,
-        next_refresh_at=?,error=?,last_success_at=coalesce(?,last_success_at) WHERE kind=? AND scope='global' AND lease_token=?`).bind(retry, error, success, DELIVERY, token);
-  let accepted = false;
-  try {
-    const row = await db.prepare(`SELECT scope,payload_json FROM wta_snapshots WHERE kind=? AND fetched_at<=?
-            ORDER BY fetched_at,scope LIMIT 1`).bind(PENDING, alertStamp(now)).first();
-    if (!row) {
-      await finish2(0, null, null).run();
-      return;
-    }
-    const gmailId = await gmailSend(config, JSON.parse(row.payload_json), row.scope, fetcher);
-    accepted = true;
-    await db.batch([
-      db.prepare(`UPDATE wta_snapshots SET kind=?,payload_json=json_set(payload_json,'$.gmailId',?),expires_at=?
-                WHERE kind=? AND scope=?`).bind(SENT, gmailId, now + 7 * ALERT_DAY, PENDING, row.scope),
-      finish2(0, null, alertStamp(now))
-    ]);
-    return true;
-  } catch (error) {
-    const reason = accepted ? "Gmail accepted the alert, but D1 could not save its receipt." : error instanceof GmailAlertError ? error.message : "The saved website update email could not be sent.";
-    await finish2(now + 5 * MINUTE, reason, null).run();
-    console.warn(reason);
-  }
-}
-
 // itf-calendar-entries.mjs
 var DAY9 = 864e5;
 var HOUR4 = 36e5;
@@ -4859,23 +4993,6 @@ function calendarChanges(previous, current, day6) {
     else changes.push({ date: day6, changes: records });
   }
   return { changes, records };
-}
-function calendarAlerts(records) {
-  const labels = {
-    name: "name",
-    startDate: "start date",
-    endDate: "end date",
-    level: "category",
-    surface: "surface",
-    country: "country"
-  };
-  return records.map(({ key, action, before, after, fields = [] }) => {
-    const { name, startDate } = after || before;
-    const changes = fields.map((field) => ({ field, before: before[field], after: after[field] }));
-    const details = changes.map((change) => `${labels[change.field]} from ${change.before || "unknown"} to ${change.after || "unknown"}`);
-    const suffix = details.length ? `, ${details.join(", ")}` : "";
-    return { key, action, startDate, changes, text: `${name} (${startDate}) \u2014 ${action}${suffix}` };
-  });
 }
 function entryAlerts(previous, current) {
   const { key, name, startDate, players, withdrawals } = current;
@@ -7378,7 +7495,7 @@ async function wtargCollectorResponse(request, env, headers = {}, now = Date.now
     const db = env.ENTRY_LISTS_DB;
     if (route.operation === "status") return reply(await statusState(db, env, now));
     if (route.operation === "update-email") {
-      if (request.method === "GET") return reply(await recentItfAlerts(db));
+      if (request.method === "GET") return reply(await recentSourceAlerts(db));
       const result = await queueUpdateEmail(db, env, await readBody(request), now);
       return reply(result, result.state === "queued" ? 202 : 200);
     }

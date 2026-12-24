@@ -182,9 +182,11 @@ export async function changedHistory(db, events) {
     for (const [scope, rows] of byScope) {
         const old = saved.get(scope);
         const merged = new Map((old ? JSON.parse(old) : []).map(row => [row._matchId, row]));
+        const added = [];
         for (const row of rows.values()) {
             const previous = merged.get(row._matchId);
             const next = { ...previous, ...row };
+            if (!previous) added.push(next);
             if (previous && row.MATCH_TYPE === "ITF") next.DATE = previous.DATE;
             if (!previous || previous._rankingWeek === "" ||
                 previous._rankingWeek && previous._rankingWeek !== monday(next.DATE)) {
@@ -195,15 +197,15 @@ export async function changedHistory(db, events) {
             }
             merged.set(row._matchId, next);
         }
-        mergedEvents.push({ scope, old, rows: [...merged.values()] });
+        mergedEvents.push({ scope, old, rows: [...merged.values()], added });
     }
     await rankNewMatches(db, candidates);
     const changed = [];
-    for (const { scope, old, rows } of mergedEvents) {
+    for (const { scope, old, rows, added } of mergedEvents) {
         const payload = rows.sort((a, b) => a._matchId.localeCompare(b._matchId));
         const serialized = JSON.stringify(payload);
         const bytes = payloadBytes(serialized);
-        if (serialized !== old && bytes <= MAX_EVENT_BYTES) changed.push({ kind: LIVE_HISTORY, scope, payload,
+        if (serialized !== old && bytes <= MAX_EVENT_BYTES) changed.push({ kind: LIVE_HISTORY, scope, payload, added,
             serialized, charge: storageCharge(bytes) });
     }
     return changed;

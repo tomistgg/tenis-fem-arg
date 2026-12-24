@@ -1,7 +1,7 @@
 import { addDays, monday } from "./entry-utils.mjs";
 import { ITF_LIVE_CALENDAR as CALENDAR, reserveItf } from "./itf-draw-source.mjs";
 import { strengthNameKey } from "./tournament-strength.mjs";
-import { itfUpdateEmail } from "./update-email.mjs";
+import { calendarAlerts, itfUpdateEmail } from "./update-email.mjs";
 import { payloadBytes, requireWtargStorage, storageCharge } from "./wtarg-storage.mjs";
 import { activePlayerAlias, projectSeeds, readRankingWeek, readSeedingWeek, wtaIdsForItfPlayers } from "./wta-ranking-weeks.mjs";
 
@@ -95,18 +95,6 @@ function calendarChanges(previous, current, day) {
         else changes.push({ date: day, changes: records });
     }
     return { changes, records };
-}
-
-function calendarAlerts(records) {
-    const labels = { name: "name", startDate: "start date", endDate: "end date", level: "category",
-        surface: "surface", country: "country" };
-    return records.map(({ key, action, before, after, fields = [] }) => {
-        const { name, startDate } = after || before;
-        const changes = fields.map(field => ({ field, before: before[field], after: after[field] }));
-        const details = changes.map(change => `${labels[change.field]} from ${change.before || "unknown"} to ${change.after || "unknown"}`);
-        const suffix = details.length ? `, ${details.join(", ")}` : "";
-        return { key, action, startDate, changes, text: `${name} (${startDate}) — ${action}${suffix}` };
-    });
 }
 
 function entryAlerts(previous, current) {
