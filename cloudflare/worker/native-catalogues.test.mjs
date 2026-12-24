@@ -9,6 +9,7 @@ import { scheduledBjkcSource } from "./bjkc-source.mjs";
 import { scheduledItfProfiles } from "./itf-profile-source.mjs";
 import { refreshItfOrderOfPlay, refreshOrderOfPlay } from "./order-of-play-source.mjs";
 import { pruneSharedData } from "./shared-store.mjs";
+import { sendPendingUpdateEmail } from "./update-email.mjs";
 import { wtaIdsForItfPlayers } from "./wta-ranking-weeks.mjs";
 import worker from "./worker-source.mjs";
 
@@ -20,10 +21,10 @@ const calendar = (items = [event], totalItems = items.length) => Response.json({
 const blocked = () => new Response("<html>Unavailable</html>", { headers: { "Content-Type": "text/html" } });
 const player = (id, name, country) => ({ playerId: id, givenName: "Ana", familyName: name, nationalityCode: country, worldRating: "12.30" });
 const entry = (pos, p, information = "") => ({ positionDisplay: pos, players: [p], information });
-const acceptance = (withdrawn = "04 Nov 2026") => Response.json([{ playerTypeDesc: "Women's", entryClassifications: [
+const acceptance = (withdrawn = "04 Nov 2026", country = "ITA") => Response.json([{ playerTypeDesc: "Women's", entryClassifications: [
     { entryClassificationCode: "MDA", entries: [entry("1", player(800, "Dos", "ARG")),
         { positionDisplay: "2", players: null, isExemption: true }] },
-    { entryClassificationCode: "W", entries: [entry("1", player(801, "Uno", "ITA"), `Withdrawal ${withdrawn}`)] },
+    { entryClassificationCode: "W", entries: [entry("1", player(801, "Uno", country), `Withdrawal ${withdrawn}`)] },
 ] }]);
 
 test("ITF qualifying and alternate MDO positions come from the provider row order", () => {
@@ -196,8 +197,15 @@ test("Order of Play rotates through ITF editions before draws publish and preser
     assert.deepEqual(await read("order-of-play", env), snapshot);
 });
 
+const mailBindings = {
+    WTARG_COLLECTOR_TOKEN: "collector-fixture-token-with-thirty-two-characters",
+    WTARG_GMAIL_SENDER: "sender@example.test", WTARG_ALERT_RECIPIENT: "alerts@example.test",
+    WTARG_GMAIL_CLIENT_ID: "client", WTARG_GMAIL_CLIENT_SECRET: "client-secret", WTARG_GMAIL_REFRESH_TOKEN: "refresh",
+};
+
 test("only a complete calendar becomes visible and a blocked page preserves accepted dates", async t => {
     const { env, db } = await setup(t);
+    Object.assign(env, mailBindings);
     const advance = (when, fetcher) => scheduledItfCalendarEntries(env, { now: Date.parse(when), fetcher });
     const older = { ...event, tournamentKey: "W-ITF-ARG-2026-003", tournamentName: "W35 Earlier" };
     await advance("2026-11-08T06:00:00Z", async url => {
@@ -214,10 +222,29 @@ test("only a complete calendar becomes visible and a blocked page preserves acce
     assert.deepEqual(accepted.changes, []);
     await advance("2026-11-08T18:00:00Z", async () => blocked());
     assert.deepEqual(await read("itf-calendar", env), accepted);
-    await advance("2026-11-08T18:15:00Z", async () => calendar([{ ...older, surfaceDesc: "Hard" }, event]));
+    const added = { ...event, tournamentKey: "W-ITF-TUN-2027-009", tournamentName: "W15 Monastir",
+        category: "W15", startDate: "2027-03-01", endDate: "2027-03-07" };
+    const updated = [{ ...older, surfaceDesc: "Hard" }, added];
+    await advance("2026-11-08T18:15:00Z", async () => calendar(updated));
     assert.deepEqual((await read("itf-calendar", env)).changes[0].changes[0].fields, ["surface"]);
-    const emails = await db.prepare("SELECT COUNT(*) AS n FROM wta_snapshots WHERE kind LIKE '%_email_pending' OR kind='wtarg:itf_alert_pending'").first("n");
-    assert.equal(emails, 0);
+    const alerts = async token => worker.fetch(new Request("https://relay.example/wtarg/internal/v1/update-email",
+        { headers: { Authorization: `Bearer ${token}` } }), env);
+    assert.equal((await alerts("invalid")).status, 401);
+    const pending = await (await alerts(env.WTARG_COLLECTOR_TOKEN)).json();
+    assert.deepEqual(pending.events.map(row => row.action), ["changed", "cancelled", "added"]);
+    const messages = [];
+    const deliver = now => sendPendingUpdateEmail(env, { now: Date.parse(now), fetcher: async (url, options) => {
+        if (url.endsWith("/token")) return Response.json({ access_token: "access" });
+        const message = Buffer.from(JSON.parse(options.body).raw, "base64url").toString();
+        messages.push(Buffer.from(message.split("\r\n\r\n")[1], "base64").toString());
+        return Response.json({ id: "gmail-accepted" });
+    } });
+    assert.equal(await deliver("2026-11-08T18:16:00Z"), true);
+    assert.match(messages[0], /W15 Monastir \(2027-03-01\) — added/);
+    assert.deepEqual(await (await alerts(env.WTARG_COLLECTOR_TOKEN)).json(), pending);
+    await advance("2026-11-09T06:00:00Z", async () => calendar(updated));
+    assert.equal(await deliver("2026-11-09T06:01:00Z"), undefined);
+    assert.equal(messages.length, 1);
 });
 
 test("Cloudflare sends one complete collector report with the original subject and body", async t => {
@@ -233,12 +260,10 @@ test("Cloudflare sends one complete collector report with the original subject a
             },
         };
     ` }, bundle: true, format: "esm", write: false });
-    const authorized = "collector-fixture-token-with-thirty-two-characters";
+    const authorized = mailBindings.WTARG_COLLECTOR_TOKEN;
     const messages = [];
     const { mf, db } = await setup(t, bundle.outputFiles[0].text, {
-        bindings: { WTARG_COLLECTOR_TOKEN: authorized, WTARG_GMAIL_SENDER: "sender@example.test",
-            WTARG_ALERT_RECIPIENT: "alerts@example.test", WTARG_GMAIL_CLIENT_ID: "client",
-            WTARG_GMAIL_CLIENT_SECRET: "client-secret", WTARG_GMAIL_REFRESH_TOKEN: "refresh" },
+        bindings: mailBindings,
         async outboundService(request) {
             if (request.url === "https://oauth2.googleapis.com/token") {
                 assert.equal(request.headers.get("content-type"), "application/x-www-form-urlencoded");
@@ -360,6 +385,7 @@ test("ITF-to-WTA identity mapping reads only the requested players", async t => 
 
 test("acceptance lists warm up once, then use Madrid slots and the Wednesday withdrawals boundary", async t => {
     const { env, db } = await setup(t);
+    Object.assign(env, mailBindings);
     await db.prepare(`INSERT INTO wtarg_tournaments(tournament_key,source,name,start_date,end_date,category,updated_at)
         VALUES('test','itf','W35 Nuevo','2026-11-09','2026-11-15','W35','2026-11-01')`).run();
     await db.prepare("INSERT INTO wtarg_tournament_sources(source,source_event_key,tournament_key) VALUES('itf',?,'test')")
@@ -380,14 +406,14 @@ test("acceptance lists warm up once, then use Madrid slots and the Wednesday wit
     assert.equal(players[0].player_id, "800");
     assert.equal(players[1].name, "(Special Exempt)");
     await advance("2026-11-08T05:10:00Z", () => assert.fail("This slot already finished"));
-    await advance("2026-11-08T07:00:00Z", async () => acceptance());
+    await advance("2026-11-08T07:00:00Z", async () => acceptance("04 Nov 2026", "ARG"));
     assert.equal((await read("itf-entries", env)).models[0].withdrawals[0].date, "2026-11-04");
     const prior = await read("itf-entries", env);
     let browserCalls = 0;
     env.ITF_BROWSER = { async script(code) {
         browserCalls++;
         assert.match(code, /GetAcceptanceList\?tournamentKey=w-itf-arg-2026-004/);
-        return Response.json({ result: { status: 200, contentType: "application/json", data: await acceptance().json() } });
+            return Response.json({ result: { status: 200, contentType: "application/json", data: await acceptance("04 Nov 2026", "ARG").json() } });
     } };
     await advance("2026-11-08T09:00:00Z", async () => blocked());
     assert.deepEqual(await read("itf-entries", env), prior);
@@ -398,9 +424,28 @@ test("acceptance lists warm up once, then use Madrid slots and the Wednesday wit
     assert.equal(attempts.at(-1).operation, "GetAcceptanceList");
     assert.equal(attempts.at(-1).transport, "browser");
     assert.equal((await read("itf-entries", env)).models[0].fetched_at, "2026-11-08T09:01:00.000Z");
+    const { results } = await db.prepare("SELECT payload_json FROM wta_snapshots WHERE kind='wtarg:update_email_pending' ORDER BY fetched_at").all();
+    assert.deepEqual(results.map(row => JSON.parse(row.payload_json).events[0].action), ["entry", "withdrawal"]);
     await advance("2026-11-09T05:00:00Z", async () => new Response(null, { status: 429 }));
     await advance("2026-11-09T05:01:00Z", () => assert.fail("An HTTP 429 gets no browser retry"));
     assert.equal(browserCalls, 1);
+});
+
+test("entry lists collected in the same three-minute window share one queued email", async t => {
+    const { env, db } = await setup(t);
+    Object.assign(env, mailBindings);
+    const items = [event, { ...event, tournamentKey: "W-ITF-ARG-2026-005", tournamentName: "W35 Other" }];
+    const advance = (when, fetcher) => scheduledItfCalendarEntries(env, { now: Date.parse(when), fetcher });
+    await advance("2026-11-07T18:00:00Z", async () => calendar(items));
+    await advance("2026-11-08T05:00:00Z", async () => acceptance());
+    await advance("2026-11-08T05:01:00Z", async () => acceptance());
+    const { results } = await db.prepare("SELECT fetched_at,payload_json FROM wta_snapshots WHERE kind='wtarg:update_email_pending'").all();
+    assert.equal(results.length, 1);
+    assert.equal(results[0].fetched_at, "2026-11-08T05:03:00.000Z");
+    const { events, body } = JSON.parse(results[0].payload_json);
+    assert.deepEqual(events.map(row => row.key), ["w-itf-arg-2026-004", "w-itf-arg-2026-005"]);
+    assert.match(body, /W35 Nuevo/);
+    assert.match(body, /W35 Other/);
 });
 
 test("ITF rosters without reported WTA ranks use the exact deadline week before and after collection", async t => {

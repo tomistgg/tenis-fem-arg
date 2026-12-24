@@ -186,7 +186,7 @@ def test_stale_runner_stops_before_provider_work_and_retains_pending_singles_wtn
         monkeypatch.setattr(runner, name, path)
     monkeypatch.setattr(runner, "source_revision", lambda: "a" * 40)
     monkeypatch.setattr(runner, "validate_manifest", lambda source: source)
-    monkeypatch.setattr(runner, "write_private_report", lambda summary: None)
+    monkeypatch.setattr(runner, "write_private_report", lambda summary, client=None: None)
 
     def forbidden(*args, **kwargs):
         raise AssertionError("Stale history must stop before provider or profile recovery work")

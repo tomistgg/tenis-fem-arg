@@ -1081,6 +1081,38 @@ def test_private_report_describes_failed_publication_after_successful_collection
     assert "No action is required" not in body
 
 
+def test_collector_omits_only_itf_changes_already_queued_by_worker(tmp_path, monkeypatch):
+    before, after = tmp_path / "before", tmp_path / "data"
+    before.mkdir()
+    after.mkdir()
+    monkeypatch.setattr(runner, "EMAIL", tmp_path / "email.md")
+    monkeypatch.setattr(runner, "SUMMARY", tmp_path / "summary.json")
+    key = "w-itf-tun-2027-009"
+    monastir = {"calendarKey": f"itf:{key}", "name": "W15 Monastir 7", "startDate": "2027-03-01", "column": "itf"}
+    other = {"calendarKey": "WTA:100:2027", "name": "WTA Example", "startDate": "2027-03-08", "surface": "Clay"}
+    (before / "calendar_snapshot.json").write_text(json.dumps([other]), encoding="utf-8")
+    (after / "calendar_snapshot.json").write_text(json.dumps([other, monastir]), encoding="utf-8")
+    client = Mock()
+    client.call.return_value = {"events": [{"action": "added", "key": f"itf:{key}", "startDate": "2027-03-01"}]}
+    summary = {"status": "success", "published": True, "finished_at": STAMP, "work_dir": str(tmp_path),
+               "notification_needed": False}
+    runner.write_private_report(summary, client)
+    client.call.assert_called_once_with("GET", "/update-email")
+    assert not summary["notification_needed"]
+
+    mixed = [monastir, {**other, "surface": "Hard"}]
+    (after / "calendar_snapshot.json").write_text(json.dumps(mixed), encoding="utf-8")
+    runner.write_private_report(summary, client)
+    assert summary["notification_needed"]
+    body = runner.EMAIL.read_text(encoding="utf-8")
+    assert "WTA Example" in body
+    assert "Monastir" not in body
+
+    client.call.side_effect = CollectorError("unavailable")
+    runner.write_private_report(summary, client)
+    assert "Monastir" in runner.EMAIL.read_text(encoding="utf-8")
+
+
 def test_new_draw_player_triggers_email_once_and_stays_in_review(tmp_path, monkeypatch):
     import generate_run_report
 

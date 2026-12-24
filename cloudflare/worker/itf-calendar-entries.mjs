@@ -1,6 +1,7 @@
 import { addDays, monday } from "./entry-utils.mjs";
 import { ITF_LIVE_CALENDAR as CALENDAR, reserveItf } from "./itf-draw-source.mjs";
 import { strengthNameKey } from "./tournament-strength.mjs";
+import { itfUpdateEmail } from "./update-email.mjs";
 import { payloadBytes, requireWtargStorage, storageCharge } from "./wtarg-storage.mjs";
 import { activePlayerAlias, projectSeeds, readRankingWeek, readSeedingWeek, wtaIdsForItfPlayers } from "./wta-ranking-weeks.mjs";
 
@@ -70,7 +71,7 @@ export function normalizeItfCalendarPage(page, job) {
 function calendarChanges(previous, current, day) {
     const changes = (previous?.changes || []).filter(group => group.date >= addDays(day, -2) && group.date <= day);
     const records = [];
-    if (!previous) return changes;
+    if (!previous) return { changes, records };
     const before = new Map(previous.items.map(event => [event.key, event]));
     const after = new Map(current.items.map(event => [event.key, event]));
     for (const [key, event] of before) {
@@ -93,7 +94,39 @@ function calendarChanges(previous, current, day) {
         if (existing) existing.changes.push(...records);
         else changes.push({ date: day, changes: records });
     }
-    return changes;
+    return { changes, records };
+}
+
+function calendarAlerts(records) {
+    const labels = { name: "name", startDate: "start date", endDate: "end date", level: "category",
+        surface: "surface", country: "country" };
+    return records.map(({ key, action, before, after, fields = [] }) => {
+        const { name, startDate } = after || before;
+        const changes = fields.map(field => ({ field, before: before[field], after: after[field] }));
+        const details = changes.map(change => `${labels[change.field]} from ${change.before || "unknown"} to ${change.after || "unknown"}`);
+        const suffix = details.length ? `, ${details.join(", ")}` : "";
+        return { key, action, startDate, changes, text: `${name} (${startDate}) — ${action}${suffix}` };
+    });
+}
+
+function entryAlerts(previous, current) {
+    const { key, name, startDate, players, withdrawals } = current;
+    const label = `${name} (${startDate})`;
+    const events = [];
+    if (!previous) {
+        const count = players.filter(player => player.player_id).length;
+        events.push({ action: "entry", key, text: `Entry list published for ${label}. ${count} players listed.` });
+    }
+    const listed = new Set(players.map(player => player.player_id));
+    const previouslyListed = new Set(previous?.players?.map(player => player.player_id));
+    const known = new Set((previous?.withdrawals || []).filter(row => !previouslyListed.has(row.player_id))
+        .map(row => `${row.player_id}:${row.date}`));
+    for (const row of withdrawals) {
+        if (row.country !== "ARG" || listed.has(row.player_id) || known.has(`${row.player_id}:${row.date}`)) continue;
+        events.push({ action: "withdrawal", key, player: row.name, date: row.date,
+            text: `${row.name} withdrew from ${label} on ${row.date}.` });
+    }
+    return events;
 }
 
 const mainCodes = new Set(["MDA", "DA", "CA", "JR", "JA", "JE", "SE", "WC"]);
@@ -321,9 +354,9 @@ async function advanceCalendar(db, fetcher, job, slot, now, env, attempts) {
     const next = normalizeItfCalendarPage(page, state);
     if (next.offset !== next.total) return { job: next };
     const previous = await snapshot(db, CALENDAR);
-    return { key: "global", expires: null,
-        data: { schema_version: 1, fetched_at: iso(now), from: next.from, to: next.to, items: next.items,
-            changes: calendarChanges(previous, next, slot.day) } };
+    const { changes, records } = calendarChanges(previous, next, slot.day);
+    return { key: "global", expires: null, events: calendarAlerts(records),
+        data: { schema_version: 1, fetched_at: iso(now), from: next.from, to: next.to, items: next.items, changes } };
 }
 
 async function acceptanceQueue(db, slot) {
@@ -358,7 +391,8 @@ async function advanceEntries(db, fetcher, job, slot, now, env, attempts) {
         const data = retryInBrowser && env.ITF_BROWSER
             ? await browserTournamentData(env.ITF_BROWSER, "GetAcceptanceList", parameters, now, attempts)
             : await providerJson(db, fetcher, now, "GetAcceptanceList", parameters);
-        const accepted = normalizeItfAcceptance(data, event, await snapshot(db, ITF_LIVE_ENTRIES, event.key), slot.day);
+        const previous = await snapshot(db, ITF_LIVE_ENTRIES, event.key);
+        const accepted = normalizeItfAcceptance(data, event, previous, slot.day);
         const entryWeek = missingEntryRankingWeek(accepted);
         const [week, deadline] = await Promise.all([
             readSeedingWeek(env, monday(event.startDate), slot.day).catch(() => null),
@@ -380,7 +414,7 @@ async function advanceEntries(db, fetcher, job, slot, now, env, attempts) {
                 projectSeeds(main, main.length <= 24 ? 8 : 16);
             }
         }
-        return { job: remaining.length ? remaining : null, key: event.key, data: accepted,
+        return { job: remaining.length ? remaining : null, key: event.key, data: accepted, events: entryAlerts(previous, accepted),
             expires: Date.parse(event.endDate) + 2 * DAY };
     } catch (error) {
         const reason = attempts.at(-1)?.reason;
@@ -418,10 +452,15 @@ export async function scheduledItfCalendarEntries(env, {
         WHERE lease_until<=? RETURNING lease_token`).bind(kind, now + 45000, token, now).first();
     if (!lease) return;
     const job = stored?.slot === slot.id ? stored.queue : null;
-    let result;
+    let result, email;
     try {
         result = await (calendarSlot ? advanceCalendar : advanceEntries)(db, fetcher, job, slot, now, env, attempts);
-        if (result.data) await requireWtargStorage(db, env, storageCharge(payloadBytes(result.data)));
+        if (result.data) {
+            email = await itfUpdateEmail(env, {
+                kind, key: result.key, token, now, events: result.events, calendar: Boolean(calendarSlot),
+            });
+            await requireWtargStorage(db, env, storageCharge(payloadBytes(result.data) + (email?.bytes || 0), email ? 2 : 1));
+        }
     } catch (error) {
         // Keep the accepted snapshot after interrupted or blocked calendar pagination.
         const year = Number(slot.day.slice(0, 4));
@@ -434,7 +473,12 @@ export async function scheduledItfCalendarEntries(env, {
         lease_token=NULL,lease_until=0,error=? WHERE kind=? AND scope='global' AND lease_token=?`)
         .bind(JSON.stringify({ slot: slot.id, queue: result.job || null }), now + HOUR, result.retry || 0,
             result.data ? iso(now) : null, result.error || null, kind, token);
-    await db.batch(result.data ? [upsert(db, kind, result.key, result.data, now, result.expires, token), finish] : [finish]);
+    const statements = [];
+    if (result.data) {
+        statements.push(upsert(db, kind, result.key, result.data, now, result.expires, token));
+        if (email) statements.push(email.statement);
+    }
+    await db.batch([...statements, finish]);
     return reservation.not_before;
 }
 
