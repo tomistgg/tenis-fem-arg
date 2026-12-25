@@ -42,9 +42,14 @@ envelopes. Raw calendar, match, history, and current-week ranking responses cach
 so the next allowed manual refresh can fetch new match data. Historical ranking dates can cache
 for 24 hours. The complete shared calendar source is kept for 36 hours, including the gap between Madrid refreshes.
 
-Entry Lists reuses that complete calendar and date-scoped singles ranking cache. It keeps its own
-four-week selection and entry-specific cleanup; player-list HTML still comes from WTA. Missing shared
-tables leave the existing entry-list routes operational during migration.
+Entry Lists reuses the shared calendar and singles ranking cache for its four-week window.
+The Australian Open uses the Tennis Australia singles PDFs transcribed in
+[`web/manual-tournaments.json`](../../web/manual-tournaments.json). Each row contains the name, country,
+entry rank, singles WTN and WTA player ID. Rebuild the Worker after updating the transcriptions.
+Other tournaments use WTA player pages. If one page fails, the Worker keeps that edition's last saved
+list and history and publishes the successful updates. If every upcoming page fails, the previous
+snapshot stays active. Missing shared tables leave the existing entry-list routes operational during migration.
+The Worker records changes for Grand Slam and PDF lists without sending WTA entry-list emails.
 
 Calendar collection covers WTA's current and following seasons. Merging preserves ITF/custom records,
 qualifying labels, and records outside the refreshed range, while cancelled or removed WTA editions

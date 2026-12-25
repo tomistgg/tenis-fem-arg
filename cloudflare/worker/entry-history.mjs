@@ -29,6 +29,8 @@ export function wtaEntryAlerts(models, previous) {
     const saved = new Map(previousEntryModels(previous).map(model => [edition(model), model]));
     const events = [];
     for (const model of models) {
+        // A newly saved PDF or a Grand Slam roster is not a WTA entry-list announcement.
+        if (model.retained || model.sources || model.level === "Grand Slam") continue;
         const old = saved.get(edition(model));
         const complete = model.complete || model.verified || {};
         const current = [...model.main, ...model.qualifying];
@@ -60,6 +62,7 @@ export function withEntryHistory(models, previous, detectedAt) {
     const date = `${parts.year}-${parts.month}-${parts.day}`;
     const saved = new Map(previousEntryModels(previous).map(model => [model.id + ":" + model.week, model]));
     return models.map(model => {
+        if (model.retained) return model;
         const old = saved.get(model.id + ":" + model.week);
         const changes = [], baselines = {};
         for (const draw of ["main", "qualifying"]) {

@@ -1,11 +1,9 @@
 import { addDays, monday, rankingDates, slug } from "./entry-utils.mjs";
 import { projectSeeds } from "./wta-ranking-weeks.mjs";
 import { decodeHTML } from "entities";
+import manualTournaments from "../../web/manual-tournaments.json" with { type: "json" };
 
 const LEVELS = new Set(["WTA 125", "WTA 250", "WTA 500", "WTA 1000", "Finals", "WTA Finals", "Grand Slam"]);
-// Published Australian Open 2027 women's singles main-draw acceptances, marked SR.
-// https://www.tennis.com.au/content/dam/tennisaustralia/documents/elite-player/ao27/entry-lists/Womens-Singles.pdf
-const AO_2027_SPECIAL_RANKINGS = new Set(["328366", "328884", "317510", "313169", "320926"]);
 const titleCase = value => String(value).toLowerCase().replace(/(^|[\s'-])\p{L}/gu, letter => letter.toUpperCase());
 const legacyId = label => label.replaceAll(" ", "_").replaceAll(".", "").replaceAll("-", "_").replaceAll("'", "").toUpperCase();
 const validDate = date => /^\d{4}-\d{2}-\d{2}$/.test(date) && Number.isFinite(Date.parse(date)) &&
@@ -28,6 +26,29 @@ export function createEntryJob(nowMs = Date.now()) {
         stage: "calendar", progress: "Loading WTA calendar…", calendar_page: 0, calendar_count: 0,
         calendar_total: null, tournaments: [], entry_index: 0, models: [], ranking_dates: [], ranking_index: 0,
         ranking_page: 0, ranking_rows: [], ranking_total: null };
+}
+
+function australianOpenEntries(tournament, path) {
+    // Both PDF transcriptions use the main event's URL as their edition key.
+    const key = "https://www.wtatennis.com" + path;
+    const main = manualTournaments.entryLists[key], qualifying = manualTournaments.entryLists[key + "#qual"];
+    if (!main && !qualifying) return null;
+    const sources = {}, complete = {}, ids = new Set();
+    function players(list, side) {
+        if (!list?.[side]?.length) return [];
+        sources[side] = list.source;
+        complete[side] = true;
+        return list[side].map(([name, country, label, , id]) => {
+            const match = /^([1-9]\d*)(?: \((SR|WC)\))?$/.exec(label);
+            if (!match || !/^\d+$/.test(id) || ids.has(id)) throw new Error("Invalid Australian Open PDF entry.");
+            ids.add(id);
+            const rank = Number(match[1]);
+            if (match[2] === "SR") return { id, name, country, rank: "SR", entry_rank: rank, special_ranking: "official" };
+            return { id, name, country, rank, ...(match[2] === "WC" ? { entry_type: "other" } : {}) };
+        });
+    }
+    return { name: (main || qualifying).name, start: tournament.startDate, sources, verified: complete, complete,
+        main: players(main, "main"), qualifying: players(qualifying, "qualifying") };
 }
 
 export async function parseWorkerEntryList(html, tournament) {
@@ -163,6 +184,7 @@ function applyRankings(job, date, rows) {
         throw new Error("WTA returned invalid cached rankings.");
     }
     for (const model of job.models) {
+        if (model.retained || model.sources) continue;
         for (const side of ["main", "qualifying"]) {
             if (model.dates[side] !== date) continue;
             model[side] = model[side].map(({ special_ranking, current_rank, ...player }) => {
@@ -180,15 +202,14 @@ function applySpecialRankings(job, evidence) {
     const fresh = validDate(through) && through <= job.today && through >= addDays(job.today, -14);
     const currentRank = player => player.current_rank ?? player.rank;
     for (const model of job.models) {
+        if (model.retained || model.sources) continue;
         for (const side of ["main", "qualifying"]) {
             const list = model[side];
             const canInfer = fresh && model.complete?.[side] && (side !== "main" || !model.main_retained);
-            const publishedAoMain = model.wta_id === "901" && model.year === 2027 && side === "main";
             const publishedHobartMain = model.wta_id === "1050" && model.year === 2027 && side === "main";
             model[side] = list.map((player, index) => {
                 const rank = currentRank(player);
-                if (player.entry_type === "SR" ||
-                    publishedAoMain && !player.entry_type && AO_2027_SPECIAL_RANKINGS.has(player.id)) {
+                if (player.entry_type === "SR") {
                     return { ...player, current_rank: rank ?? null, rank: "SR", special_ranking: "official" };
                 }
                 // Hobart published Wang's entry rank as 71, the SR confirmed by Melbourne's entry list.
@@ -216,7 +237,8 @@ async function applyProjectedSeeds(job, io) {
     const rows = await io.loadRankings(week) || await io.loadRankings(addDays(week, -7));
     if (!rows) return;
     const ranks = new Map(rows.map(row => [row.id, row.rank]));
-    for (const { main, qualifying, level } of job.models) {
+    for (const { main, qualifying, level, retained } of job.models) {
+        if (retained) continue;
         const grandSlam = level === "Grand Slam";
         const limit = grandSlam || main.length > 70 ? 32 : main.length >= 40 ? 16 : main.length >= 18 ? 8 : 4;
         for (const player of [...main, ...qualifying]) {
@@ -259,7 +281,11 @@ export async function advanceEntryJob(job, io, previousModels = []) {
             }
         } else if (job.stage === "entries") {
             if (job.entry_index === job.tournaments.length) {
-                job.ranking_dates = [...new Set(job.models.flatMap(model => ["main", "qualifying"]
+                if (job.failed && !job.models.some(model => !model.retained)) {
+                    throw new Error("All requested WTA entry lists were unavailable.");
+                }
+                job.ranking_dates = [...new Set(job.models.filter(model => !model.retained && !model.sources)
+                    .flatMap(model => ["main", "qualifying"]
                     .filter(side => model[side].length).map(side => model.dates[side])))].sort();
                 job.stage = "rankings";
                 continue;
@@ -270,35 +296,40 @@ export async function advanceEntryJob(job, io, previousModels = []) {
                 job.entry_index++;
                 continue;
             }
-            const path = `/site/tournaments/${group.id}/${slug(group.name)}/${tournament.year}/player-list`;
-            let parsed;
-            try {
-                parsed = await parseWorkerEntryList(await io.fetchHTML(path), tournament);
-            } catch (error) {
-                if (tournament.week !== job.today) throw error;
-                // A missing Monday roster must not delay the four upcoming weeks.
-                job.entry_index++;
-                return { job, done: false };
-            }
-            requests++;
+            const path = `/tournaments/${group.id}/${slug(group.name)}/${tournament.year}/player-list`;
             const edition = /#\s*(\S+)/.exec(group.name)?.[1];
             const label = tournament.level + " " + titleCase(tournament.city || group.name) + (edition ? " " + edition : "");
             const id = legacyId(label);
+            const old = previousModels.find(model => model.week === tournament.week &&
+                (model.wta_id ? model.wta_id === String(group.id) && model.year === Number(tournament.year) : model.id === id));
+            job.entry_index++;
+            job.progress = `Loading WTA entry lists (${job.entry_index}/${job.tournaments.length})…`;
+            const australianOpen = String(group.id) === "901";
+            let parsed;
+            try {
+                parsed = australianOpen ? australianOpenEntries(tournament, path)
+                    : await parseWorkerEntryList(await io.fetchHTML("/site" + path), tournament);
+            } catch {
+                // A failed page cannot establish withdrawals or replace the last good edition.
+                if (old && (!australianOpen || old.sources)) job.models.push({ ...old, retained: true, verified: {}, complete: {} });
+                if (tournament.week !== job.today) job.failed = true;
+                return { job, done: false };
+            }
+            if (!parsed) continue;
             const openingRank = job.opening_year === Number(tournament.year) &&
                 tournament.startDate >= `${job.opening_year}-01-01` &&
                 tournament.startDate <= job.australian_open_start ? job.opening_ranking : undefined;
-            const old = !parsed.main.length && parsed.qualifying.length ?
-                previousModels.find(model => model.id === id && model.week === tournament.week) : null;
+            const previousMain = !parsed.sources && !parsed.main.length && parsed.qualifying.length && old?.main;
             job.models.push({ id, label, week: tournament.week, name: parsed.name,
                 wta_id: String(group.id), year: Number(tournament.year), level: tournament.level, country: tournament.country || "",
                 ...(tournament.surface ? { surface: tournament.surface } : {}),
                 ...(tournament.countryCode ? { countryCode: tournament.countryCode } : {}),
-                player_list_path: path.slice(5), verified: parsed.verified, complete: parsed.complete,
+                player_list_path: path, verified: parsed.verified, complete: parsed.complete,
+                ...(parsed.sources ? { sources: parsed.sources } : {}),
                 dates: rankingDates(parsed.start, job.today, openingRank), main: parsed.main, qualifying: parsed.qualifying,
                 ...(openingRank ? { entry_rank_date: openingRank } : {}),
-                ...(old?.main.length ? { main: old.main, main_retained: true } : {}) });
-            job.entry_index++;
-            job.progress = `Loading WTA entry lists (${job.entry_index}/${job.tournaments.length})…`;
+                ...(previousMain?.length ? { main: previousMain, main_retained: true } : {}) });
+            if (australianOpen) continue;
             // WTA HTML pages can approach a megabyte; parse one per invocation to bound CPU work.
             return { job, done: false };
         } else if (job.stage === "rankings") {

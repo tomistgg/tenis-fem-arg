@@ -116,6 +116,21 @@ def test_entry_list_groups_use_post_finals_rank_through_australian_open(
     assert dates == {"1173": rank_date, "901": rank_date, "1174": None}
 
 
+def test_local_australian_open_entries_use_the_pdf_lists_without_requesting_wta(monkeypatch):
+    monkeypatch.setattr(wta, "get_with_retry", lambda *args, **kwargs: pytest.fail("WTA page requested"))
+    url = "https://www.wtatennis.com/tournaments/901/australian-open/2027/player-list"
+    observation = {}
+    entries = wta.scrape_tournament_players(url, [], [], observation=observation)
+
+    assert observation["complete_sections"] == ["MAIN", "QUAL"]
+    assert len(observation["section_player_ids"]["MAIN"]) == 111
+    assert len(observation["section_player_ids"]["QUAL"]) == 128
+    assert entries[113]["name"] == "Solana Sierra"
+    assert entries[113]["rank"] == "105"
+    assert entries[113]["pos_num"] == 3
+    assert wta.scrape_tournament_players(url.replace("2027", "2028"), [], []) == []
+
+
 def test_shared_opening_entry_import_uses_exact_worker_ranks_and_ignores_old_deadline_ranks():
     url = "https://www.wtatennis.com/tournaments/901/australian-open/2027/player-list"
     week, frozen = "2027-01-18", "2026-11-16"

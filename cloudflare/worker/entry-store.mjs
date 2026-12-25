@@ -154,7 +154,7 @@ function validateCompleteModels(models, job) {
 }
 
 async function applyEntryPlayerNames(db, models) {
-    const players = models.flatMap(({ main, qualifying }) => [...main, ...qualifying]);
+    const players = models.filter(model => !model.retained).flatMap(({ main, qualifying }) => [...main, ...qualifying]);
     if (!players.length) return;
     const ids = [...new Set(players.map(player => player.id))];
     // Older entry-list databases can still publish using the names from WTA.
@@ -179,7 +179,8 @@ async function advanceStoredRefresh(env) {
         const fresh = createEntryJob(now);
         let job = claimed.job && claimed.job_expires_at > now ? JSON.parse(claimed.job) : fresh;
         if (job.window_start !== fresh.window_start || job.window_end !== fresh.window_end ||
-            job.calendar_from !== fresh.calendar_from || job.calendar_to !== fresh.calendar_to) job = fresh;
+            job.calendar_from !== fresh.calendar_from || job.calendar_to !== fresh.calendar_to ||
+            job.models?.some(model => model.wta_id === "901" && !model.sources)) job = fresh;
         const previous = claimed.snapshot ? JSON.parse(claimed.snapshot) : null;
         const result = await advanceEntryJob(job, collectionIO(env), previousEntryModels(previous));
         if (result.done) {

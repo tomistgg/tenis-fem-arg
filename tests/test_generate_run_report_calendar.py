@@ -116,6 +116,21 @@ def test_calendar_report_detects_additions_changes_and_cancellations(monkeypatch
     assert "W15 Buenos Aires" not in markdown
 
 
+def test_email_omits_grand_slam_entry_alerts_but_keeps_other_tournaments():
+    ao = {"tournament_key": "https://www.wtatennis.com/tournaments/901/australian-open/2027/player-list",
+          "tournament_name": "Australian Open"}
+    hobart = {"tournament_key": "https://www.wtatennis.com/tournaments/1050/hobart/2027/player-list",
+              "tournament_name": "Hobart"}
+    report = {"new_entry_lists": [{**ao, "entries_count": 239}], "withdrawals": [{**ao, "players": ["Player A"]}]}
+    assert render_email_markdown(report).endswith("None detected.\n")
+    report["new_entry_lists"].append({**hobart, "entries_count": 41})
+    report["withdrawals"].append({**hobart, "players": ["Player B"]})
+    email = render_email_markdown(report)
+    assert "Australian Open" not in email
+    assert "Hobart (41 entries)" in email
+    assert "Player B" in email
+
+
 def test_email_reports_wta_entry_list_players_missing_wtn(tmp_path):
     before_dir = tmp_path / "before"
     after_dir = tmp_path / "after"

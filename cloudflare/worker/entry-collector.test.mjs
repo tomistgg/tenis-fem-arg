@@ -115,20 +115,25 @@ test("the qualifying list requires a gap greater than ten and an eligible SR win
     assert.equal(stale.models[0].main[0].rank, "SR");
 });
 
-test("published Australian Open SRs apply to the matching edition and main draw", async () => {
-    const players = ["328366", "328884", "317510", "313169", "320926", "9"]
-        .map((id, i) => ({ id, rank: 100 + i }));
-    const model = { id: "ao", label: "Australian Open", wta_id: "901", year: 2027, week: "2027-01-18",
-        main: players, qualifying: [players[0]] };
-    const otherEvent = { ...model, id: "other-event", wta_id: "1049" };
-    const otherYear = { ...model, id: "other-year", year: 2028 };
-    const { models } = await run({ job: { ...createEntryJob(Date.parse("2027-01-11T12:00:00Z")),
-        stage: "rankings", models: [model, otherEvent, otherYear] } });
-    const ao = models.find(row => row.id === "ao");
-    assert.deepEqual(ao.main.map(player => player.rank), ["SR", "SR", "SR", "SR", "SR", 105]);
-    assert.equal(ao.main[0].special_ranking, "official");
-    assert.equal(ao.qualifying[0].rank, 100);
-    assert.ok(models.filter(row => row.id !== "ao").every(row => row.main.every(player => Number.isInteger(player.rank))));
+test("the Australian Open uses the two official PDFs without fetching the WTA page or replacing PDF ranks", async () => {
+    const ao = { ...tournament, tournamentGroup: { id: 901, name: "AUSTRALIAN OPEN" }, year: 2027,
+        startDate: "2027-01-17", level: "Grand Slam", city: "MELBOURNE" };
+    const result = await run({ job: createEntryJob(Date.parse("2026-12-25T12:00:00Z")), calendarPages: [page([ao])],
+        html: "<html>Broken WTA page</html>" });
+    assert.equal(result.done, true);
+    assert.deepEqual(result.calls.map(call => call.path), ["/api/tennis/tournaments/"]);
+    const [model] = result.models;
+    assert.match(model.sources.main, /Womens-Singles\.pdf$/);
+    assert.match(model.sources.qualifying, /Womens-Qualifying\.pdf$/);
+    assert.deepEqual(model.complete, { main: true, qualifying: true });
+    assert.deepEqual([model.main.length, model.qualifying.length], [111, 128]);
+    assert.deepEqual(model.main.filter(player => player.special_ranking === "official").map(player => player.entry_rank),
+        [38, 38, 71, 82, 89]);
+    assert.equal(model.qualifying.filter(player => player.rank === "SR").length, 9);
+    assert.equal(model.qualifying[2].name, "Solana Sierra");
+    assert.equal(model.qualifying[2].rank, 105);
+    assert.equal(model.qualifying.at(-1).name, "Renee Alame");
+    assert.equal(new Set([...model.main, ...model.qualifying].map(player => player.id)).size, 239);
 });
 
 test("Wang's published Hobart entry rank identifies her SR despite a missing WTA rank", async () => {
@@ -248,7 +253,7 @@ test("the season opening uses one post-Finals ranking through the Australian Ope
         const cache = { [monday(today)]: [compact(1, 30)] };
         const rankPages = [page([ranking(1, 10), ranking(2, 20)])];
         const rankingCalls = [];
-        for (let step = 0; step < cal.length; step++) {
+        for (let step = 0; step < cal.length && job.stage !== "complete"; step++) {
             const result = await run({ job, calendarPages: [page(cal)], cache, previousModels, rankPages,
                 html: step < 2 ? html.replace('data-ui-tab="Singles"', 'data-ui-tab="Other"') : html });
             assert.equal(result.status, 200, result.error);
@@ -257,11 +262,17 @@ test("the season opening uses one post-Finals ranking through the Australian Ope
         }
         assert.equal(job.stage, "complete");
         const opening = job.models.filter(model => model.wta_id !== "14");
-        assert.deepEqual(opening.map(model => model.wta_id).sort(), ["1049", "2096", "800", "901"]);
+        assert.deepEqual(opening.map(model => model.wta_id).sort(),
+            season === 2027 ? ["1049", "2096", "800", "901"] : ["1049", "2096", "800"]);
         for (const model of opening) {
             assert.equal(model.entry_rank_date, frozen);
             assert.equal(model.dates.main, frozen);
             assert.equal(model.dates.qualifying, frozen);
+            if (model.wta_id === "901") {
+                assert.equal(model.main[0].rank, 1);
+                assert.equal(model.qualifying[0].rank, 103);
+                continue;
+            }
             assert.equal(model.qualifying[0].rank, 20);
             if (model.wta_id === "1049") assert.deepEqual(model.main, []);
             else {
