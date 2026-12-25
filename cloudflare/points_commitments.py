@@ -1,20 +1,57 @@
-"""Screen published WTA entry lists and retain evidence through the ranking cutoff."""
+"""Screen WTA tour and official Grand Slam lists and retain evidence through the ranking cutoff."""
 
+import json
+import re
 from collections import Counter, defaultdict
 from datetime import date, timedelta
 
 from points_archive import player_age, tournament_monday
+from runtime_paths import PROJECT_ROOT
 
 MANDATORY = {"WTA 1000", "Grand Slam"}
 WTA_500_TARGETS = {2026: 6, 2027: 4}
 
 
+def _usable_cutoff(entry):
+    # Older snapshots estimated Slam cutoffs from all main-draw players, including wild cards.
+    return entry["level"] != "Grand Slam" or entry.get("cutoff_source") == "main_draw"
+
+
+def _manual_slam_lists(today, ranking_weeks, updates):
+    """Use the site's PDF transcriptions even when the shared entry feed is unavailable."""
+    data = json.loads((PROJECT_ROOT / "web/manual-tournaments.json").read_text(encoding="utf-8"))
+    entries = data["entryLists"]
+    for url, entry in entries.items():
+        if entry.get("level") != "Grand Slam" or not entry.get("main"):
+            continue
+        match = re.fullmatch(r"https://www\.wtatennis\.com/tournaments/(\d+)/[^/]+/(\d{4})/player-list", url)
+        if not match or not entry.get("source"):
+            continue
+        deadline = entry.get("entryRankDate")
+        start = entry.get("startDate", entry["week"])
+        if not entry["asOf"] <= today.isoformat() < start or deadline not in ranking_weeks or deadline >= start:
+            continue
+        key = ":".join(match.groups())
+        # Plain ranks are direct acceptances. The transcriptions mark wild cards and special rankings.
+        direct = [int(row[2]) for row in entry["main"] if row[2].isdecimal()]
+        if not direct:
+            continue
+        original = updates.get(key, {})
+        cutoff = original["cutoff"] if original.get("deadline") == deadline else max(direct)
+        qualifying = entries.get(url + "#qual", {}).get("qualifying", [])
+        roster = {row[4] for row in entry["main"] + qualifying}
+        updates[key] = {"name": entry["name"], "level": entry["level"], "start": start, "end": entry["endDate"],
+                        "deadline": deadline, "cutoff": cutoff, "cutoff_source": "main_draw",
+                        "source": entry["source"], "roster": sorted(roster)}
+
+
 def new_commitment_lists(models, ranking_weeks, today, calendar, previous):
     """Keep the original cutoff evidence while accepting subsequent roster withdrawals."""
-    updates = dict(previous)
+    updates = {key: entry for key, entry in previous.items() if _usable_cutoff(entry)}
+    _manual_slam_lists(today, ranking_weeks, updates)
     for model in models:
         level = model.get("level")
-        if level not in MANDATORY | {"WTA 500"} or not model.get("verified", {}).get("main"):
+        if level not in {"WTA 1000", "WTA 500"} or not model.get("verified", {}).get("main"):
             continue
         key = f"{model.get('wta_id')}:{model.get('year')}"
         event = calendar.get(key)
@@ -32,10 +69,10 @@ def new_commitment_lists(models, ranking_weeks, today, calendar, previous):
                              if identifier in ranking and ranking[identifier][0] is not None)
         if len(ranked_main) < 16:
             continue
-        # The WTA player list lacks acceptance types. Leave room for non-ranking entries and alternates.
         original = updates.get(key, {})
         if original.get("deadline") != deadline:
             original = {}
+        # WTA tour pages can omit acceptance types. Leave room for non-ranking entries and alternates.
         cutoff = original.get("cutoff") or ranked_main[-9]
         updates[key] = {**event, "level": level, "deadline": deadline, "cutoff": cutoff, "roster": sorted(roster)}
     return updates
@@ -57,6 +94,8 @@ def commitment_candidates(lists, rankings, birthdays, archive, calendar, today):
             played_500s.update((edition.split(":")[1], identifier) for identifier in participated[event_no])
     candidates = {}
     for key, entry in sorted(lists.items()):
+        if not _usable_cutoff(entry):
+            continue
         year = int(key.split(":")[1])
         deadline = entry["deadline"]
         event_no = joined.get(key)
@@ -85,6 +124,9 @@ def commitment_candidates(lists, rankings, birthdays, archive, calendar, today):
                 reason = (f"Possible WTA 500 season shortfall. {played_500s[str(year), identifier]} of up to {target} "
                           f"events played, with {remaining} other WTA 500 dates still ahead. Eligibility, "
                           "qualifying, United Cup, same-week WTA 250 credit and exemptions can affect the count.")
+            elif entry["level"] == "Grand Slam":
+                reason = ("Absent from both entry lists. Check main-draw acceptance, withdrawal and eligibility "
+                          "before assigning a zero.")
             else:
                 reason = "Absent from the WTA entry list inside the estimated direct-acceptance range."
             candidates[f"{key}:{identifier}"] = {
