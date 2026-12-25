@@ -688,7 +688,8 @@ def test_runner_publishes_only_after_bounded_deltas_checkpoint_and_parts(
 
         def prepare_points(*args, **kwargs):
             points_calls.append(kwargs)
-            return {}, {}
+            return {}, {"points_audits": [{"cutoff": "2026-11-09", "error": "Pending verification."}],
+                        "points_warnings": ["Missing singles results."]}
 
         monkeypatch.setattr("cloudflare.points_publication.prepare_points", prepare_points)
     monkeypatch.setattr(runner, "runtime_ranking_archives", lambda *args: {})
@@ -762,7 +763,8 @@ def test_runner_publishes_only_after_bounded_deltas_checkpoint_and_parts(
             else:
                 assert options == ({"itf_only": True} if unchanged_sources else {})
             return {"jobId": self.job_id, "leaseToken": self.lease_token, "baseSourceVersion": source["sourceVersion"],
-                    "baseReleaseId": self.current["releaseId"], "repairing": False}
+                    "baseReleaseId": self.current["releaseId"], "repairing": False,
+                    "pointsEmailSupported": retrying_points, "identityEmailSupported": changes_aliases}
 
         def heartbeat(self, state, progress):
             return {}
@@ -803,9 +805,17 @@ def test_runner_publishes_only_after_bounded_deltas_checkpoint_and_parts(
                 assert body["deltaHashes"] == ([] if unchanged_sources else ["d" * 64])
                 self.staged = body
             if path == "/commit":
-                assert body == {"outcome": "success" if retrying_points else outcome}
+                if retrying_points:
+                    assert body["pointsEmail"]["cutoff"] == "2026-11-09"
+                    assert "Missing singles results." in body["pointsEmail"]["body"]
+                    assert "Pending verification." in body["pointsEmail"]["body"]
+                elif changes_aliases:
+                    assert "added 1 aliases" in body["identityEmail"]
+                else:
+                    assert body == {"outcome": outcome}
                 self.current = self.staged["manifest"]
                 self.committed = True
+                return {"pointsQueued": retrying_points and outcome == "success", "identityQueued": changes_aliases}
             return {}
 
     def collect_fixture(work, client, heartbeat, **options):
@@ -867,6 +877,11 @@ def test_runner_publishes_only_after_bounded_deltas_checkpoint_and_parts(
         assert paths.index("/preflight") < paths.index("/delta") < paths.index("/stage")
     if retrying_points:
         assert points_calls == [{"restored": None, "refresh_provider_matches": True, "retry_coverage": True}]
+        assert result["notification_needed"] == (outcome != "success")
+        assert ("Missing singles results." in runner.EMAIL.read_text(encoding="utf-8")) == (outcome != "success")
+    if changes_aliases:
+        assert result["identity_email_queued"]
+        assert "## Draw player aliases" not in runner.EMAIL.read_text(encoding="utf-8")
     assert paths.index("/part") < paths.index("/commit") < len(paths) - 1 and paths[-1] == "/gc"
     assert "/finish" not in paths
     assert "/rollback" not in paths
@@ -1113,6 +1128,55 @@ def test_collector_omits_only_itf_changes_already_queued_by_worker(tmp_path, mon
     assert "Monastir" in runner.EMAIL.read_text(encoding="utf-8")
 
 
+def test_ranking_only_report_checks_worker_confirmation_and_keeps_fallback(tmp_path, monkeypatch):
+    before, after = tmp_path / "before", tmp_path / "data"
+    before.mkdir()
+    after.mkdir()
+    monkeypatch.setattr(runner, "EMAIL", tmp_path / "email.md")
+    monkeypatch.setattr(runner, "SUMMARY", tmp_path / "summary.json")
+    status = {"requested_date": "2026-11-09", "status": "confirmed_frozen", "message": "Ranking unchanged."}
+    (after / "wta_ranking_refresh_status.json").write_text(json.dumps(status), encoding="utf-8")
+    client = Mock()
+    client.call.return_value = {"events": [{"action": "ranking", "key": "2026-11-09", "status": "confirmed_frozen"}]}
+    summary = {"status": "success", "published": True, "finished_at": STAMP, "work_dir": str(tmp_path),
+               "notification_needed": False}
+    runner.write_private_report(summary, client)
+    assert not summary["notification_needed"]
+    client.call.side_effect = CollectorError("unavailable")
+    runner.write_private_report(summary, client)
+    assert summary["notification_needed"]
+    assert "Ranking unchanged." in runner.EMAIL.read_text(encoding="utf-8")
+
+
+def test_itf_seed_alerts_only_omit_players_already_reported_in_the_same_slot(tmp_path):
+    from generate_run_report import compute_report, render_email_markdown
+
+    before, after = tmp_path / "before", tmp_path / "after"
+    before.mkdir()
+    after.mkdir()
+    key = "w-itf-tun-2027-009"
+    players = [
+        {"player_id": "800", "name": "Ana Dos", "type": "MAIN", "pos_num": 2, "rank": "-"},
+        {"player_id": "801", "name": "Bea Uno", "type": "MAIN", "pos_num": 5, "rank": "-"},
+    ]
+    (after / "entry_lists_cache.json").write_text(json.dumps({key: players}), encoding="utf-8")
+    events = [{"action": "entry", "key": key}]
+    fallback = compute_report(before, after, worker_events=events, sync_identities=False)
+    assert len(fallback["itf_seed_missing_rankings"][0]["players"]) == 2
+
+    events.append({"action": "itf-seed", "key": key, "players": [
+        {"player_id": "800", "pos_num": 2}, {"player_id": "801", "pos_num": 4},
+    ]})
+    report = compute_report(before, after, worker_events=events, sync_identities=False)
+    body = render_email_markdown(report)
+    assert "Ana Dos" not in body
+    assert "Bea Uno (main pos 5" in body
+
+    events[-1]["players"][1]["pos_num"] = 5
+    report = compute_report(before, after, worker_events=events, sync_identities=False)
+    assert not report["itf_seed_missing_rankings"]
+
+
 def test_wta_alert_filter_keeps_other_withdrawals_and_unreported_calendar_changes(tmp_path):
     key = "https://www.wtatennis.com/tournaments/100/example/2027/player-list"
     calendar_key = "wta:100:2027"
@@ -1195,6 +1259,18 @@ def test_new_draw_player_triggers_email_once_and_stays_in_review(tmp_path, monke
     review = email.with_name("draw-player-review.html").read_text(encoding="utf-8")
     assert "Amy Hill" in review and r"Ana \u003cGreen>" in review and "Ana <Green>" not in review
 
+    summary.update(notification_needed=False, identity_email_queued=True)
+    request = {}
+    prepared = runner.prepare_identity_email(summary, None, request)
+    assert "Ana <Green>" in request["identityEmail"]
+    assert "Possible WTA IDs 123458" in request["identityEmail"]
+    assert "https://github.com/owner/repo/actions/runs/7654#artifacts" in request["identityEmail"]
+    runner.write_private_report(summary, prepared=prepared)
+    assert not summary["notification_needed"]
+    assert "Ana <Green>" not in email.read_text(encoding="utf-8")
+    assert email.with_name("draw-player-review.html").read_text(encoding="utf-8") == review
+    summary.pop("identity_email_queued")
+
     new_row = {"player_key": "itf:800000002", "display_name": "Ana Green", "itf_id": new["id"]}
     registry.write_text(json.dumps([old_row, new_row]), encoding="utf-8")
     summary["notification_needed"] = False
@@ -1202,6 +1278,42 @@ def test_new_draw_player_triggers_email_once_and_stays_in_review(tmp_path, monke
     assert summary["notification_needed"] is False
     assert "## New players to review" not in email.read_text(encoding="utf-8")
     assert "800000002" in email.with_name("draw-player-review.html").read_text(encoding="utf-8")
+
+
+def test_identity_email_keeps_match_issues_and_leaves_other_results_in_collector_report(tmp_path, monkeypatch):
+    before, after = tmp_path / "before", tmp_path / "data"
+    before.mkdir()
+    after.mkdir()
+    monkeypatch.setattr(runner, "EMAIL", tmp_path / "email.md")
+    monkeypatch.setattr(runner, "SUMMARY", tmp_path / "summary.json")
+    old = {"player_key": "wta:1", "display_name": "Ana Dos", "wta_id": "1", "country": "ARG"}
+    linked = {**old, "itf_id": "800001", "itf_name": "Ana Dos", "wta_name": "Ana Dos"}
+    candidate = {"player_key": "itf:800002", "display_name": "Ana Dos (ITF 800002)", "itf_id": "800002"}
+    (before / "player_aliases_wta_itf.json").write_text(json.dumps([old]), encoding="utf-8")
+    (after / "player_aliases_wta_itf.json").write_text(json.dumps([linked, candidate]), encoding="utf-8")
+    header = "matchId,date,tournamentId,winnerId,winnerName,loserId,loserName,result\n"
+    (before / "itf_matches_arg.csv").write_text(header, encoding="utf-8")
+    (after / "itf_matches_arg.csv").write_text(
+        header + "9,2026-11-09,100,800002,Ana Dos,2,Bea Uno,6-0\n"
+        "10,2026-11-10,100,800003,New Player,2,Bea Uno,6-1\n", encoding="utf-8",
+    )
+    client = Mock()
+    client.call.return_value = {"events": [{"action": "match", "key": "itf|100:2026:9"}]}
+    summary = {"status": "success", "published": True, "finished_at": STAMP, "work_dir": str(tmp_path),
+               "notification_needed": False, "run_status": {"status": "success", "finished_at": STAMP}}
+    request = {}
+    prepared = runner.prepare_identity_email(summary, client, request)
+    body = request["identityEmail"]
+    assert "ITF 800001, WTA 1" in body
+    assert "Player Identity Candidates for Manual Review" in body
+    assert "has no verified WTA crosswalk" in body
+    assert "missing from the canonical player table" in body
+    assert "def. Bea Uno" not in body
+    summary["identity_email_queued"] = True
+    runner.write_private_report(summary, client, prepared)
+    report = runner.EMAIL.read_text(encoding="utf-8")
+    assert "New Player def. Bea Uno" in report
+    assert "itf_id" not in report and "Player Identit" not in report
 
 
 def test_legacy_approved_identity_seed_only_initializes_matching_git_hash():

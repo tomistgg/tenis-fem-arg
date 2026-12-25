@@ -8,7 +8,7 @@ import { saveNativeItfAudit } from "./itf-request-audit.mjs";
 import { readOrderOfPlay, saveOrderOfPlay } from "./order-of-play-store.mjs";
 import { rankingStrengthEnabled } from "./tournament-strength-store.mjs";
 import { drawIdentityPage } from "./draw-identities.mjs";
-import { queueUpdateEmail, recentSourceAlerts } from "./update-email.mjs";
+import { pointsEmail, queueUpdateEmail, recentSourceAlerts, sourceEmail } from "./update-email.mjs";
 import { RANKING_SOURCE_FILES, rankingSourceBlob, validRankingAssetRef, validateRankingAssets,
     validateRankingWeekIndex } from "./wtarg-ranking-assets.mjs";
 
@@ -309,6 +309,8 @@ async function claim(db, env, body, now) {
     return { jobId, leaseToken: token, leaseUntil: now + LEASE, baseSourceVersion: next.baseSourceVersion,
         baseReleaseId: next.baseReleaseId, sourceManifest: source, repairing,
         staticHistorySupported: true,
+        pointsEmailSupported: true,
+        identityEmailSupported: true,
         itfEntrySummariesSupported: true,
         itfDrawSourceEnabled: itfDrawSourceEnabled(env),
         itfEntriesManaged,
@@ -701,16 +703,50 @@ async function heartbeat(db, body, now) {
     return { leaseUntil: renewed.lease_until };
 }
 
-async function finish(db, body, now) {
+async function publicationEmails(env, body, now, state, available) {
+    const db = env.ENTRY_LISTS_DB;
+    const bindings = fenceValues(body, now);
+    const statements = [], receipt = {};
+    const emails = [];
+    if (body.pointsEmail !== undefined) {
+        const report = body.pointsEmail;
+        if (!object(report) || typeof report.body !== "string" || !report.body.trim() ||
+            (report.cutoff !== null && !day(report.cutoff))) fail("Invalid Points Breakdown email.");
+        emails.push(["pointsQueued", await pointsEmail(env, body.jobId, report, now, fence, bindings)]);
+    }
+    if (body.identityEmail !== undefined) {
+        if (typeof body.identityEmail !== "string" || !body.identityEmail.trim()) fail("Invalid player identity email.");
+        emails.push(["identityQueued", sourceEmail(env, `identities-${body.jobId}`, "WTARG player identities",
+            [], now, fence, bindings, body.identityEmail.trim())]);
+    }
+    for (const [flag, email] of emails) {
+        if (!email || storageCharge(email.bytes) > available) continue;
+        try { await reserveWrites(db, body, 1, env, now, { websiteOnly: state.websiteOnly }); }
+        catch (error) {
+            if (error.status !== 429) throw error;
+            break;
+        }
+        available -= storageCharge(email.bytes);
+        statements.push(email.statement);
+        receipt[flag] = true;
+    }
+    return { statements, receipt };
+}
+
+async function finish(db, env, body, now) {
     const { state } = await activeJob(db, body, now, true);
     if (body.state === "unchanged" && state.itfOnly) {
         if ((await journalState(db, body.jobId)).remaining) fail("Unpublished changes require rollback.", 409);
         const next = { ...state, phase: "complete", progress: "Saved data is current." };
-        const closed = await db.prepare("UPDATE wtarg_jobs SET status='complete',payload_json=?,error=NULL," +
+        const emails = body.identityEmail === undefined ? { statements: [], receipt: {} } :
+            await publicationEmails(env, { jobId: body.jobId, leaseToken: body.leaseToken, identityEmail: body.identityEmail },
+                now, state, (await wtargStorage(db, env)).availableBytes);
+        const close = db.prepare("UPDATE wtarg_jobs SET status='complete',payload_json=?,error=NULL," +
             "lease_token=NULL,lease_until=0 WHERE job_key=? AND " + fence + " RETURNING status")
-            .bind(json(next), JOB, ...fenceValues(body, now)).first();
-        if (!closed) fail("Collector lease expired or changed.", 409);
-        return { needsRollback: false };
+            .bind(json(next), JOB, ...fenceValues(body, now));
+        const results = await db.batch([...emails.statements, close]);
+        if (!results.at(-1).results.length) fail("Collector lease expired or changed.", 409);
+        return { needsRollback: false, ...emails.receipt };
     }
     if (!["failed", "partial"].includes(body.state)) fail("Only a failed or partial collector is finished without publication.");
     const journal = await journalState(db, body.jobId);
@@ -750,7 +786,8 @@ async function commit(db, env, body, now) {
     if (!["success", "degraded"].includes(outcome)) fail("Only a validated success or degraded transaction can be published.");
     const receipt = parsed(await snapshot(db, "wtarg:collector_receipt", body.jobId || ""));
     if (receipt && receipt.leaseHash === await hash(body.leaseToken || "")) return { committed: true,
-        releaseId: receipt.releaseId, sourceVersion: receipt.sourceVersion, outcome: receipt.outcome || "success", alreadyCommitted: true };
+        releaseId: receipt.releaseId, sourceVersion: receipt.sourceVersion, outcome: receipt.outcome || "success",
+        pointsQueued: !!receipt.pointsQueued, identityQueued: !!receipt.identityQueued, alreadyCommitted: true };
     const { state } = await activeJob(db, body, now);
     const staged = await savedStage(db, body), manifest = staged.manifest;
     try { await validateRankingWeekIndex(db, await validateRankingAssets(env, manifest, staged.sourceManifest)); }
@@ -778,8 +815,9 @@ async function commit(db, env, body, now) {
     if (existing && existing.payload_json !== json(manifest)) fail("An accepted release cannot be replaced.", 409);
     const sourceExisting = await snapshot(db, "wtarg:source_manifest", manifest.releaseId);
     if (sourceExisting && sourceExisting.payload_json !== json(staged.sourceManifest)) fail("An accepted source checkpoint cannot be replaced.", 409);
-    await requireWtargStorage(db, env, storageCharge(payloadBytes(manifest) + payloadBytes(staged.sourceManifest), 10));
+    const capacity = await requireWtargStorage(db, env, storageCharge(payloadBytes(manifest) + payloadBytes(staged.sourceManifest), 10));
     await reserveWrites(db, body, 12, env, now, { websiteOnly: state.websiteOnly });
+    const emails = await publicationEmails(env, body, now, state, capacity.limitBytes - capacity.projectedBytes);
     const current = { schemaVersion: 1, releaseId: manifest.releaseId };
     const next = { ...state, phase: outcome === "degraded" ? "partial" : "complete",
         progress: outcome === "degraded" ? "Saved data was updated with warnings; some sources may be older." : "Saved data was updated.",
@@ -801,7 +839,8 @@ async function commit(db, env, body, now) {
             checkpointId: manifest.releaseId }, body, now),
         put(db, "wtarg:read_current", "global", current, body, now),
         put(db, "wtarg:collector_receipt", body.jobId, { leaseHash: await hash(body.leaseToken), releaseId: manifest.releaseId,
-            sourceVersion: staged.sourceManifest.sourceVersion, outcome }, body, now),
+            sourceVersion: staged.sourceManifest.sourceVersion, outcome, ...emails.receipt }, body, now),
+        ...emails.statements,
         ...(state.baseReleaseId ? [put(db, "wtarg:read_previous", "global", { schemaVersion: 1, releaseId: state.baseReleaseId }, body, now)] : []),
         put(db, "wtarg:source_previous", "global", { schemaVersion: 1, sourceVersion: state.baseSourceVersion,
             checkpointId: state.baseCheckpointId || state.baseSourceVersion }, body, now),
@@ -815,7 +854,8 @@ async function commit(db, env, body, now) {
         db.prepare("UPDATE wtarg_jobs SET status='complete',lease_token=NULL,lease_until=0,last_success_at=?,error=NULL,payload_json=? WHERE job_key=? AND " + fence)
             .bind(iso(now), json(next), JOB, ...fenceValues(body, now)),
     ]);
-    return { committed: true, releaseId: manifest.releaseId, sourceVersion: staged.sourceManifest.sourceVersion, outcome };
+    return { committed: true, releaseId: manifest.releaseId, sourceVersion: staged.sourceManifest.sourceVersion,
+        outcome, ...emails.receipt };
 }
 
 async function privateSource(db, env, route, request) {
@@ -1038,7 +1078,7 @@ export async function wtargCollectorResponse(request, env, headers = {}, now = D
         }
         if (route.operation === "rollback") return reply(await rollback(db, body, now));
         if (route.operation === "commit") return reply(await commit(db, env, body, now));
-        if (route.operation === "finish") return reply(await finish(db, body, now));
+        if (route.operation === "finish") return reply(await finish(db, env, body, now));
         if (route.operation === "pace") return reply(await pace(db, body, now));
         if (route.operation === "wtn") return reply(await verifiedWtn(db, env, body, now));
         if (route.operation === "wtn-page") { await activeJob(db, body, now, true); return reply(await wtnPage(db, body.cursor || "")); }

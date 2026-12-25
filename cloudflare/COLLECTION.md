@@ -129,15 +129,30 @@ The Worker saves each live alert with the verified snapshot in the same D1 trans
 complete calendar establishes the baseline. Later refreshes include only newly detected changes.
 The next minute tick can send WTA and ITF calendar changes, new WTA entry lists and Argentine
 withdrawals, published WTA draws, ITF singles draws with Argentine players and new Argentine
-singles results. ITF entry lists and dated withdrawals use three-minute batches. WTA withdrawals
-require complete sections and absence from the entire singles list. A move between sections
-does not trigger a withdrawal.
+singles results. ITF entry lists, seed alerts and dated withdrawals use three-minute batches. The
+publication email includes missing WTA rankings for the first eight main positions, or the first
+16 when the main list has more than 24 slots. The Worker repeats the check when the roster changes.
+WTA withdrawals require complete sections and absence from the entire singles list. A move
+between sections does not trigger a withdrawal.
+
+For each new WTA singles ranking week, the Worker compares player IDs, ranks and points with the
+previous week. It queues one confirmation and allows up to two hours for the matching Points
+Breakdown audit. The collector supplies the audit, coverage warnings and commitment notices with
+the release commit. The Worker queues the combined email in the publication transaction. Later
+audits and notices without a matching ranking week get their own Points Breakdown email.
+
+The collector checks new draw IDs against the accepted registry, reviewed links and saved singles
+results. The Worker queues a private `WTARG player identities` email with the accepted release.
+It includes new players, linked IDs, candidates for review, missing aliases and match identity
+issues. A completed draw check can also report missing aliases when the release stays current.
+The email links to the run artifacts for `draw-player-review.html`, which keeps the full review list.
 
 The regular collector imports the saved snapshots. It checks pending and sent alerts through the
 private `GET /wtarg/internal/v1/update-email` endpoint before writing the report. It omits matching
-changes by tournament, draw type or match identity. It keeps identity issues, singles WTN failures,
-points checks, other diagnostics and changes only the collector observed. If the lookup fails,
-it keeps the full report.
+changes by tournament, draw type or match identity. For seed alerts it matches the tournament,
+ITF player ID and main position. For rankings it matches the week and confirmation status.
+The Worker confirms which Points Breakdown and player identity emails it queued. The collector
+keeps unconfirmed alerts, singles WTN failures and other diagnostics in its report.
 
 The regular collector prepares its usual report. The notification job queues its existing subject
 and complete report body through the private `/wtarg/internal/v1/update-email` endpoint. The
@@ -538,9 +553,9 @@ The collector verifies a rolling 55-week WTA and ITF singles archive. Its public
 recovery copy follow the accepted release in the existing immutable ranking-file bundle. The website
 ships an accepted copy and reads the latest accepted archive when Points Breakdown opens.
 
-The existing update email compares all WTA singles totals at the publication cutoff and includes newly
-effective deductions and zeros. Provider gaps leave the last verified cutoff in place and trigger a
-coverage alert. Collection retries those results before reporting an audit as complete.
+The Points Breakdown email compares all WTA singles totals at the publication cutoff and includes
+newly effective deductions and zeros. Provider gaps leave the last verified cutoff in place and
+trigger a coverage alert. Collection retries those results before reporting an audit as complete.
 
 New verified WTA entry lists are checked against deadline rankings and the estimated direct-acceptance
 cutoff. The email marks potential penalties for review. Scoring uses completed draw results and the

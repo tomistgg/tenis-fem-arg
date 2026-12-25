@@ -117,6 +117,30 @@ function entryAlerts(previous, current) {
     return events;
 }
 
+function acceptanceFingerprint(players) {
+    return JSON.stringify(players.map(player => [player.player_id || player.name, player.type, player.pos_num]).sort());
+}
+
+function seedAlert(previous, current, main, limit, week, ids) {
+    const candidates = main.filter(player => player.player_id && player.pos_num <= limit && !player.seed_rank);
+    if (!candidates.length || previous && acceptanceFingerprint(previous.players) === acceptanceFingerprint(current.players)) {
+        return null;
+    }
+    const ranking = rankingIndex(week);
+    if (!ranking.byId.size) return null;
+    // A missing ITF-to-WTA link can still have an unambiguous match in the seeding week.
+    const names = entryNameIds(current.players);
+    const missing = candidates.filter(player => ids.has(player.player_id) || !rankByName(player, names, ranking.byName));
+    if (!missing.length) return null;
+    const details = missing.map(player =>
+        `${player.name} (main pos ${player.pos_num}, entry rank ${entryRank(player)})`).join(", ");
+    return {
+        action: "itf-seed", key: current.key,
+        players: missing.map(({ player_id, pos_num }) => ({ player_id, pos_num })),
+        text: `Missing WTA rankings for ${current.name} (${current.startDate}), top ${limit} seeds. ${details}.`,
+    };
+}
+
 const mainCodes = new Set(["MDA", "DA", "CA", "JR", "JA", "JE", "SE", "WC"]);
 const months = "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split(" ");
 const wtaRank = /^[1-9]\d*$/;
@@ -163,7 +187,7 @@ async function itfEntryRankingIds(db, players) {
         [id, wta_id ? [wta_id, ...JSON.parse(additional_wta_ids)] : []]));
 }
 
-function deadlineRankingIndex({ date, rows }) {
+function rankingIndex({ date, rows }) {
     const byId = new Map(), byName = new Map();
     for (const row of rows) {
         if (!Number.isSafeInteger(row.rank) || row.rank <= 0) continue;
@@ -174,18 +198,33 @@ function deadlineRankingIndex({ date, rows }) {
     return { date, byId, byName };
 }
 
-function applyDeadlineRanks(model, ranking, ids) {
+function entryRank(player) {
+    if (!player.wta_entry_rank) return player.rank;
+    return player.entry ? `${player.entry} (${player.wta_entry_rank})` : String(player.wta_entry_rank);
+}
+
+function entryNameIds(players) {
     const names = new Map();
-    for (const player of model.players) {
+    for (const player of players) {
         const key = entryNameKey(player);
         if (player.player_id && key) names.set(key, names.has(key) ? null : player.player_id);
     }
+    return names;
+}
+
+function rankByName(player, names, byName) {
+    const key = entryNameKey(player);
+    return names.get(key) === player.player_id ? byName.get(key) : null;
+}
+
+function applyDeadlineRanks(model, ranking, ids) {
+    const names = entryNameIds(model.players);
     model.entry_rank_date = ranking.date;
     for (const player of model.players) {
         if (!player.player_id) continue;
-        const linked = ids.get(player.player_id), key = entryNameKey(player);
+        const linked = ids.get(player.player_id);
         player.wta_entry_rank = (linked ? linked.map(id => ranking.byId.get(id)).find(rank => rank !== undefined) :
-            names.get(key) === player.player_id ? ranking.byName.get(key) : null) ?? undefined;
+            rankByName(player, names, ranking.byName)) ?? undefined;
     }
 }
 
@@ -388,8 +427,9 @@ async function advanceEntries(db, fetcher, job, slot, now, env, attempts) {
         ]);
         if (deadline) {
             const ids = await itfEntryRankingIds(db, accepted.players).catch(() => null);
-            if (ids) applyDeadlineRanks(accepted, deadlineRankingIndex(deadline), ids);
+            if (ids) applyDeadlineRanks(accepted, rankingIndex(deadline), ids);
         }
+        const events = entryAlerts(previous, accepted);
         if (week) {
             const ids = await wtaIdsForItfPlayers(db, accepted.players.map(player => player.player_id)).catch(() => null);
             if (ids) {
@@ -399,10 +439,13 @@ async function advanceEntries(db, fetcher, job, slot, now, env, attempts) {
                     player.seed_rank = ranks.get(ids.get(player.player_id)) ?? "";
                 }
                 const main = accepted.players.filter(player => player.type === "MAIN");
-                projectSeeds(main, main.length <= 24 ? 8 : 16);
+                const limit = main.length <= 24 ? 8 : 16;
+                projectSeeds(main, limit);
+                const alert = seedAlert(previous, accepted, main, limit, week, ids);
+                if (alert) events.push(alert);
             }
         }
-        return { job: remaining.length ? remaining : null, key: event.key, data: accepted, events: entryAlerts(previous, accepted),
+        return { job: remaining.length ? remaining : null, key: event.key, data: accepted, events,
             expires: Date.parse(event.endDate) + 2 * DAY };
     } catch (error) {
         const reason = attempts.at(-1)?.reason;
@@ -483,7 +526,7 @@ export async function itfCalendarEntriesResponse(request, env, headers) {
     const pending = models.map(model => [model, missingEntryRankingWeek(model)]).filter(([, week]) => week);
     const rankings = new Map(await Promise.all([...new Set(pending.map(([, week]) => week))].map(async week => {
         const snapshot = await readRankingWeek(env, week).catch(() => null);
-        return [week, snapshot && deadlineRankingIndex(snapshot)];
+        return [week, snapshot && rankingIndex(snapshot)];
     })));
     const ready = pending.filter(([, week]) => rankings.get(week));
     if (ready.length) {
@@ -492,9 +535,7 @@ export async function itfCalendarEntriesResponse(request, env, headers) {
     }
     for (const model of models) {
         for (const player of Array.isArray(model.players) ? model.players : []) {
-            if (model.entry_rank_date && player.wta_entry_rank) {
-                player.rank = player.entry ? `${player.entry} (${player.wta_entry_rank})` : String(player.wta_entry_rank);
-            }
+            if (model.entry_rank_date && player.wta_entry_rank) player.rank = entryRank(player);
             delete player.wta_entry_rank;
         }
     }

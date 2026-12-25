@@ -5,7 +5,7 @@ import { Miniflare } from "miniflare";
 import { getSharedRoute, pruneSharedData, scheduledSharedRefresh, sharedDataResponse } from "./shared-store.mjs";
 import { createSharedJob } from "./shared-collector.mjs";
 import { CALENDAR_TTL } from "./shared-io.mjs";
-import { recentSourceAlerts } from "./update-email.mjs";
+import { pointsEmail, recentSourceAlerts, sendPendingUpdateEmail } from "./update-email.mjs";
 
 const now = Date.parse("2026-11-12T12:00:00Z");
 const tournament = { tournamentGroup: { id: 100, name: "Example" }, year: 2026, level: "WTA 250",
@@ -51,7 +51,7 @@ function service(db, io) {
         WTARG_GMAIL_CLIENT_ID: "client", WTARG_GMAIL_CLIENT_SECRET: "secret", WTARG_GMAIL_REFRESH_TOKEN: "refresh" };
     const call = (pathname, method = "GET") => sharedDataResponse(new Request("https://example.workers.dev" + pathname,
         { method, headers: { Origin: "https://tomistgg.github.io" } }), env, {}, () => io);
-    return { call, async finish(pathname) {
+    return { env, call, async finish(pathname) {
         for (let step = 0; step < 100; step++) {
             const response = await call(pathname, "POST");
             const data = await response.json();
@@ -207,6 +207,32 @@ test("accepted ranking weeks survive rollover and update the directory without r
     const departed = players.find(player => player.id === "1000");
     assert.deepEqual([departed.rank, departed.last_rank, departed.last_rank_date], [null, 1000, "2026-11-09"]);
     assert.equal((await api.call("/data/rankings/2026-11-31")).status, 404);
+
+    api.env.WTARG_COLLECTION_ENABLED = "true";
+    time = Date.parse("2026-11-23T09:00:00Z");
+    assert.equal((await api.finish("/data/players/refresh")).response.status, 200);
+    const alerts = (await recentSourceAlerts(db)).events;
+    assert.deepEqual(alerts.map(row => row.key), ["2026-11-09", "2026-11-16", "2026-11-23"]);
+    assert.equal(alerts[1].status, "confirmed_changed");
+    assert.equal(alerts[2].status, "confirmed_frozen");
+    assert.match(alerts[2].text, /stayed frozen since 2026-11-16/);
+
+    const messages = [];
+    const deliver = now => sendPendingUpdateEmail(api.env, { now, fetcher: async (url, options) => {
+        if (url.endsWith("/token")) return Response.json({ access_token: "access" });
+        const message = Buffer.from(JSON.parse(options.body).raw, "base64url").toString();
+        messages.push(Buffer.from(message.split("\r\n\r\n")[1], "base64").toString());
+        return Response.json({ id: "gmail-accepted" });
+    } });
+    await deliver(time);
+    await deliver(time);
+    const deadline = time + 7200000;
+    assert.equal(await deliver(deadline - 1), undefined);
+    assert.equal(await deliver(deadline), true);
+    const late = await pointsEmail(api.env, "test", { cutoff: alerts[2].key, body: "Late audit" }, deadline, "1", []);
+    await late.statement.run();
+    assert.equal(await deliver(deadline), true);
+    assert.deepEqual(messages, [...alerts.map(alert => alert.text + "\n"), "Late audit\n"]);
 });
 
 test("title checkpoint and pending finals survive reloads, source failures, pruning and an old saved job", async t => {

@@ -6,7 +6,8 @@ import { DEFAULT_WTARG_STORAGE_LIMIT, storageCharge, WTARG_RECOVERY_RESERVE } fr
 import { changedHistory, LIVE_HISTORY, wtaHistoryEvents } from "./wtarg-live-history.mjs";
 import { updateWtaCalendarChanges } from "./wta-calendar-changes.mjs";
 import { calendarAlerts, matchAlerts, sourceEmail } from "./update-email.mjs";
-import { RANKING_WEEK, readPublishedRankingWeek } from "./wta-ranking-weeks.mjs";
+import { RANKING_WEEK, readPublishedRankingWeek, readRankingWeek } from "./wta-ranking-weeks.mjs";
+import { addDays } from "./entry-utils.mjs";
 
 const DAY = 86400000;
 const COOLDOWN = 120000;
@@ -218,6 +219,25 @@ function playerUpdates(previous, rankings, rankingDate, previousDate, nameIndex,
     });
 }
 
+async function rankingAlert(env, current, saved, now, guard, bindings) {
+    if (saved?.date === current.date) return null;
+    const previousDate = addDays(current.date, -7);
+    const previous = saved?.date === previousDate ? saved : await readRankingWeek(env, previousDate).catch(() => null);
+    const byId = new Map((previous?.rows || []).map(row => [String(row.id), row]));
+    const frozen = byId.size === current.rows.length && current.rows.every(row => {
+        const old = byId.get(row.id);
+        return old?.rank === row.rank && old.points === row.points;
+    });
+    const status = !previous ? "" : frozen ? "confirmed_frozen" : "confirmed_changed";
+    const comparison = !previous ? "Previous week unavailable for comparison." : frozen
+        ? `Rankings stayed frozen since ${previousDate}.` : `Rankings changed since ${previousDate}.`;
+    const event = { action: "ranking", key: current.date, status,
+        text: `WTA singles rankings accepted for ${current.date}. ${current.rows.length} players. ${comparison}` };
+    // Allow one full collector interval for the matching Points Breakdown audit.
+    const ready = env.WTARG_COLLECTION_ENABLED === "true" ? now + 2 * 3600000 : now;
+    return sourceEmail(env, `wta-${current.date}-ranking`, "WTARG WTA singles rankings", [event], ready, guard, bindings);
+}
+
 async function publishResult(env, route, token, result, job, now) {
     const db = env.ENTRY_LISTS_DB;
     const fetchedAt = job.started_at || iso(now);
@@ -286,6 +306,9 @@ async function publishResult(env, route, token, result, job, now) {
                 }
             }
             add("rankings_public", "global", current);
+            const email = await rankingAlert(env, current, savedRanks, now,
+                "EXISTS(SELECT 1 FROM wta_refresh_state WHERE kind=? AND scope=? AND lease_token=?)", [...stateKey(route), token]);
+            if (email) statements.push(email.statement);
         }
         add("rankings", "singles:" + result.ranking_date, result.rankings.map(row =>
             ({ id: String(row.id), name: row.name, country: row.country || "-", rank: row.rank })), now + DAY);
