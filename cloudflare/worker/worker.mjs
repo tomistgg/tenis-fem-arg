@@ -1219,14 +1219,23 @@ function fromEnv(env) {
   } = env;
   return emailAddress.test(from || "") && emailAddress.test(to || "") && client_id && client_secret && refresh_token ? { from, to, client_id, client_secret, refresh_token } : null;
 }
-function sourceEmail(env, id, subject, events2, ready, guard, bindings) {
-  if (!events2.length || !fromEnv(env)) return null;
-  const body = events2.map((event) => event.text).join("\n") + "\n";
+function sourceEmail(env, id, subject, events2, ready, guard, bindings, details = "") {
+  if (!events2.length && !details || !fromEnv(env)) return null;
+  const body = [events2.map((event) => event.text).join("\n"), details].filter(Boolean).join("\n\n") + "\n";
   const payload = JSON.stringify({ subject, body, events: events2 });
   const statement = env.ENTRY_LISTS_DB.prepare(`INSERT INTO wta_snapshots(kind,scope,payload_json,fetched_at)
         SELECT ?,?,?,? WHERE ${guard} AND NOT EXISTS(SELECT 1 FROM wta_snapshots WHERE kind=? AND scope=?)
-        ON CONFLICT(kind,scope) DO UPDATE SET payload_json=excluded.payload_json`).bind(PENDING, id, payload, alertStamp(ready), ...bindings, SENT, id);
+        ON CONFLICT(kind,scope) DO UPDATE SET payload_json=excluded.payload_json,fetched_at=excluded.fetched_at`).bind(PENDING, id, payload, alertStamp(ready), ...bindings, SENT, id);
   return { statement, bytes: payloadBytes(payload) };
+}
+async function pointsEmail(env, jobId, { cutoff, body }, now, guard, bindings) {
+  const rankingId = `wta-${cutoff}-ranking`;
+  const pending = cutoff && await env.ENTRY_LISTS_DB.prepare(
+    "SELECT payload_json FROM wta_snapshots WHERE kind=? AND scope=? AND fetched_at>?"
+  ).bind(PENDING, rankingId, alertStamp(now)).first("payload_json");
+  const events2 = pending ? JSON.parse(pending).events : [];
+  const subject = pending ? "WTARG WTA singles rankings and Points Breakdown" : "WTARG Points Breakdown";
+  return sourceEmail(env, pending ? rankingId : `points-${jobId}`, subject, events2, now, guard, bindings, body.trim());
 }
 function calendarAlerts(records) {
   const labels = {
@@ -3166,6 +3175,26 @@ function playerUpdates(previous, rankings2, rankingDate, previousDate, nameIndex
     };
   });
 }
+async function rankingAlert(env, current, saved, now, guard, bindings) {
+  if (saved?.date === current.date) return null;
+  const previousDate = addDays(current.date, -7);
+  const previous = saved?.date === previousDate ? saved : await readRankingWeek(env, previousDate).catch(() => null);
+  const byId = new Map((previous?.rows || []).map((row) => [String(row.id), row]));
+  const frozen = byId.size === current.rows.length && current.rows.every((row) => {
+    const old = byId.get(row.id);
+    return old?.rank === row.rank && old.points === row.points;
+  });
+  const status = !previous ? "" : frozen ? "confirmed_frozen" : "confirmed_changed";
+  const comparison = !previous ? "Previous week unavailable for comparison." : frozen ? `Rankings stayed frozen since ${previousDate}.` : `Rankings changed since ${previousDate}.`;
+  const event = {
+    action: "ranking",
+    key: current.date,
+    status,
+    text: `WTA singles rankings accepted for ${current.date}. ${current.rows.length} players. ${comparison}`
+  };
+  const ready = env.WTARG_COLLECTION_ENABLED === "true" ? now + 2 * 36e5 : now;
+  return sourceEmail(env, `wta-${current.date}-ranking`, "WTARG WTA singles rankings", [event], ready, guard, bindings);
+}
 async function publishResult(env, route, token, result, job, now) {
   const db = env.ENTRY_LISTS_DB;
   const fetchedAt = job.started_at || iso(now);
@@ -3243,6 +3272,15 @@ async function publishResult(env, route, token, result, job, now) {
         }
       }
       add("rankings_public", "global", current);
+      const email = await rankingAlert(
+        env,
+        current,
+        savedRanks,
+        now,
+        "EXISTS(SELECT 1 FROM wta_refresh_state WHERE kind=? AND scope=? AND lease_token=?)",
+        [...stateKey(route), token]
+      );
+      if (email) statements.push(email.statement);
     }
     add("rankings", "singles:" + result.ranking_date, result.rankings.map((row) => ({ id: String(row.id), name: row.name, country: row.country || "-", rank: row.rank })), now + DAY5);
   } else if (route.kind === "matches") {
@@ -5017,6 +5055,27 @@ function entryAlerts(previous, current) {
   }
   return events2;
 }
+function acceptanceFingerprint(players) {
+  return JSON.stringify(players.map((player2) => [player2.player_id || player2.name, player2.type, player2.pos_num]).sort());
+}
+function seedAlert(previous, current, main, limit, week, ids) {
+  const candidates = main.filter((player2) => player2.player_id && player2.pos_num <= limit && !player2.seed_rank);
+  if (!candidates.length || previous && acceptanceFingerprint(previous.players) === acceptanceFingerprint(current.players)) {
+    return null;
+  }
+  const ranking = rankingIndex(week);
+  if (!ranking.byId.size) return null;
+  const names = entryNameIds(current.players);
+  const missing = candidates.filter((player2) => ids.has(player2.player_id) || !rankByName(player2, names, ranking.byName));
+  if (!missing.length) return null;
+  const details = missing.map((player2) => `${player2.name} (main pos ${player2.pos_num}, entry rank ${entryRank(player2)})`).join(", ");
+  return {
+    action: "itf-seed",
+    key: current.key,
+    players: missing.map(({ player_id, pos_num }) => ({ player_id, pos_num })),
+    text: `Missing WTA rankings for ${current.name} (${current.startDate}), top ${limit} seeds. ${details}.`
+  };
+}
 var mainCodes = /* @__PURE__ */ new Set(["MDA", "DA", "CA", "JR", "JA", "JE", "SE", "WC"]);
 var months = "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split(" ");
 var wtaRank = /^[1-9]\d*$/;
@@ -5061,7 +5120,7 @@ async function itfEntryRankingIds(db, players) {
     WHERE w.source_id IS NOT NULL OR i.player_key=''`).bind(JSON.stringify(requested)).all();
   return new Map(results.map(({ id, wta_id, additional_wta_ids }) => [id, wta_id ? [wta_id, ...JSON.parse(additional_wta_ids)] : []]));
 }
-function deadlineRankingIndex({ date: date4, rows }) {
+function rankingIndex({ date: date4, rows }) {
   const byId = /* @__PURE__ */ new Map(), byName = /* @__PURE__ */ new Map();
   for (const row of rows) {
     if (!Number.isSafeInteger(row.rank) || row.rank <= 0) continue;
@@ -5071,17 +5130,29 @@ function deadlineRankingIndex({ date: date4, rows }) {
   }
   return { date: date4, byId, byName };
 }
-function applyDeadlineRanks(model, ranking, ids) {
+function entryRank(player2) {
+  if (!player2.wta_entry_rank) return player2.rank;
+  return player2.entry ? `${player2.entry} (${player2.wta_entry_rank})` : String(player2.wta_entry_rank);
+}
+function entryNameIds(players) {
   const names = /* @__PURE__ */ new Map();
-  for (const player2 of model.players) {
+  for (const player2 of players) {
     const key = entryNameKey(player2);
     if (player2.player_id && key) names.set(key, names.has(key) ? null : player2.player_id);
   }
+  return names;
+}
+function rankByName(player2, names, byName) {
+  const key = entryNameKey(player2);
+  return names.get(key) === player2.player_id ? byName.get(key) : null;
+}
+function applyDeadlineRanks(model, ranking, ids) {
+  const names = entryNameIds(model.players);
   model.entry_rank_date = ranking.date;
   for (const player2 of model.players) {
     if (!player2.player_id) continue;
-    const linked = ids.get(player2.player_id), key = entryNameKey(player2);
-    player2.wta_entry_rank = (linked ? linked.map((id) => ranking.byId.get(id)).find((rank) => rank !== void 0) : names.get(key) === player2.player_id ? ranking.byName.get(key) : null) ?? void 0;
+    const linked = ids.get(player2.player_id);
+    player2.wta_entry_rank = (linked ? linked.map((id) => ranking.byId.get(id)).find((rank) => rank !== void 0) : rankByName(player2, names, ranking.byName)) ?? void 0;
   }
 }
 function withdrawalDate(information) {
@@ -5316,8 +5387,9 @@ async function advanceEntries(db, fetcher, job, slot, now, env, attempts) {
     ]);
     if (deadline) {
       const ids = await itfEntryRankingIds(db, accepted.players).catch(() => null);
-      if (ids) applyDeadlineRanks(accepted, deadlineRankingIndex(deadline), ids);
+      if (ids) applyDeadlineRanks(accepted, rankingIndex(deadline), ids);
     }
+    const events2 = entryAlerts(previous, accepted);
     if (week) {
       const ids = await wtaIdsForItfPlayers(db, accepted.players.map((player2) => player2.player_id)).catch(() => null);
       if (ids) {
@@ -5327,14 +5399,17 @@ async function advanceEntries(db, fetcher, job, slot, now, env, attempts) {
           player2.seed_rank = ranks.get(ids.get(player2.player_id)) ?? "";
         }
         const main = accepted.players.filter((player2) => player2.type === "MAIN");
-        projectSeeds(main, main.length <= 24 ? 8 : 16);
+        const limit = main.length <= 24 ? 8 : 16;
+        projectSeeds(main, limit);
+        const alert = seedAlert(previous, accepted, main, limit, week, ids);
+        if (alert) events2.push(alert);
       }
     }
     return {
       job: remaining.length ? remaining : null,
       key: event.key,
       data: accepted,
-      events: entryAlerts(previous, accepted),
+      events: events2,
       expires: Date.parse(event.endDate) + 2 * DAY9
     };
   } catch (error) {
@@ -5426,7 +5501,7 @@ async function itfCalendarEntriesResponse(request, env, headers) {
   const pending = models.map((model) => [model, missingEntryRankingWeek(model)]).filter(([, week]) => week);
   const rankings2 = new Map(await Promise.all([...new Set(pending.map(([, week]) => week))].map(async (week) => {
     const snapshot3 = await readRankingWeek(env, week).catch(() => null);
-    return [week, snapshot3 && deadlineRankingIndex(snapshot3)];
+    return [week, snapshot3 && rankingIndex(snapshot3)];
   })));
   const ready = pending.filter(([, week]) => rankings2.get(week));
   if (ready.length) {
@@ -5435,9 +5510,7 @@ async function itfCalendarEntriesResponse(request, env, headers) {
   }
   for (const model of models) {
     for (const player2 of Array.isArray(model.players) ? model.players : []) {
-      if (model.entry_rank_date && player2.wta_entry_rank) {
-        player2.rank = player2.entry ? `${player2.entry} (${player2.wta_entry_rank})` : String(player2.wta_entry_rank);
-      }
+      if (model.entry_rank_date && player2.wta_entry_rank) player2.rank = entryRank(player2);
       delete player2.wta_entry_rank;
     }
   }
@@ -6816,6 +6889,8 @@ async function claim(db, env, body, now) {
     sourceManifest: source,
     repairing,
     staticHistorySupported: true,
+    pointsEmailSupported: true,
+    identityEmailSupported: true,
     itfEntrySummariesSupported: true,
     itfDrawSourceEnabled: itfDrawSourceEnabled(env),
     itfEntriesManaged,
@@ -7173,14 +7248,59 @@ async function heartbeat(db, body, now) {
   if (!renewed) fail3("Collector lease expired or changed.", 409);
   return { leaseUntil: renewed.lease_until };
 }
-async function finish(db, body, now) {
+async function publicationEmails(env, body, now, state, available) {
+  const db = env.ENTRY_LISTS_DB;
+  const bindings = fenceValues2(body, now);
+  const statements = [], receipt = {};
+  const emails = [];
+  if (body.pointsEmail !== void 0) {
+    const report = body.pointsEmail;
+    if (!object5(report) || typeof report.body !== "string" || !report.body.trim() || report.cutoff !== null && !day5(report.cutoff)) fail3("Invalid Points Breakdown email.");
+    emails.push(["pointsQueued", await pointsEmail(env, body.jobId, report, now, fence2, bindings)]);
+  }
+  if (body.identityEmail !== void 0) {
+    if (typeof body.identityEmail !== "string" || !body.identityEmail.trim()) fail3("Invalid player identity email.");
+    emails.push(["identityQueued", sourceEmail(
+      env,
+      `identities-${body.jobId}`,
+      "WTARG player identities",
+      [],
+      now,
+      fence2,
+      bindings,
+      body.identityEmail.trim()
+    )]);
+  }
+  for (const [flag, email] of emails) {
+    if (!email || storageCharge(email.bytes) > available) continue;
+    try {
+      await reserveWrites(db, body, 1, env, now, { websiteOnly: state.websiteOnly });
+    } catch (error) {
+      if (error.status !== 429) throw error;
+      break;
+    }
+    available -= storageCharge(email.bytes);
+    statements.push(email.statement);
+    receipt[flag] = true;
+  }
+  return { statements, receipt };
+}
+async function finish(db, env, body, now) {
   const { state } = await activeJob(db, body, now, true);
   if (body.state === "unchanged" && state.itfOnly) {
     if ((await journalState(db, body.jobId)).remaining) fail3("Unpublished changes require rollback.", 409);
     const next2 = { ...state, phase: "complete", progress: "Saved data is current." };
-    const closed = await db.prepare("UPDATE wtarg_jobs SET status='complete',payload_json=?,error=NULL,lease_token=NULL,lease_until=0 WHERE job_key=? AND " + fence2 + " RETURNING status").bind(json2(next2), JOB4, ...fenceValues2(body, now)).first();
-    if (!closed) fail3("Collector lease expired or changed.", 409);
-    return { needsRollback: false };
+    const emails = body.identityEmail === void 0 ? { statements: [], receipt: {} } : await publicationEmails(
+      env,
+      { jobId: body.jobId, leaseToken: body.leaseToken, identityEmail: body.identityEmail },
+      now,
+      state,
+      (await wtargStorage(db, env)).availableBytes
+    );
+    const close = db.prepare("UPDATE wtarg_jobs SET status='complete',payload_json=?,error=NULL,lease_token=NULL,lease_until=0 WHERE job_key=? AND " + fence2 + " RETURNING status").bind(json2(next2), JOB4, ...fenceValues2(body, now));
+    const results = await db.batch([...emails.statements, close]);
+    if (!results.at(-1).results.length) fail3("Collector lease expired or changed.", 409);
+    return { needsRollback: false, ...emails.receipt };
   }
   if (!["failed", "partial"].includes(body.state)) fail3("Only a failed or partial collector is finished without publication.");
   const journal = await journalState(db, body.jobId);
@@ -7235,6 +7355,8 @@ async function commit(db, env, body, now) {
     releaseId: receipt.releaseId,
     sourceVersion: receipt.sourceVersion,
     outcome: receipt.outcome || "success",
+    pointsQueued: !!receipt.pointsQueued,
+    identityQueued: !!receipt.identityQueued,
     alreadyCommitted: true
   };
   const { state } = await activeJob(db, body, now);
@@ -7264,8 +7386,9 @@ async function commit(db, env, body, now) {
   if (existing && existing.payload_json !== json2(manifest)) fail3("An accepted release cannot be replaced.", 409);
   const sourceExisting = await snapshot2(db, "wtarg:source_manifest", manifest.releaseId);
   if (sourceExisting && sourceExisting.payload_json !== json2(staged.sourceManifest)) fail3("An accepted source checkpoint cannot be replaced.", 409);
-  await requireWtargStorage(db, env, storageCharge(payloadBytes(manifest) + payloadBytes(staged.sourceManifest), 10));
+  const capacity = await requireWtargStorage(db, env, storageCharge(payloadBytes(manifest) + payloadBytes(staged.sourceManifest), 10));
   await reserveWrites(db, body, 12, env, now, { websiteOnly: state.websiteOnly });
+  const emails = await publicationEmails(env, body, now, state, capacity.limitBytes - capacity.projectedBytes);
   const current = { schemaVersion: 1, releaseId: manifest.releaseId };
   const next = {
     ...state,
@@ -7300,8 +7423,10 @@ async function commit(db, env, body, now) {
       leaseHash: await hash3(body.leaseToken),
       releaseId: manifest.releaseId,
       sourceVersion: staged.sourceManifest.sourceVersion,
-      outcome
+      outcome,
+      ...emails.receipt
     }, body, now),
+    ...emails.statements,
     ...state.baseReleaseId ? [put(db, "wtarg:read_previous", "global", { schemaVersion: 1, releaseId: state.baseReleaseId }, body, now)] : [],
     put(db, "wtarg:source_previous", "global", {
       schemaVersion: 1,
@@ -7314,7 +7439,13 @@ async function commit(db, env, body, now) {
     db.prepare("UPDATE wtarg_source_state SET last_success_at=? WHERE source=? AND scope='global' AND " + fence2).bind(iso6(now), CONTROL, ...fenceValues2(body, now)),
     db.prepare("UPDATE wtarg_jobs SET status='complete',lease_token=NULL,lease_until=0,last_success_at=?,error=NULL,payload_json=? WHERE job_key=? AND " + fence2).bind(iso6(now), json2(next), JOB4, ...fenceValues2(body, now))
   ]);
-  return { committed: true, releaseId: manifest.releaseId, sourceVersion: staged.sourceManifest.sourceVersion, outcome };
+  return {
+    committed: true,
+    releaseId: manifest.releaseId,
+    sourceVersion: staged.sourceManifest.sourceVersion,
+    outcome,
+    ...emails.receipt
+  };
 }
 async function privateSource(db, env, route, request) {
   if (request.method !== "GET") fail3("Use POST with a source blob identifier to upload compressed content.", 405);
@@ -7546,7 +7677,7 @@ async function wtargCollectorResponse(request, env, headers = {}, now = Date.now
     }
     if (route.operation === "rollback") return reply(await rollback(db, body, now));
     if (route.operation === "commit") return reply(await commit(db, env, body, now));
-    if (route.operation === "finish") return reply(await finish(db, body, now));
+    if (route.operation === "finish") return reply(await finish(db, env, body, now));
     if (route.operation === "pace") return reply(await pace(db, body, now));
     if (route.operation === "wtn") return reply(await verifiedWtn(db, env, body, now));
     if (route.operation === "wtn-page") {

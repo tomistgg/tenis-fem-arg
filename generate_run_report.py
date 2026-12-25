@@ -479,6 +479,12 @@ def compute_report(before_dir, after_dir, *, sync_identities=True, today=None, w
 
     notified_matches = {event["key"] for event in worker_events if event["action"] == "match"}
     notified_draws = {(event["key"], event["type"]) for event in worker_events if event["action"] == "draw"}
+    notified_rankings = {(event["key"], event["status"]) for event in worker_events if event["action"] == "ranking"}
+    notified_seeds = {
+        (event["key"], player["player_id"], player["pos_num"])
+        for event in worker_events if event["action"] == "itf-seed"
+        for player in event["players"]
+    }
     report = {
         "withdrawals": [],
         "new_entry_lists": [],
@@ -558,7 +564,8 @@ def compute_report(before_dir, after_dir, *, sync_identities=True, today=None, w
         and before_ranking_status.get("requested_date") == ranking_status.get("requested_date")
         and before_ranking_status.get("status") in {"confirmed_changed", "confirmed_frozen"}
     )
-    if ranking_status_is_accepted and not ranking_was_already_accepted_this_week:
+    if (ranking_status_is_accepted and not ranking_was_already_accepted_this_week
+            and (ranking_status.get("requested_date"), ranking_status["status"]) not in notified_rankings):
         report["wta_ranking_status"] = ranking_status
     before_tourney = load_json(os.path.join(before_dir, "tournament_snapshot.json")) or {}
     after_tourney = load_json(os.path.join(after_dir, "tournament_snapshot.json")) or {}
@@ -690,6 +697,8 @@ def compute_report(before_dir, after_dir, *, sync_identities=True, today=None, w
                 continue
             if str((row or {}).get("seed_rank") or "").strip():
                 continue
+            if (t_key, str(row.get("player_id") or ""), pos_num) in notified_seeds:
+                continue
             missing_seed_rank_players.append(
                 {
                     "name": name,
@@ -776,12 +785,12 @@ def compute_report(before_dir, after_dir, *, sync_identities=True, today=None, w
                             f"{record.itf_name or player_name} (itf_id {player_id}) "
                             f"has no verified WTA crosswalk{suffix}."
                         )
+                if issues:
+                    # Check every new match, including results already emailed or omitted from the display limit.
+                    report.setdefault("match_identity_issues", []).extend(issues)
                 if item["notified"]:
-                    # Preserve identity diagnostics without repeating the match result.
-                    if issues:
-                        report.setdefault("match_identity_issues", []).extend(issues)
                     continue
-                processed.append({"line": item.get("line", ""), "issues": issues})
+                processed.append({"line": item.get("line", "")})
 
             if not processed:
                 continue
@@ -1079,6 +1088,28 @@ def _append_points_audit(lines, audit):
         lines.append("")
 
 
+def points_alert_lines(report):
+    lines = []
+    if report.get("points_audit"):
+        _append_points_audit(lines, report["points_audit"])
+    for audit in report.get("points_audits", ()):
+        _append_points_audit(lines, audit)
+
+    if report.get("points_commitment_notices"):
+        lines.extend(["## Possible WTA commitment penalties", ""])
+        for row in report["points_commitment_notices"]:
+            lines.append(f"- **{row['player']}** at **{row['name']}** (starts {row['start']}). "
+                         f"WTA No. {row['rank']} on {row['deadline']}, estimated cutoff No. {row['cutoff']}. "
+                         f"{row['reason']}")
+        lines.append("")
+
+    if report.get("points_warnings"):
+        lines.extend(["## Points Breakdown coverage", ""])
+        lines.extend(f"- {warning}" for warning in report["points_warnings"])
+        lines.append("")
+    return lines
+
+
 def new_draw_player_lines(players, review_url):
     if not players:
         return []
@@ -1086,10 +1117,48 @@ def new_draw_player_lines(players, review_url):
     for player in players:
         lines.append(f"- {player['name'] or 'Name missing'} · {player['country'] or 'Country missing'} · "
                      f"{player['source'].upper()} {player['id']} · {player['draw']}")
+        if candidates := player.get("candidate_ids"):
+            provider = "WTA" if player["source"] == "itf" else "ITF"
+            lines.append(f"  Possible {provider} IDs {', '.join(candidates)}")
     if review_url:
         lines.extend(["", f"Open [this run’s artifacts]({review_url}) and download the collector report. "
                       "Open `draw-player-review.html` to review the players."])
     return [*lines, ""]
+
+
+def identity_alert_lines(report):
+    lines = new_draw_player_lines(report.get("new_draw_players"), report.get("draw_review_url"))
+    if report.get("player_identity_links"):
+        lines.append("## Player Identities Linked Automatically")
+        for item in report["player_identity_links"]:
+            source_ids = ", ".join(item.get("source_ids") or [])
+            new_ids = ", ".join(item.get("new_source_ids") or [])
+            new_note = f" (newly linked {new_ids})" if new_ids else ""
+            lines.append(f"- {item.get('name', '')}: {source_ids}{new_note}")
+        lines.append("")
+
+    if report.get("player_identity_review_candidates"):
+        lines.append("## Player Identity Candidates for Manual Review")
+        for item in report["player_identity_review_candidates"]:
+            left_ids = ", ".join(item.get("left_ids") or [])
+            right_ids = ", ".join(item.get("right_ids") or [])
+            name_detail = (
+                "exact name"
+                if item.get("name_match") == "exact"
+                else f"similar name ({item.get('similarity', 0)}%)"
+            )
+            lines.append(
+                f"- {item.get('left_name', '')} [{left_ids}] and "
+                f"{item.get('right_name', '')} [{right_ids}] ({name_detail}). "
+                f"{item.get('country', 'country missing')}, {item.get('dob', 'DOB missing')}."
+            )
+        lines.append("")
+
+    if report.get("match_identity_issues"):
+        lines.append("## Match player identities to review")
+        lines.extend(f"- {issue}" for issue in dict.fromkeys(report["match_identity_issues"]))
+        lines.append("")
+    return lines
 
 
 def render_email_markdown(report, *, update_result=None):
@@ -1176,7 +1245,7 @@ def render_email_markdown(report, *, update_result=None):
     next_step = "Review the new players listed below." if status_name == "success" and new_draw_players else None
     _append_execution_summary(lines, run_status, include_wtn_alerts=False, include_update_result=update_result is None,
                               next_step=next_step)
-    lines.extend(new_draw_player_lines(new_draw_players, report.get("draw_review_url")))
+    lines.extend(identity_alert_lines(report))
 
     if draw_update_warning:
         lines.append("## Tournament draws that may be out of date")
@@ -1201,49 +1270,7 @@ def render_email_markdown(report, *, update_result=None):
         )
         lines.append("")
 
-    if report.get("points_audit"):
-        _append_points_audit(lines, report["points_audit"])
-    for audit in report.get("points_audits", ()):
-        _append_points_audit(lines, audit)
-
-    if report.get("points_commitment_notices"):
-        lines.extend(["## Possible WTA commitment penalties", ""])
-        for row in report["points_commitment_notices"]:
-            lines.append(f"- **{row['player']}** at **{row['name']}** (starts {row['start']}). "
-                         f"WTA No. {row['rank']} on {row['deadline']}, estimated cutoff No. {row['cutoff']}. "
-                         f"{row['reason']}")
-        lines.append("")
-
-    if report.get("points_warnings"):
-        lines.extend(["## Points Breakdown coverage", ""])
-        lines.extend(f"- {warning}" for warning in report["points_warnings"])
-        lines.append("")
-
-    if report.get("player_identity_links"):
-        lines.append("## Player Identities Linked Automatically")
-        for item in report["player_identity_links"]:
-            source_ids = ", ".join(item.get("source_ids") or [])
-            new_ids = ", ".join(item.get("new_source_ids") or [])
-            new_note = f"; newly linked: {new_ids}" if new_ids else ""
-            lines.append(f"- {item.get('name', '')}: {source_ids}{new_note}")
-        lines.append("")
-
-    if report.get("player_identity_review_candidates"):
-        lines.append("## Player Identity Candidates for Manual Review")
-        for item in report["player_identity_review_candidates"]:
-            left_ids = ", ".join(item.get("left_ids") or [])
-            right_ids = ", ".join(item.get("right_ids") or [])
-            name_detail = (
-                "exact name"
-                if item.get("name_match") == "exact"
-                else f"similar name ({item.get('similarity', 0)}%)"
-            )
-            lines.append(
-                f"- {item.get('left_name', '')} [{left_ids}] and "
-                f"{item.get('right_name', '')} [{right_ids}]: {name_detail}; "
-                f"{item.get('country', 'country missing')}; {item.get('dob', 'DOB missing')}."
-            )
-        lines.append("")
+    lines.extend(points_alert_lines(report))
 
     lines.extend(wtn_alert_lines(run_status, [*main_draw_wtn, *entry_wtn]))
 
@@ -1322,19 +1349,11 @@ def render_email_markdown(report, *, update_result=None):
             )
         lines.append("")
 
-    if report.get("match_identity_issues"):
-        lines.append("## Match player identities to review")
-        lines.extend(f"- {issue}" for issue in dict.fromkeys(report["match_identity_issues"]))
-        lines.append("")
-
     for csv_name, payload in (report.get("added_matches") or {}).items():
         lines.append(f"## 10) Matches Added ({csv_name})")
         for item in payload.get("items") or []:
             match_line = item.get("line") if isinstance(item, dict) else str(item)
             lines.append(f"- {match_line}")
-            issues = item.get("issues") if isinstance(item, dict) else []
-            for msg in issues or []:
-                lines.append(f"  {msg}")
         if payload.get("truncated"):
             lines.append(f"- ... and {payload['count'] - len(payload.get('items') or [])} more")
         lines.append("")

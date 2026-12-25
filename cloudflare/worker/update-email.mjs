@@ -17,15 +17,25 @@ function fromEnv(env) {
 }
 
 // The caller adds this statement to the same D1 batch as the verified source update.
-export function sourceEmail(env, id, subject, events, ready, guard, bindings) {
-    if (!events.length || !fromEnv(env)) return null;
-    const body = events.map(event => event.text).join("\n") + "\n";
+export function sourceEmail(env, id, subject, events, ready, guard, bindings, details = "") {
+    if ((!events.length && !details) || !fromEnv(env)) return null;
+    const body = [events.map(event => event.text).join("\n"), details].filter(Boolean).join("\n\n") + "\n";
     const payload = JSON.stringify({ subject, body, events });
     const statement = env.ENTRY_LISTS_DB.prepare(`INSERT INTO wta_snapshots(kind,scope,payload_json,fetched_at)
         SELECT ?,?,?,? WHERE ${guard} AND NOT EXISTS(SELECT 1 FROM wta_snapshots WHERE kind=? AND scope=?)
-        ON CONFLICT(kind,scope) DO UPDATE SET payload_json=excluded.payload_json`)
+        ON CONFLICT(kind,scope) DO UPDATE SET payload_json=excluded.payload_json,fetched_at=excluded.fetched_at`)
         .bind(PENDING, id, payload, alertStamp(ready), ...bindings, SENT, id);
     return { statement, bytes: payloadBytes(payload) };
+}
+
+export async function pointsEmail(env, jobId, { cutoff, body }, now, guard, bindings) {
+    const rankingId = `wta-${cutoff}-ranking`;
+    const pending = cutoff && await env.ENTRY_LISTS_DB.prepare(
+        "SELECT payload_json FROM wta_snapshots WHERE kind=? AND scope=? AND fetched_at>?"
+    ).bind(PENDING, rankingId, alertStamp(now)).first("payload_json");
+    const events = pending ? JSON.parse(pending).events : [];
+    const subject = pending ? "WTARG WTA singles rankings and Points Breakdown" : "WTARG Points Breakdown";
+    return sourceEmail(env, pending ? rankingId : `points-${jobId}`, subject, events, now, guard, bindings, body.trim());
 }
 
 export function calendarAlerts(records) {

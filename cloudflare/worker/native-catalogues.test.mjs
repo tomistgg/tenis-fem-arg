@@ -448,6 +448,45 @@ test("entry lists collected in the same three-minute window share one queued ema
     assert.match(body, /W35 Other/);
 });
 
+test("ITF seed gaps share the publication email and ignore ranking-only refreshes", async t => {
+    const { env, db } = await setup(t);
+    Object.assign(env, mailBindings);
+    const advance = (when, fetcher) => scheduledItfCalendarEntries(env, { now: Date.parse(when), fetcher });
+    const save = (week, rows) => db.prepare("INSERT INTO wta_snapshots VALUES(?,?,?,?,NULL)")
+        .bind("wtarg:wta_ranking_week", week, JSON.stringify({ date: week, rows }), week).run();
+    await save("2026-11-02", [{ id: "123", name: "Ana Dos", country: "ARG", rank: 87 }]);
+    await save("2026-10-19", [{ id: "456", name: "Ana Cuatro", country: "ITA", rank: 120 }]);
+    const roster = (size, rank = 0, position = "5") => Response.json([{ playerTypeDesc: "Women's", entryClassifications: [
+        { entryClassificationCode: "MDA", entries: [
+            entry("1", { ...player(800, "Dos", "ARG"), atpWtaRank: rank }),
+            { positionDisplay: "2", players: null, isExemption: true },
+            entry(position, player(801, "Cuatro", "ITA")),
+            ...Array.from({ length: size - 3 }, (_, i) => entry(String(i + 8), player(802 + i, "Otro", "USA"))),
+        ] },
+        { entryClassificationCode: "Q", entries: [entry("1", player(999, "Qual", "USA"))] },
+    ] }]);
+    const other = { ...event, tournamentKey: "W-ITF-ARG-2026-005", tournamentName: "W50 Other" };
+    await advance("2026-11-07T18:00:00Z", async () => calendar([event, other]));
+    await advance("2026-11-08T05:00:00Z", async () => roster(24));
+    await advance("2026-11-08T05:01:00Z", async () => roster(25));
+    await advance("2026-11-08T07:00:00Z", async () => roster(24, 125));
+    const { results } = await db.prepare("SELECT payload_json FROM wta_snapshots WHERE kind='wtarg:update_email_pending'").all();
+    assert.equal(results.length, 1);
+    const { events, body } = JSON.parse(results[0].payload_json);
+    assert.deepEqual(events.map(row => row.action), ["entry", "itf-seed", "entry", "itf-seed"]);
+    assert.deepEqual(events[1].players, [{ player_id: "801", pos_num: 5 }, { player_id: "802", pos_num: 8 }]);
+    assert.match(body, /Entry list published for W35 Nuevo .*\nMissing WTA rankings for W35 Nuevo .*top 8 seeds/);
+    assert.match(body, /Ana Cuatro \(main pos 5, entry rank 120\)/);
+    assert.match(body, /W50 Other .*top 16 seeds/);
+    assert.equal(events[3].players.at(-1).pos_num, 16);
+    assert.doesNotMatch(body, /Ana Dos|Special Exempt|Ana Qual|main pos 17/);
+
+    await advance("2026-11-08T09:00:00Z", async () => roster(24, 125, "4"));
+    const alerts = (await recentSourceAlerts(db)).events;
+    assert.deepEqual(alerts.slice(events.length).map(row => row.action), ["itf-seed"]);
+    assert.equal(alerts.at(-1).players[0].pos_num, 4);
+});
+
 test("ITF rosters without reported WTA ranks use the exact deadline week before and after collection", async t => {
     const { env, db } = await setup(t);
     const key = "w-itf-arg-2026-004", startDate = "2026-11-09", endDate = "2026-11-15";
