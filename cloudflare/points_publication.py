@@ -246,10 +246,10 @@ def prepare_points(work: Path, client, reference, today, *, restored=None,
     try:
         calendar = _calendar(client)
         models = client.call("GET", "/entry-lists", public=True)["snapshot"]["models"]
-        state["lists"] = new_commitment_lists(models, weeks, today, calendar, state["lists"])
     except (CollectorError, ValueError, TypeError, KeyError):
-        calendar = {}
+        calendar, models = {}, []
         warnings.append("The published WTA entry lists could not be verified on this run.")
+    state["lists"] = new_commitment_lists(models, weeks, today, calendar, state["lists"])
     floor = (today - timedelta(weeks=55, days=14)).isoformat()
     state["lists"] = {key: value for key, value in state["lists"].items() if value["end"] >= floor}
     candidates = commitment_candidates(state["lists"], weeks, birthdays, payload, calendar, today)

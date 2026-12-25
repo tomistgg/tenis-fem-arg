@@ -1098,8 +1098,9 @@ def points_alert_lines(report):
     if report.get("points_commitment_notices"):
         lines.extend(["## Possible WTA commitment penalties", ""])
         for row in report["points_commitment_notices"]:
+            cutoff = "main-draw direct-acceptance cutoff" if row.get("level") == "Grand Slam" else "estimated cutoff"
             lines.append(f"- **{row['player']}** at **{row['name']}** (starts {row['start']}). "
-                         f"WTA No. {row['rank']} on {row['deadline']}, estimated cutoff No. {row['cutoff']}. "
+                         f"WTA No. {row['rank']} on {row['deadline']}, {cutoff} No. {row['cutoff']}. "
                          f"{row['reason']}")
         lines.append("")
 

@@ -46,3 +46,36 @@ def test_wta_500_does_not_send_a_zero_warning_when_other_opportunities_cover_the
     assert commitment_candidates(lists, rankings, {}, archive, calendar, today) == {}
     alerts = commitment_candidates(lists, rankings, {}, archive, {"1003:2027": calendar["1003:2027"]}, today)
     assert "season shortfall" in alerts["1003:2027:5"]["reason"]
+
+
+def test_slam_cutoff_uses_the_manual_pdfs_without_a_shared_entry_list():
+    key = "901:2027"
+    deadline = "2026-11-16"
+    today = date(2026, 12, 25)
+    event = {"start": "2027-01-17", "end": "2027-01-31", "level": "Grand Slam", "name": "Australian Open"}
+    calendar = {key: event}
+    rankings = {deadline: {
+        "316959": (19, 2175), "327101": (46, 1153), "331330": (79, 895),
+        "327367": (102, 772), "326678": (109, 699), "331102": (113, 690),
+        "321179": (138, 548), "313169": (447, 127),
+    }}
+    old = {key: {**event, "deadline": deadline, "cutoff": 138, "roster": []}}
+    archive = {"events": [], "matches": [], "players": []}
+    assert commitment_candidates(old, rankings, {}, archive, calendar, today) == {}
+    lists = new_commitment_lists([], rankings, today, {}, old)
+    assert lists[key]["cutoff"] == 102
+    assert lists[key]["deadline"] == deadline
+    assert lists[key]["start"] == event["start"]
+    assert lists[key]["source"].endswith("Womens-Singles.pdf")
+    assert {"327367", "321179", "313169", "329081"} <= set(lists[key]["roster"])
+    assert len(lists[key]["roster"]) == 239
+    alerts = commitment_candidates(lists, rankings, {}, archive, calendar, today)
+    assert {row["rank"] for row in alerts.values()} == {19, 46, 79}
+    report = render_email_markdown({"points_commitment_notices": [{**alerts["901:2027:316959"], "player": "Example"}]})
+    assert "main-draw direct-acceptance cutoff No. 102" in report
+    assert "estimated cutoff" not in report
+
+    stale = {"wta_id": "901", "year": 2027, "level": "Grand Slam", "verified": {"main": True},
+             "dates": {"main": deadline}, "main": [{"id": str(i)} for i in range(1, 120)]}
+    assert new_commitment_lists([stale], rankings, today, calendar, old) == lists
+    assert new_commitment_lists([], rankings, date(2027, 1, 18), {}, lists) == lists

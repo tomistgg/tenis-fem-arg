@@ -561,6 +561,12 @@ New verified WTA entry lists are checked against deadline rankings and the estim
 cutoff. The email marks potential penalties for review. Scoring uses completed draw results and the
 first effective ranking cutoff. A new zero must uniquely explain the change in the official ranking gap.
 WTA 500 screening also accounts for the season commitment.
+Grand Slam screening reads the official PDF transcriptions in [web/manual-tournaments.json](../web/manual-tournaments.json).
+The main-draw record supplies the start date, ranking week (`entryRankDate`) and last direct acceptance.
+The collector checks both rosters using the same edition key and its `#qual` counterpart. The published WTA
+entry feed is optional for this check. Wild cards, special rankings and qualifying entries cannot raise
+the cutoff. An absent player within that range needs review for acceptance and eligibility before a zero
+can be considered.
 
 WTN eligibility remains singles-only: doubles draws do not enqueue profile lookups. The existing
 five-day reuse rules, previous-week eligibility, forty-player bound and quiet periods remain.
