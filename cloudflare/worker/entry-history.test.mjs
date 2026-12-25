@@ -22,6 +22,19 @@ test("WTA alerts use the whole singles list and ignore incomplete, retained or r
     assert.deepEqual(wtaEntryAlerts([current], snapshot(missing)), []);
 });
 
+test("PDF and Grand Slam lists keep their history without generating WTA entry emails", () => {
+    const pdf = { ...model(), level: "Grand Slam", wta_id: "901", sources: { main: "Womens-Singles.pdf" },
+        complete: { main: true, qualifying: true } };
+    const slam = { ...model(), id: "OTHER_SLAM", level: "Grand Slam", wta_id: "903", complete: { main: true } };
+    const ordinary = { ...model(), id: "HOBART", level: "WTA 250", wta_id: "1050", complete: { main: true } };
+    const first = withEntryHistory([pdf, slam, ordinary], snapshot([]), time);
+    assert.deepEqual(wtaEntryAlerts(first, snapshot([])).map(event => event.action), ["entry"]);
+    assert.match(wtaEntryAlerts(first, snapshot([]))[0].text, /2 players listed/);
+    const changed = withEntryHistory([{ ...pdf, main: [player(3)] }], snapshot(first), time + 1000);
+    assert.deepEqual(wtaEntryAlerts(changed, snapshot(first)), []);
+    assert.deepEqual(changed[0].changes.map(event => event.action), ["removed", "added"]);
+});
+
 test("the first snapshot and newly published lists establish baselines without fake additions", () => {
     const first = withEntryHistory([model()], null, time);
     assert.deepEqual(first[0].changes, []);

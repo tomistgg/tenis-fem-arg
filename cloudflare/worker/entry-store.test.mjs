@@ -22,6 +22,7 @@ const html = qualifyingOnly => `<html><body>
 test("D1 persists authoritative snapshots, coordinates visitors, and keeps the previous good update", async t => {
     let requests = 0, empty = false, qualifyingOnly = false, rankingCount = 2, failPage = null;
     let mainId = 1, qualifierId = 2;
+    let calendar = [tournament], failedList = null;
     let holdCalendar, enteredCalendar;
     const worker = await readFile(new URL("worker.mjs", import.meta.url), "utf8");
     const options = {
@@ -34,8 +35,9 @@ test("D1 persists authoritative snapshots, coordinates visitors, and keeps the p
             if (url.pathname === "/tennis/tournaments/") {
                 enteredCalendar?.();
                 if (holdCalendar) await holdCalendar;
-                return Response.json({ pageInfo: { page: 0, numEntries: empty ? 0 : 1 }, content: empty ? [] : [tournament] });
+                return Response.json({ pageInfo: { page: 0, numEntries: empty ? 0 : calendar.length }, content: empty ? [] : calendar });
             }
+            if (url.pathname.startsWith(`/tournaments/${failedList}/`)) return new Response("Unavailable", { status: 503 });
             if (url.hostname === "www.wtatennis.com") return new Response(html(qualifyingOnly)
                 .replace('/players/1/main-player', '/players/' + mainId + '/main-player')
                 .replace('/players/2/qualifier', '/players/' + qualifierId + '/qualifier'));
@@ -172,6 +174,33 @@ test("D1 persists authoritative snapshots, coordinates visitors, and keeps the p
         assert.deepEqual(restored.models[0].change_baselines, previous.models[0].change_baselines);
         const kept = await db.prepare("SELECT tournament_id, week FROM entry_legacy_history").all();
         assert.deepEqual(kept.results, [{ tournament_id: current.id, week: current.week }]);
+    });
+
+    await t.test("a failed player page retains its edition and history while other lists publish", async () => {
+        const before = (await (await get()).json()).snapshot.models[0];
+        const other = { ...tournament, tournamentGroup: { id: 900002, name: "OTHER" }, city: "Other" };
+        calendar = [tournament, other];
+        failedList = tournament.tournamentGroup.id;
+        await db.prepare("UPDATE entry_list_state SET next_refresh_at = 0 WHERE id = 1").run();
+        const { response, state } = await finish();
+        assert.equal(response.status, 200);
+        assert.equal(state.error, null);
+        const [retained, updated] = state.snapshot.models;
+        assert.deepEqual(retained, { ...before, retained: true, complete: {}, verified: {} });
+        assert.equal(updated.wta_id, "900002");
+        assert.equal(updated.qualifying[0].id, String(qualifierId));
+        assert.deepEqual((await (await get()).json()).snapshot, state.snapshot);
+
+        calendar = [tournament];
+        await db.prepare("UPDATE entry_list_state SET next_refresh_at = 0 WHERE id = 1").run();
+        const failed = await finish();
+        assert.equal(failed.response.status, 502);
+        assert.deepEqual(failed.state.snapshot, state.snapshot);
+        failedList = null;
+        await db.prepare("UPDATE entry_list_state SET next_refresh_at = 0 WHERE id = 1").run();
+        const recovered = (await finish()).state.snapshot.models[0];
+        assert.equal(recovered.retained, undefined);
+        assert.deepEqual(recovered.changes, before.changes);
     });
 
     await t.test("partial failures never publish incomplete lists and retry backoff is shared", async () => {

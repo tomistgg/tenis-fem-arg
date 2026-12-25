@@ -1174,6 +1174,14 @@ def render_email_markdown(report, *, update_result=None):
     run_status = report.get("run_status") or {}
     status_name = effective_run_status(run_status)
     new_draw_players = report.get("new_draw_players") or []
+    # Keep the snapshot report intact when a Grand Slam list first appears in the cache.
+    grand_slam = re.compile(r"/tournaments/(?:901|903|904|905)/")
+    new_entry_lists = [
+        row for row in report.get("new_entry_lists", []) if not grand_slam.search(row["tournament_key"])
+    ]
+    withdrawals = [
+        row for row in report.get("withdrawals", []) if not grand_slam.search(row["tournament_key"])
+    ]
     deferred_wtn = [
         player
         for notice in run_status.get("notices") or []
@@ -1210,8 +1218,8 @@ def render_email_markdown(report, *, update_result=None):
 
     has_any = any(
         [
-            bool(report.get("withdrawals")),
-            bool(report.get("new_entry_lists")),
+            bool(withdrawals),
+            bool(new_entry_lists),
             bool(report.get("itf_seed_missing_rankings")),
             bool(deferred_wtn),
             bool(entry_wtn),
@@ -1274,20 +1282,20 @@ def render_email_markdown(report, *, update_result=None):
 
     lines.extend(wtn_alert_lines(run_status, [*main_draw_wtn, *entry_wtn]))
 
-    if report.get("withdrawals"):
+    if withdrawals:
         lines.append("## 1) Argentine Withdrawals (WTA/ITF)")
-        for item in report["withdrawals"]:
+        for item in withdrawals:
             players = ", ".join(item["players"])
             lines.append(
                 f"- {format_tournament_key_label(item.get('tournament_key'), item.get('tournament_name'))}: {players}"
             )
         lines.append("")
 
-    if report.get("new_entry_lists"):
+    if new_entry_lists:
         lines.append("## 2) Tournaments that now have an Entry List")
         lines.extend(
             f"- {item['tournament_name']} ({item['entries_count']} entries)"
-            for item in report["new_entry_lists"]
+            for item in new_entry_lists
         )
         lines.append("")
 
