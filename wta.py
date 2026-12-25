@@ -881,11 +881,9 @@ def import_cloudflare_wta_entries(
             elif ranking_dates.get(side) == entry_rank_date and "rank" in player:
                 rank = worker_rank
             rank = rank if isinstance(rank, int) and 0 < rank < 9999 else 9999
-            countries = (ranked.get("Country"), player.get("country"))
-            if from_pdf:
-                countries = (player.get("country"),)
+            ranking_country = None if from_pdf else ranked.get("Country")
             country = next(
-                (code for value in (*countries, saved_countries.get(player_id))
+                (code for value in (ranking_country, player.get("country"), saved_countries.get(player_id))
                  if (code := _normalize_country_code(value)) and code != "-"),
                 "-",
             )
