@@ -265,6 +265,15 @@ def test_email_alerts_when_category_free_tournament_name_newly_exceeds_15_charac
     assert "W15 unchangedlongname" not in alert_section
     assert "Saint-Palais-sur-Mer" not in alert_section
 
+    events = [
+        {"action": "long-tournament-name", "key": "ITF:renamed-long", "startDate": "2026-09-07",
+         "name_without_category": "abcdefghijklmnopqr"},
+        {"action": "long-tournament-name", "key": "itf:added-long", "startDate": "2026-09-07",
+         "name_without_category": "Earlier Long Name"},
+    ]
+    report = compute_report(str(before_dir), str(after_dir), worker_events=events)
+    assert [item["name"] for item in report["long_tournament_name_alerts"]] == ["WTA 125 abcdefghijklmnop"]
+
 
 def test_email_does_not_report_che_as_a_country_without_a_flag(tmp_path):
     before_dir = tmp_path / "before"

@@ -7,7 +7,7 @@ import tempfile
 import unicodedata
 from urllib.parse import urlsplit
 
-from config import CITY_CASE_FIXES, COUNTRY_TO_CONTINENT, ITF_PUBLIC_HOST, TOURNAMENT_NAME_OVERRIDES
+from config import CALENDAR_NAMES, CITY_CASE_FIXES, COUNTRY_TO_CONTINENT, ITF_PUBLIC_HOST, TOURNAMENT_NAME_OVERRIDES
 from runtime_logging import get_logger
 from runtime_paths import DATA_DIR
 from time_utils import utc_timestamp
@@ -44,40 +44,7 @@ def format_player_name(text):
     return text.title()
 
 
-COMPACT_TOURNAMENT_NAME_REPLACEMENTS = {
-    "NINGBO": "Ningbo",
-    "OSAKA": "Osaka",
-    "Alcala de Henares": "Alcala de H.",
-    "Australian Open Qualifying": "Australian Open [Q]",
-    "Campos do Jordao": "Campos do J.",
-    "Campos do JordÃ£o": "Campos do J.",
-    "Campos do Jord\uFFFDo": "Campos do J.",
-    "Campos do Jord\u00e3o": "Campos do J.",
-    "Cayenne (French Guiana)": "Cayenne",
-    "Cherbourg-en-Cotentin": "Cherbourg",
-    "Feira de Santana": "F. de Santana",
-    "Grodzisk Mazowiecki": "Grodzisk M.",
-    "Hilton Head Island, SC": "Hilton H.I., SC",
-    "Kursumlijska Banja": "K. Banja",
-    "Le Lamentin (Martinique)": "Le Lamentin",
-    "Les Sables D'Olonne": "Les Sables",
-    "Les Sables d'Olonne": "Les Sables",
-    "New Braunfels, TX": "N. Braunfels, TX",
-    "Petit-Bourg (Guadeloupe)": "Petit-Bourg",
-    "Port St. Lucie, FL": "Port SL",
-    "Port St. Lucie": "Port SL",
-    "Roland Garros Qualifying": "Roland Garros [Q]",
-    "Saint-Palais-sur-Mer": "Saint-Palais",
-    "Santa Margherita di Pula": "Santa Marg.",
-    "Sharm ElSheikh": "Sharm ES.",
-    "Caldas Da Rainha": "Caldas Da R.",
-    "US Open Qualifying": "US Open [Q]",
-    "Villeneuve d'Ascq": "Villeneuve",
-    "Viserba di Rimini": "Viserba",
-    "W100 Bonita Springs, FL": "W100 Bonita Springs",
-    "W100 Charlottesville, VA": "W100 Charlottesville",
-    "Wimbledon Qualifying": "Wimbledon [Q]",
-}
+COMPACT_TOURNAMENT_NAME_REPLACEMENTS = CALENDAR_NAMES["compactNames"]
 
 
 def display_tournament_name(name):

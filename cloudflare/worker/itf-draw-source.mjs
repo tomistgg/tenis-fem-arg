@@ -1,8 +1,8 @@
-import { payloadBytes, requireWtargStorage, storageCharge } from "./wtarg-storage.mjs";
+import { payloadBytes, requireWtargStorage, storageCharge, wtargStorage } from "./wtarg-storage.mjs";
 import { itfDrawRoster } from "./itf-draw-roster.mjs";
 import { attemptHour, attemptStatements, auditItfFetch, itfBlockReason, ITF_ATTEMPTS, ITF_LOG_RETENTION } from "./itf-request-audit.mjs";
 import { changedHistory, itfHistoryEvents } from "./wtarg-live-history.mjs";
-import { drawAlert, matchAlerts, sourceEmail } from "./update-email.mjs";
+import { drawAlert, itfDrawFailureEmail, matchAlerts, sourceEmail } from "./update-email.mjs";
 
 const KIND = "wtarg:itf_drawsheet";
 const FAILED = "wtarg:itf_drawsheet_failed";
@@ -339,6 +339,35 @@ function drawIndexStatement(db, job, key, data, now, confirmedAt) {
     return { statement, charge: storageCharge(payloadBytes(index)), alert };
 }
 
+async function saveDrawFailure(db, env, job, result, now) {
+    const key = drawKey(job), stamp = iso(now);
+    const details = JSON.stringify({ key: job.event?.key, blocked: Boolean(result.blocked) });
+    const failure = db.prepare(`INSERT INTO wta_snapshots(kind,scope,payload_json,fetched_at,expires_at) VALUES(?,?,?,?,?)
+        ON CONFLICT(kind,scope) DO UPDATE SET payload_json=excluded.payload_json,
+        fetched_at=excluded.fetched_at,expires_at=excluded.expires_at`)
+        .bind(FAILED, key, details, stamp, now + 2 * SLOT);
+    const day = dateInMadrid.format(new Date(now));
+    const event = job.event;
+    // The queue also probes upcoming draws and previous weeks for late finals.
+    if (!event?.key || day < event.start_date || day > event.end_date ||
+        (job.week === 2 && day < iso(Date.parse(event.start_date) + 7 * DAY).slice(0, 10))) {
+        await failure.run();
+        return;
+    }
+    const guard = "EXISTS(SELECT 1 FROM wta_snapshots WHERE kind=? AND scope=? AND fetched_at=?)";
+    try {
+        const email = await itfDrawFailureEmail(env, job, result, now, guard, [FAILED, key, stamp]);
+        if (email && storageCharge(email.bytes) <= (await wtargStorage(db, env)).availableBytes) {
+            await db.batch([failure, email.statement]);
+            return;
+        }
+    } catch {
+        // An unavailable email queue must not prevent the collector from retrying this draw.
+        console.warn("The ITF draw failure email could not be queued.");
+    }
+    await failure.run();
+}
+
 async function collectDrawsheet(db, env, queue, fetcher, now, attempts) {
     const job = queue[0], key = drawKey(job);
     const request = [];
@@ -402,9 +431,7 @@ async function collectDrawsheet(db, env, queue, fetcher, now, attempts) {
             if (unchanged) counts.draws_unchanged = 1;
             if (job.retried) counts.recovered_after_block = 1;
         } else if (result.outcome !== "unpublished_draws") {
-            await db.prepare(`INSERT INTO wta_snapshots(kind,scope,payload_json,fetched_at,expires_at) VALUES(?,?,'{}',?,?)
-                ON CONFLICT(kind,scope) DO UPDATE SET fetched_at=excluded.fetched_at,expires_at=excluded.expires_at`)
-                .bind(FAILED, key, iso(now), now + 2 * SLOT).run();
+            await saveDrawFailure(db, env, job, result, now);
             counts.fallback_eligible = 1;
             if (result.blocked) counts.blocked_after_retry = 1;
         }

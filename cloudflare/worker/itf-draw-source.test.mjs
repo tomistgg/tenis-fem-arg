@@ -5,12 +5,14 @@ import { Miniflare } from "miniflare";
 import { ITF_DRAW_INDEX, readItfDrawSource, scheduledItfDrawSource } from "./itf-draw-source.mjs";
 import { pruneSharedData } from "./shared-store.mjs";
 import { getWtargCollectorRoute } from "./wtarg-collector.mjs";
-import { recentSourceAlerts } from "./update-email.mjs";
+import { recentSourceAlerts, sendPendingUpdateEmail } from "./update-email.mjs";
 import worker from "./worker-source.mjs";
 
 const now = Date.parse("2026-11-12T12:15:00Z");
 const payload = { koGroups: [{ rounds: [{ matches: [{ teams: [{ players: [{ nationality: "ARG" }] }, {}] }] }] }] };
 const timestamp = time => new Date(time).toISOString();
+const mailBindings = { WTARG_GMAIL_SENDER: "sender@example.test", WTARG_ALERT_RECIPIENT: "alerts@example.test",
+    WTARG_GMAIL_CLIENT_ID: "client", WTARG_GMAIL_CLIENT_SECRET: "secret", WTARG_GMAIL_REFRESH_TOKEN: "refresh" };
 function runAt(env, time, fetcher) {
     let current = time;
     return scheduledItfDrawSource(env, { now: time, clock: () => current, fetcher,
@@ -109,8 +111,7 @@ test("the draw queue includes tournaments regardless of acceptance-list national
 
 test("public draws include tournaments with no ARG singles players and rankings retain recent results", async t => {
     const env = await setup(t);
-    Object.assign(env, { WTARG_GMAIL_SENDER: "sender@example.test", WTARG_ALERT_RECIPIENT: "alerts@example.test",
-        WTARG_GMAIL_CLIENT_ID: "client", WTARG_GMAIL_CLIENT_SECRET: "secret", WTARG_GMAIL_REFRESH_TOKEN: "refresh" });
+    Object.assign(env, mailBindings);
     let time = Date.parse("2026-11-16T12:15:00Z");
     t.mock.method(Date, "now", () => time);
     const db = env.ENTRY_LISTS_DB;
@@ -274,6 +275,7 @@ test("a filled ITF roster keeps polling until the late final is recorded", async
 
 test("a blocked response waits before its one retry and keeps the last good drawsheet", async t => {
     const env = await setup(t);
+    Object.assign(env, mailBindings);
     const fetcher = async () => Response.json(payload);
     await runAt(env, now, fetcher);
     await runAt(env, now + 60000, fetcher);
@@ -283,6 +285,7 @@ test("a blocked response waits before its one retry and keeps the last good draw
     await runAt(env, slot, blocked);
     await runAt(env, slot + 13000, blocked);
     assert.equal(attempts, 1);
+    assert.deepEqual((await recentSourceAlerts(env.ENTRY_LISTS_DB)).events, []);
     assert.equal((await readItfDrawSource(env.ENTRY_LISTS_DB, env, "100_Q_0", slot + 13000)).retry, false);
     await runAt(env, slot + 60000, blocked);
     assert.equal(attempts, 2);
@@ -290,14 +293,55 @@ test("a blocked response waits before its one retry and keeps the last good draw
     assert.equal(kept.retry, true);
     assert.deepEqual(kept.data, payload);
     assert.equal(kept.fetched_at, new Date(now).toISOString());
+    const [alert] = (await recentSourceAlerts(env.ENTRY_LISTS_DB)).events;
+    assert.equal(alert.action, "itf-draw-failure");
+    assert.equal(alert.key, "w-itf-arg-2026-100");
+    assert.equal(alert.type, "QS");
+    assert.equal(alert.observed_at, timestamp(slot + 60000));
+    assert.match(alert.text, /W15 Example .*Qualifying draw failed after one retry.*HTML/);
     const blocks = (await readAttempts(env.ENTRY_LISTS_DB)).filter(entry => entry.outcome === "html_blocks");
     assert.deepEqual(blocks.map(entry => [entry.timestamp, entry.http_status, entry.counts.retries ?? 0,
         entry.counts.blocked_after_retry ?? 0]),
     [[timestamp(slot), 200, 0, 0], [timestamp(slot + 60000), 200, 1, 1]]);
+    for (const minute of [2, 3]) await runAt(env, slot + minute * 60000, blocked);
+    const sent = [];
+    const deliver = minute => sendPendingUpdateEmail(env, { now: slot + minute * 60000,
+        fetcher: async (url, options) => {
+            if (url.endsWith("/token")) return Response.json({ access_token: "mock" });
+            const message = Buffer.from(JSON.parse(options.body).raw, "base64url").toString();
+            sent.push(Buffer.from(message.split("\r\n\r\n")[1], "base64").toString());
+            return Response.json({ id: "accepted" });
+        } });
+    await deliver(4);
+    assert.equal(sent.length, 1);
+    assert.match(sent[0], /Qualifying draw failed.*\n.*Main draw failed/);
+    for (const minute of [30, 31, 32, 33]) await runAt(env, slot + minute * 60000, blocked);
+    await deliver(35);
+    assert.equal(sent.length, 1);
+    const { events } = await recentSourceAlerts(env.ENTRY_LISTS_DB);
+    assert.deepEqual(events.map(event => event.type), ["QS", "MDS"]);
+    assert.equal(events[0].last_failure_at, timestamp(slot + 31 * 60000));
+});
+
+test("draw alerts exclude early probes and unpublished lists, and distinguish terminal errors", async t => {
+    const env = await setup(t), db = env.ENTRY_LISTS_DB;
+    Object.assign(env, mailBindings);
+    await env.add("300", "2026-11-14", "2026-11-20");
+    await runAt(env, now, async () => Response.json({ koGroups: [] }));
+    await runAt(env, now + 120000, async () => new Response(null, { status: 503 }));
+    assert.deepEqual((await recentSourceAlerts(db)).events, []);
+    assert.equal((await readItfDrawSource(db, env, "300_Q_0", now + 150000)).retry, true);
+
+    await runAt(env, now + 30 * 60000, async url => url.searchParams.get("eventClassificationCode") === "Q"
+        ? Response.json({ koGroups: [] }) : new Response(null, { status: 503 }));
+    const [alert] = (await recentSourceAlerts(db)).events;
+    assert.equal(alert.blocked, false);
+    assert.match(alert.text, /Main draw failed.*HTTP 503/);
 });
 
 test("redirects and network errors allow native fallback without following redirects", async t => {
     const env = await setup(t);
+    Object.assign(env, mailBindings, { WTARG_STORAGE_LIMIT_BYTES: "1000000" });
     await runAt(env, now, async (url, options) => {
         assert.equal(options.redirect, "manual");
         if (url.searchParams.get("eventClassificationCode") === "M") throw new TypeError("Network connection failed");
@@ -311,6 +355,7 @@ test("redirects and network errors allow native fallback without following redir
     assert.deepEqual((await readAttempts(env.ENTRY_LISTS_DB)).map(entry =>
         [entry.outcome, entry.http_status, entry.counts.fallback_eligible]),
     [["redirects", 302, 1], ["network_errors", null, 1]]);
+    assert.deepEqual((await recentSourceAlerts(env.ENTRY_LISTS_DB)).events, []);
 });
 
 test("unchanged draws keep their payload timestamp, and a later identical success clears fallback", async t => {
@@ -375,6 +420,7 @@ test("busy slots share one checkpoint across paced requests and defer archiving 
 
 test("daily data uses Madrid dates and distinguishes HTTP blocks, recovered retries and unpublished draws", async t => {
     const env = await setup(t);
+    Object.assign(env, mailBindings);
     const evening = Date.parse("2026-11-12T22:45:00Z");
     await runAt(env, evening, async () => new Response(null, { status: 429 }));
     const localMidnight = Date.parse("2026-11-12T23:00:00Z");
@@ -389,6 +435,7 @@ test("daily data uses Madrid dates and distinguishes HTTP blocks, recovered retr
     assert.equal(log[0].counts.retries, undefined);
     assert.equal(log[1].counts.recovered_after_block, 1);
     assert.equal(log[1].counts.retries, 1);
+    assert.deepEqual((await recentSourceAlerts(env.ENTRY_LISTS_DB)).events, []);
     await pruneSharedData(env.ENTRY_LISTS_DB, localMidnight + 35 * 86400000);
     assert.deepEqual((await readAttempts(env.ENTRY_LISTS_DB)).map(entry => entry.timestamp),
         [timestamp(localMidnight), timestamp(localMidnight + 13000)]);

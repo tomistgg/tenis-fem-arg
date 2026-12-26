@@ -247,6 +247,30 @@ test("only a complete calendar becomes visible and a blocked page preserves acce
     assert.equal(messages.length, 1);
 });
 
+test("ITF calendar emails flag newly long names after removing categories, notes and sequence numbers", async t => {
+    const { db, env } = await setup(t);
+    Object.assign(env, mailBindings);
+    const advance = (when, items) => scheduledItfCalendarEntries(env, {
+        now: Date.parse(when), fetcher: async () => calendar(items),
+    });
+    const items = ["W35 Old Long Tournament Name", "W35 Saint-Palais-sur-Mer", "W35 San Juan del Mar 2",
+        "W35 Le Lamentin (Martinique - Carribean Islands)", "W35 Pilar (moved from San Salvador de Jujuy)"]
+        .map((tournamentName, i) => ({ ...event, tournamentName, tournamentKey: `W-ITF-ARG-2026-00${i + 1}` }));
+    await advance("2026-11-08T06:00:00Z", [items[0]]);
+    assert.deepEqual((await recentSourceAlerts(db)).events, []);
+    await advance("2026-11-08T08:00:00Z", items);
+    const queued = await db.prepare("SELECT payload_json FROM wta_snapshots WHERE kind='wtarg:update_email_pending'").all();
+    assert.equal(queued.results.length, 1);
+    const { body, events } = JSON.parse(queued.results[0].payload_json);
+    assert.match(body, /San Juan del Mar 2 .*added\nTournament name over 15 characters. San Juan del Mar has 16/);
+    assert.deepEqual(events.filter(row => row.action === "long-tournament-name").map(row => row.key),
+        ["itf:w-itf-arg-2026-003"]);
+    items[2].tournamentName = "W35 San Juan del Mar 3";
+    await advance("2026-11-08T10:00:00Z", items);
+    const names = (await recentSourceAlerts(db)).events.filter(row => row.action === "long-tournament-name");
+    assert.equal(names.length, 1);
+});
+
 test("Cloudflare sends one complete collector report with the original subject and body", async t => {
     const bundle = await build({ stdin: { resolveDir: import.meta.dirname, contents: `
         import worker from './worker-source.mjs';
@@ -823,29 +847,56 @@ test("the WTN roster request can use an ended WTA singles draw with every openin
 });
 
 test("the BJK Cup job waits for April or November and publishes verified ties once per Madrid day", async t => {
-    const { env } = await setup(t);
-    env.WTARG_BJKC_SOURCE_ENABLED = "true";
+    const { env, db } = await setup(t);
+    Object.assign(env, mailBindings, { WTARG_BJKC_SOURCE_ENABLED: "true" });
     const id = "b8f2f667-14a0-4a0c-acfb-26056799af35", match = "0709266e-00e4-46ff-81b7-8168495a307b";
+    const previous = "0709266e-00e4-46ff-81b7-8168495a307c";
+    const key = "W-FC-2026-ARG-JPN";
+    await db.prepare(`INSERT INTO wtarg_tournaments(tournament_key,source,name,updated_at)
+        VALUES(?,'bjkc','Qualifiers','2026-11-21')`).bind(key).run();
+    await db.prepare(`INSERT INTO wtarg_matches(source,source_match_key,tournament_key,played_on,payload_json,updated_at)
+        VALUES('bjkc',?,?,'2026-11-21',?,'2026-11-21')`)
+        .bind(previous, key, JSON.stringify({ tournamentId: key, matchId: previous })).run();
     const side = (id, name, country, score) => ({ id, sideSets: [{ setNumber: 1, setScore: score }],
         sidePlayer: [{ player: { _admin_name: name, person: { lastName: name, country: { ISOcode: country } } } }] });
+    const singles = { id: match, winnerSideId: "arg", dateStartLocal: "2026-11-21", actualStartDate: "2026-11-21T02:00:00Z",
+        sides: [side("arg", "Ana", "ARG", 6), side("jpn", "Bea", "JPN", 4)] };
+    const doubles = { ...singles, id: "0709266e-00e4-46ff-81b7-8168495a307d",
+        sides: singles.sides.map(team => ({ ...team, sidePlayer: [...team.sidePlayer, ...team.sidePlayer] })) };
+    const matches = [singles, { ...singles, id: previous }, doubles, { ...singles, winnerSideId: null }];
     const fetcher = async url => url.pathname.includes("wcotDrawsModeled") ? Response.json({ data: [{ events: [
         { name: "Qualifiers", draws: [{ content: JSON.stringify([{ ties: [{ id, homeNation: { nationISO: "ARG" },
             awayNation: { nationISO: "JPN", nation: "Japan" } }] }]) }] },
-    ] }] }) : Response.json({ data: { tie: { id, _name: "W-FC-2026-ARG-JPN", endDate: "2026-11-22T23:59:59Z",
-        matches: [{ id: match, winnerSideId: "arg", dateStartLocal: "2026-11-21", actualStartDate: "2026-11-21T02:00:00Z",
-            sides: [side("arg", "Ana", "ARG", 6), side("jpn", "Bea", "JPN", 4)] }],
-    } } });
+    ] }] }) : Response.json({ data: { tie: { id, _name: key, endDate: "2026-11-22T23:59:59Z", matches } } });
     const run = (time, fetch) => scheduledBjkcSource(env, { now: Date.parse(time), fetcher: fetch });
     await run("2026-09-06T00:00:00Z", () => assert.fail("Outside the two collection months"));
     await run("2026-11-22T12:00:00Z", fetcher);
     assert.equal(await read("bjkc-results", env), null);
+    assert.deepEqual((await recentSourceAlerts(db)).events, []);
     await run("2026-11-22T12:01:00Z", fetcher);
     const published = await read("bjkc-results", env);
     assert.equal(published.ties[0].matches[0].date, "2026-11-21");
     assert.equal(published.ties[0].matches[0].score, "6-4");
+    assert.equal(published.ties[0].matches.length, 3);
+    const first = (await recentSourceAlerts(db)).events;
+    assert.deepEqual(first, [{ action: "bjkc-result", key, year: "2026", match_id: match,
+        text: "Argentina vs Japan (2026-11-21) — Ana def. Bea 6-4" }]);
     await run("2026-11-22T20:00:00Z", () => assert.fail("Already completed this Madrid day"));
     await run("2026-11-23T12:00:00Z", async () => blocked());
     assert.deepEqual(await read("bjkc-results", env), published);
+    assert.deepEqual((await recentSourceAlerts(db)).events, first);
+    singles.sides[1].sideSets[0].setScore = 3;
+    await run("2026-11-24T12:00:00Z", fetcher);
+    await run("2026-11-24T12:01:00Z", fetcher);
+    assert.equal((await read("bjkc-results", env)).ties[0].matches[0].score, "6-3");
+    assert.deepEqual((await recentSourceAlerts(db)).events, first);
+    matches.push({ ...singles, winnerSideId: "jpn", id: "0709266e-00e4-46ff-81b7-8168495a307e",
+        sides: [side("arg", "Ana", "ARG", 4), side("jpn", "Bea", "JPN", 6)] });
+    await run("2026-11-25T12:00:00Z", fetcher);
+    await run("2026-11-25T12:01:00Z", fetcher);
+    const { events } = await recentSourceAlerts(db);
+    assert.equal(events.length, 2);
+    assert.match(events[1].text, /Bea def. Ana 6-4/);
 });
 
 test("the ITF profile pilot reads singles in its Madrid slots and keeps failed attempts out of the import", async t => {

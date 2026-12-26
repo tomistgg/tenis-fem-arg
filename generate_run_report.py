@@ -28,7 +28,7 @@ from canonical_data import (
     sync_itf_players,
     sync_wta_match_players,
 )
-from config import repair_name_text
+from config import CALENDAR_NAMES, repair_name_text
 from execution_analysis import analyze_execution, effective_run_status, update_result_lines
 from html_generator import country_flag_html
 from run_state import run_madrid_date
@@ -56,7 +56,7 @@ RANKINGS_CSV_FILES = [
     "wta_rankings_20_29.csv",
 ]
 ALIASES_JSON_FILE = "player_aliases_wta_itf.json"
-TOURNAMENT_NAME_CHARACTER_LIMIT = 15
+TOURNAMENT_NAME_CHARACTER_LIMIT = CALENDAR_NAMES["nameLimit"]
 
 
 def load_json(path):
@@ -261,8 +261,12 @@ def _tournament_name_without_category(row):
     return display_name
 
 
-def find_long_tournament_name_alerts(before_rows, after_rows):
+def find_long_tournament_name_alerts(before_rows, after_rows, *, worker_events=()):
     """Return tournaments whose compact, category-free name newly exceeds the limit."""
+    notified = {
+        (normalize_exact_name(event["key"]), event["startDate"], event["name_without_category"])
+        for event in worker_events if event["action"] == "long-tournament-name"
+    }
     before_by_id = _calendar_rows_by_identity(before_rows)
     after_by_id = _calendar_rows_by_identity(after_rows)
     before_names = {
@@ -277,6 +281,8 @@ def find_long_tournament_name_alerts(before_rows, after_rows):
         if len(name_without_category) <= TOURNAMENT_NAME_CHARACTER_LIMIT:
             continue
         if before_names.get(key) == name_without_category:
+            continue
+        if (normalize_exact_name(row.get("calendarKey")), row.get("startDate"), name_without_category) in notified:
             continue
         alerts.append(
             {
@@ -503,6 +509,10 @@ def compute_report(before_dir, after_dir, *, sync_identities=True, today=None, w
     from main_draw_wtn import _archive_key
 
     notified_matches = {event["key"] for event in worker_events if event["action"] == "match"}
+    notified_bjkc = {
+        (event["key"].casefold(), str(event["year"]), event["match_id"].casefold())
+        for event in worker_events if event["action"] == "bjkc-result"
+    }
     notified_draws = {(event["key"], event["type"]) for event in worker_events if event["action"] == "draw"}
     notified_rankings = {(event["key"], event["status"]) for event in worker_events if event["action"] == "ranking"}
     notified_seeds = {
@@ -779,7 +789,15 @@ def compute_report(before_dir, after_dir, *, sync_identities=True, today=None, w
                 continue
             if key not in before_map:
                 match_line = format_match_line(row)
-                added.append({"line": match_line, "row": row, "notified": key in notified_matches})
+                notified = key in notified_matches
+                if MATCH_SOURCES.get(csv_name) == "bjkc":
+                    identity = (
+                        (row.get("tournamentId") or "").strip().casefold(),
+                        (row.get("date") or "")[:4],
+                        (row.get("matchId") or "").strip().casefold(),
+                    )
+                    notified = identity in notified_bjkc
+                added.append({"line": match_line, "row": row, "notified": notified})
 
         if added:
             added_rows_by_csv[csv_name] = added
@@ -840,6 +858,7 @@ def compute_report(before_dir, after_dir, *, sync_identities=True, today=None, w
     report["long_tournament_name_alerts"] = find_long_tournament_name_alerts(
         before_calendar,
         after_calendar,
+        worker_events=worker_events,
     )
 
     if before_calendar and after_calendar:

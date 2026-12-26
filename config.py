@@ -302,17 +302,11 @@ HEADERS = {
     )
 }
 
-TOURNAMENT_NAME_OVERRIDES = {
-    "WTA 500 Perth + Sydney": "United Cup",
-    "Grand Slam Melbourne": "Australian Open",
-    "Grand Slam Paris": "Roland Garros",
-    "Grand Slam Wimbledon": "Wimbledon",
-    "Grand Slam New York": "US Open",
-}
+with open(os.path.join(BASE_DIR, "cloudflare", "calendar-names.json"), encoding="utf-8") as calendar_names_file:
+    CALENDAR_NAMES = json.load(calendar_names_file)
 
-CITY_CASE_FIXES = {
-    "Dc": "DC",
-}
+TOURNAMENT_NAME_OVERRIDES = CALENDAR_NAMES["names"]
+CITY_CASE_FIXES = CALENDAR_NAMES["cities"]
 
 COUNTRY_TO_CONTINENT = {
     # South America

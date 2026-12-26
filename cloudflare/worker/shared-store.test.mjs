@@ -504,6 +504,37 @@ test("calendar changes persist across refreshes and respect coverage and retenti
     assert.deepEqual(await check(), []);
 });
 
+test("WTA calendar emails count the displayed city without the category and ignore unchanged long names", async t => {
+    let time = now;
+    const { db, save } = await setup(t, () => time);
+    const original = { ...tournament, startDate: "2026-11-30", endDate: "2026-12-06" };
+    const city = "San Juan Del Mar";
+    const current = { ...original, city: city.toUpperCase() };
+    const other = { ...current, tournamentGroup: { id: 101, name: "Other" }, city: "ABCDEFGHIJKLMNO" };
+    const compact = { ...current, tournamentGroup: { id: 102, name: "Example #3" }, city: "GRODZISK MAZOWIECKI" };
+    const slam = { ...current, tournamentGroup: { id: 901, name: "Australian Open" }, city: "MELBOURNE",
+        level: "Grand Slam" };
+    await save("calendar_source", "global", { ...source, items: [original] });
+    const api = service(db, { async fetchJSON() {
+        return { pageInfo: { page: 0, numEntries: 4 }, content: [current, other, compact, slam] };
+    } });
+    await api.finish("/data/calendar/refresh");
+    const { events } = await recentSourceAlerts(db);
+    const names = events.filter(event => event.action === "long-tournament-name");
+    assert.equal(names.length, 2);
+    assert.equal(names[0].name_without_category, city);
+    assert.match(names[0].text, /16 characters/);
+    assert.equal(names[1].key, "wta:901:2026|qualifying");
+    assert.equal(names[1].name_without_category, "Australian Open [Q]");
+    assert.equal(names[1].startDate, "2026-11-23");
+    assert.deepEqual(events[0].changes.find(change => change.field === "name"),
+        { field: "name", before: "WTA 250 Example", after: "WTA 250 San Juan Del Mar" });
+    time += 86400000;
+    current.surface = "Clay";
+    await api.finish("/data/calendar/refresh");
+    assert.deepEqual((await recentSourceAlerts(db)).events.filter(event => event.action === "long-tournament-name"), names);
+});
+
 test("a failing calendar job cannot starve healthy scheduled matches and rankings", async t => {
     let current = now;
     const { db } = await setup(t, () => current);

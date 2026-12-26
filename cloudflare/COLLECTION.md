@@ -139,6 +139,23 @@ sections does not trigger a withdrawal. The collector matches these alerts by to
 player ID and the interval between imported Worker snapshots.
 WTA withdrawals require complete sections and absence from the entire singles list.
 
+WTA and ITF calendar emails flag new or renamed tournaments whose displayed name exceeds
+15 characters after applying the calendar abbreviations and removing the category. The check
+includes Grand Slam qualifying labels. The collector matches the calendar key, date and compact
+name so a later rename can still trigger an alert.
+
+The Billie Jean King Cup email groups new completed Argentine singles matches from the same
+collection. The Worker checks both the saved ties and the accepted match archive before queuing
+the email with the results. The collector matches the tournament, season and match ID.
+
+For active ITF tournaments, the Worker emails draw refresh failures. HTTP 403, HTTP 429 and
+HTML blocks must persist through the existing retry. Other failed requests qualify when the
+Worker marks the draw for fallback. Unpublished draws and successful retries stay quiet.
+The Worker groups failures for the same tournament for three minutes and uses the existing
+seven-day email receipt to avoid repeats. The collector keeps its retry state and diagnostics.
+It omits only failures covered by a pending or sent alert for the same tournament, draw and
+week within the drawsheet fallback window. Unconfirmed failures stay in the collector report.
+
 The Worker reports duplicate player IDs in the entry-list email once per tournament and player.
 It keeps the main draw ahead of qualifying and qualifying ahead of alternates. The alert names
 the player and shows the retained and removed sections. For WTA lists it checks complete main and

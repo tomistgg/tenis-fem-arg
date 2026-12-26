@@ -1,4 +1,5 @@
-import { entryPlayerNames } from "./entry-utils.mjs";
+import calendarNames from "../calendar-names.json" with { type: "json" };
+import { addDays, entryPlayerNames } from "./entry-utils.mjs";
 import { payloadBytes, storageCharge, wtargStorage } from "./wtarg-storage.mjs";
 
 const ALERT_DAY = 86400000;
@@ -70,21 +71,106 @@ export async function pointsEmail(env, jobId, { cutoff, body }, now, guard, bind
     return sourceEmail(env, pending ? rankingId : `points-${jobId}`, subject, events, now, guard, bindings, body.trim());
 }
 
+function calendarLabel(event) {
+    let name = event.name;
+    if (!name) {
+        const level = event.level.replace(/\s/g, "").toLowerCase();
+        const city = (event.city || event.group || "").trim().toLowerCase()
+            .replace(/(^|[\s'-])\p{L}/gu, part => part.toUpperCase());
+        const edition = /#\s*(\S+)/.exec(event.group)?.[1];
+        name = ["finals", "wtafinals"].includes(level) ? "WTA Finals" :
+            `${event.level} ${city}${edition ? " " + edition : ""}`;
+        name = calendarNames.names[name] || name;
+        for (const [from, to] of Object.entries(calendarNames.cities)) name = name.replaceAll(from, to);
+    }
+    return name.replace(/\s+-\s+(?:Carribean|Caribbean) Islands(?=\))/gi, "")
+        .replace(/\s*\(\s*moved\s+from\b[^)]*\)/gi, "").trim();
+}
+
+function categoryFreeName(event, name) {
+    let compact = name.replace(/\s+\d+\s*$/, "");
+    for (const [from, to] of Object.entries(calendarNames.compactNames)) compact = compact.replaceAll(from, to);
+    // Both calendars accept spaced and unspaced categories, such as WTA 125 and WTA125.
+    const category = event.level.replace(/\s+/g, "").toLowerCase();
+    const prefix = /^(?:wta\s*\d+|w\s*\d+|grand\s*slam|wta\s*finals|finals)(?:\s+|$)/i.exec(compact);
+    if (prefix && prefix[0].replace(/\s+/g, "").toLowerCase() === category) {
+        compact = compact.slice(prefix[0].length);
+    }
+    return compact.trim();
+}
+
+function longNameAlert(events, key, startDate, name, previous) {
+    if (name === previous) return;
+    const count = [...name].length;
+    if (count > calendarNames.nameLimit) {
+        events.push({ action: "long-tournament-name", key, startDate, name_without_category: name,
+            text: `Tournament name over ${calendarNames.nameLimit} characters. ${name} has ${count} characters without the category.` });
+    }
+}
+
 export function calendarAlerts(records) {
     const labels = { name: "name", city: "city", startDate: "start date", endDate: "end date", level: "category",
         surface: "surface", country: "country" };
-    return records.map(({ action, before, after, fields = [] }) => {
+    const events = [];
+    for (const { action, before, after, fields = [] } of records) {
         const { key, name, city, level, startDate } = after || before;
         const changes = fields.map(field => ({ field, before: before[field], after: after[field] }));
         const details = changes.map(change => `${labels[change.field]} from ${change.before || "unknown"} to ${change.after || "unknown"}`);
         const suffix = details.length ? `, ${details.join(", ")}` : "";
-        return { key, action, startDate, changes, text: `${name || level + " " + city} (${startDate}) — ${action}${suffix}` };
-    });
+        events.push({ key, action, startDate, changes, text: `${name || level + " " + city} (${startDate}) — ${action}${suffix}` });
+        if (!after) continue;
+        const display = calendarLabel(after);
+        const previous = before && calendarLabel(before);
+        // The collector describes a WTA city change as a change to the full display name.
+        if (before && !fields.includes("name") && display !== previous) {
+            changes.push({ field: "name", before: previous, after: display });
+        }
+        longNameAlert(events, key, startDate, categoryFreeName(after, display),
+            before && categoryFreeName(before, previous));
+        // The Calendar creates a separate qualifying week for each Grand Slam.
+        if (level === "Grand Slam") {
+            longNameAlert(events, key + "|qualifying", addDays(startDate, -7),
+                categoryFreeName(after, display + " Qualifying"),
+                before?.level === "Grand Slam" ? categoryFreeName(before, previous + " Qualifying") : "");
+        }
+    }
+    return events;
 }
 
 export function drawAlert(key, name, startDate, type) {
     const label = { MDS: "Main draw", QS: "Qualifying draw", MDD: "Doubles draw" }[type];
     return { action: "draw", key, type, text: `${name} (${startDate}) — ${label} published` };
+}
+
+export async function itfDrawFailureEmail(env, job, result, now, guard, bindings) {
+    if (!fromEnv(env)) return null;
+    const { key, name, start_date } = job.event;
+    const scope = `itf-draw-failure-${key}`;
+    const db = env.ENTRY_LISTS_DB;
+    // Both draws and subsequent polling slots share the tournament's delivery receipt.
+    const existing = await db.prepare("SELECT kind,payload_json,fetched_at FROM wta_snapshots WHERE kind IN (?,?) AND scope=?")
+        .bind(PENDING, SENT, scope).first();
+    if (existing?.kind === SENT) return null;
+    const events = existing ? JSON.parse(existing.payload_json).events : [];
+    const type = job.code === "M" ? "MDS" : "QS";
+    if (events.some(event => event.type === type && event.week_number === job.week)) return null;
+    const draw = type === "MDS" ? "Main draw" : "Qualifying draw";
+    const week = job.week ? `, week ${job.week}` : "";
+    const reasons = {
+        http_403: "ITF returned HTTP 403", http_429: "ITF returned HTTP 429",
+        html_blocks: "ITF returned HTML instead of draw data", redirects: "ITF redirected the request",
+        other_http_errors: `ITF returned HTTP ${result.httpStatus}`,
+        invalid_payloads: "ITF returned invalid draw data", timeouts: "The request timed out",
+        network_errors: "The network request failed",
+    };
+    const retry = job.retried ? " after one retry" : "";
+    events.push({
+        action: "itf-draw-failure", key, tournament_id: job.id, type, week_number: job.week,
+        observed_at: alertStamp(now), blocked: Boolean(result.blocked),
+        text: `Could not refresh ${name} (${start_date}). ${draw}${week} failed${retry}. ${reasons[result.outcome]}.`,
+    });
+    const ready = existing ? Date.parse(existing.fetched_at) : now + 3 * MINUTE;
+    return sourceEmail(env, scope, "WTARG ITF draw refresh failed", events, ready, guard, bindings);
 }
 
 export function matchAlerts(rows, now) {
@@ -116,9 +202,28 @@ export async function itfUpdateEmail(env, { kind, key, token, now, events, calen
 
 export async function recentSourceAlerts(db) {
     const { results } = await db.prepare(`SELECT json_extract(payload_json,'$.events') AS events
-        FROM wta_snapshots WHERE kind IN (?,?) AND (scope GLOB 'itf-*' OR scope GLOB 'wta-*') ORDER BY fetched_at,scope`)
+        FROM wta_snapshots WHERE kind IN (?,?) AND (scope GLOB 'itf-*' OR scope GLOB 'wta-*' OR scope GLOB 'bjkc-*')
+        ORDER BY fetched_at,scope`)
         .bind(PENDING, SENT).all();
-    return { events: results.flatMap(row => JSON.parse(row.events)) };
+    const events = results.flatMap(row => JSON.parse(row.events));
+    const failures = events.filter(event => event.action === "itf-draw-failure");
+    if (failures.length) {
+        // A persistent failure can outlast the first email. Only extend its coverage for the same
+        // draw and failure category, using the latest failed refresh rather than the email date.
+        const { results: markers } = await db.prepare(`SELECT failed.scope,failed.fetched_at,failed.payload_json
+            FROM wta_snapshots failed LEFT JOIN wta_snapshots good ON good.kind='wtarg:itf_drawsheet'
+            AND good.scope=failed.scope WHERE failed.kind='wtarg:itf_drawsheet_failed'
+            AND (good.fetched_at IS NULL OR good.fetched_at<failed.fetched_at)`).all();
+        const latest = new Map(markers.map(row => [row.scope, row]));
+        for (const event of failures) {
+            const code = event.type === "MDS" ? "M" : "Q";
+            const row = latest.get(`${event.tournament_id}_${code}_${event.week_number}`);
+            if (!row || row.fetched_at <= event.observed_at) continue;
+            const marker = JSON.parse(row.payload_json);
+            if (marker.key === event.key && marker.blocked === event.blocked) event.last_failure_at = row.fetched_at;
+        }
+    }
+    return { events };
 }
 
 export async function queueUpdateEmail(db, env, { id, subject, body }, now) {
