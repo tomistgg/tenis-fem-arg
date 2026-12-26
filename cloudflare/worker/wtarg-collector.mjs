@@ -17,6 +17,8 @@ const CONTROL = "wtarg:collector";
 const NO_ADMIN = "NOT EXISTS (SELECT 1 FROM wta_snapshots WHERE kind='wtarg:admin_lock' AND scope='global')";
 const INTERVAL = 2 * 60 * 60 * 1000;
 const LEASE = 180000;
+const SCHEDULE_GRACE = 60 * 60000;
+const REPORT_GRACE = 10 * 60000;
 const BODY_LIMIT = 1400000;
 const PART_LIMIT = 1000000;
 export const DEFAULT_COLLECTOR_WRITE_BUDGET = 80000;
@@ -174,6 +176,41 @@ async function statusState(db, env, now) {
         currentReleaseId: parsed(current)?.releaseId || null, lastSuccessAt: row?.last_success_at || null,
         serverNow: now, error: phase === "failed" && row?.status === "running"
             ? "The collector stopped before finishing. Its previous saved data is still available." : row?.error || null };
+}
+
+export async function scheduledCollectorAlerts(env, now = Date.now()) {
+    const db = env.ENTRY_LISTS_DB;
+    if (!db || env.WTARG_COLLECTION_ENABLED !== "true" || !env.WTARG_COLLECTOR_TOKEN) return;
+    const row = await db.prepare(`SELECT j.status,j.payload_json,j.lease_until,j.job_expires_at,j.error,g.not_before
+        FROM wtarg_jobs j LEFT JOIN wtarg_source_state g ON g.source=? AND g.scope='global'
+        WHERE j.job_key=? AND ${NO_ADMIN}`).bind(CONTROL, JOB).first();
+    const state = parsed(row);
+    if (!JOB_ID.test(state?.jobId || "")) return;
+    const deadline = Math.min(row.lease_until, row.job_expires_at);
+    let id = "collector-" + state.jobId;
+    let message;
+    if (row.status === "running") {
+        if (deadline > now) return;
+        message = `The collector stopped responding. Its lease expired at ${iso(deadline)}.`;
+    } else if (state.finishedAt && (row.status === "failed" || state.phase === "partial")) {
+        // Give the detailed collector report time to reach the same email queue.
+        if (now < state.finishedAt + REPORT_GRACE) return;
+        message = row.status === "failed" ? row.error || "The collector could not finish." :
+            "The collector published with warnings. Some sources may be out of date.";
+    } else if (row.not_before > 0 && now >= row.not_before + SCHEDULE_GRACE) {
+        id = "collector-overdue-" + row.not_before;
+        message = `No full collection started within an hour of the scheduled refresh at ${iso(row.not_before)}.`;
+    } else return;
+    const guard = `${NO_ADMIN} AND EXISTS(SELECT 1 FROM wtarg_jobs WHERE job_key=? AND payload_json=?
+        AND lease_until=? AND status=?) AND NOT EXISTS(SELECT 1 FROM wta_snapshots WHERE kind IN
+        ('wtarg:update_email_pending','wtarg:update_email_sent') AND (scope=? OR
+        (scope GLOB 'github-*' AND json_extract(payload_json,'$.collectorJobId')=?)))`;
+    const email = sourceEmail(env, id, "WTARG collector alert", [], now, guard,
+        [JOB, row.payload_json, row.lease_until, row.status, id, id === "collector-" + state.jobId ? state.jobId : ""],
+        message);
+    if (email && storageCharge(email.bytes) <= (await wtargStorage(db, env)).availableBytes) {
+        await email.statement.run();
+    }
 }
 
 async function initialize(db) {
@@ -769,7 +806,7 @@ async function finish(db, env, body, now) {
     const needsRollback = journal.remaining > 0;
     const next = { ...state, phase: needsRollback ? "repairing" : body.state,
         progress: needsRollback ? "Restoring the previous saved data." : "Saved data was kept after an incomplete update.",
-        failedState: body.state };
+        failedState: body.state, finishedAt: now };
     const error = body.state === "partial" ? "The collector returned incomplete data. The previous saved version was kept."
         : "The collector could not finish. The previous saved version was kept.";
     const statements = [db.prepare("UPDATE wtarg_jobs SET status=?,payload_json=?,error=?,lease_token=?,lease_until=? WHERE job_key=? AND " + fence)
@@ -836,7 +873,7 @@ async function commit(db, env, body, now) {
     await reserveWrites(db, body, 12, env, now, { websiteOnly: state.websiteOnly });
     const emails = await publicationEmails(env, body, now, state, capacity.limitBytes - capacity.projectedBytes);
     const current = { schemaVersion: 1, releaseId: manifest.releaseId };
-    const next = { ...state, phase: outcome === "degraded" ? "partial" : "complete",
+    const next = { ...state, phase: outcome === "degraded" ? "partial" : "complete", finishedAt: now,
         progress: outcome === "degraded" ? "Saved data was updated with warnings; some sources may be older." : "Saved data was updated.",
         previousReleaseId: state.baseReleaseId };
     const guardScope = body.jobId;

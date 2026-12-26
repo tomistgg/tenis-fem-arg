@@ -1,6 +1,7 @@
 import { fetchItfData } from "./itf-calendar-entries.mjs";
 import { reserveItf } from "./itf-draw-source.mjs";
 import { LIVE_HISTORY } from "./wtarg-live-history.mjs";
+import { itfBlockEmail } from "./update-email.mjs";
 
 const KIND = "wtarg:itf_profile";
 const DAY = 86400000;
@@ -75,9 +76,12 @@ export async function scheduledItfProfiles(env, { now = Date.now(), fetcher = fe
     } catch (error) {
         const failures = (player.failures || 0) + 1;
         profile = { failures, retryAt: iso(now + Math.min(7, 2 ** Math.min(failures - 1, 3)) * DAY), error: error.message };
-        if (error.blocked) await db.prepare(`INSERT INTO wta_snapshots(kind,scope,payload_json,fetched_at,expires_at) VALUES(?,'paused','{}',?,?)
-            ON CONFLICT(kind,scope) DO UPDATE SET fetched_at=excluded.fetched_at,expires_at=excluded.expires_at`)
-            .bind(KIND, iso(now), now + 60 * 60000).run();
+        if (error.blocked) {
+            await db.prepare(`INSERT INTO wta_snapshots(kind,scope,payload_json,fetched_at,expires_at) VALUES(?,'paused','{}',?,?)
+                ON CONFLICT(kind,scope) DO UPDATE SET fetched_at=excluded.fetched_at,expires_at=excluded.expires_at`)
+                .bind(KIND, iso(now), now + 60 * 60000).run();
+            await itfBlockEmail(env, "player profile", error.status, player.id, now);
+        }
     }
     await db.prepare(`INSERT INTO wta_snapshots(kind,scope,payload_json,fetched_at) VALUES(?,?,?,?)
         ON CONFLICT(kind,scope) DO UPDATE SET payload_json=excluded.payload_json,fetched_at=excluded.fetched_at

@@ -1,6 +1,7 @@
 import calendarNames from "../calendar-names.json" with { type: "json" };
 import flags from "./order-of-play-flags.json" with { type: "json" };
 import { addDays, entryPlayerNames } from "./entry-utils.mjs";
+import { drawPlayers, unregisteredDrawIds } from "./draw-identities.mjs";
 import { payloadBytes, storageCharge, wtargStorage } from "./wtarg-storage.mjs";
 
 const ALERT_DAY = 86400000;
@@ -185,6 +186,41 @@ export function drawAlert(key, name, startDate, type) {
     return { action: "draw", key, type, text: `${name} (${startDate}) — ${drawLabels[type]} published` };
 }
 
+export async function drawPlayerAlerts(env, source, scope, document, tournament) {
+    if (!fromEnv(env)) return [];
+    const db = env.ENTRY_LISTS_DB;
+    const draws = drawPlayers(source, scope, document);
+    const players = new Map();
+    for (const { type, players: roster } of draws) {
+        for (const player of roster) {
+            if (/^(bye|lucky loser|qualifier|qualifying|to be determined|tbd|unknown)$/i.test(player.name)) continue;
+            // This ITF ID is excluded from the reviewed registry in canonical_data.py.
+            if (source === "itf" && player.id === "800886413") continue;
+            if (!players.has(player.id)) players.set(player.id, { ...player, type });
+        }
+    }
+    try {
+        const ids = await unregisteredDrawIds(db, source, draws);
+        const fresh = ids.filter(id => players.has(id));
+        if (!fresh.length) return [];
+        // A qualifying player can appear in the main draw before the registry catches up.
+        const { results } = await db.prepare(`SELECT json_extract(e.value,'$.id') AS id
+            FROM wta_snapshots s, json_each(s.payload_json,'$.events') e
+            WHERE s.kind IN (?,?) AND s.scope GLOB ? AND json_extract(e.value,'$.action')='draw-player-id'`)
+            .bind(PENDING, SENT, source + "-*-draw-*").all();
+        const reported = new Set(results.map(row => row.id));
+        return fresh.filter(id => !reported.has(id)).map(id => {
+            const { name, country, type } = players.get(id);
+            const label = [name || "Name missing", country, source.toUpperCase() + " " + id].filter(Boolean).join(" · ");
+            return { action: "draw-player-id", source, id, type, text: `New player ID in ${tournament} (${type}). ${label}.` };
+        });
+    } catch {
+        // A registry lookup failure leaves the collector's normal review available.
+        console.warn("The draw player ID alert could not check the accepted registry.");
+        return [];
+    }
+}
+
 // Match the collector's check for a completed match with no complete set.
 function invalidScore(score) {
     const sets = score.trim().toUpperCase().split(/\s+/);
@@ -238,6 +274,25 @@ export async function itfDrawFailureEmail(env, job, result, now, guard, bindings
     });
     const ready = existing ? Date.parse(existing.fetched_at) : now + 3 * MINUTE;
     return sourceEmail(env, scope, "WTARG ITF draw refresh failed", events, ready, guard, bindings);
+}
+
+export async function itfBlockEmail(env, operation, status, target, now) {
+    if (!fromEnv(env)) return;
+    const reason = status === 403 || status === 429 ? `HTTP ${status}` : "HTML instead of data";
+    const key = `itf-block-${operation.replaceAll(" ", "-")}-`;
+    const detail = target ? ` (${target})` : "";
+    const event = { action: "itf-request-blocked", operation, status, observed_at: alertStamp(now),
+        text: `ITF blocked the ${operation} request${detail}. The server returned ${reason}.` };
+    // A blocked list can affect many tournaments in a single pass.
+    const guard = "NOT EXISTS(SELECT 1 FROM wta_snapshots WHERE kind IN (?,?) AND scope GLOB ? AND fetched_at>=?)";
+    const email = sourceEmail(env, key + now, "WTARG ITF request blocked", [event], now, guard,
+        [PENDING, SENT, key + "*", alertStamp(now - 60 * MINUTE)]);
+    try {
+        const storage = await wtargStorage(env.ENTRY_LISTS_DB, env);
+        if (storageCharge(email.bytes) <= storage.availableBytes) await email.statement.run();
+    } catch {
+        console.warn("The blocked ITF request alert could not be queued.");
+    }
 }
 
 export function matchAlerts(rows, now) {
@@ -304,13 +359,14 @@ export async function recentSourceAlerts(db) {
     return { events };
 }
 
-export async function queueUpdateEmail(db, env, { id, subject, body }, now) {
+export async function queueUpdateEmail(db, env, { id, subject, body, collectorJobId }, now) {
     if (typeof id !== "string" || !/^github-\d{1,20}-\d{1,8}$/.test(id) || typeof subject !== "string" ||
         !/^WTARG Cloudflare Data Update - [A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+ - Run #\d{1,12}$/.test(subject) ||
-        typeof body !== "string" || !body.trim()) {
+        typeof body !== "string" || !body.trim() ||
+        (collectorJobId !== undefined && (typeof collectorJobId !== "string" || !/^[a-f0-9-]{36}$/.test(collectorJobId)))) {
         throw Object.assign(new Error("Invalid website update email."), { status: 400 });
     }
-    const stored = JSON.stringify({ subject, body });
+    const stored = JSON.stringify({ subject, body, collectorJobId });
     const read = () => db.prepare("SELECT kind,payload_json FROM wta_snapshots WHERE kind IN (?,?) AND scope=? LIMIT 1")
         .bind(PENDING, SENT, id).first();
     let existing = await read();

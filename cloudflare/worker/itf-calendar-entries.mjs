@@ -1,7 +1,7 @@
 import { addDays, entryPlayerNames, monday } from "./entry-utils.mjs";
 import { ITF_LIVE_CALENDAR as CALENDAR, reserveItf } from "./itf-draw-source.mjs";
 import { strengthNameKey } from "./tournament-strength.mjs";
-import { calendarAlerts, countryFlagAlerts, entryDuplicateAlert, itfUpdateEmail } from "./update-email.mjs";
+import { calendarAlerts, countryFlagAlerts, entryDuplicateAlert, itfBlockEmail, itfUpdateEmail } from "./update-email.mjs";
 import { payloadBytes, requireWtargStorage, storageCharge } from "./wtarg-storage.mjs";
 import { activePlayerAlias, projectSeeds, readRankingWeek, readSeedingWeek, wtaIdsForItfPlayers } from "./wta-ranking-weeks.mjs";
 
@@ -348,7 +348,8 @@ export async function fetchItfData(db, fetcher, now, url) {
     if (response.status === 403 || response.status === 429 || contentType.includes("text/html")) {
         await response.body?.cancel();
         await pauseItf(db, now);
-        throw Object.assign(new Error("ITF blocked the request."), { blocked: true, retryInBrowser: response.ok });
+        throw Object.assign(new Error("ITF blocked the request."), { blocked: true, status: response.status,
+            retryInBrowser: response.ok });
     }
     if (!response.ok || !contentType.includes("json")) throw new Error("ITF did not return JSON.");
     const value = await response.text();
@@ -403,7 +404,7 @@ async function browserTournamentData(browser, operation, parameters, now, attemp
         attempts.push({ timestamp: iso(now), source: "worker", transport: "browser", method: "GET",
             host: "www.world.tennis", path, operation, http_status: status, outcome, parameters: auditParameters });
         if (!data) throw Object.assign(new Error(`Official ITF ${operation} did not return JSON (HTTP ${status}).`),
-            { blocked: status === 403 || status === 429 || outcome === "html_blocks" });
+            { blocked: status === 403 || status === 429 || outcome === "html_blocks", status });
         return data;
     } finally {
         if (sessionId) await browser.closeSession(sessionId).catch(() => console.warn("ITF browser did not close."));
@@ -497,6 +498,7 @@ async function advanceEntries(db, fetcher, job, slot, now, env, attempts) {
             return { job: [{ ...event, retryInBrowser: true }, ...remaining], error: error.message, retry: now + 60000 };
         }
         if (retryInBrowser && error.blocked) await pauseItf(db, now);
+        if (error.blocked) await itfBlockEmail(env, "entry list", error.status, event.key, now);
         return { job: remaining.length ? remaining : null, error: error.message };
     }
 }
@@ -538,6 +540,7 @@ export async function scheduledItfCalendarEntries(env, {
         }
     } catch (error) {
         // Keep the accepted snapshot after interrupted or blocked calendar pagination.
+        if (calendarSlot && error.blocked) await itfBlockEmail(env, "calendar", error.status, "", now);
         const year = Number(slot.day.slice(0, 4));
         result = { job: job || (calendarSlot ? { from: `${year}-01-01`, to: `${year + 1}-12-31`, offset: 0, items: [] } : null),
             error: error.message, retry: now + 15 * 60000 };

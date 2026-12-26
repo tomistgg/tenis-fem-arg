@@ -328,6 +328,9 @@ jobs:
               "subject": f"WTARG Cloudflare Data Update - {os.environ['GITHUB_REPOSITORY']} - Run #{os.environ['GITHUB_RUN_NUMBER']}",
               "body": (directory / "email_report.md").read_bytes().decode("utf-8"),
           }
+          summary = json.loads((directory / "cloudflare-latest.json").read_text(encoding="utf-8"))
+          if summary.get("job_id") and summary.get("status") in {"failed", "partial", "degraded"}:
+              payload["collectorJobId"] = summary["job_id"]
           (directory / "update-email.json").write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
           PY
           receipt=$(curl --silent --show-error --fail --retry 3 --retry-all-errors --retry-max-time 90 --max-time 30 \

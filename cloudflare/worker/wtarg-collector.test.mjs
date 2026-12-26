@@ -4,7 +4,7 @@ import { readFile } from "node:fs/promises";
 import { gzipSync } from "node:zlib";
 import test from "node:test";
 import { Miniflare } from "miniflare";
-import { DEFAULT_COLLECTOR_WRITE_BUDGET, wtargCollectorResponse } from "./wtarg-collector.mjs";
+import { DEFAULT_COLLECTOR_WRITE_BUDGET, scheduledCollectorAlerts, wtargCollectorResponse } from "./wtarg-collector.mjs";
 import { wtargDataResponse } from "./wtarg-store.mjs";
 import { RANKING_SOURCE_FILES } from "./wtarg-ranking-assets.mjs";
 import { sendPendingUpdateEmail, sourceEmail } from "./update-email.mjs";
@@ -15,6 +15,8 @@ const hash = value => createHash("sha256").update(value).digest("hex");
 const json = value => JSON.stringify(value);
 const oldId = hash("approved baseline"), nextId = hash("new collected data");
 const JOB = "wtarg:collector:global";
+const mailBindings = { WTARG_GMAIL_SENDER: "sender@example.test", WTARG_ALERT_RECIPIENT: "alerts@example.test",
+    WTARG_GMAIL_CLIENT_ID: "client", WTARG_GMAIL_CLIENT_SECRET: "secret", WTARG_GMAIL_REFRESH_TOKEN: "refresh" };
 const playerOperation = key => ({ table: "wtarg_players", key: { player_key: key }, before: null,
     after: { player_key: key, display_name: key, name_key: key, presentation_name: "", country: "ARG", dob: null,
         profile_json: "{}", updated_at: "2026-11-14T12:00:00Z" } });
@@ -281,6 +283,7 @@ test("private routes authenticate before reading bodies and reject browser crede
 
 test("the private ITF audit accepts native batches without a lease and stores retries once", async t => {
     const f = await setup(t);
+    Object.assign(f.env, mailBindings);
     const record = { timestamp: new Date(now).toISOString(), source: "github", transport: "http", method: "GET",
         host: "www.world.tennis", path: "/tennis/api/TournamentApi/GetCalendar", operation: "GetCalendar",
         parameters: { page: "1" }, http_status: 429, outcome: "http_429", retry_after: "120", reason: "rate_limited" };
@@ -300,6 +303,9 @@ test("the private ITF audit accepts native batches without a lease and stores re
     const { results } = await f.db.prepare("SELECT scope,payload_json FROM wta_snapshots WHERE kind=?")
         .bind("wtarg:itf_native_request_attempts").all();
     assert.deepEqual(results, [{ scope: "123:1:0", payload_json: json([record]) }]);
+    const alerts = await f.call("update-email");
+    assert.deepEqual(alerts.data.events.map(event => [event.action, event.operation, event.status]),
+        [["itf-request-blocked", "calendar", 429]]);
 });
 
 test("Order of Play accepts only authenticated changes and serves the saved catalogue", async t => {
@@ -329,6 +335,53 @@ test("scheduled claims adopt a legacy queue and enforce a two-hour provider-star
     assert.equal((await f.call("finish", { ...lease, state: "failed" }, now + 130000)).status, 200);
     assert.equal((await f.claim(now + 2 * 60 * 60 * 1000 - 1)).jobId, null);
     assert.notEqual((await f.claim(now + 2 * 60 * 60 * 1000)).jobId, lease.jobId);
+});
+
+test("the Worker alerts once for an expired heartbeat and once for a missed full cycle after recovery", async t => {
+    const f = await setup(t);
+    Object.assign(f.env, mailBindings);
+    const lease = await f.claim();
+    const check = async time => {
+        await scheduledCollectorAlerts(f.env, time);
+        const { results } = await f.db.prepare("SELECT payload_json FROM wta_snapshots WHERE kind='wtarg:update_email_pending' " +
+            "ORDER BY fetched_at").all();
+        return results.map(row => JSON.parse(row.payload_json).body);
+    };
+    const heartbeat = await f.call("heartbeat", { ...lease, state: "collecting", progress: "Checking draws" }, now + 60000);
+    assert.equal(heartbeat.status, 200, json(heartbeat.data));
+    assert.equal(heartbeat.data.leaseUntil, lease.leaseUntil + 60000);
+    assert.deepEqual(await check(lease.leaseUntil), []);
+    assert.match((await check(heartbeat.data.leaseUntil))[0], /stopped responding/);
+    assert.equal((await check(heartbeat.data.leaseUntil + 60000)).length, 1);
+    const drawJob = (await f.call("claim", { itfOnly: true }, now + 300000)).data;
+    assert.equal((await f.call("finish", { ...drawJob, state: "unchanged" }, now + 310000)).status, 200);
+    const overdue = lease.nextCollectionAt + 3600000;
+    assert.equal((await check(overdue - 1)).length, 1);
+    await f.save("wtarg:admin_lock", "global", {});
+    assert.equal((await check(overdue)).length, 1);
+    await f.db.prepare("DELETE FROM wta_snapshots WHERE kind='wtarg:admin_lock'").run();
+    assert.match((await check(overdue))[1], /No full collection started/);
+    assert.equal((await check(overdue + 60000)).length, 2);
+});
+
+test("a detailed report covers a failed collector and a missing report triggers a Cloudflare alert", async t => {
+    const f = await setup(t);
+    Object.assign(f.env, mailBindings);
+    const lease = await f.claim();
+    await f.call("finish", { ...lease, state: "failed" });
+    const report = { id: "github-123-1", subject: "WTARG Cloudflare Data Update - owner/repo - Run #123",
+        body: "A request failed.", collectorJobId: lease.jobId };
+    assert.equal((await f.call("update-email", report)).status, 202);
+    await scheduledCollectorAlerts(f.env, now + 600000);
+    const alerts = () => f.db.prepare("SELECT scope FROM wta_snapshots WHERE kind='wtarg:update_email_pending'").all();
+    assert.deepEqual((await alerts()).results, [{ scope: report.id }]);
+    const later = lease.nextCollectionAt;
+    const next = await f.claim(later);
+    await f.call("finish", { ...next, state: "partial" }, later);
+    await scheduledCollectorAlerts(f.env, later + 599999);
+    assert.equal((await alerts()).results.length, 1);
+    await scheduledCollectorAlerts(f.env, later + 600000);
+    assert.equal((await alerts()).results.length, 2);
 });
 
 test("Tournament Strength shadow scores keep the native collector active", async t => {

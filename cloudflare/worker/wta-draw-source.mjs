@@ -2,7 +2,7 @@ import { decodeHTML } from "entities";
 import { addDays, slug } from "./entry-utils.mjs";
 import { deferTournamentScan, tournamentScanDeferred } from "./tournament-scan.mjs";
 import { payloadBytes, requireWtargStorage, storageCharge } from "./wtarg-storage.mjs";
-import { drawAlert, drawLabels, drawScoreAlerts, sourceEmail } from "./update-email.mjs";
+import { drawAlert, drawLabels, drawPlayerAlerts, drawScoreAlerts, sourceEmail } from "./update-email.mjs";
 
 const TYPES = { LS: "MDS", RS: "QS", LD: "MDD" };
 const KIND = "wtarg:wta_bracket";
@@ -270,6 +270,9 @@ export async function scheduledWtaDrawSource(env, { now = Date.now(), fetcher = 
     const payload = JSON.stringify({ ...initial, draws: saved.draws, complete,
         saved_at: refreshed ? fetchedAt : saved.saved_at, first_seen_at,
         ...(Object.keys(failures).length && { refresh_failures: failures }) });
+    if (refreshed && payload !== row) {
+        alerts.push(...await drawPlayerAlerts(env, "wta", key, saved, initial.name));
+    }
     const email = sourceEmail(env, `wta-${now}-draw-${id}-${year}`, "WTARG WTA draws", alerts, now,
         "EXISTS(SELECT 1 FROM wta_snapshots WHERE kind=? AND scope=? AND fetched_at=? AND payload_json=?)",
         [KIND, key, fetchedAt, payload]);

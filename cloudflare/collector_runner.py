@@ -551,6 +551,8 @@ def omit_worker_alerts(report: dict, events: list[dict], data_dir: Path) -> None
     from calendar_changes import _normalized_calendar_field
     from generate_run_report import load_json, normalize_name
 
+    report["reported_draw_ids"] = {(event["source"], event["id"]) for event in events
+                                   if event["action"] == "draw-player-id"}
     entries = {event["key"] for event in events if event["action"] == "entry"}
     report["new_entry_lists"] = [row for row in report["new_entry_lists"] if row["tournament_key"] not in entries]
     withdrawals = {(event["key"], normalize_name(event["player"]), event["date"])
@@ -613,7 +615,7 @@ def draw_review(work: Path, aliases: dict) -> tuple[list, str | None]:
     return players, None
 
 
-def draw_alias_lines(aliases: dict) -> list[str]:
+def draw_alias_lines(aliases: dict, reported_ids=()) -> list[str]:
     missing, unlinked = aliases["missing_aliases"], aliases["unlinked"]
     lines = ["", "## Draw player aliases",
              f"- Checked {aliases['checked']} player IDs, added {aliases['added']} aliases "
@@ -621,6 +623,8 @@ def draw_alias_lines(aliases: dict) -> list[str]:
              f"- {len(missing)} players still need an alias. "
              f"{len(unlinked)} aliases still need a cross-provider ID."]
     for item in missing:
+        if (item["source"], item["id"]) in reported_ids:
+            continue
         name, identifier = item["name"] or "Name missing", item["id"] or "ID missing"
         lines.append(f"- {name} ({item['source'].upper()} {identifier}, {item['draw']})")
     lines.extend(f"- Draw alias check incomplete for {error}" for error in aliases["unavailable"])
@@ -688,7 +692,9 @@ def omit_worker_draw_failures(report: dict, events: list[dict], state: dict) -> 
         report["unreported_issues"] = unreported
 
 
-def collector_alerts(work: Path, client: CollectorClient | None, state: dict) -> tuple[dict, bool]:
+def collector_alerts(
+    work: Path, client: CollectorClient | None, state: dict, *, check_draw_ids=False,
+) -> tuple[dict, bool]:
     from generate_run_report import compute_report
 
     before = {row["name"]: row["sha256"] for row in fingerprints(work / "before")}
@@ -699,7 +705,8 @@ def collector_alerts(work: Path, client: CollectorClient | None, state: dict) ->
                   "draws_store_cache.json", "wta_rankings_20_29.csv")
     events = []
     draw_issues = any(issue.get("component") in {"itf-loader", "wta-draws"} for issue in state.get("issues", []))
-    if client and (draw_issues or any(before.get(name) != after.get(name) for name in live_files)):
+    if client and (draw_issues or check_draw_ids
+                   or any(before.get(name) != after.get(name) for name in live_files)):
         # Older Workers and transient read failures fall back to the full report.
         with suppress(CollectorError):
             events = client.call("GET", "/update-email").get("events") or []
@@ -709,6 +716,12 @@ def collector_alerts(work: Path, client: CollectorClient | None, state: dict) ->
         omit_worker_alerts(alerts, events, work / "data")
         omit_worker_draw_failures(alerts, events, state)
     return alerts, before != after
+
+
+def players_to_notify(players: list, reported_ids) -> list:
+    # A new match suggestion still needs review even when the draw email already named the player.
+    return [player for player in players if player.get("candidate_ids")
+            or (player["source"], player["id"]) not in reported_ids]
 
 
 def prepare_publication_emails(summary: dict, client: CollectorClient | None, request: dict,
@@ -721,13 +734,19 @@ def prepare_publication_emails(summary: dict, client: CollectorClient | None, re
     work = Path(summary["work_dir"])
     aliases = summary.get("draw_aliases") or {}
     try:
-        alerts, changed = collector_alerts(work, client, summary["run_status"])
+        alerts, changed = collector_alerts(
+            work, client, summary["run_status"],
+            check_draw_ids=bool(aliases.get("unlinked") or aliases.get("missing_aliases")),
+        )
+        reported_ids = alerts.get("reported_draw_ids", ())
         if aliases.get("unlinked"):
-            alerts["new_draw_players"], alerts["draw_review_url"] = draw_review(work, aliases)
+            alerts["draw_review_players"], alerts["draw_review_url"] = draw_review(work, aliases)
+            alerts["new_draw_players"] = players_to_notify(alerts["draw_review_players"], reported_ids)
         if claim.get("identityEmailSupported") is True:
             lines = identity_alert_lines(alerts)
-            if aliases and (lines or aliases["added"] or aliases["linked"] or aliases["missing_aliases"]):
-                lines.extend(draw_alias_lines(aliases))
+            if aliases and (lines or aliases["added"] or aliases["linked"]
+                            or players_to_notify(aliases["missing_aliases"], reported_ids)):
+                lines.extend(draw_alias_lines(aliases, reported_ids))
             if lines:
                 request["identityEmail"] = "\n".join(lines).strip()
         if claim.get("wtnEmailSupported") is True:
@@ -764,23 +783,27 @@ def write_private_report(summary: dict, client: CollectorClient | None = None,
     queued = summary.get("identity_email_queued")
     new_draw_players = []
     review_url = None
+    reported_ids = ()
     if unlinked := aliases.get("unlinked"):
         from cloudflare.draw_aliases import REVIEW_FILE, write_draw_review
 
         if prepared:
-            new_draw_players = prepared[0].get("new_draw_players", [])
+            new_draw_players = prepared[0].get("draw_review_players", [])
             review_url = prepared[0].get("draw_review_url")
         elif work and (summary.get("published") or summary.get("unchanged")):
             new_draw_players, review_url = draw_review(work, aliases)
         EMAIL.parent.mkdir(parents=True, exist_ok=True)
         write_draw_review(EMAIL.with_name(REVIEW_FILE), unlinked, new_draw_players)
-        if new_draw_players and not queued:
-            summary["notification_needed"] = True
     if work and (work / "before").is_dir() and (work / "data").is_dir():
         try:
             from generate_run_report import render_email_markdown
 
-            alerts, changed = prepared or collector_alerts(work, client, state)
+            alerts, changed = prepared or collector_alerts(work, client, state,
+                                                        check_draw_ids=bool(unlinked or aliases.get("missing_aliases")))
+            reported_ids = alerts.get("reported_draw_ids", ())
+            new_draw_players = players_to_notify(new_draw_players, reported_ids)
+            if new_draw_players and not queued:
+                summary["notification_needed"] = True
             # Keep the original result and issues in the private artifact and retry plan.
             remaining = alerts.get("unreported_issues", state.get("issues") or [])
             if summary.get("wtn_email_queued"):
@@ -841,7 +864,7 @@ def write_private_report(summary: dict, client: CollectorClient | None = None,
                      "remain in private recovery.")
     lines.extend(write_budget_lines(summary))
     if aliases and not queued:
-        lines.extend(draw_alias_lines(aliases))
+        lines.extend(draw_alias_lines(aliases, reported_ids))
     EMAIL.parent.mkdir(parents=True, exist_ok=True)
     EMAIL.write_text("\n".join(lines) + "\n", encoding="utf-8")
     _atomic_json(SUMMARY, summary)

@@ -146,7 +146,7 @@ test("public draws include tournaments with no ARG singles players and rankings 
     const played = { matchId: 900, MatchTypeCode: "S", playStatusCode: "PC", teams: [
         { isWinner: false, players: [{ playerId: 800, nationality: "ARG", givenName: "Ana", familyName: "Dos" }],
             scores: [{ score: 6, losingScore: 4 }] },
-        { isWinner: true, players: [{ playerId: 801, nationality: "ITA", givenName: "Bea", familyName: "Uno" }],
+        { isWinner: true, players: [{ playerId: 800001, nationality: "ITA", givenName: "Bea", familyName: "Uno" }],
             scores: [{ score: 7 }] },
     ] };
     const fetcher = async url => {
@@ -172,7 +172,10 @@ test("public draws include tournaments with no ARG singles players and rankings 
     }
     assert.deepEqual((await indexRows()).results, original);
     const alerts = (await recentSourceAlerts(db)).events;
-    assert.deepEqual(alerts.map(row => row.action), ["draw", "match", "draw", "match"]);
+    assert.deepEqual(alerts.filter(row => row.action !== "draw-player-id").map(row => row.action),
+        ["draw", "match", "draw", "match"]);
+    const ids = alerts.filter(row => row.action === "draw-player-id");
+    assert.deepEqual(ids.map(row => [row.source, row.id]), [["itf", "800001"]]);
     assert.deepEqual(alerts.filter(row => row.action === "match").map(row => row.key),
         ["itf|100:2026:900", "itf|100:2026:901"]);
     const schedule = await worker.fetch(new Request("https://relay.example/wtarg/v1/itf-schedule",
@@ -198,7 +201,7 @@ test("public draws include tournaments with no ARG singles players and rankings 
     const itf = await call("itf/w-itf-arg-2026-100/MDS");
     assert.equal(itf.headers.get("Access-Control-Allow-Origin"), "https://wtarg.com");
     const bracket = (await itf.json()).snapshot;
-    assert.deepEqual(bracket?.matches, [{ round: 1, slot: 0, winner: "801", loser: "800", score: "76(4)" }]);
+    assert.deepEqual(bracket?.matches, [{ round: 1, slot: 0, winner: "800001", loser: "800", score: "76(4)" }]);
     assert.deepEqual(bracket.draw.players.map(player => [player.pos, player.name]), [[1, "DOS, Ana"], [2, "UNO, Bea"]]);
     const frenchDraw = (await (await call("itf/w-itf-fra-2026-200/MDS")).json()).snapshot;
     assert.deepEqual(frenchDraw.draw.players.map(player => player.country), ["ITA", "ITA"]);
