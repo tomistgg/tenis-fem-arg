@@ -1,4 +1,5 @@
 import { payloadBytes, requireWtargStorage, storageCharge } from "./wtarg-storage.mjs";
+import { sourceEmail } from "./update-email.mjs";
 
 const ORIGIN = "https://api.itf-production.sports-data.stadion.io/custom/";
 const KIND = "wtarg:bjkc_results";
@@ -80,6 +81,25 @@ export function parseBjkcTie(data, event, year) {
         venueCountry: text(tie.venue?.country?.ISOcode, 3), matches: matches.sort((a, b) => a.order - b.order || a.id.localeCompare(b.id)) };
 }
 
+async function newSinglesResults(db, year, additions) {
+    if (!additions.length) return [];
+    // A season can already have results in the accepted CSV before the first live snapshot.
+    const { results } = await db.prepare(`SELECT json_extract(payload_json,'$.tournamentId') AS tournament,
+        json_extract(payload_json,'$.matchId') AS id FROM wtarg_matches
+        WHERE source='bjkc' AND discipline='S' AND played_on>=? AND played_on<?`)
+        .bind(`${year}-01-01`, `${Number(year) + 1}-01-01`).all();
+    const known = new Set(results.map(row => `${row.tournament}:${row.id}`.toLowerCase()));
+    return additions.filter(({ tie, match }) => !known.has(`${tie.key}:${match.id}`.toLowerCase()))
+        .map(({ tie, match }) => {
+            const won = match.result === "W";
+            const arg = match.players[0].name, opponent = match.opponents[0].name;
+            const score = won ? match.score : match.score.replace(/(\d+)-(\d+)/g, "$2-$1");
+            const result = [won ? arg : opponent, "def.", won ? opponent : arg, score, match.status].filter(Boolean).join(" ");
+            return { action: "bjkc-result", key: tie.key, year, match_id: match.id,
+                text: `Argentina vs ${tie.opponent || tie.country} (${match.date || tie.date}) — ${result}` };
+        });
+}
+
 async function requestJson(fetcher, path) {
     const response = await fetcher(new URL(path, ORIGIN), { headers: { Accept: "application/json" },
         redirect: "error", signal: AbortSignal.timeout(15000) });
@@ -105,7 +125,8 @@ export async function scheduledBjkcSource(env, { now = Date.now(), fetcher = fet
         .bind(JOB, now + 45000, token, now, now, today).first();
     if (!lease) return;
     const year = today.slice(0, 4), previous = lease.job_json && JSON.parse(lease.job_json);
-    let job = previous?.day === today ? previous : null, error = null, published = null, finished = false;
+    let job = previous?.day === today ? previous : null, error = null, finished = false;
+    const statements = [];
     try {
         if (!job) {
             const series = await requestJson(fetcher, `wcotDrawsModeled/bjkc/${year}`);
@@ -119,18 +140,32 @@ export async function scheduledBjkcSource(env, { now = Date.now(), fetcher = fet
             const saved = await db.prepare("SELECT payload_json FROM wta_snapshots WHERE kind=? AND scope=?")
                 .bind(KIND, year).first("payload_json");
             const ties = new Map((saved ? JSON.parse(saved) : []).map(tie => [tie.id, tie]));
+            const additions = [];
             for (const tie of job.ties) if (tie.matches.length) {
                 const matches = new Map((ties.get(tie.id)?.matches || []).map(match => [match.id, match]));
-                for (const match of tie.matches) matches.set(match.id, match);
+                for (const match of tie.matches) {
+                    if (!matches.has(match.id) && match.players.length === 1 && match.opponents.length === 1) {
+                        additions.push({ tie, match });
+                    }
+                    matches.set(match.id, match);
+                }
                 ties.set(tie.id, { ...tie, matches: [...matches.values()].sort((a, b) => a.order - b.order || a.id.localeCompare(b.id)) });
             }
             const payload = JSON.stringify([...ties.values()]);
             if (ties.size && payload !== saved) {
-                await requireWtargStorage(db, env, storageCharge(Math.max(0, payloadBytes(payload) - payloadBytes(saved || ""))));
-                published = db.prepare(`INSERT INTO wta_snapshots(kind,scope,payload_json,fetched_at)
-                    SELECT ?,?,?,? WHERE EXISTS(SELECT 1 FROM wta_refresh_state WHERE kind=? AND scope='global' AND lease_token=?)
+                const growth = storageCharge(Math.max(0, payloadBytes(payload) - payloadBytes(saved || "")));
+                const capacity = await requireWtargStorage(db, env, growth);
+                const guard = "EXISTS(SELECT 1 FROM wta_refresh_state WHERE kind=? AND scope='global' AND lease_token=?)";
+                const events = await newSinglesResults(db, year, additions);
+                const email = sourceEmail(env, `bjkc-${now}-results`, "WTARG Billie Jean King Cup results",
+                    events, now, guard, [JOB, token]);
+                statements.push(db.prepare(`INSERT INTO wta_snapshots(kind,scope,payload_json,fetched_at)
+                    SELECT ?,?,?,? WHERE ${guard}
                     ON CONFLICT(kind,scope) DO UPDATE SET payload_json=excluded.payload_json,fetched_at=excluded.fetched_at`)
-                    .bind(KIND, year, payload, iso(now), JOB, token);
+                    .bind(KIND, year, payload, iso(now), JOB, token));
+                if (email && capacity.projectedBytes + storageCharge(email.bytes) <= capacity.limitBytes) {
+                    statements.push(email.statement);
+                }
             }
             finished = true;
         }
@@ -140,7 +175,7 @@ export async function scheduledBjkcSource(env, { now = Date.now(), fetcher = fet
     const finish = db.prepare(`UPDATE wta_refresh_state SET job_json=?,last_success_at=coalesce(?,last_success_at),
         error=?,next_refresh_at=?,lease_token=NULL,lease_until=0 WHERE kind=? AND scope='global' AND lease_token=?`)
         .bind(finished || !job ? null : JSON.stringify(job), finished ? today : null, error, error ? now + 2 * HOUR : 0, JOB, token);
-    await db.batch(published ? [published, finish] : [finish]);
+    await db.batch([...statements, finish]);
 }
 
 export async function bjkcSourceResponse(env, headers) {

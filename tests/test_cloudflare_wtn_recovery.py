@@ -286,6 +286,30 @@ def test_workflow_carries_pending_after_runner_kill_and_does_not_mask_failed_rec
     assert "The WTN recovery step failed" in (private / "cloudflare-latest.json").read_text(encoding="utf-8")
 
 
+@pytest.mark.parametrize("status,notification_needed,expected", [
+    ("degraded", False, False), ("degraded", True, True), ("degraded", None, True), ("failed", False, True),
+])
+def test_workflow_respects_confirmed_alerts_but_always_reports_failed_runs(
+    tmp_path, monkeypatch, status, notification_needed, expected,
+):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("GITHUB_OUTPUT", str(tmp_path / "output"))
+    monkeypatch.setenv("GITHUB_RUN_ID", "999")
+    monkeypatch.setenv("RECOVERY_OUTCOME", "success")
+    monkeypatch.setenv("COLLECTION_OUTCOME", "success")
+    state = tmp_path / ".run_state"
+    state.mkdir()
+    (state / "cloudflare-recovery.json").write_text(
+        json.dumps({"schemaVersion": 1, "pending_wtn_observations": {}}), encoding="utf-8",
+    )
+    summary = {"status": status, "finished_at": "2026-11-14T12:00:00Z", "published": status == "degraded"}
+    if notification_needed is not None:
+        summary["notification_needed"] = notification_needed
+    (state / "cloudflare-latest.json").write_text(json.dumps(summary), encoding="utf-8")
+    exec(compile(outcome_script(), "collector outcome", "exec"), {})
+    assert f"notification_needed={str(expected).lower()}\n" in (tmp_path / "output").read_text(encoding="utf-8")
+
+
 def test_website_only_report_does_not_supersede_the_wtn_checkpoint(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("GITHUB_OUTPUT", str(tmp_path / "output"))

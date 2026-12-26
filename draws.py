@@ -1327,7 +1327,6 @@ def fetch_itf_tournament_draws(
     """
     draws = {}
     blocked_responses = []
-    blocked_response_keys = set()
     cached_draws = cached_draws or {}
     # Keep week probing conservative.
     # Regular events should normally live at week=0, while multi-week circuits
@@ -1362,18 +1361,6 @@ def fetch_itf_tournament_draws(
                     if candidate is _ITF_DRAW_BLOCKED:
                         blocked = True
                         raw = None
-                        blocked_key = (dtype_code, str(week_number))
-                        if blocked_key not in blocked_response_keys:
-                            blocked_response_keys.add(blocked_key)
-                            blocked_responses.append(
-                                {
-                                    "endpoint": "itf",
-                                    "tournament_id": str(tournament_id),
-                                    "tournament_name": tournament_name,
-                                    "code": dtype_code,
-                                    "week_number": str(week_number),
-                                }
-                            )
                     else:
                         blocked = False
                         raw = candidate
@@ -1382,6 +1369,16 @@ def fetch_itf_tournament_draws(
                     if not blocked:
                         break
                     time.sleep(_ITF_DRAWSHEET_BLOCK_COOLDOWN_SECONDS)
+                if blocked:
+                    blocked_responses.append(
+                        {
+                            "endpoint": "itf",
+                            "tournament_id": str(tournament_id),
+                            "tournament_name": tournament_name,
+                            "code": dtype_code,
+                            "week_number": str(week_number),
+                        }
+                    )
                 if not (raw and raw.get("koGroups")):
                     raw = get_cached_drawsheet(
                         tournament_id,

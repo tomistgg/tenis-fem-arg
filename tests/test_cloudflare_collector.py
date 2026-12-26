@@ -1137,6 +1137,60 @@ def test_collector_omits_only_itf_changes_already_queued_by_worker(tmp_path, mon
     assert "Monastir" in runner.EMAIL.read_text(encoding="utf-8")
 
 
+def test_worker_draw_failure_suppresses_only_the_matching_collector_warning(tmp_path, monkeypatch):
+    before, after = tmp_path / "before", tmp_path / "data"
+    before.mkdir()
+    after.mkdir()
+    monkeypatch.setattr(runner, "EMAIL", tmp_path / "email.md")
+    monkeypatch.setattr(runner, "SUMMARY", tmp_path / "summary.json")
+    key = "w-itf-arg-2026-100"
+    block = {"endpoint": "itf", "tournament_id": "100", "tournament_name": "W15 Example",
+             "code": "QS", "week_number": "0"}
+    (after / "itf_blocked_responses.json").write_text(json.dumps([block]), encoding="utf-8")
+    issue = {"component": "itf-loader", "operation": "fetch drawsheet", "severity": "degraded",
+             "message": "drawsheet blocked after throttled retry with no cached fallback",
+             "context": {"tournament_id": "100", "classification": "Q", "week_number": 0}}
+    summary = {"status": "degraded", "published": True, "finished_at": STAMP, "work_dir": str(tmp_path),
+               "notification_needed": True, "run_status": {
+                   "status": "degraded", "started_at": "2026-11-14T02:00:00Z", "finished_at": STAMP,
+                   "issues": [issue],
+               }}
+    alert = {"action": "itf-draw-failure", "key": key, "tournament_id": "100", "type": "QS", "week_number": 0,
+             "observed_at": "2026-11-14T01:40:00Z", "blocked": True}
+    client = Mock()
+    client.call.return_value = {"events": [alert]}
+    runner.write_private_report(summary, client)
+    assert not summary["notification_needed"]
+    assert summary["status"] == "degraded"
+    assert summary["run_status"]["issues"] == [issue]
+    assert runner.EMAIL.read_text(encoding="utf-8").rstrip().endswith("None detected.")
+
+    other = {**issue, "component": "wta-draws", "operation": "fetch published draw", "message": "WTA unavailable"}
+    summary["run_status"]["issues"].append(other)
+    (after / "itf_blocked_responses.json").write_text(json.dumps([block, {**block, "week_number": "2"}]),
+                                                       encoding="utf-8")
+    (after / "draw_fetch_errors.json").write_text(json.dumps([
+        {"key": key, "name": "W15 Example", "startDate": "2026-11-09", "drawTypes": ["MDS", "QS"],
+         "reason": "MD and QS are empty"},
+    ]), encoding="utf-8")
+    runner.write_private_report(summary, client)
+    body = runner.EMAIL.read_text(encoding="utf-8")
+    assert summary["notification_needed"]
+    assert "WTA unavailable" in body
+    assert "weeks: 2" in body
+    assert "MD is empty" in body
+    assert "MD and QS are empty" not in body
+    assert issue["message"] not in body
+
+    for changed in ({"observed_at": "2026-11-13T23:59:00Z"}, {"type": "MDS"}, {"blocked": False}):
+        client.call.return_value = {"events": [{**alert, **changed}]}
+        runner.write_private_report(summary, client)
+        assert issue["message"] in runner.EMAIL.read_text(encoding="utf-8")
+    client.call.side_effect = CollectorError("unavailable")
+    runner.write_private_report(summary, client)
+    assert issue["message"] in runner.EMAIL.read_text(encoding="utf-8")
+
+
 def test_ranking_only_report_checks_worker_confirmation_and_keeps_fallback(tmp_path, monkeypatch):
     before, after = tmp_path / "before", tmp_path / "data"
     before.mkdir()
@@ -1259,6 +1313,32 @@ def test_worker_results_and_draws_keep_only_unreported_changes_and_identity_diag
     assert "New Player def. Bea Uno" in body
     assert "Ana Dos def. Bea Uno" not in body
     assert "Ana Dos (itf_id 800123)" in body
+
+
+def test_bjkc_only_update_checks_the_worker_receipt_by_tournament_season_and_match(tmp_path):
+    before, after = tmp_path / "before", tmp_path / "data"
+    before.mkdir()
+    after.mkdir()
+    (after / "player_aliases_wta_itf.json").write_text("[]", encoding="utf-8")
+    header = "matchId,date,tournamentId,winnerName,loserName,result\n"
+    filename = "bjkc_matches_arg.csv"
+    (before / filename).write_text(header, encoding="utf-8")
+    (after / filename).write_text(header + "a,2026-11-22,W-FC-ARG-JPN,Ana,Bea,6-4\n", encoding="utf-8")
+    client = Mock()
+    event = {"action": "bjkc-result", "key": "W-FC-ARG-JPN", "year": "2026", "match_id": "a"}
+    client.call.return_value = {"events": [event]}
+    report, changed = runner.collector_alerts(tmp_path, client, {})
+    assert changed
+    client.call.assert_called_once_with("GET", "/update-email")
+    assert not report["added_matches"]
+
+    for different in ({"key": "W-FC-ARG-FRA"}, {"year": "2025"}, {"match_id": "b"}):
+        client.call.return_value = {"events": [{**event, **different}]}
+        report, _ = runner.collector_alerts(tmp_path, client, {})
+        assert report["added_matches"][filename]["count"] == 1
+    client.call.side_effect = CollectorError("unavailable")
+    report, _ = runner.collector_alerts(tmp_path, client, {})
+    assert report["added_matches"][filename]["count"] == 1
 
 
 def test_new_draw_player_triggers_email_once_and_stays_in_review(tmp_path, monkeypatch):

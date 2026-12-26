@@ -253,7 +253,9 @@ jobs:
               summary.update(status="failed", notification_needed=True,
                              error=error)
               summary_path.write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
-          needed = summary.get("notification_needed") is True or summary["status"] in {"degraded", "partial", "failed"}
+          # A degraded run may already have a confirmed Cloudflare draw alert.
+          needed = summary.get("notification_needed", summary["status"] == "degraded")
+          needed = needed or summary["status"] in {"partial", "failed"}
           if not report_path.exists():
               report_path.parent.mkdir(parents=True, exist_ok=True)
               report_path.write_text(

@@ -86,6 +86,9 @@ py-modules = [
     "wta_calendar_cache",
 ]
 
+[tool.setuptools.package-data]
+cloudflare = ["calendar-names.json"]
+
 [tool.pytest.ini_options]
 addopts = "-ra --strict-config --strict-markers"
 testpaths = ["tests"]

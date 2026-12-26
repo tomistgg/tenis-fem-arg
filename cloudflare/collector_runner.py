@@ -627,15 +627,73 @@ def draw_alias_lines(aliases: dict) -> list[str]:
     return lines
 
 
+def omit_worker_draw_failures(report: dict, events: list[dict], state: dict) -> None:
+    """Only match alerts that could account for this run's one-hour drawsheet fallback."""
+    from generate_run_report import _format_itf_empty_draw_status
+
+    if not state.get("started_at") or not state.get("finished_at"):
+        return
+    start = parse_utc_timestamp(state["started_at"]) - timedelta(hours=1)
+    end = parse_utc_timestamp(state["finished_at"])
+    failures = [
+        event for event in events
+        if event["action"] == "itf-draw-failure" and any(
+            start <= parse_utc_timestamp(stamp) <= end
+            for stamp in (event["observed_at"], event.get("last_failure_at")) if stamp
+        )
+    ]
+    if not failures:
+        return
+    confirmed = {
+        (str(event["tournament_id"]), event["type"], str(event["week_number"])): event for event in failures
+    }
+
+    def match(row, code):
+        draw = {"M": "MDS", "Q": "QS"}.get(code, code)
+        return confirmed.get((str(row.get("tournament_id")), draw, str(row.get("week_number", 0))))
+
+    report["blocked_itf_responses"] = [
+        row for row in report["blocked_itf_responses"]
+        if row.get("endpoint") not in {"itf", "drawsheet"} or not (match(row, row.get("code")) or {}).get("blocked")
+    ]
+    # The website's empty-draw diagnostic groups the requested types under the tournament key.
+    reported = {(event["key"], event["type"]) for event in failures if event["week_number"] == 0}
+    remaining = []
+    for row in report["failed_draw_fetches"]:
+        types = row.get("drawTypes") or []
+        missing = [kind for kind in types if (row.get("key"), kind) not in reported]
+        if missing == types:
+            remaining.append(row)
+        elif missing:
+            remaining.append({**row, "drawTypes": missing, "reason": _format_itf_empty_draw_status(missing)})
+    report["failed_draw_fetches"] = remaining
+
+    def reported_issue(issue):
+        if issue.get("component") != "itf-loader" or issue.get("operation") not in {
+            "fetch drawsheet", "fetch drawsheet via HTTP",
+        }:
+            return False
+        context = issue.get("context") or {}
+        event = match(context, context.get("classification"))
+        return event is not None and ("block" not in issue.get("message", "").lower() or event["blocked"])
+
+    issues = state.get("issues") or []
+    unreported = [issue for issue in issues if not reported_issue(issue)]
+    if len(unreported) < len(issues):
+        report["unreported_issues"] = unreported
+
+
 def collector_alerts(work: Path, client: CollectorClient | None, state: dict) -> tuple[dict, bool]:
     from generate_run_report import compute_report
 
     before = {row["name"]: row["sha256"] for row in fingerprints(work / "before")}
     after = {row["name"]: row["sha256"] for row in fingerprints(work / "data")}
     live_files = ("calendar_snapshot.json", "entry_lists_cache.json", "draws_snapshot.json",
-                  "wta_ranking_refresh_status.json", "wta_matches_arg.csv", "itf_matches_arg.csv")
+                  "wta_ranking_refresh_status.json", "wta_matches_arg.csv", "itf_matches_arg.csv",
+                  "bjkc_matches_arg.csv", "draw_fetch_errors.json", "itf_blocked_responses.json")
     events = []
-    if client and any(before.get(name) != after.get(name) for name in live_files):
+    draw_issues = any(issue.get("component") == "itf-loader" for issue in state.get("issues", []))
+    if client and (draw_issues or any(before.get(name) != after.get(name) for name in live_files)):
         # Older Workers and transient read failures fall back to the full report.
         with suppress(CollectorError):
             events = client.call("GET", "/update-email").get("events") or []
@@ -643,6 +701,7 @@ def collector_alerts(work: Path, client: CollectorClient | None, state: dict) ->
                             today=run_madrid_date(state), worker_events=events)
     if events:
         omit_worker_alerts(alerts, events, work / "data")
+        omit_worker_draw_failures(alerts, events, state)
     return alerts, before != after
 
 
@@ -708,6 +767,12 @@ def write_private_report(summary: dict, client: CollectorClient | None = None,
             from generate_run_report import render_email_markdown
 
             alerts, changed = prepared or collector_alerts(work, client, state)
+            # Keep the original result and issues in the private artifact and retry plan.
+            if "unreported_issues" in alerts and summary.get("published") and state["status"] == "degraded":
+                state["issues"] = alerts["unreported_issues"]
+                if not state["issues"] and not summary.get("cleanup_warning"):
+                    state["status"] = "success"
+                    summary["notification_needed"] = False
             if summary.get("published") and os.environ.get("WTARG_POINTS_ENABLED") == "1":
                 if not summary.get("points_email_queued"):
                     for key in ("points_audits", "points_commitment_notices", "points_warnings"):
@@ -732,7 +797,7 @@ def write_private_report(summary: dict, client: CollectorClient | None = None,
                 alerts["draw_review_url"] = review_url
             report = render_email_markdown(alerts, update_result=update_result)
             full_report = True
-            if changed and not report.rstrip().endswith("None detected."):
+            if (changed or "unreported_issues" in alerts) and not report.rstrip().endswith("None detected."):
                 summary["notification_needed"] = True
         except Exception:
             summary["report_warning"] = "The detailed private report could not be completed; run issues are retained."

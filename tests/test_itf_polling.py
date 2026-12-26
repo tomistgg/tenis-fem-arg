@@ -2102,6 +2102,21 @@ def test_website_draw_fetch_uses_direct_get_without_touching_browser(monkeypatch
     assert meta == {"blocked_responses": []}
 
 
+def test_website_draw_alert_only_reports_blocks_that_survive_the_retry(monkeypatch):
+    payload = {"koGroups": [{"rounds": []}]}
+    responses = iter([draws._ITF_DRAW_BLOCKED, payload, draws._ITF_DRAW_BLOCKED, draws._ITF_DRAW_BLOCKED])
+    monkeypatch.setattr(draws, "cloudflare_drawsheet", lambda *args: (None, True))
+    monkeypatch.setattr(draws, "get_cached_drawsheet", lambda *args, **kwargs: None)
+    monkeypatch.setattr(draws, "_fetch_itf_drawsheet", lambda *args: next(responses))
+    monkeypatch.setattr(draws, "save_drawsheet", lambda *args: None)
+    monkeypatch.setattr(draws, "_parse_itf_draw", lambda data: {"players": ["Player"]})
+    monkeypatch.setattr(draws.time, "sleep", lambda seconds: None)
+
+    result, meta = draws.fetch_itf_tournament_draws(100, tournament_name="W15 Example", return_meta=True)
+    assert list(result) == ["MDS"]
+    assert [row["code"] for row in meta["blocked_responses"]] == ["QS"]
+
+
 def test_website_drawsheet_direct_get_uses_query_parameters(monkeypatch):
     payload = {"koGroups": [{"rounds": []}]}
     captured = {}
