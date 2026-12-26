@@ -1402,8 +1402,6 @@ def test_bjkc_only_update_checks_the_worker_receipt_by_tournament_season_and_mat
 
 
 def test_new_draw_player_triggers_email_once_and_stays_in_review(tmp_path, monkeypatch):
-    import generate_run_report
-
     email = tmp_path / "email.md"
     before = tmp_path / "before"
     before.mkdir()
@@ -1418,7 +1416,6 @@ def test_new_draw_player_triggers_email_once_and_stays_in_review(tmp_path, monke
     monkeypatch.setattr(runner, "EMAIL", email)
     monkeypatch.setattr(runner, "SUMMARY", tmp_path / "summary.json")
     monkeypatch.setattr(runner, "fingerprints", lambda directory: [])
-    monkeypatch.setattr(generate_run_report, "compute_report", lambda *args, **kwargs: {})
     monkeypatch.setenv("GITHUB_REPOSITORY", "owner/repo")
     monkeypatch.setenv("GITHUB_RUN_ID", "7654")
     summary = {"status": "success", "finished_at": STAMP, "published": True, "work_dir": str(tmp_path),
@@ -1449,6 +1446,24 @@ def test_new_draw_player_triggers_email_once_and_stays_in_review(tmp_path, monke
     assert "Ana <Green>" not in email.read_text(encoding="utf-8")
     assert email.with_name("draw-player-review.html").read_text(encoding="utf-8") == review
     summary.pop("identity_email_queued")
+
+    client = Mock()
+    client.call.return_value = {"events": [{"action": "draw-player-id", "source": "itf", "id": new["id"]}]}
+    new.pop("candidate_ids")
+    summary["draw_aliases"]["added"] = 0
+    (tmp_path / "data" / registry.name).write_text(registry.read_text(encoding="utf-8"), encoding="utf-8")
+    monkeypatch.setattr(runner, "fingerprints", lambda directory: [{"name": registry.name, "sha256": "same"}])
+    request = {}
+    prepared = runner.prepare_publication_emails(summary, client, request, {"identityEmailSupported": True})
+    assert "identityEmail" not in request
+    runner.write_private_report(summary, client, prepared)
+    assert not summary["notification_needed"]
+    assert "## New players to review" not in email.read_text(encoding="utf-8")
+    assert "800000002" in email.with_name("draw-player-review.html").read_text(encoding="utf-8")
+    client.call.return_value = {"events": [{"action": "draw-player-id", "source": "wta", "id": new["id"]}]}
+    runner.write_private_report(summary, client)
+    assert summary["notification_needed"]
+    assert "## New players to review" in email.read_text(encoding="utf-8")
 
     new_row = {"player_key": "itf:800000002", "display_name": "Ana Green", "itf_id": new["id"]}
     registry.write_text(json.dumps([old_row, new_row]), encoding="utf-8")

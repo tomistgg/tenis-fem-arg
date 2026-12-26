@@ -231,7 +231,8 @@ test("only a complete calendar becomes visible and a blocked page preserves acce
         { headers: { Authorization: `Bearer ${token}` } }), env);
     assert.equal((await alerts("invalid")).status, 401);
     const pending = await (await alerts(env.WTARG_COLLECTOR_TOKEN)).json();
-    assert.deepEqual(pending.events.map(row => row.action), ["changed", "cancelled", "added"]);
+    assert.deepEqual(pending.events.map(row => row.action), ["itf-request-blocked", "changed", "cancelled", "added"]);
+    assert.equal(pending.events[0].operation, "calendar");
     const messages = [];
     const deliver = now => sendPendingUpdateEmail(env, { now: Date.parse(now), fetcher: async (url, options) => {
         if (url.endsWith("/token")) return Response.json({ access_token: "access" });
@@ -240,11 +241,13 @@ test("only a complete calendar becomes visible and a blocked page preserves acce
         return Response.json({ id: "gmail-accepted" });
     } });
     assert.equal(await deliver("2026-11-08T18:16:00Z"), true);
-    assert.match(messages[0], /W15 Monastir \(2027-03-01\) — added/);
+    assert.match(messages[0], /ITF blocked the calendar request/);
+    assert.equal(await deliver("2026-11-08T18:17:00Z"), true);
+    assert.match(messages[1], /W15 Monastir \(2027-03-01\) — added/);
     assert.deepEqual(await (await alerts(env.WTARG_COLLECTOR_TOKEN)).json(), pending);
     await advance("2026-11-09T06:00:00Z", async () => calendar(updated));
     assert.equal(await deliver("2026-11-09T06:01:00Z"), undefined);
-    assert.equal(messages.length, 1);
+    assert.equal(messages.length, 2);
 });
 
 test("ITF calendar emails flag newly long names after removing categories, notes and sequence numbers", async t => {
@@ -453,6 +456,9 @@ test("acceptance lists warm up once, then use Madrid slots and the Wednesday wit
     await advance("2026-11-09T05:00:00Z", async () => new Response(null, { status: 429 }));
     await advance("2026-11-09T05:01:00Z", () => assert.fail("An HTTP 429 gets no browser retry"));
     assert.equal(browserCalls, 1);
+    const blocks = (await recentSourceAlerts(db)).events.filter(event => event.action === "itf-request-blocked");
+    assert.deepEqual(blocks.map(event => [event.operation, event.status]), [["entry list", 429]]);
+    assert.match(blocks[0].text, /w-itf-arg-2026-004/);
 });
 
 test("ITF withdrawals before the cutoff alert once by player ID and stay out of public history", async t => {
@@ -775,6 +781,9 @@ test("the official WTA draw page supplies new qualifying and main brackets witho
 
     // A replacement calendar can introduce a tournament during the same polling slot.
     await saveCalendar([tournament], now);
+    await db.prepare("INSERT INTO wtarg_players(player_key,display_name,name_key,updated_at) VALUES('a','A. Dos','a',?)")
+        .bind(new Date(now).toISOString()).run();
+    await db.prepare("INSERT INTO wtarg_player_ids(source,source_id,player_key,is_primary) VALUES('wta','1','a',1)").run();
     const post = await refresh();
     assert.equal(post.status, 204, await post.text());
     const menu = await (await mf.dispatchFetch("https://relay.example/wtarg/v1/wta-draws")).json();
@@ -782,7 +791,11 @@ test("the official WTA draw page supplies new qualifying and main brackets witho
     assert.deepEqual(menu.snapshot.tournaments[0].first_seen_at,
         { MDS: new Date(now).toISOString(), QS: new Date(now).toISOString() });
     const alerts = (await recentSourceAlerts(db)).events;
-    assert.deepEqual(alerts.map(event => event.type), ["MDS", "QS"]);
+    assert.deepEqual(alerts.filter(event => event.action === "draw").map(event => event.type), ["MDS", "QS"]);
+    const ids = alerts.filter(event => event.action === "draw-player-id");
+    assert.deepEqual(ids.map(event => [event.source, event.id, event.type]), [
+        ["wta", "2", "MDS"], ["wta", "3", "QS"], ["wta", "4", "QS"],
+    ]);
     const result = await (await mf.dispatchFetch("https://relay.example/wtarg/v1/draw-results/wta/10/2026/QS")).json();
     assert.equal(result.snapshot.draw.matches[0].score, "64");
     assert.equal(result.snapshot.draw.matches[0].winner_pos, 2);
@@ -973,6 +986,7 @@ test("the BJK Cup job waits for April or November and publishes verified ties on
 
 test("the ITF profile pilot reads singles in its Madrid slots and keeps failed attempts out of the import", async t => {
     const { db, env } = await setup(t);
+    Object.assign(env, mailBindings);
     env.WTARG_ITF_PROFILES_ENABLED = "true";
     env.WTARG_COLLECTOR_TOKEN = "test-profile-collector-secret-32-characters";
     await db.prepare("INSERT INTO wtarg_tournaments(tournament_key,source,name,updated_at) VALUES('t','itf','W15 Test','2026-11-20')").run();
@@ -1000,6 +1014,10 @@ test("the ITF profile pilot reads singles in its Madrid slots and keeps failed a
         return blocked();
     });
     await run("2026-11-21T01:31:00Z", () => assert.fail("After the Madrid pilot slots"));
+    const { events: blocks } = await recentSourceAlerts(db);
+    assert.equal(blocks.length, 1);
+    assert.equal(blocks[0].operation, "player profile");
+    assert.match(blocks[0].text, /800000003/);
     await db.prepare("INSERT INTO wtarg_source_state(source,scope,payload_json) VALUES('itf_player_details',?,?)")
         .bind("800000004", JSON.stringify({ profile: { displayName: "Saved Four", birthYear: "2001",
             playHand: "L", backHandStyle: "2H" } })).run();

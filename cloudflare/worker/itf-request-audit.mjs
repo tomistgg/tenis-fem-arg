@@ -1,4 +1,5 @@
 import { payloadBytes, requireWtargStorage, storageCharge } from "./wtarg-storage.mjs";
+import { itfBlockEmail } from "./update-email.mjs";
 
 const JOB = "itf_drawsheet_source";
 const HOUR = 60 * 60 * 1000;
@@ -82,6 +83,16 @@ export async function saveNativeItfAudit(db, env, body, now) {
         saved = inserted ?? await existing();
     }
     if (saved !== payload) throw Object.assign(new Error("The ITF audit batch differs from its stored copy."), { status: 409 });
+    const operations = new Map([["GetCalendar", "calendar"], ["GetAcceptanceList", "entry list"],
+        ["GetHeadToHeadPlayerDetails", "player profile"]]);
+    for (const [endpoint, operation] of operations) {
+        const blocked = records.find(record => record.operation === endpoint &&
+            ["http_403", "http_429", "html_blocks"].includes(record.outcome));
+        if (blocked) {
+            const { tournamentKey, playerId } = blocked.parameters;
+            await itfBlockEmail(env, operation, blocked.http_status, tournamentKey || playerId, now);
+        }
+    }
     return { count: records.length };
 }
 

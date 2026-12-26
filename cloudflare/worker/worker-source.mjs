@@ -3,7 +3,7 @@ import { getSharedRoute, sharedDataResponse, scheduledSharedRefresh } from "./sh
 import { getWtargRoute, wtargDataResponse } from "./wtarg-store.mjs";
 import { scheduledRankingStrength, STRENGTH_CRON } from "./tournament-strength-store.mjs";
 import { scheduledWtnScores } from "./wtn-scores.mjs";
-import { getWtargCollectorRoute, wtargCollectorResponse } from "./wtarg-collector.mjs";
+import { getWtargCollectorRoute, scheduledCollectorAlerts, wtargCollectorResponse } from "./wtarg-collector.mjs";
 import { scheduledItfDrawSource } from "./itf-draw-source.mjs";
 import { scheduledWtaDrawSource } from "./wta-draw-source.mjs";
 import { scheduledItfCalendarEntries } from "./itf-calendar-entries.mjs";
@@ -295,6 +295,9 @@ export default {
         }));
         ctx.waitUntil(scheduledBjkcSource(env).catch(() => {
             console.warn("The BJK Cup source could not advance its seasonal job.");
+        }));
+        ctx.waitUntil(scheduledCollectorAlerts(env).catch(() => {
+            console.warn("The collector health check could not queue an alert.");
         }));
         ctx.waitUntil(sendPendingUpdateEmail(env).catch(() => {
             console.warn("The website update email job could not advance.");
