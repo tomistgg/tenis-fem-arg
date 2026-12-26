@@ -311,6 +311,7 @@ async function claim(db, env, body, now) {
         staticHistorySupported: true,
         pointsEmailSupported: true,
         identityEmailSupported: true,
+        entryDuplicateEmailSupported: true,
         itfEntrySummariesSupported: true,
         itfDrawSourceEnabled: itfDrawSourceEnabled(env),
         itfEntriesManaged,
@@ -719,6 +720,12 @@ async function publicationEmails(env, body, now, state, available) {
         emails.push(["identityQueued", sourceEmail(env, `identities-${body.jobId}`, "WTARG player identities",
             [], now, fence, bindings, body.identityEmail.trim())]);
     }
+    if (body.entryDuplicateEmail !== undefined) {
+        const report = body.entryDuplicateEmail;
+        if (typeof report !== "string" || !report.trim()) fail("Invalid duplicate entry player email.");
+        emails.push(["entryDuplicatesQueued", sourceEmail(env, `entry-duplicates-${body.jobId}`,
+            "WTARG entry list update", [], now, fence, bindings, report.trim())]);
+    }
     for (const [flag, email] of emails) {
         if (!email || storageCharge(email.bytes) > available) continue;
         try { await reserveWrites(db, body, 1, env, now, { websiteOnly: state.websiteOnly }); }
@@ -738,8 +745,9 @@ async function finish(db, env, body, now) {
     if (body.state === "unchanged" && state.itfOnly) {
         if ((await journalState(db, body.jobId)).remaining) fail("Unpublished changes require rollback.", 409);
         const next = { ...state, phase: "complete", progress: "Saved data is current." };
-        const emails = body.identityEmail === undefined ? { statements: [], receipt: {} } :
-            await publicationEmails(env, { jobId: body.jobId, leaseToken: body.leaseToken, identityEmail: body.identityEmail },
+        const emails = body.identityEmail === undefined && body.entryDuplicateEmail === undefined ? { statements: [], receipt: {} } :
+            await publicationEmails(env, { jobId: body.jobId, leaseToken: body.leaseToken,
+                identityEmail: body.identityEmail, entryDuplicateEmail: body.entryDuplicateEmail },
                 now, state, (await wtargStorage(db, env)).availableBytes);
         const close = db.prepare("UPDATE wtarg_jobs SET status='complete',payload_json=?,error=NULL," +
             "lease_token=NULL,lease_until=0 WHERE job_key=? AND " + fence + " RETURNING status")
@@ -787,7 +795,8 @@ async function commit(db, env, body, now) {
     const receipt = parsed(await snapshot(db, "wtarg:collector_receipt", body.jobId || ""));
     if (receipt && receipt.leaseHash === await hash(body.leaseToken || "")) return { committed: true,
         releaseId: receipt.releaseId, sourceVersion: receipt.sourceVersion, outcome: receipt.outcome || "success",
-        pointsQueued: !!receipt.pointsQueued, identityQueued: !!receipt.identityQueued, alreadyCommitted: true };
+        pointsQueued: !!receipt.pointsQueued, identityQueued: !!receipt.identityQueued,
+        entryDuplicatesQueued: !!receipt.entryDuplicatesQueued, alreadyCommitted: true };
     const { state } = await activeJob(db, body, now);
     const staged = await savedStage(db, body), manifest = staged.manifest;
     try { await validateRankingWeekIndex(db, await validateRankingAssets(env, manifest, staged.sourceManifest)); }

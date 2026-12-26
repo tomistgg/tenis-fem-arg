@@ -554,7 +554,7 @@ def omit_worker_alerts(report: dict, events: list[dict], data_dir: Path) -> None
     entries = {event["key"] for event in events if event["action"] == "entry"}
     report["new_entry_lists"] = [row for row in report["new_entry_lists"] if row["tournament_key"] not in entries]
     withdrawals = {(event["key"], normalize_name(event["player"]), event["date"])
-                   for event in events if event["action"] == "withdrawal"}
+                   for event in events if event["action"] == "withdrawal" and not event.get("player_id")}
     wta_withdrawals = {(event["key"], normalize_name(event["player"]))
                        for event in events if event["action"] == "wta-withdrawal"}
     if withdrawals or wta_withdrawals:
@@ -593,6 +593,14 @@ def points_email(report: dict) -> dict:
     audits = report.get("points_audits", ())
     return {"cutoff": max((audit["cutoff"] for audit in audits), default=None),
             "body": "\n".join(points_alert_lines(report)).strip()}
+
+
+def duplicate_entry_email(state: dict) -> str:
+    """Include duplicates found only when the collector merges saved and fresh sections."""
+    return "\n".join(
+        notice["message"] for notice in state.get("notices", [])
+        if notice.get("component") == "entry-list" and notice.get("operation") == "remove duplicate players"
+    )
 
 
 def draw_review(work: Path, aliases: dict) -> tuple[list, str | None]:
@@ -730,6 +738,9 @@ def write_private_report(summary: dict, client: CollectorClient | None = None,
             summary["report_warning"] = "The detailed private report could not be completed; run issues are retained."
             summary["notification_needed"] = True
     lines = [report, ""]
+    if not summary.get("entry_duplicate_email_queued") and (duplicates := duplicate_entry_email(state)):
+        lines.extend(["## Duplicate entry players", "", duplicates, ""])
+        summary["notification_needed"] = True
     if summary.get("error"):
         lines.append("- " + summary["error"])
     if not full_report:
@@ -991,6 +1002,9 @@ def collect(*, client: CollectorClient | None = None, pipeline=run_pipeline, ass
         current = client.call("GET", "/wtarg/v1/manifest", public=True)
         if current["releaseId"] != claim.get("baseReleaseId"):
             raise CollectorError("The public release changed while this collector was running.")
+        duplicate_email = {}
+        if claim.get("entryDuplicateEmailSupported") is True and (duplicates := duplicate_entry_email(state)):
+            duplicate_email["entryDuplicateEmail"] = duplicates
         if (scoped_itf_job and state["status"] == "success"
                 and history_since == source["matchHistorySince"]
                 and result_retries == previous_result_retries
@@ -998,7 +1012,7 @@ def collect(*, client: CollectorClient | None = None, pipeline=run_pipeline, ass
             from html_generator import frontend_application_version
 
             if current.get("applicationVersion") == frontend_application_version():
-                finish = {"state": "unchanged"}
+                finish = {"state": "unchanged", **duplicate_email}
                 aliases = summary.get("draw_aliases", {})
                 if claim.get("identityEmailSupported") is True and aliases.get("missing_aliases"):
                     prepared = prepare_identity_email(summary, client, finish)
@@ -1006,6 +1020,8 @@ def collect(*, client: CollectorClient | None = None, pipeline=run_pipeline, ass
                 needs_finish = False
                 if receipt.get("identityQueued") is True:
                     summary["identity_email_queued"] = True
+                if receipt.get("entryDuplicatesQueued") is True:
+                    summary["entry_duplicate_email_queued"] = True
                 needs_draw_alias_review = not summary.get("identity_email_queued") and bool(
                     aliases.get("missing_aliases") or aliases.get("unavailable"))
                 summary.update(status="success", notification_needed=needs_draw_alias_review, unchanged=True)
@@ -1115,7 +1131,7 @@ def collect(*, client: CollectorClient | None = None, pipeline=run_pipeline, ass
         for index, part in enumerate(parts):
             heartbeat.update(f"Saving website data ({index + 1}/{len(parts)})")
             client.call("POST", "/part", part)
-        commit = {"outcome": state["status"]}
+        commit = {"outcome": state["status"], **duplicate_email}
         if points_report and claim.get("pointsEmailSupported") is True:
             commit["pointsEmail"] = points_email(points_report)
         if claim.get("identityEmailSupported") is True:
@@ -1132,7 +1148,7 @@ def collect(*, client: CollectorClient | None = None, pipeline=run_pipeline, ass
             if (not accepted or accepted["sourceVersion"] != updated_source["sourceVersion"]
                     or shown["releaseId"] != manifest["releaseId"]):
                 raise
-            if "pointsEmail" in commit or "identityEmail" in commit:
+            if "pointsEmail" in commit or "identityEmail" in commit or duplicate_email:
                 # The Worker can return the original queue receipt after a lost response.
                 with suppress(CollectorError):
                     receipt = client.call("POST", "/commit", commit)
@@ -1141,6 +1157,8 @@ def collect(*, client: CollectorClient | None = None, pipeline=run_pipeline, ass
                        match_history_since=history_since,
                        notification_needed=state["status"] == "degraded")
         summary.update(points_report)
+        if receipt.get("entryDuplicatesQueued") is True:
+            summary["entry_duplicate_email_queued"] = True
         if receipt.get("identityQueued") is True:
             summary["identity_email_queued"] = True
         elif (aliases := summary.get("draw_aliases")) and (aliases["missing_aliases"] or aliases["unavailable"]):

@@ -5,6 +5,17 @@ export const addDays = (date, days) => dateString(Date.parse(date) + days * DAY)
 export function monday(date) {
     return addDays(date, -((new Date(date).getUTCDay() + 6) % 7));
 }
+
+export async function entryPlayerNames(db, source, ids) {
+    if (!ids.length) return new Map();
+    // Older entry-list databases can still publish using provider names.
+    const aliases = await db.prepare(`SELECT i.source_id AS id, coalesce(nullif(p.presentation_name,''),p.display_name) AS name
+        FROM json_each(?) requested
+        CROSS JOIN wtarg_player_ids i ON i.source=? AND i.source_id=requested.value
+        CROSS JOIN wtarg_players p ON p.player_key=i.player_key`).bind(JSON.stringify(ids), source).all().catch(() => null);
+    return new Map(aliases?.results.map(({ id, name }) => [id, name.replace(/\s+\((?:ITF|WTA)\s+\d+\)$/i, "")]));
+}
+
 export function rankingDates(start, today, openingRank) {
     const weekend = [0, 6].includes(new Date(start).getUTCDay());
     const main = addDays(monday(start), -7 * (weekend ? 3 : 4));

@@ -396,7 +396,7 @@ def format_tournament_key_label(t_key, name):
     return tournament_name or key
 
 
-def get_arg_players(entries):
+def get_arg_players(entries, *, exclude_ids=()):
     players = set()
     for row in entries or []:
         if not isinstance(row, dict):
@@ -404,10 +404,35 @@ def get_arg_players(entries):
         country = normalize_country(row.get("country") or row.get("Country"))
         if country != "ARG":
             continue
+        if str(row.get("player_id") or "") in exclude_ids:
+            continue
         name = normalize_name(row.get("name") or row.get("player") or row.get("Player"))
         if name:
             players.add(name)
     return players
+
+
+def notified_itf_removals(before_dir, after_dir, events):
+    """Match the fetched roster interval so an older email cannot hide a second withdrawal."""
+    removals = [event for event in events if event["action"] in {"withdrawal", "itf-removal"}
+                and event.get("player_id")]
+    if not removals:
+        return {}
+    before = load_json(os.path.join(before_dir, "itf_acceptance_state.json")) or {}
+    after = load_json(os.path.join(after_dir, "itf_acceptance_state.json")) or {}
+    notified = {}
+    for event in removals:
+        key = event["key"]
+        start = before.get(key, {}).get("last_worker_fetch")
+        end = after.get(key, {}).get("last_worker_fetch")
+        try:
+            observed = parse_utc_timestamp(event["observed_at"])
+            if (start and observed <= parse_utc_timestamp(start)) or (end and observed > parse_utc_timestamp(end)):
+                continue
+        except (KeyError, ValueError):
+            continue
+        notified.setdefault(key, set()).add(str(event["player_id"]))
+    return notified
 
 
 def format_match_line(row):
@@ -529,6 +554,7 @@ def compute_report(before_dir, after_dir, *, sync_identities=True, today=None, w
 
     before_entry = load_json(os.path.join(before_dir, "entry_lists_cache.json")) or {}
     after_entry = load_json(os.path.join(after_dir, "entry_lists_cache.json")) or {}
+    notified_removals = notified_itf_removals(before_dir, after_dir, worker_events)
     history = load_json(os.path.join(after_dir, "wtn_singles_draw_history.json"))
     wtn_eligibility = None
     if history is not None:
@@ -638,7 +664,7 @@ def compute_report(before_dir, after_dir, *, sync_identities=True, today=None, w
         # If a tournament was pruned (no longer in the active week window),
         # its disappearance is not a withdrawal.
         if t_key in before_entry and t_key in after_entry:
-            old_arg = get_arg_players(old_entries)
+            old_arg = get_arg_players(old_entries, exclude_ids=notified_removals.get(t_key, ()))
             new_arg = get_arg_players(new_entries)
 
             withdrew = sorted(old_arg - new_arg)

@@ -764,7 +764,8 @@ def test_runner_publishes_only_after_bounded_deltas_checkpoint_and_parts(
                 assert options == ({"itf_only": True} if unchanged_sources else {})
             return {"jobId": self.job_id, "leaseToken": self.lease_token, "baseSourceVersion": source["sourceVersion"],
                     "baseReleaseId": self.current["releaseId"], "repairing": False,
-                    "pointsEmailSupported": retrying_points, "identityEmailSupported": changes_aliases}
+                    "pointsEmailSupported": retrying_points, "identityEmailSupported": changes_aliases,
+                    "entryDuplicateEmailSupported": not identity_only}
 
         def heartbeat(self, state, progress):
             return {}
@@ -811,11 +812,14 @@ def test_runner_publishes_only_after_bounded_deltas_checkpoint_and_parts(
                     assert "Pending verification." in body["pointsEmail"]["body"]
                 elif changes_aliases:
                     assert "added 1 aliases" in body["identityEmail"]
+                elif scheduled_job == "history":
+                    assert body["entryDuplicateEmail"] == "Duplicate players removed from W35 Santiago."
                 else:
                     assert body == {"outcome": outcome}
                 self.current = self.staged["manifest"]
                 self.committed = True
-                return {"pointsQueued": retrying_points and outcome == "success", "identityQueued": changes_aliases}
+                return {"pointsQueued": retrying_points and outcome == "success", "identityQueued": changes_aliases,
+                        "entryDuplicatesQueued": scheduled_job == "history" and outcome == "success"}
             return {}
 
     def collect_fixture(work, client, heartbeat, **options):
@@ -834,7 +838,10 @@ def test_runner_publishes_only_after_bounded_deltas_checkpoint_and_parts(
                 assert options == ({"repair_keys": repair_keys} if repair_keys is not None
                                    else {"itf_history_start": "2026-11-09"})
             (work / "data/settings.json").write_text('{"updated":true}', encoding="utf-8")
+        notices = [{"component": "entry-list", "operation": "remove duplicate players",
+                    "message": "Duplicate players removed from W35 Santiago."}] if scheduled_job == "history" else []
         return {"status": outcome, "started_at": STAMP, "finished_at": "2026-11-14T03:00:00+00:00", "issues": [],
+                "notices": notices,
                 "promotion": {"deploy_site_promoted": True}}
 
     client = Client()
@@ -873,6 +880,8 @@ def test_runner_publishes_only_after_bounded_deltas_checkpoint_and_parts(
         assert "/delta" not in paths
     if catching_up:
         assert result["match_history_recovery"] is True
+    if scheduled_job == "history":
+        assert ("Duplicate players removed" in runner.EMAIL.read_text(encoding="utf-8")) == (outcome != "success")
     if not unchanged_sources:
         assert paths.index("/preflight") < paths.index("/delta") < paths.index("/stage")
     if retrying_points:
@@ -1175,6 +1184,36 @@ def test_itf_seed_alerts_only_omit_players_already_reported_in_the_same_slot(tmp
     events[-1]["players"][1]["pos_num"] = 5
     report = compute_report(before, after, worker_events=events, sync_identities=False)
     assert not report["itf_seed_missing_rankings"]
+
+
+def test_itf_withdrawals_match_worker_ids_and_only_the_imported_roster_interval(tmp_path):
+    from generate_run_report import compute_report
+
+    before, after = tmp_path / "before", tmp_path / "after"
+    before.mkdir()
+    after.mkdir()
+    key = "w-itf-fra-2027-002"
+    players = [
+        {"player_id": "800631187", "name": "Daphne Márquez", "country": "ARG", "type": "ALT"},
+        {"player_id": "800123", "name": "Ana Dos", "country": "ARG", "type": "MAIN"},
+        {"player_id": "800456", "name": "Bea Uno", "country": "ARG", "type": "QUAL"},
+    ]
+    remaining = [{"player_id": "800999", "name": "Other Player", "country": "ITA", "type": "MAIN"}]
+    for folder, roster, fetched in ((before, players + remaining, "2026-12-25T05:30:00+00:00"),
+                                    (after, remaining, "2026-12-26T05:30:00+00:00")):
+        (folder / "entry_lists_cache.json").write_text(json.dumps({key: roster}), encoding="utf-8")
+        (folder / "itf_acceptance_state.json").write_text(
+            json.dumps({key: {"last_worker_fetch": fetched}}), encoding="utf-8")
+    events = [
+        {"action": "itf-removal", "key": key, "player_id": "800631187", "player": "Daphne Belen Marquez",
+         "observed_at": "2026-12-26T05:30:00.000Z"},
+        {"action": "itf-removal", "key": key, "player_id": "800123", "observed_at": "2026-12-25T05:30:00Z"},
+        {"action": "itf-removal", "key": key, "player_id": "800456", "observed_at": "2026-12-26T07:30:00Z"},
+    ]
+    report = compute_report(before, after, worker_events=events, sync_identities=False)
+    assert report["withdrawals"][0]["players"] == ["ANA DOS", "BEA UNO"]
+    fallback = compute_report(before, after, sync_identities=False)
+    assert fallback["withdrawals"][0]["players"] == ["ANA DOS", "BEA UNO", "DAPHNE MÁRQUEZ"]
 
 
 def test_wta_alert_filter_keeps_other_withdrawals_and_unreported_calendar_changes(tmp_path):
