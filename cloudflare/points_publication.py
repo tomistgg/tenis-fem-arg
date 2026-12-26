@@ -11,15 +11,16 @@ from cloudflare.collector_client import CollectorError
 from cloudflare.points_alert import compare_points, points_ranking_rows
 from cloudflare.points_commitments import MANDATORY, commitment_candidates, new_commitment_lists, season_500_proposals
 from cloudflare.points_matches import refresh_matches
-from cloudflare.ranking_assets import ENTRY_SPECIAL_RANKINGS, read_points_assets
+from cloudflare.ranking_assets import ENTRY_SPECIAL_HISTORY, ENTRY_SPECIAL_RANKINGS, read_points_assets
 from cloudflare.source_checkpoint import digest
+from cloudflare.special_ranking_history import special_ranking_history
 from points_archive import build_points_payload, points_identity_rows, ranking_weeks, tournament_monday
 from ranking_publication import ACCEPTED_RANKING_STATUSES, load_ranking_status, ranking_is_valid
 from runtime_paths import PROJECT_ROOT
 
 SEED_FROM = "2025-11-17"
 SEED_THROUGH = "2026-12-07"
-RECOVERY_FILES = ("points-matches.bin", "points-state.json")
+RECOVERY_FILES = ("points-matches.bin", "points-state.json", ENTRY_SPECIAL_HISTORY)
 # The WTA lists Podoroska's SR 106 at the 2026 US Open. The ITF dates her return to the Junín week.
 # https://www.wtatennis.com/news/4553891/andreescu-zheng-kenin-liutova-headline-us-open-qualifying-entries
 # https://www.itftennis.com/es/noticias-en-espa%C3%B1ol/noticias/podoroska-arrasa-en-madrid/
@@ -50,11 +51,19 @@ def entry_special_rankings(payload, weeks):
             player_days[played_day] = max(timing, player_days.get(played_day, timing))
 
     windows = defaultdict(list)
+    played_ids = set()
+    first_returns = {}
     for player_no, days in played.items():
         ids = payload["players"][player_no]["wtaIds"]
         if not ids:
             continue
+        played_ids.update(ids)
         dates = sorted(days)
+        # A player can return after a full observed absence without a pre-break match in the archive.
+        if dates[0] >= first + timedelta(weeks=26):
+            start = dates[0] - timedelta(days=dates[0].weekday())
+            for player_id in ids:
+                first_returns[player_id] = start.isoformat()
         for last, returned in zip(dates, [*dates[1:], None], strict=True):
             last_end, points_after = days[last]
             last_week = last_end - timedelta(days=last_end.weekday())
@@ -84,7 +93,8 @@ def entry_special_rankings(payload, weeks):
                 end = start + timedelta(weeks=52)
                 if start <= through <= end:
                     windows[player_id].append({"rank": rank, "from": start.isoformat(), "until": end.isoformat()})
-    return {"verifiedThrough": through.isoformat(), "players": dict(windows)}
+    return {"from": first.isoformat(), "verifiedThrough": through.isoformat(), "players": dict(windows),
+            "playedIds": sorted(played_ids), "firstReturns": first_returns}
 
 
 def _lookups(data, earliest):
@@ -190,6 +200,8 @@ def restore_points_snapshot(work: Path, reference):
     else:
         packed = assets["points-matches.bin"]
         state = json.loads(assets["points-state.json"])
+        if ENTRY_SPECIAL_HISTORY in assets:
+            (work / ENTRY_SPECIAL_HISTORY).write_bytes(assets[ENTRY_SPECIAL_HISTORY])
     database = work / "points-matches.sqlite"
     database.write_bytes(gzip.decompress(packed))
     return packed, state
@@ -284,8 +296,13 @@ def prepare_points(work: Path, client, reference, today, *, restored=None,
     if cutoff > verified and warnings:
         audits.append({"cutoff": cutoff.isoformat(), "error": "The singles archive has not yet verified this week."})
     reports = {"points_audits": audits, "points_commitment_notices": notices, "points_warnings": warnings}
+    # Keep older matches and rankings out of every scoring and commitment calculation.
+    history, history_bytes = special_ranking_history(work, payload)
+    history_weeks = ranking_weeks(data / "wta_rankings_20_29.csv", history["coverage"]["from"])
+    history_weeks.update(weeks)
     files = {
         "points-matches.bin": packed, "points-state.json": _encoded(state), "points-archive.json": _encoded(payload),
-        ENTRY_SPECIAL_RANKINGS: _encoded(entry_special_rankings(payload, weeks)),
+        ENTRY_SPECIAL_HISTORY: history_bytes,
+        ENTRY_SPECIAL_RANKINGS: _encoded(entry_special_rankings(history, history_weeks)),
     }
     return files, {key: value for key, value in reports.items() if value}

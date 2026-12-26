@@ -180,7 +180,7 @@ test("accepted ranking weeks survive rollover and update the directory without r
             const rank = page * 100 + index + 1;
             const id = rank === 1000 ? lastId : rank;
             return { ranking: rank, points: id === 1 ? points : 1, rankedAt: params.at,
-                player: { id, fullName: `Test Player ${id}`, countryCode: "ARG", dateOfBirth: "2000-01-01" } };
+                player: { id, fullName: `Test Player ${id}`, countryCode: id === 2 ? "ZZZ" : "ARG", dateOfBirth: "2000-01-01" } };
         });
         return { pageInfo: { page, numEntries: 1000 }, content };
     } });
@@ -211,7 +211,10 @@ test("accepted ranking weeks survive rollover and update the directory without r
     api.env.WTARG_COLLECTION_ENABLED = "true";
     time = Date.parse("2026-11-23T09:00:00Z");
     assert.equal((await api.finish("/data/players/refresh")).response.status, 200);
-    const alerts = (await recentSourceAlerts(db)).events;
+    const events = (await recentSourceAlerts(db)).events;
+    const flags = events.filter(row => row.action === "missing-flag");
+    assert.deepEqual(flags.map(row => [row.key, row.players]), [["ZZZ", ["Test Player 2"]]]);
+    const alerts = events.filter(row => row.action === "ranking");
     assert.deepEqual(alerts.map(row => row.key), ["2026-11-09", "2026-11-16", "2026-11-23"]);
     assert.equal(alerts[1].status, "confirmed_changed");
     assert.equal(alerts[2].status, "confirmed_frozen");
@@ -232,7 +235,8 @@ test("accepted ranking weeks survive rollover and update the directory without r
     const late = await pointsEmail(api.env, "test", { cutoff: alerts[2].key, body: "Late audit" }, deadline, "1", []);
     await late.statement.run();
     assert.equal(await deliver(deadline), true);
-    assert.deepEqual(messages, [...alerts.map(alert => alert.text + "\n"), "Late audit\n"]);
+    assert.deepEqual(messages, [alerts[0].text + "\n" + flags[0].text + "\n", alerts[1].text + "\n",
+        alerts[2].text + "\n", "Late audit\n"]);
 });
 
 test("title checkpoint and pending finals survive reloads, source failures, pruning and an old saved job", async t => {

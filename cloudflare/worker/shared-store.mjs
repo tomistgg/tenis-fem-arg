@@ -5,7 +5,7 @@ import { calendarDue, nextRankingAttempt, rankingDue } from "./wta-schedule.mjs"
 import { DEFAULT_WTARG_STORAGE_LIMIT, storageCharge, WTARG_RECOVERY_RESERVE } from "./wtarg-storage.mjs";
 import { changedHistory, LIVE_HISTORY, wtaHistoryEvents } from "./wtarg-live-history.mjs";
 import { updateWtaCalendarChanges } from "./wta-calendar-changes.mjs";
-import { calendarAlerts, matchAlerts, sourceEmail } from "./update-email.mjs";
+import { calendarAlerts, countryFlagAlerts, matchAlerts, sourceEmail } from "./update-email.mjs";
 import { RANKING_WEEK, readPublishedRankingWeek, readRankingWeek } from "./wta-ranking-weeks.mjs";
 import { addDays } from "./entry-utils.mjs";
 
@@ -220,7 +220,10 @@ function playerUpdates(previous, rankings, rankingDate, previousDate, nameIndex,
 }
 
 async function rankingAlert(env, current, saved, now, guard, bindings) {
-    if (saved?.date === current.date) return null;
+    const flags = await countryFlagAlerts(env, current.rows, saved?.rows || [], `WTA rankings for ${current.date}`);
+    if (saved?.date === current.date) {
+        return sourceEmail(env, `wta-${now}-ranking-flags`, "WTARG WTA ranking flags", flags, now, guard, bindings);
+    }
     const previousDate = addDays(current.date, -7);
     const previous = saved?.date === previousDate ? saved : await readRankingWeek(env, previousDate).catch(() => null);
     const byId = new Map((previous?.rows || []).map(row => [String(row.id), row]));
@@ -235,7 +238,7 @@ async function rankingAlert(env, current, saved, now, guard, bindings) {
         text: `WTA singles rankings accepted for ${current.date}. ${current.rows.length} players. ${comparison}` };
     // Allow one full collector interval for the matching Points Breakdown audit.
     const ready = env.WTARG_COLLECTION_ENABLED === "true" ? now + 2 * 3600000 : now;
-    return sourceEmail(env, `wta-${current.date}-ranking`, "WTARG WTA singles rankings", [event], ready, guard, bindings);
+    return sourceEmail(env, `wta-${current.date}-ranking`, "WTARG WTA singles rankings", [event, ...flags], ready, guard, bindings);
 }
 
 async function publishResult(env, route, token, result, job, now) {

@@ -2,7 +2,7 @@ import { payloadBytes, requireWtargStorage, storageCharge, wtargStorage } from "
 import { itfDrawRoster } from "./itf-draw-roster.mjs";
 import { attemptHour, attemptStatements, auditItfFetch, itfBlockReason, ITF_ATTEMPTS, ITF_LOG_RETENTION } from "./itf-request-audit.mjs";
 import { changedHistory, itfHistoryEvents } from "./wtarg-live-history.mjs";
-import { drawAlert, itfDrawFailureEmail, matchAlerts, sourceEmail } from "./update-email.mjs";
+import { drawAlert, drawScoreAlerts, itfDrawFailureEmail, matchAlerts, sourceEmail } from "./update-email.mjs";
 
 const KIND = "wtarg:itf_drawsheet";
 const FAILED = "wtarg:itf_drawsheet_failed";
@@ -368,6 +368,48 @@ async function saveDrawFailure(db, env, job, result, now) {
     await failure.run();
 }
 
+function completedMatches(data) {
+    const matches = [];
+    for (const group of data.koGroups) {
+        for (const [index, round] of group.rounds.entries()) {
+            for (const [match_num, match] of round.matches.entries()) {
+                if (match.playStatusCode !== "PC" || match.teams.length !== 2 ||
+                    (match.MatchTypeCode && match.MatchTypeCode !== "S") ||
+                    ["BYE", "WO", "RET", "DEF"].includes(match.resultStatusCode)) continue;
+                const winners = match.teams.filter(team => String(team.isWinner).toLowerCase() === "true");
+                if (winners.length !== 1) continue;
+                const [winner] = winners;
+                const loser = match.teams.find(team => team !== winner);
+                const player = winner.players?.[0];
+                if (!player || !Array.isArray(winner.scores)) continue;
+                const score = winner.scores.map((set, i) => {
+                    const other = loser.scores?.[i];
+                    const a = set?.score, b = other?.score;
+                    if (!Number.isInteger(a) || !Number.isInteger(b)) return "";
+                    if (a >= 10 || b >= 10) return `${a}-${b}`;
+                    return `${a}${b}` + (other.losingScore > 0 ? `(${other.losingScore})` : "");
+                }).join(" ").trim();
+                const initial = typeof player.givenName === "string" && player.givenName ? player.givenName[0] + "." : "";
+                const winner_name = `${initial} ${player.familyName || ""}`.trim();
+                matches.push({ round: index + 1, match_num, winner_name, score });
+            }
+        }
+    }
+    return matches;
+}
+
+async function itfScoreAlerts(db, job, data) {
+    const { key, name } = job.event;
+    const type = job.code === "M" ? "MDS" : "QS";
+    const invalid = drawScoreAlerts(key, name, type, completedMatches(data));
+    if (!invalid.length) return [];
+    // Only read the old drawsheet if there is a score to compare.
+    const saved = await db.prepare("SELECT payload_json FROM wta_snapshots WHERE kind=? AND scope=?")
+        .bind(KIND, drawKey(job)).first("payload_json");
+    const fresh = saved ? drawScoreAlerts(key, name, type, invalid, completedMatches(JSON.parse(saved))) : invalid;
+    return fresh.map(event => ({ ...event, week_number: job.week }));
+}
+
 async function collectDrawsheet(db, env, queue, fetcher, now, attempts) {
     const job = queue[0], key = drawKey(job);
     const request = [];
@@ -400,6 +442,7 @@ async function collectDrawsheet(db, env, queue, fetcher, now, attempts) {
                 fetched_at=excluded.fetched_at,expires_at=excluded.expires_at WHERE fetched_at<=excluded.fetched_at`)
                 .bind(KIND, key, payload, stamp, now + DRAW_RETENTION));
             const alerts = [];
+            if (!unchanged && job.event?.key) alerts.push(...await itfScoreAlerts(db, job, result.data));
             if (index?.alert) {
                 const seen = await db.prepare("SELECT 1 FROM wta_snapshots WHERE kind=? AND scope=? " +
                     "AND (json_array_length(payload_json,'$.players')>0 OR json_extract(payload_json,'$.complete')=1)")

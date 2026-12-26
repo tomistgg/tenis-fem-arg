@@ -115,6 +115,27 @@ test("the qualifying list requires a gap greater than ten and an eligible SR win
     assert.equal(stale.models[0].main[0].rank, "SR");
 });
 
+test("a verified singles archive covers missing players and first returns after a full absence", async () => {
+    const qualifying = [
+        { id: "1", rank: 83 }, { id: "2", rank: 170 }, { id: "3", rank: 190 },
+        { id: "4", rank: 205 }, { id: "5", rank: 210 }, { id: "6", rank: 447, entry_type: "other" },
+        { id: "7", rank: null },
+    ];
+    const model = { id: "example", label: "Example", week: "2027-01-11", main: [], qualifying,
+        complete: { qualifying: true } };
+    const job = { ...createEntryJob(Date.parse("2026-12-26T12:00:00Z")), stage: "rankings", models: [model] };
+    const evidence = { from: "2025-11-17", verifiedThrough: "2026-12-21", playedIds: ["1", "3", "4"],
+        firstReturns: { 3: "2026-07-13" }, players: {} };
+    const ranks = async specialRankings => {
+        const { models } = await run({ job, specialRankings });
+        return models[0].qualifying.map(player => player.rank);
+    };
+    assert.deepEqual(await ranks(evidence), [83, "SR", "SR", 205, 210, 447, "SR"]);
+    for (const change of [{ playedIds: undefined }, { verifiedThrough: "2026-11-30" }, { from: "2026-11-16" }]) {
+        assert.deepEqual(await ranks({ ...evidence, ...change }), qualifying.map(player => player.rank));
+    }
+});
+
 test("the Australian Open uses the two official PDFs without fetching the WTA page or replacing PDF ranks", async () => {
     const ao = { ...tournament, tournamentGroup: { id: 901, name: "AUSTRALIAN OPEN" }, year: 2027,
         startDate: "2027-01-17", level: "Grand Slam", city: "MELBOURNE" };
@@ -134,6 +155,33 @@ test("the Australian Open uses the two official PDFs without fetching the WTA pa
     assert.equal(model.qualifying[2].rank, 105);
     assert.equal(model.qualifying.at(-1).name, "Renee Alame");
     assert.equal(new Set([...model.main, ...model.qualifying].map(player => player.id)).size, 239);
+});
+
+test("the Australian Open confirms Begu's SR eligibility for the same opening ranking date", async () => {
+    const adelaide = { ...tournament, tournamentGroup: { id: 2014, name: "ADELAIDE" }, year: 2027,
+        startDate: "2027-01-11", level: "WTA 500", city: "ADELAIDE" };
+    const ao = { ...adelaide, tournamentGroup: { id: 901, name: "AUSTRALIAN OPEN" },
+        startDate: "2027-01-17", level: "Grand Slam", city: "MELBOURNE" };
+    const finals = { ...tournament, tournamentGroup: { id: 808, name: "FINALS" }, level: "Finals" };
+    const roster = `<div class="tournament-player-list__tab" data-ui-tab="Qualifying">
+        ${person(313169, "Irina-Camelia Begu-Crivoi", "ROU").replace("</article>",
+            '<span class="tournament-player-card__entry">Qualifier</span></article>')}
+        ${person(326160, "Xiyu Wang", "CHN")}</div>`;
+    const { job } = await run({ job: createEntryJob(Date.parse("2026-12-26T12:00:00Z")),
+        calendarPages: [page([finals, adelaide, ao])], html: roster });
+    const cache = { "2026-11-16": [compact(313169, 447), compact(326160, 83)],
+        "2026-12-21": [compact(313169, 455), compact(326160, 82)] };
+    const { models } = await run({ job, cache, specialRankings: { verifiedThrough: "2026-12-21", players: {} } });
+    const [wang, begu] = models[0].qualifying;
+    assert.equal(wang.rank, 83);
+    assert.deepEqual([begu.rank, begu.special_ranking, begu.current_rank, begu.seed_rank],
+        ["SR", "inferred", 447, 455]);
+    assert.equal(models[1].main.find(player => player.id === "313169").entry_rank, 82);
+
+    const differentDate = { ...models[0], dates: { ...models[0].dates, qualifying: "2026-12-07" },
+        qualifying: [wang, { id: "313169", rank: 447 }] };
+    const other = await run({ job: { ...job, stage: "rankings", ranking_dates: [], models: [differentDate, models[1]] } });
+    assert.equal(other.models[0].qualifying[1].rank, 447);
 });
 
 test("Wang's published Hobart entry rank identifies her SR despite a missing WTA rank", async () => {

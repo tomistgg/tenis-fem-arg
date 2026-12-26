@@ -445,6 +445,7 @@ test("the verified release queues one email with the matching ranking and points
         now + 7200000, "1", []);
     await pending.statement.run();
     const commit = { ...lease, pointsEmail: { cutoff: week, body: "Points Breakdown\nOne discrepancy." },
+        wtnEmail: "WTN updates deferred for 2 singles players.",
         identityEmail: "New player to review\nAna Dos, ITF 800123",
         entryDuplicateEmail: "Duplicate players removed from W35 Santiago. Agostina Landa (QUAL / ALT)." };
     await f.stage(lease);
@@ -462,16 +463,19 @@ test("the verified release queues one email with the matching ranking and points
         const { data } = await f.call("commit", commit);
         assert.equal(data.pointsQueued, true);
         assert.equal(data.identityQueued, true);
+        assert.equal(data.wtnQueued, true);
         assert.equal(data.entryDuplicatesQueued, true);
         assert.equal(!!data.alreadyCommitted, retry);
     }
     assert.equal(await deliver(now), true);
     assert.equal(await deliver(now), true);
     assert.equal(await deliver(now), true);
+    assert.equal(await deliver(now), true);
     assert.equal(await deliver(now + 7200000), undefined);
     assert.deepEqual(messages, ["Duplicate players removed from W35 Santiago. Agostina Landa (QUAL / ALT).\n",
         "New player to review\nAna Dos, ITF 800123\n",
-        "WTA rankings changed.\n\nPoints Breakdown\nOne discrepancy.\n"]);
+        "WTA rankings changed.\n\nPoints Breakdown\nOne discrepancy.\n",
+        "WTN updates deferred for 2 singles players.\n"]);
     assert.deepEqual((await f.call("update-email")).data.events, [ranking]);
 });
 
@@ -480,12 +484,20 @@ test("unchanged draw checks can report missing aliases but failed jobs cannot qu
     Object.assign(f.env, { WTARG_GMAIL_SENDER: "sender@example.test", WTARG_ALERT_RECIPIENT: "alerts@example.test",
         WTARG_GMAIL_CLIENT_ID: "client", WTARG_GMAIL_CLIENT_SECRET: "secret", WTARG_GMAIL_REFRESH_TOKEN: "refresh" });
     const failed = await f.claim();
-    await f.call("finish", { ...failed, state: "failed", identityEmail: "Discarded player" });
+    await f.call("finish", { ...failed, state: "failed", identityEmail: "Discarded player", wtnEmail: "Failed run" });
     const lease = (await f.call("claim", { itfOnly: true }, now + 1000)).data;
-    const body = { ...lease, state: "unchanged", identityEmail: "Missing alias for Ana Dos" };
-    assert.equal((await f.call("finish", body, now + 1000)).data.identityQueued, true);
-    const { results } = await f.db.prepare("SELECT payload_json FROM wta_snapshots WHERE kind='wtarg:update_email_pending'").all();
-    assert.equal(results.length, 1);
+    assert.equal(lease.wtnEmailSupported, true);
+    const body = { ...lease, state: "unchanged", identityEmail: "Missing alias for Ana Dos", wtnEmail: "WTN unavailable" };
+    const receipt = (await f.call("finish", body, now + 1000)).data;
+    assert.equal(receipt.identityQueued, true);
+    assert.equal(receipt.wtnQueued, true);
+    const next = (await f.call("claim", { itfOnly: true }, now + 2000)).data;
+    const repeat = { ...next, state: "unchanged", wtnEmail: body.wtnEmail };
+    assert.equal((await f.call("finish", repeat, now + 2000)).data.wtnQueued, true);
+    const { results } = await f.db.prepare("SELECT payload_json FROM wta_snapshots WHERE kind='wtarg:update_email_pending' ORDER BY scope").all();
+    assert.equal(results.length, 2);
+    assert.equal(JSON.parse(results[1].payload_json).subject, "WTARG singles WTN");
+    assert.equal(JSON.parse(results[1].payload_json).body, "WTN unavailable\n");
     const email = JSON.parse(results[0].payload_json);
     assert.equal(email.subject, "WTARG player identities");
     assert.equal(email.body, "Missing alias for Ana Dos\n");

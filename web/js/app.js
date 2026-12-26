@@ -2316,7 +2316,14 @@
                 ];
             }
 
-            const _itfMainPlaceholderNames = new Set(['(Available Slot)', '(Special Exempt)']);
+            const _itfMainPlaceholderNames = new Map([
+                ['(available slot)', '(Available Slot)'],
+                ['(special exempt)', '(Special Exempt)'],
+            ]);
+
+            function itfEntryPlaceholder(name) {
+                return _itfMainPlaceholderNames.get(String(name || '').toLowerCase());
+            }
 
             function entryFillITFMainPlaceholders(mainPlayers, qualPlayers) {
                 const main = (mainPlayers || []).filter(Boolean);
@@ -2326,7 +2333,7 @@
                 let qualIndex = 0;
                 let replaced = false;
                 const filled = main.map(p => {
-                    if (_itfMainPlaceholderNames.has(String(p.name || '')) && qualIndex < quals.length) {
+                    if (itfEntryPlaceholder(p.name) && qualIndex < quals.length) {
                         replaced = true;
                         return quals[qualIndex++];
                     }
@@ -2355,7 +2362,7 @@
 
             function entryDrawStrengthGM(players, key) {
                 const missingWtn = manualEntryLists.has(key) ? null : 30;
-                const wtns = (players || []).filter(p => p && !_itfMainPlaceholderNames.has(String(p.name || '')))
+                const wtns = (players || []).filter(p => p && !itfEntryPlaceholder(p.name))
                     .map(p => entryWtnToNumber(p.wtn) ?? missingWtn)
                     .filter(wtn => wtn !== null);
                 if (!wtns.length) return null;
@@ -2895,7 +2902,8 @@
                         .filter(player => player.player_id).map(player => [String(player.player_id), player]));
                     const players = model.players.map(player => {
                         const previous = saved.get(player.player_id);
-                        return { ...player, name: getDisplayNameForIdentity('itf', player.player_id, player.name),
+                        return { ...player,
+                            name: itfEntryPlaceholder(player.name) || getDisplayNameForIdentity('itf', player.player_id, player.name),
                             seed_rank: player.seed_rank ?? previous?.seed_rank,
                             seed: player.seed ?? previous?.seed,
                             wtn: previous?.wtn && previous.wtn !== '-' ? previous.wtn : player.wtn };
@@ -3030,7 +3038,9 @@
                     const displayPos = renumber ? (i + 1) : p.pos;
                     const bold = isMain ? 'font-weight:bold;' : '';
                     const flag = (p.country && p.country !== '-') ? countryFlag(p.country, false) + ' ' : '';
-                    const nameDisplay = p.name.startsWith('(') ? p.name : getDisplayName(p.name.toUpperCase());
+                    const nameDisplay = p.name.startsWith('(')
+                        ? (isITF && itfEntryPlaceholder(p.name)) || p.name
+                        : getDisplayName(p.name.toUpperCase());
                     const wtnCell = showWtn ? `<td class="entry-wtn-col">${escapeHtml(entryWtnDisplay(p))}</td>` : '';
                     const srTitle = p.special_ranking === 'inferred' ? ' title="Inferred Special Ranking"' :
                         p.special_ranking === 'official' ? ' title="Special Ranking"' : '';

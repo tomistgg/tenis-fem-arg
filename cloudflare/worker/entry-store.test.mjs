@@ -21,7 +21,7 @@ const html = qualifyingOnly => `<html><body>
 
 test("D1 persists authoritative snapshots, coordinates visitors, and keeps the previous good update", async t => {
     let requests = 0, empty = false, qualifyingOnly = false, rankingCount = 2, failPage = null;
-    let mainId = 1, qualifierId = 2;
+    let mainId = 1, qualifierId = 2, mainCountry = "ARG";
     let calendar = [tournament], failedList = null;
     let holdCalendar, enteredCalendar;
     const worker = await readFile(new URL("worker.mjs", import.meta.url), "utf8");
@@ -39,6 +39,7 @@ test("D1 persists authoritative snapshots, coordinates visitors, and keeps the p
             }
             if (url.pathname.startsWith(`/tournaments/${failedList}/`)) return new Response("Unavailable", { status: 503 });
             if (url.hostname === "www.wtatennis.com") return new Response(html(qualifyingOnly)
+                .replace("ARG", mainCountry)
                 .replace('/players/1/main-player', '/players/' + mainId + '/main-player')
                 .replace('/players/2/qualifier', '/players/' + qualifierId + '/qualifier'));
             assert.equal(url.pathname, "/tennis/players/ranked");
@@ -128,6 +129,7 @@ test("D1 persists authoritative snapshots, coordinates visitors, and keeps the p
     await t.test("entry changes are saved with the snapshot and remain after reload and unchanged refreshes", async () => {
         mainId = 3;
         qualifierId = 5;
+        mainCountry = "ZZZ";
         await db.prepare("UPDATE entry_list_state SET next_refresh_at = 0 WHERE id = 1").run();
         const result = await finish();
         assert.equal(result.response.status, 200);
@@ -315,7 +317,9 @@ test("D1 persists authoritative snapshots, coordinates visitors, and keeps the p
         await db.prepare("UPDATE entry_list_state SET next_refresh_at = 0 WHERE id = 1").run();
         assert.equal((await finish()).response.status, 200);
         const alerts = (await recentSourceAlerts(db)).events;
-        assert.deepEqual(alerts.map(event => event.player), ["Main Player", "Qualifier"]);
+        assert.deepEqual(alerts.filter(event => event.action === "wta-withdrawal").map(event => event.player),
+            ["Main Player", "Qualifier"]);
+        assert.deepEqual(alerts.filter(event => event.action === "missing-flag").map(event => event.key), ["ZZZ"]);
 
         qualifierId = mainId;
         for (const repeat of [false, true]) {

@@ -234,6 +234,8 @@ def test_saved_publication_preserves_the_coverage_retry_and_manual_refresh_is_bo
     verified = date(2026, 12, 14)
     attempt = [today.isoformat(), today.isoformat()]
     (tmp_path / "points-matches.sqlite").write_bytes(b"fixture")
+    (tmp_path / "data").mkdir()
+    (tmp_path / "data/wta_rankings_20_29.csv").write_text("week_date,id,rank,points\n", encoding="utf-8")
     state = {"from": "2025-11-17", "through": verified.isoformat(), "pending": [],
              "lists": {}, "confirmed": {}, "audited": {}, "notified": {}}
     monkeypatch.setattr(points_publication, "_lookups", lambda *args: (None, {}, {}))
@@ -273,6 +275,49 @@ def test_saved_publication_preserves_the_coverage_retry_and_manual_refresh_is_bo
     assert calls == [(verified, today)]
 
 
+def test_special_ranking_history_rolls_independently_of_the_scoring_ledger(tmp_path, monkeypatch):
+    import gzip
+
+    from cloudflare import special_ranking_history as history
+    from cloudflare.points_publication import entry_special_rankings
+    from cloudflare.ranking_assets import ENTRY_SPECIAL_HISTORY
+
+    def event(key, end):
+        return {"key": key, "end": end, "type": "WTA", "category": "WTA 250"}
+
+    old = {
+        "coverage": {"from": "2024-12-01", "verifiedThrough": "2025-11-16"},
+        "players": [{"itfIds": ["8001"], "wtaIds": []}, {"wtaIds": ["2"]}],
+        "events": [event("old", "2024-12-28"), event("last", "2025-07-20")],
+        "matches": [[0, "M", "2024-12-28", "F", 0, 1, False], [1, "M", "2025-07-20", "F", 0, 1, False]],
+    }
+    current = {
+        "coverage": {"from": "2025-11-17", "verifiedThrough": "2026-12-21"},
+        "players": [{"itfIds": ["8001"], "wtaIds": ["1"]}, {"wtaIds": ["2"]}],
+        "events": [event("return", "2026-04-26")],
+        "matches": [[0, "M", "2026-04-21", "R1", 1, 0, False]],
+    }
+    seed = tmp_path / "seed.gz"
+    seed.write_bytes(gzip.compress(json.dumps(old).encode()))
+    monkeypatch.setattr(history, "SEED", seed)
+    original = json.dumps(current)
+    merged, packed = history.special_ranking_history(tmp_path, current)
+    assert json.dumps(current) == original
+    assert merged["coverage"] == {"from": "2024-12-21", "verifiedThrough": "2026-12-21"}
+    assert len(merged["matches"]) == 3
+    summary = entry_special_rankings(merged, {"2025-07-21": {"1": (82, 833)}})
+    assert summary["players"]["1"] == [{"rank": 82, "from": "2026-04-20", "until": "2027-04-19"}]
+    (tmp_path / ENTRY_SPECIAL_HISTORY).write_bytes(packed)
+    assert history.special_ranking_history(tmp_path, current)[1] == packed
+    current["coverage"]["verifiedThrough"] = "2026-12-29"
+    rolled, _ = history.special_ranking_history(tmp_path, current)
+    assert [row["key"] for row in rolled["events"]] == ["return", "last"]
+    assert len(rolled["matches"]) == 2
+    assert history.history_start(date(2028, 2, 29)) == date(2026, 2, 28)
+    with pytest.raises(ValueError, match="coverage gap"):
+        history.merge_history(old, {**current, "coverage": {**current["coverage"], "from": "2025-12-01"}})
+
+
 def test_special_ranking_windows_use_played_matches_and_the_points_processing_week():
     from cloudflare.points_publication import entry_special_rankings
 
@@ -283,18 +328,24 @@ def test_special_ranking_windows_use_played_matches_and_the_points_processing_we
             {"type": "WTA", "category": "WTA 250", "end": "2026-02-22"},
             {"type": "WTA", "category": "WTA 250", "end": "2026-07-19"},
         ],
-        "players": [{"wtaIds": [str(i)]} for i in (1, 2, 3, 4, 319112)],
+        "players": [{"wtaIds": [str(i)]} for i in (1, 2, 3, 4, 319112, 6, 7)],
         "matches": [
             [0, "M", "2026-01-08", "R2", 0, 1, False],
             [0, "M", "2026-01-09", "R3", 3, 1, False],
             [1, "M", "2026-02-20", "R2", 1, 2, False],
             [1, "M", "2026-02-22", "F", 0, 2, True],
             [2, "M", "2026-07-13", "R1", 0, 1, False],
+            [2, "M", "2026-07-14", "R1", 5, 6, False],
+            [2, "M", "2026-07-14", "R2", 4, 6, True],
         ],
     }
     weeks = {"2026-01-12": {"1": (120, 10)}, "2026-01-19": {"1": (125, 10), "4": (50, 20)}}
 
-    assert entry_special_rankings(payload, weeks)["players"] == {
+    summary = entry_special_rankings(payload, weeks)
+    assert summary["from"] == "2025-11-17"
+    assert summary["playedIds"] == ["1", "2", "3", "4", "6", "7"]
+    assert summary["firstReturns"] == {"6": "2026-07-13", "7": "2026-07-13"}
+    assert summary["players"] == {
         "1": [{"rank": 125, "from": "2026-07-13", "until": "2027-07-12"}],
         "4": [{"rank": 50, "from": "2026-07-06", "until": None}],
         "319112": [{"rank": 106, "from": "2026-03-30", "until": "2027-03-29"}],

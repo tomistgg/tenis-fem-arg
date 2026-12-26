@@ -200,12 +200,22 @@ function applyRankings(job, date, rows) {
 function applySpecialRankings(job, evidence) {
     const through = evidence?.verifiedThrough;
     const fresh = validDate(through) && through <= job.today && through >= addDays(job.today, -14);
+    // Missing IDs only demonstrate absence when we have a verified, complete singles index.
+    const played = fresh && validDate(evidence.from) && addDays(evidence.from, 26 * 7) <= through &&
+        Array.isArray(evidence.playedIds) && evidence.playedIds.length ? new Set(evidence.playedIds) : null;
+    // The Australian Open PDFs can confirm an SR even when the player's absence
+    // began before the rolling match archive. They do not confirm its use elsewhere.
+    const open = job.models.find(model => model.wta_id === "901" && model.sources && model.entry_rank_date);
+    const openingSR = new Set(open ? [...open.main, ...open.qualifying]
+        .filter(player => player.special_ranking === "official").map(player => player.id) : []);
     const currentRank = player => player.current_rank ?? player.rank;
     for (const model of job.models) {
         if (model.retained || model.sources) continue;
         for (const side of ["main", "qualifying"]) {
             const list = model[side];
-            const canInfer = fresh && model.complete?.[side] && (side !== "main" || !model.main_retained);
+            const sameDeadline = open && model.year === open.year && model.week < open.week &&
+                model.dates?.[side] === open.entry_rank_date;
+            const canInfer = model.complete?.[side] && (side !== "main" || !model.main_retained);
             const publishedHobartMain = model.wta_id === "1050" && model.year === 2027 && side === "main";
             model[side] = list.map((player, index) => {
                 const rank = currentRank(player);
@@ -218,12 +228,17 @@ function applySpecialRankings(job, evidence) {
                     return { ...player, current_rank: rank, rank: "SR", special_ranking: "inferred" };
                 }
                 const above = index ? currentRank(list[index - 1]) : null;
-                if (!canInfer || player.entry_type || !Number.isInteger(rank) || !Number.isInteger(above) ||
-                    rank - above <= 10) return player;
-                const windows = evidence.players?.[player.id];
-                const eligible = Array.isArray(windows) && windows.some(window => Number.isInteger(window?.rank) &&
+                if (!canInfer || player.entry_type || !Number.isInteger(above)) return player;
+                // A verified, unranked player below ranked entries also has a gap.
+                if (rank !== null && (!Number.isInteger(rank) || rank - above <= 10)) return player;
+                const windows = fresh && evidence.players?.[player.id];
+                const returned = played && evidence.firstReturns?.[player.id];
+                const absent = played && (!played.has(player.id) ||
+                    (validDate(returned) && returned <= model.week && model.week <= addDays(returned, 52 * 7)));
+                const inWindow = Array.isArray(windows) && windows.some(window => Number.isInteger(window?.rank) &&
                     window.rank >= 1 && window.rank <= 750 && validDate(window.from) && window.from <= model.week &&
                     (window.until === null || validDate(window.until) && model.week <= window.until));
+                const eligible = absent || (sameDeadline && openingSR.has(player.id)) || inWindow;
                 return eligible ? { ...player, current_rank: rank, rank: "SR", special_ranking: "inferred" } : player;
             });
         }

@@ -1,6 +1,6 @@
 import { createEntryJob, advanceEntryJob } from "./entry-collector.mjs";
 import { previousEntryModels, withEntryHistory, withLegacyHistory, wtaEntryAlerts } from "./entry-history.mjs";
-import { entryDuplicateAlert, sourceEmail } from "./update-email.mjs";
+import { countryFlagAlerts, entryDuplicateAlert, sourceEmail } from "./update-email.mjs";
 import { addDays, entryPlayerNames } from "./entry-utils.mjs";
 import { createSharedIO } from "./shared-io.mjs";
 import { rankingEntrySpecialRankings } from "./wtarg-ranking-assets.mjs";
@@ -208,8 +208,11 @@ async function advanceStoredRefresh(env) {
             const snapshot = { schema_version: 1, fetched_at: result.job.started_at,
                 saved_at: new Date(completedAt).toISOString(), window_start: result.job.window_start,
                 window_end: result.job.window_end, models };
+            const players = lists => lists.flatMap(model => [...model.main, ...model.qualifying]);
+            const missingFlags = await countryFlagAlerts(env, players(models), players(previousEntryModels(previous)),
+                "WTA entry lists");
             const email = sourceEmail(env, `wta-${completedAt}-entries`, "WTARG WTA entry list update",
-                [...wtaEntryAlerts(models, previous), ...duplicates], completedAt,
+                [...wtaEntryAlerts(models, previous), ...duplicates, ...missingFlags], completedAt,
                 "EXISTS(SELECT 1 FROM entry_list_state WHERE id=1 AND lease_token=?)", [token]);
             await saveEntrySnapshot(db, snapshot, token, email);
             await db.prepare("DELETE FROM entry_ranking_cache WHERE expires_at <= ?").bind(completedAt).run().catch(() => {});

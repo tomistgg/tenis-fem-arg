@@ -637,7 +637,7 @@ def omit_worker_draw_failures(report: dict, events: list[dict], state: dict) -> 
     end = parse_utc_timestamp(state["finished_at"])
     failures = [
         event for event in events
-        if event["action"] == "itf-draw-failure" and any(
+        if event["action"] in {"itf-draw-failure", "wta-draw-failure"} and any(
             start <= parse_utc_timestamp(stamp) <= end
             for stamp in (event["observed_at"], event.get("last_failure_at")) if stamp
         )
@@ -646,7 +646,9 @@ def omit_worker_draw_failures(report: dict, events: list[dict], state: dict) -> 
         return
     confirmed = {
         (str(event["tournament_id"]), event["type"], str(event["week_number"])): event for event in failures
+        if event["action"] == "itf-draw-failure"
     }
+    wta = {(event["key"], event["type"]) for event in failures if event["action"] == "wta-draw-failure"}
 
     def match(row, code):
         draw = {"M": "MDS", "Q": "QS"}.get(code, code)
@@ -657,7 +659,7 @@ def omit_worker_draw_failures(report: dict, events: list[dict], state: dict) -> 
         if row.get("endpoint") not in {"itf", "drawsheet"} or not (match(row, row.get("code")) or {}).get("blocked")
     ]
     # The website's empty-draw diagnostic groups the requested types under the tournament key.
-    reported = {(event["key"], event["type"]) for event in failures if event["week_number"] == 0}
+    reported = wta | {(event["key"], event["type"]) for event in failures if event.get("week_number") == 0}
     remaining = []
     for row in report["failed_draw_fetches"]:
         types = row.get("drawTypes") or []
@@ -669,11 +671,14 @@ def omit_worker_draw_failures(report: dict, events: list[dict], state: dict) -> 
     report["failed_draw_fetches"] = remaining
 
     def reported_issue(issue):
+        context = issue.get("context") or {}
+        if issue.get("component") == "wta-draws" and issue.get("operation") == "fetch published draw":
+            types = context.get("draw_types") or []
+            return bool(types) and all((context.get("tournament_key"), kind) in wta for kind in types)
         if issue.get("component") != "itf-loader" or issue.get("operation") not in {
             "fetch drawsheet", "fetch drawsheet via HTTP",
         }:
             return False
-        context = issue.get("context") or {}
         event = match(context, context.get("classification"))
         return event is not None and ("block" not in issue.get("message", "").lower() or event["blocked"])
 
@@ -690,9 +695,10 @@ def collector_alerts(work: Path, client: CollectorClient | None, state: dict) ->
     after = {row["name"]: row["sha256"] for row in fingerprints(work / "data")}
     live_files = ("calendar_snapshot.json", "entry_lists_cache.json", "draws_snapshot.json",
                   "wta_ranking_refresh_status.json", "wta_matches_arg.csv", "itf_matches_arg.csv",
-                  "bjkc_matches_arg.csv", "draw_fetch_errors.json", "itf_blocked_responses.json")
+                  "bjkc_matches_arg.csv", "draw_fetch_errors.json", "itf_blocked_responses.json",
+                  "draws_store_cache.json", "wta_rankings_20_29.csv")
     events = []
-    draw_issues = any(issue.get("component") == "itf-loader" for issue in state.get("issues", []))
+    draw_issues = any(issue.get("component") in {"itf-loader", "wta-draws"} for issue in state.get("issues", []))
     if client and (draw_issues or any(before.get(name) != after.get(name) for name in live_files)):
         # Older Workers and transient read failures fall back to the full report.
         with suppress(CollectorError):
@@ -705,21 +711,29 @@ def collector_alerts(work: Path, client: CollectorClient | None, state: dict) ->
     return alerts, before != after
 
 
-def prepare_identity_email(summary: dict, client: CollectorClient | None, request: dict) -> tuple[dict, bool] | None:
+def prepare_publication_emails(summary: dict, client: CollectorClient | None, request: dict,
+                               claim: dict) -> tuple[dict, bool] | None:
     """Reuse the same snapshot comparison in the private report after publication."""
-    from generate_run_report import identity_alert_lines
+    from generate_run_report import identity_alert_lines, singles_wtn_alert_lines
 
+    if not (claim.get("identityEmailSupported") or claim.get("wtnEmailSupported")):
+        return None
     work = Path(summary["work_dir"])
     aliases = summary.get("draw_aliases") or {}
     try:
         alerts, changed = collector_alerts(work, client, summary["run_status"])
         if aliases.get("unlinked"):
             alerts["new_draw_players"], alerts["draw_review_url"] = draw_review(work, aliases)
-        lines = identity_alert_lines(alerts)
-        if aliases and (lines or aliases["added"] or aliases["linked"] or aliases["missing_aliases"]):
-            lines.extend(draw_alias_lines(aliases))
-        if lines:
-            request["identityEmail"] = "\n".join(lines).strip()
+        if claim.get("identityEmailSupported") is True:
+            lines = identity_alert_lines(alerts)
+            if aliases and (lines or aliases["added"] or aliases["linked"] or aliases["missing_aliases"]):
+                lines.extend(draw_alias_lines(aliases))
+            if lines:
+                request["identityEmail"] = "\n".join(lines).strip()
+        if claim.get("wtnEmailSupported") is True:
+            lines = singles_wtn_alert_lines({**alerts, "run_status": summary["run_status"]})
+            if lines:
+                request["wtnEmail"] = "\n".join(lines).strip()
         return alerts, changed
     except Exception:
         # Report preparation must not prevent a verified release.
@@ -768,9 +782,17 @@ def write_private_report(summary: dict, client: CollectorClient | None = None,
 
             alerts, changed = prepared or collector_alerts(work, client, state)
             # Keep the original result and issues in the private artifact and retry plan.
-            if "unreported_issues" in alerts and summary.get("published") and state["status"] == "degraded":
-                state["issues"] = alerts["unreported_issues"]
-                if not state["issues"] and not summary.get("cleanup_warning"):
+            remaining = alerts.get("unreported_issues", state.get("issues") or [])
+            if summary.get("wtn_email_queued"):
+                alerts["wtn_email_queued"] = True
+                remaining = [
+                    issue for issue in remaining
+                    if not (issue.get("component") in {"itf-wtn", "main-draw-wtn"}
+                            and issue.get("severity") == "degraded" and (issue.get("context") or {}).get("players"))
+                ]
+            if remaining != (state.get("issues") or []) and summary.get("published") and state["status"] == "degraded":
+                state["issues"] = remaining
+                if not remaining and not summary.get("cleanup_warning") and not summary.get("pending_wtn_observations"):
                     state["status"] = "success"
                     summary["notification_needed"] = False
             if summary.get("published") and os.environ.get("WTARG_POINTS_ENABLED") == "1":
@@ -797,7 +819,8 @@ def write_private_report(summary: dict, client: CollectorClient | None = None,
                 alerts["draw_review_url"] = review_url
             report = render_email_markdown(alerts, update_result=update_result)
             full_report = True
-            if (changed or "unreported_issues" in alerts) and not report.rstrip().endswith("None detected."):
+            needs_report = changed or "unreported_issues" in alerts or summary.get("wtn_email_needed")
+            if needs_report and not report.rstrip().endswith("None detected."):
                 summary["notification_needed"] = True
         except Exception:
             summary["report_warning"] = "The detailed private report could not be completed; run issues are retained."
@@ -809,7 +832,8 @@ def write_private_report(summary: dict, client: CollectorClient | None = None,
     if summary.get("error"):
         lines.append("- " + summary["error"])
     if not full_report:
-        lines.extend(wtn_alert_lines(state))
+        if not summary.get("wtn_email_queued"):
+            lines.extend(wtn_alert_lines(state))
         if not queued:
             lines.extend(new_draw_player_lines(new_draw_players, review_url))
     if summary.get("pending_wtn_observations"):
@@ -1079,14 +1103,18 @@ def collect(*, client: CollectorClient | None = None, pipeline=run_pipeline, ass
             if current.get("applicationVersion") == frontend_application_version():
                 finish = {"state": "unchanged", **duplicate_email}
                 aliases = summary.get("draw_aliases", {})
-                if claim.get("identityEmailSupported") is True and aliases.get("missing_aliases"):
-                    prepared = prepare_identity_email(summary, client, finish)
+                if aliases.get("missing_aliases") or claim.get("wtnEmailSupported") is True:
+                    prepared = prepare_publication_emails(summary, client, finish, claim)
                 receipt = client.call("POST", "/finish", finish)
                 needs_finish = False
                 if receipt.get("identityQueued") is True:
                     summary["identity_email_queued"] = True
                 if receipt.get("entryDuplicatesQueued") is True:
                     summary["entry_duplicate_email_queued"] = True
+                if receipt.get("wtnQueued") is True:
+                    summary["wtn_email_queued"] = True
+                elif "wtnEmail" in finish:
+                    summary["wtn_email_needed"] = True
                 needs_draw_alias_review = not summary.get("identity_email_queued") and bool(
                     aliases.get("missing_aliases") or aliases.get("unavailable"))
                 summary.update(status="success", notification_needed=needs_draw_alias_review, unchanged=True)
@@ -1199,8 +1227,7 @@ def collect(*, client: CollectorClient | None = None, pipeline=run_pipeline, ass
         commit = {"outcome": state["status"], **duplicate_email}
         if points_report and claim.get("pointsEmailSupported") is True:
             commit["pointsEmail"] = points_email(points_report)
-        if claim.get("identityEmailSupported") is True:
-            prepared = prepare_identity_email(summary, client, commit)
+        prepared = prepare_publication_emails(summary, client, commit, claim)
         heartbeat.check()
         verify_source_head(revision, client.origin)
         phase = "commit the release"
@@ -1213,7 +1240,7 @@ def collect(*, client: CollectorClient | None = None, pipeline=run_pipeline, ass
             if (not accepted or accepted["sourceVersion"] != updated_source["sourceVersion"]
                     or shown["releaseId"] != manifest["releaseId"]):
                 raise
-            if "pointsEmail" in commit or "identityEmail" in commit or duplicate_email:
+            if "pointsEmail" in commit or "identityEmail" in commit or "wtnEmail" in commit or duplicate_email:
                 # The Worker can return the original queue receipt after a lost response.
                 with suppress(CollectorError):
                     receipt = client.call("POST", "/commit", commit)
@@ -1224,6 +1251,10 @@ def collect(*, client: CollectorClient | None = None, pipeline=run_pipeline, ass
         summary.update(points_report)
         if receipt.get("entryDuplicatesQueued") is True:
             summary["entry_duplicate_email_queued"] = True
+        if receipt.get("wtnQueued") is True:
+            summary["wtn_email_queued"] = True
+        elif "wtnEmail" in commit:
+            summary["wtn_email_needed"] = True
         if receipt.get("identityQueued") is True:
             summary["identity_email_queued"] = True
         elif (aliases := summary.get("draw_aliases")) and (aliases["missing_aliases"] or aliases["unavailable"]):

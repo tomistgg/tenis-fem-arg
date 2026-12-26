@@ -148,7 +148,7 @@ export async function rankingEntrySpecialRankings(env) {
     const path = "entry-special-rankings.json";
     const descriptor = parse(manifest)?.points?.[path];
     if (!checksum(descriptor?.sha256) || !Number.isInteger(descriptor.bytes) ||
-        descriptor.bytes <= 0 || descriptor.bytes > 65536) return null;
+        descriptor.bytes <= 0 || descriptor.bytes > 262144) return null;
     const raw = await assetBytes(env, reference, "/" + path, descriptor.bytes);
     return raw.length === descriptor.bytes && await hash(raw) === descriptor.sha256 ? parse(raw) : null;
 }

@@ -1,7 +1,7 @@
 import { addDays, entryPlayerNames, monday } from "./entry-utils.mjs";
 import { ITF_LIVE_CALENDAR as CALENDAR, reserveItf } from "./itf-draw-source.mjs";
 import { strengthNameKey } from "./tournament-strength.mjs";
-import { calendarAlerts, entryDuplicateAlert, itfUpdateEmail } from "./update-email.mjs";
+import { calendarAlerts, countryFlagAlerts, entryDuplicateAlert, itfUpdateEmail } from "./update-email.mjs";
 import { payloadBytes, requireWtargStorage, storageCharge } from "./wtarg-storage.mjs";
 import { activePlayerAlias, projectSeeds, readRankingWeek, readSeedingWeek, wtaIdsForItfPlayers } from "./wta-ranking-weeks.mjs";
 
@@ -473,6 +473,7 @@ async function advanceEntries(db, fetcher, job, slot, now, env, attempts) {
         const events = await entryAlerts(db, previous, accepted, earlyDates, now);
         const duplicate = await entryDuplicateAlert(env, "itf", previous, accepted, duplicates);
         if (duplicate) events.push(duplicate);
+        events.push(...await countryFlagAlerts(env, accepted.players, previous?.players || [], accepted.name));
         if (week) {
             const ids = await wtaIdsForItfPlayers(db, accepted.players.map(player => player.player_id)).catch(() => null);
             if (ids) {

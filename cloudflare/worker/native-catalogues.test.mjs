@@ -505,6 +505,23 @@ test("entry lists collected in the same three-minute window share one queued ema
     assert.match(body, /W35 Other/);
 });
 
+test("ITF lists report new players with unknown flags once across tournaments and refreshes", async t => {
+    const { env, db } = await setup(t);
+    Object.assign(env, mailBindings);
+    const advance = (when, fetcher) => scheduledItfCalendarEntries(env, { now: Date.parse(when), fetcher });
+    const items = [event, { ...event, tournamentKey: "W-ITF-ARG-2026-005", tournamentName: "W35 Other" }];
+    const roster = () => Response.json([{ playerTypeDesc: "Women's", entryClassifications: [
+        { entryClassificationCode: "MDA", entries: ["ZZZ", "GRC", "AHO", "GLP", "-", "ARG"].map((code, i) =>
+            entry(String(i + 1), player(800 + i, "Dos", code))) },
+    ] }]);
+    await advance("2026-11-07T18:00:00Z", async () => calendar(items));
+    for (const time of ["05:00", "05:01", "07:00", "07:01"]) {
+        await advance(`2026-11-08T${time}:00Z`, roster);
+    }
+    const flags = (await recentSourceAlerts(db)).events.filter(event => event.action === "missing-flag");
+    assert.deepEqual(flags.map(({ key, players }) => [key, players]), [["ZZZ", ["Ana Dos"]]]);
+});
+
 test("ITF duplicate alerts share the entry email and follow the player across refreshes", async t => {
     const { env, db } = await setup(t);
     Object.assign(env, mailBindings);
@@ -783,6 +800,61 @@ test("the official WTA draw page supplies new qualifying and main brackets witho
     // Use a separate hostname so this read bypasses the cached roster from the first request.
     const resized = await (await mf.dispatchFetch("https://fixture.example/wtarg/v1/wta-schedule")).json();
     assert.equal(resized.snapshot.rosters.find(draw => draw.type === 'MDS').draw_size, 2);
+});
+
+test("WTA draw failures require a retry, preserve a good draw and reset after recovery", async t => {
+    const bundle = await build({ bundle: true, format: "esm", platform: "browser", write: false,
+        stdin: { resolveDir: import.meta.dirname, contents: `
+            import { scheduledWtaDrawSource } from './wta-draw-source.mjs';
+            export default { async fetch(request, env) {
+                const now = Number(request.headers.get("time"));
+                const status = Number(request.headers.get("status"));
+                await scheduledWtaDrawSource(env, { now, fetcher: async () => new Response(request.body, {
+                    status, headers: { "Content-Type": "text/html" },
+                }) });
+                return new Response(null, {status:204});
+            } };
+        ` } });
+    const { mf, db } = await setup(t, bundle.outputFiles[0].text, {
+        bindings: { ...mailBindings, WTARG_WTA_DRAW_SOURCE_ENABLED: "true" },
+    });
+    const source = `<div data-widget="tournament-draw/draw-controller" data-event-id="10" data-event-year="2026">
+        ${draw("LS", team(1, "A. Dos", 4, true) + team(2, "B. Uno", 2))}
+        ${draw("RS", team(3, "C. Tres", 4) + team(4, "D. Cuatro", 6, true))}</div>`;
+    let time = Date.parse("2026-11-08T12:00:00Z");
+    await db.prepare("INSERT INTO wta_snapshots VALUES('calendar_source','global',?,?,NULL)")
+        .bind(JSON.stringify({ items: [tournament] }), new Date(time).toISOString()).run();
+    const refresh = async (status, body = "") => {
+        const response = await mf.dispatchFetch("https://relay.example/", {
+            method: "POST", headers: { time: String(time), status: String(status) }, body,
+        });
+        assert.equal(response.status, 204, await response.text());
+        time += 1800000;
+    };
+    const events = async action => (await recentSourceAlerts(db)).events.filter(event => event.action === action);
+    await refresh(503);
+    await refresh(503);
+    assert.deepEqual(await events("wta-draw-failure"), []);
+    time = Date.parse("2026-11-09T12:00:00Z");
+    await refresh(200, source.replaceAll('data-status="F"', 'data-status="P"'));
+    const saved = async () => JSON.parse(await db.prepare("SELECT payload_json FROM wta_snapshots " +
+        "WHERE kind='wtarg:wta_bracket'").first("payload_json"));
+    const previous = await saved();
+    await refresh(503);
+    assert.deepEqual(await events("wta-draw-failure"), []);
+    await refresh(200, "<html>Unavailable</html>");
+    await refresh(503);
+    const failures = await events("wta-draw-failure");
+    assert.deepEqual(failures.map(event => event.type), ["MDS", "QS"]);
+    assert.equal(failures[0].last_failure_at, new Date(time - 1800000).toISOString());
+    assert.deepEqual((await saved()).draws, previous.draws);
+    assert.equal((await saved()).saved_at, previous.saved_at);
+    await refresh(200, source.replaceAll('data-status="F"', 'data-status="P"'));
+    assert.equal((await saved()).refresh_failures, undefined);
+    await refresh(503);
+    await refresh(200, source);
+    assert.equal((await events("wta-draw-failure")).length, 2);
+    assert.deepEqual((await events("invalid-draw-score")).map(row => [row.type, row.score]), [["MDS", "42"]]);
 });
 
 test("the live WTA singles bracket uses archived scores only for the two players in each match", async t => {
