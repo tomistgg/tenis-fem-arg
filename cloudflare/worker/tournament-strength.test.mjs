@@ -5,6 +5,7 @@ import { Miniflare } from "miniflare";
 import { calculateTournamentStrength, calculateWtnTournamentScore } from "./tournament-strength.mjs";
 import { scheduledRankingStrength } from "./tournament-strength-store.mjs";
 import { scheduledWtnScores } from "./wtn-scores.mjs";
+import { recentSourceAlerts } from "./update-email.mjs";
 import { wtargDataResponse } from "./wtarg-store.mjs";
 
 const week = "2026-11-02";
@@ -119,17 +120,35 @@ test("the Worker scores saved singles rosters without requesting profiles or ove
     }
     await db.prepare(`INSERT INTO wtarg_player_wtn(source,source_player_id,value,observed_on) VALUES('itf','1',10,?)`)
         .bind(week).run();
-    const env = { ENTRY_LISTS_DB: db, WTARG_WTN_SCORES_ENABLED: "true" };
+    const env = { ENTRY_LISTS_DB: db, WTARG_WTN_SCORES_ENABLED: "true",
+        WTARG_GMAIL_SENDER: "sender@example.test", WTARG_ALERT_RECIPIENT: "alerts@example.test",
+        WTARG_GMAIL_CLIENT_ID: "client", WTARG_GMAIL_CLIENT_SECRET: "secret", WTARG_GMAIL_REFRESH_TOKEN: "refresh" };
+    await db.prepare("INSERT INTO wta_snapshots(kind,scope,payload_json,fetched_at) VALUES('wtarg:delta_journal','job:0','{}',?)")
+        .bind(week).run();
+    assert.equal(await scheduledWtnScores(env, times), false);
+    assert.deepEqual((await recentSourceAlerts(db)).events, []);
+    await db.prepare("DELETE FROM wta_snapshots WHERE kind='wtarg:delta_journal'").run();
     assert.equal(await scheduledWtnScores(env, times), true);
     assert.equal(await scheduledWtnScores(env, times), false);
     const result = await wtargDataResponse(new Request("https://local.test/wtarg/v1/wtn-scores/2026"), env);
     const [{ gm, playerCount, wtnPlayerCount, drawSize }] = (await result.json()).snapshot.rows;
     assert.equal(gm, calculateWtnTournamentScore([10, ...Array(6).fill(null)], 0).wtn_gm);
     assert.deepEqual([playerCount, wtnPlayerCount, drawSize], [7, 1, 8]);
+    const { events } = await recentSourceAlerts(db);
+    assert.equal(events.length, 1);
+    assert.equal(events[0].action, "missing-singles-wtn");
+    assert.equal(events[0].key, eventKey);
+    assert.equal(events[0].type, "MDS");
+    assert.deepEqual(events[0].players.map(p => p.name), draw.players.slice(1).map(p => `Player ${p.pos}`));
+    assert.match(events[0].text, /Test Event \(Main draw\).*Player 2/);
     await db.prepare("DELETE FROM wtarg_player_wtn WHERE source='itf'").run();
     assert.equal(await scheduledWtnScores(env, { now: times.now + 12 * 3600000 }), false);
     const saved = await wtargDataResponse(new Request("https://local.test/wtarg/v1/wtn-scores/2026"), env);
     assert.equal((await saved.json()).snapshot.rows[0].gm, gm);
+    await db.prepare("UPDATE wtarg_draw_wtn SET value=15,observed_on=?,status='observed' WHERE row_key IN ('slot:1','slot:2')")
+        .bind(week).run();
+    assert.equal(await scheduledWtnScores(env, { now: times.now + 18 * 3600000 }), true);
+    assert.deepEqual((await recentSourceAlerts(db)).events, events);
     await db.prepare(`INSERT INTO wtarg_tournament_metrics(tournament_key,draw_code,metric,version,status,value,
         expected_count,covered_count,frozen,roster_hash,formula_version)
         VALUES (?,'MDS','wtn_gm',1,'complete',20,7,7,1,'roster','reviewed')`).bind(key).run();
@@ -163,5 +182,6 @@ test("the Worker scores saved singles rosters without requesting profiles or ove
         [wtaSource + "#qualifying", "WTA 125 Test", "Q", 12],
     ]);
     assert.equal(rows[0].status, "complete");
+    assert.deepEqual((await recentSourceAlerts(db)).events, events);
     assert.equal(rows[0].wtnPlayerCount, 7);
 });

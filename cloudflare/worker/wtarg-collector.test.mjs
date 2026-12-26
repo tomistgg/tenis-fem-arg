@@ -488,6 +488,44 @@ test("verified release publication atomically changes source and public pointers
     assert.equal((await f.call("part", { ...lease, resource: "bootstrap", index: 0, text: "corrupt" })).status, 409);
 });
 
+test("the accepted release reports a newly linked WTA and ITF pair once alongside the review", async t => {
+    const f = await setup(t), lease = await f.claim();
+    Object.assign(f.env, mailBindings);
+    assert.equal(lease.identityLinksSupported, true);
+    const player = playerOperation("Ana Dos");
+    const id = (source, source_id, player_key) => {
+        const key = { source, source_id };
+        return { table: "wtarg_player_ids", key, before: null, after: { ...key, player_key, is_primary: 1,
+            source_name: player_key, profile_json: "{}", updated_at: null } };
+    };
+    const known = playerOperation("Bea Uno");
+    const wta = id("wta", "1", player.key.player_key);
+    const itf = id("itf", "800001", player.key.player_key);
+    await f.db.prepare("INSERT INTO wtarg_players(player_key,display_name,name_key,updated_at) VALUES (?,?,?,?)")
+        .bind(player.key.player_key, player.after.display_name, player.after.name_key, player.after.updated_at).run();
+    await f.db.prepare("INSERT INTO wtarg_player_ids(source,source_id,player_key,is_primary) VALUES ('wta','1',?,1)")
+        .bind(player.key.player_key).run();
+    const operations = [known, itf, id("wta", "2", known.key.player_key)];
+    await f.preflight(lease, operations);
+    const delta = await f.call("delta", { ...lease, batchId: 0, operations });
+    assert.equal(delta.status, 200, json(delta.data));
+    await f.stage(lease, [delta.data.operationsHash]);
+    const commit = { ...lease, identityEmail: "Review a possible match for Bea Uno.", identityReviewOnly: true };
+    const emails = () => f.db.prepare("SELECT payload_json FROM wta_snapshots WHERE kind='wtarg:update_email_pending'").all();
+    assert.equal((await f.call("commit", commit)).status, 409);
+    assert.deepEqual((await emails()).results, []);
+    await f.upload(lease);
+    assert.equal((await f.call("commit", commit)).data.identityQueued, true);
+    assert.equal((await f.call("commit", commit)).data.identityQueued, true);
+    const { results } = await emails();
+    assert.equal(results.length, 1);
+    const email = JSON.parse(results[0].payload_json);
+    assert.deepEqual(email.events.map(event => [event.action, event.wta, event.itf]),
+        [["player-link", wta.key.source_id, itf.key.source_id]]);
+    assert.match(email.body, /Ana Dos: WTA 1, ITF 800001/);
+    assert.match(email.body, /Review a possible match for Bea Uno/);
+});
+
 test("the verified release queues one email with the matching ranking and points audit", async t => {
     const f = await setup(t), lease = await f.claim();
     Object.assign(f.env, { WTARG_GMAIL_SENDER: "sender@example.test", WTARG_ALERT_RECIPIENT: "alerts@example.test",

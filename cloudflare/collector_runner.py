@@ -692,6 +692,51 @@ def omit_worker_draw_failures(report: dict, events: list[dict], state: dict) -> 
         report["unreported_issues"] = unreported
 
 
+def omit_worker_wtn_alerts(report: dict, events: list[dict], state: dict) -> None:
+    from generate_run_report import normalize_exact_name
+
+    covered = {}
+    for event in events:
+        if event["action"] == "missing-singles-wtn":
+            covered.setdefault((event["key"], event["type"]), []).extend(event["players"])
+    if not covered:
+        return
+
+    def unreported(player, tournament, draw):
+        if player.get("reason") not in {
+            None, "WTN unavailable", "Fresh singles WTN unavailable", "Fresh singles profile WTN unavailable",
+            "ITF profile has no valid singles WTN",
+        }:
+            return True
+        for saved in covered.get((tournament, draw), []):
+            if saved.get("itf_id") and player.get("itf_id"):
+                if saved["itf_id"] == str(player["itf_id"]):
+                    return False
+            elif normalize_exact_name(saved["name"]) == normalize_exact_name(player["name"]):
+                return False
+        return True
+
+    report["main_draw_players_missing_wtn"] = [
+        {**group, "players": players}
+        for group in report.get("main_draw_players_missing_wtn", [])
+        if (players := [player for player in group["players"]
+                        if unreported(player, group["tournament_key"], player.get("draw", group.get("draw", "MDS")))])
+    ]
+    issues = report.get("unreported_issues", state.get("issues") or [])
+    remaining = []
+    for issue in issues:
+        context = issue.get("context") or {}
+        if issue.get("component") in {"itf-wtn", "main-draw-wtn"} and context.get("players"):
+            players = [player for player in context["players"]
+                       if unreported(player, player.get("tournament"), player.get("draw"))]
+            if not players:
+                continue
+            issue = {**issue, "context": {**context, "players": players}}
+        remaining.append(issue)
+    if remaining != issues:
+        report["unreported_issues"] = remaining
+
+
 def collector_alerts(
     work: Path, client: CollectorClient | None, state: dict, *, check_draw_ids=False,
 ) -> tuple[dict, bool]:
@@ -702,9 +747,10 @@ def collector_alerts(
     live_files = ("calendar_snapshot.json", "entry_lists_cache.json", "draws_snapshot.json",
                   "wta_ranking_refresh_status.json", "wta_matches_arg.csv", "itf_matches_arg.csv",
                   "bjkc_matches_arg.csv", "draw_fetch_errors.json", "itf_blocked_responses.json",
-                  "draws_store_cache.json", "wta_rankings_20_29.csv")
+                  "draws_store_cache.json", "wta_rankings_20_29.csv", "main_draw_wtn_errors.json")
     events = []
-    draw_issues = any(issue.get("component") in {"itf-loader", "wta-draws"} for issue in state.get("issues", []))
+    draw_issues = any(issue.get("component") in {"itf-loader", "wta-draws", "itf-wtn", "main-draw-wtn"}
+                      for issue in state.get("issues", []))
     if client and (draw_issues or check_draw_ids
                    or any(before.get(name) != after.get(name) for name in live_files)):
         # Older Workers and transient read failures fall back to the full report.
@@ -715,6 +761,7 @@ def collector_alerts(
     if events:
         omit_worker_alerts(alerts, events, work / "data")
         omit_worker_draw_failures(alerts, events, state)
+        omit_worker_wtn_alerts(alerts, events, state)
     return alerts, before != after
 
 
@@ -743,14 +790,27 @@ def prepare_publication_emails(summary: dict, client: CollectorClient | None, re
             alerts["draw_review_players"], alerts["draw_review_url"] = draw_review(work, aliases)
             alerts["new_draw_players"] = players_to_notify(alerts["draw_review_players"], reported_ids)
         if claim.get("identityEmailSupported") is True:
-            lines = identity_alert_lines(alerts)
-            if aliases and (lines or aliases["added"] or aliases["linked"]
+            review = alerts
+            worker_links = claim.get("identityLinksSupported") is True and request.get("state") != "unchanged"
+            if worker_links:
+                review = {**alerts, "player_identity_links": [
+                    link for link in alerts.get("player_identity_links", [])
+                    if len(link["source_ids"]) != 2
+                    or {item.split()[0] for item in link["source_ids"]} != {"WTA", "ITF"}
+                ]}
+            lines = identity_alert_lines(review)
+            if aliases and (lines or aliases["added"] or (aliases["linked"] and not worker_links)
                             or players_to_notify(aliases["missing_aliases"], reported_ids)):
                 lines.extend(draw_alias_lines(aliases, reported_ids))
             if lines:
                 request["identityEmail"] = "\n".join(lines).strip()
+                if worker_links:
+                    request["identityReviewOnly"] = True
         if claim.get("wtnEmailSupported") is True:
-            lines = singles_wtn_alert_lines({**alerts, "run_status": summary["run_status"]})
+            state = summary["run_status"]
+            if "unreported_issues" in alerts:
+                state = {**state, "issues": alerts["unreported_issues"]}
+            lines = singles_wtn_alert_lines({**alerts, "run_status": state})
             if lines:
                 request["wtnEmail"] = "\n".join(lines).strip()
         return alerts, changed
@@ -1263,7 +1323,8 @@ def collect(*, client: CollectorClient | None = None, pipeline=run_pipeline, ass
             if (not accepted or accepted["sourceVersion"] != updated_source["sourceVersion"]
                     or shown["releaseId"] != manifest["releaseId"]):
                 raise
-            if "pointsEmail" in commit or "identityEmail" in commit or "wtnEmail" in commit or duplicate_email:
+            if ("pointsEmail" in commit or "identityEmail" in commit or "wtnEmail" in commit
+                    or duplicate_email or claim.get("identityLinksSupported")):
                 # The Worker can return the original queue receipt after a lost response.
                 with suppress(CollectorError):
                     receipt = client.call("POST", "/commit", commit)

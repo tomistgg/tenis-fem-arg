@@ -123,6 +123,35 @@ export async function deltaJournal(db, jobId) {
     return results;
 }
 
+export async function confirmedPlayerLinks(db, jobId) {
+    // The journal retains the previous owners until the accepted release and its email are committed.
+    const { results } = await db.prepare(`WITH changed AS (
+        SELECT json_extract(op.value,'$.after.player_key') AS player_key,
+            json_extract(op.value,'$.before.player_key') AS previous_key,
+            json_extract(op.value,'$.key.source') AS source, json_extract(op.value,'$.key.source_id') AS id
+        FROM wta_snapshots s, json_each(s.payload_json,'$.operations') op
+        WHERE s.kind=? AND s.scope>=? AND s.scope<? AND instr(s.payload_json,'"wtarg_player_ids"')>0
+        AND json_extract(op.value,'$.table')='wtarg_player_ids'
+        AND json_extract(op.value,'$.key.source') IN ('itf','wta')
+        AND json_extract(op.value,'$.after.is_primary')=1
+    )
+    SELECT coalesce(nullif(p.presentation_name,''),p.display_name) AS name,
+        w.source_id AS wta, i.source_id AS itf
+    FROM (SELECT DISTINCT player_key FROM changed WHERE player_key IS NOT previous_key) c
+    CROSS JOIN wtarg_players p ON p.player_key=c.player_key
+    CROSS JOIN wtarg_player_ids w ON w.player_key=c.player_key AND w.source='wta' AND w.is_primary=1
+    CROSS JOIN wtarg_player_ids i ON i.player_key=c.player_key AND i.source='itf' AND i.is_primary=1
+    LEFT JOIN changed old_w ON old_w.source='wta' AND old_w.id=w.source_id
+    LEFT JOIN changed old_i ON old_i.source='itf' AND old_i.id=i.source_id
+    WHERE old_w.id IS NOT NULL AND old_w.previous_key IS NULL
+       OR old_i.id IS NOT NULL AND old_i.previous_key IS NULL
+       OR coalesce(old_w.previous_key,c.player_key)<>coalesce(old_i.previous_key,c.player_key)
+    ORDER BY name,wta,itf`).bind(KIND, jobId + ":", jobId + ";").all();
+    return results.map(({ name, wta, itf }) => ({
+        action: "player-link", wta, itf, text: `Player IDs linked. ${name}: WTA ${wta}, ITF ${itf}.`,
+    }));
+}
+
 async function lastJournal(db, jobId) {
     const row = await db.prepare("SELECT scope,payload_json FROM wta_snapshots " +
         "WHERE kind=? AND scope>=? AND scope<? ORDER BY scope DESC LIMIT 1")
