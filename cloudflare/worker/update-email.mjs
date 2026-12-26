@@ -324,7 +324,8 @@ export async function itfUpdateEmail(env, { kind, key, token, now, events, calen
 
 export async function recentSourceAlerts(db) {
     const { results } = await db.prepare(`SELECT json_extract(payload_json,'$.events') AS events
-        FROM wta_snapshots WHERE kind IN (?,?) AND (scope GLOB 'itf-*' OR scope GLOB 'wta-*' OR scope GLOB 'bjkc-*')
+        FROM wta_snapshots WHERE kind IN (?,?) AND (scope GLOB 'itf-*' OR scope GLOB 'wta-*' OR scope GLOB 'bjkc-*'
+            OR scope GLOB 'draw-wtn-*')
         ORDER BY fetched_at,scope`)
         .bind(PENDING, SENT).all();
     const events = results.flatMap(row => JSON.parse(row.events));

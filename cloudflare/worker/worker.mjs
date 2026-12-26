@@ -2141,7 +2141,8 @@ async function itfUpdateEmail(env, { kind, key, token, now, events: events2, cal
 }
 async function recentSourceAlerts(db) {
   const { results } = await db.prepare(`SELECT json_extract(payload_json,'$.events') AS events
-        FROM wta_snapshots WHERE kind IN (?,?) AND (scope GLOB 'itf-*' OR scope GLOB 'wta-*' OR scope GLOB 'bjkc-*')
+        FROM wta_snapshots WHERE kind IN (?,?) AND (scope GLOB 'itf-*' OR scope GLOB 'wta-*' OR scope GLOB 'bjkc-*'
+            OR scope GLOB 'draw-wtn-*')
         ORDER BY fetched_at,scope`).bind(PENDING, SENT).all();
   const events2 = results.flatMap((row) => JSON.parse(row.events));
   const wtaFailures = events2.filter((event) => event.action === "wta-draw-failure");
@@ -7087,7 +7088,7 @@ var DATE2 = new Intl.DateTimeFormat("en-CA", {
 });
 async function dueRoster(db, today2, now) {
   return db.prepare(`WITH rosters AS (
-        SELECT t.tournament_key,t.source,t.name,t.start_date,t.category,t.surface,
+        SELECT t.tournament_key,t.source,t.name,t.start_date,t.end_date,t.category,t.surface,
             d.draw_code,d.roster_hash,d.payload_json,d.week_number,
             t.tournament_key || CASE WHEN d.draw_code='QS' THEN ':QS' ELSE '' END AS score_scope
         FROM wtarg_tournaments t INDEXED BY wtarg_tournaments_by_start
@@ -7107,6 +7108,7 @@ async function dueRoster(db, today2, now) {
         LEFT JOIN wta_refresh_state lease ON lease.kind=? AND lease.scope=r.score_scope
         LEFT JOIN wta_snapshots score ON score.kind=? AND score.scope=r.score_scope
         WHERE coalesce(lease.next_refresh_at,0)<=?
+        AND NOT EXISTS(SELECT 1 FROM wta_snapshots WHERE kind='wtarg:delta_journal')
         AND NOT EXISTS(SELECT 1 FROM wtarg_tournament_metrics m WHERE m.tournament_key=r.tournament_key
             AND m.draw_code=r.draw_code AND m.week_number=r.week_number AND m.metric='wtn_gm'
             AND m.frozen=1 AND m.roster_hash=r.roster_hash)
@@ -7132,7 +7134,7 @@ async function scheduledWtnScores(env, { now = Date.now() } = {}) {
   if (!Array.isArray(players) || !players.length || !Array.isArray(draw.byes || []) || !Number.isSafeInteger(size) || size < (qualifying ? 2 : 8) || size > 128) return false;
   const slots = [...players.map((player2) => Number(player2.pos)), ...(draw.byes || []).map(Number)];
   if (new Set(slots).size !== size || slots.length !== size || slots.some((pos) => !Number.isInteger(pos) || pos < 1 || pos > size)) return false;
-  const { results } = await db.prepare(`SELECT e.row_key,e.status,coalesce(
+  const { results } = await db.prepare(`SELECT e.row_key,e.status,e.name,e.source_player_id,coalesce(
         CASE WHEN e.status='observed' AND e.observed_on<=? THEN e.value END,
         (SELECT p.value FROM wtarg_player_wtn p WHERE p.player_key=e.player_key AND p.source='itf'
             AND p.observed_on BETWEEN ? AND ? AND p.value IS NOT NULL
@@ -7176,11 +7178,48 @@ async function scheduledWtnScores(env, { now = Date.now() } = {}) {
     rosterHash: job.roster_hash
   });
   if (payload === job.previous) return false;
-  await requireWtargStorage(db, env, storageCharge(Math.max(0, payloadBytes(payload) - payloadBytes(job.previous || ""))));
-  const result = await db.prepare(`INSERT INTO wta_snapshots(kind,scope,payload_json,fetched_at)
+  const storage = await requireWtargStorage(
+    db,
+    env,
+    storageCharge(Math.max(0, payloadBytes(payload) - payloadBytes(job.previous || "")))
+  );
+  const save = db.prepare(`INSERT INTO wta_snapshots(kind,scope,payload_json,fetched_at)
         SELECT ?,?,?,? WHERE NOT EXISTS(SELECT 1 FROM wta_snapshots WHERE kind='wtarg:admin_lock' AND scope='global')
         ON CONFLICT(kind,scope) DO UPDATE SET payload_json=excluded.payload_json,fetched_at=excluded.fetched_at
-        WHERE wta_snapshots.payload_json IS NOT excluded.payload_json`).bind(KIND7, job.score_scope, payload, new Date(now).toISOString()).run();
+        WHERE wta_snapshots.payload_json IS NOT excluded.payload_json`).bind(KIND7, job.score_scope, payload, new Date(now).toISOString());
+  const statements = [save];
+  if (score.status === "pending" && (!job.end_date || job.end_date >= today2)) {
+    const missing = results.filter((row) => row.value === null).map((row) => ({
+      name: row.name,
+      itf_id: row.source_player_id?.startsWith("800") ? row.source_player_id : ""
+    }));
+    const event = {
+      action: "missing-singles-wtn",
+      key: job.source_key,
+      type: job.draw_code,
+      rosterHash: job.roster_hash,
+      players: missing,
+      text: `Missing singles WTN in ${job.name} (${drawLabels[job.draw_code]}). ${missing.map((p) => p.name).join("; ")}.`
+    };
+    const guard = `EXISTS(SELECT 1 FROM wta_snapshots WHERE kind=? AND scope=? AND payload_json=?)
+            AND NOT EXISTS(SELECT 1 FROM wta_snapshots WHERE kind='wtarg:delta_journal')
+            AND NOT EXISTS(SELECT 1 FROM wta_snapshots WHERE kind IN ('wtarg:update_email_pending','wtarg:update_email_sent')
+                AND scope GLOB 'draw-wtn-*' AND json_extract(payload_json,'$.events[0].key')=?
+                AND json_extract(payload_json,'$.events[0].type')=? AND json_extract(payload_json,'$.events[0].rosterHash')=?)`;
+    const email = sourceEmail(
+      env,
+      "draw-wtn-" + crypto.randomUUID(),
+      "WTARG singles WTN",
+      [event],
+      now,
+      guard,
+      [KIND7, job.score_scope, payload, job.source_key, job.draw_code, job.roster_hash]
+    );
+    if (email && storageCharge(email.bytes) <= storage.limitBytes - storage.projectedBytes) {
+      statements.push(email.statement);
+    }
+  }
+  const [result] = statements.length > 1 ? await db.batch(statements) : [await save.run()];
   return result.meta.changes === 1;
 }
 async function wtnScoreResponse(env, year, headers) {
@@ -7480,6 +7519,36 @@ async function deltaJournal(db, jobId) {
   if (!/^[A-Za-z0-9-]{1,44}$/.test(jobId || "")) throw failure2("Invalid collector job identity.", 400);
   const { results } = await db.prepare("SELECT scope,json_extract(payload_json,'$.batchId') AS batchId,json_extract(payload_json,'$.operationsHash') AS operationsHash FROM wta_snapshots WHERE kind=? AND scope>=? AND scope<? ORDER BY scope").bind(KIND8, jobId + ":", jobId + ";").all();
   return results;
+}
+async function confirmedPlayerLinks(db, jobId) {
+  const { results } = await db.prepare(`WITH changed AS (
+        SELECT json_extract(op.value,'$.after.player_key') AS player_key,
+            json_extract(op.value,'$.before.player_key') AS previous_key,
+            json_extract(op.value,'$.key.source') AS source, json_extract(op.value,'$.key.source_id') AS id
+        FROM wta_snapshots s, json_each(s.payload_json,'$.operations') op
+        WHERE s.kind=? AND s.scope>=? AND s.scope<? AND instr(s.payload_json,'"wtarg_player_ids"')>0
+        AND json_extract(op.value,'$.table')='wtarg_player_ids'
+        AND json_extract(op.value,'$.key.source') IN ('itf','wta')
+        AND json_extract(op.value,'$.after.is_primary')=1
+    )
+    SELECT coalesce(nullif(p.presentation_name,''),p.display_name) AS name,
+        w.source_id AS wta, i.source_id AS itf
+    FROM (SELECT DISTINCT player_key FROM changed WHERE player_key IS NOT previous_key) c
+    CROSS JOIN wtarg_players p ON p.player_key=c.player_key
+    CROSS JOIN wtarg_player_ids w ON w.player_key=c.player_key AND w.source='wta' AND w.is_primary=1
+    CROSS JOIN wtarg_player_ids i ON i.player_key=c.player_key AND i.source='itf' AND i.is_primary=1
+    LEFT JOIN changed old_w ON old_w.source='wta' AND old_w.id=w.source_id
+    LEFT JOIN changed old_i ON old_i.source='itf' AND old_i.id=i.source_id
+    WHERE old_w.id IS NOT NULL AND old_w.previous_key IS NULL
+       OR old_i.id IS NOT NULL AND old_i.previous_key IS NULL
+       OR coalesce(old_w.previous_key,c.player_key)<>coalesce(old_i.previous_key,c.player_key)
+    ORDER BY name,wta,itf`).bind(KIND8, jobId + ":", jobId + ";").all();
+  return results.map(({ name, wta, itf }) => ({
+    action: "player-link",
+    wta,
+    itf,
+    text: `Player IDs linked. ${name}: WTA ${wta}, ITF ${itf}.`
+  }));
 }
 async function lastJournal(db, jobId) {
   const row = await db.prepare("SELECT scope,payload_json FROM wta_snapshots WHERE kind=? AND scope>=? AND scope<? ORDER BY scope DESC LIMIT 1").bind(KIND8, jobId + ":", jobId + ";").first();
@@ -8017,6 +8086,7 @@ async function claim(db, env, body, now) {
     staticHistorySupported: true,
     pointsEmailSupported: true,
     identityEmailSupported: true,
+    identityLinksSupported: true,
     wtnEmailSupported: true,
     entryDuplicateEmailSupported: true,
     itfEntrySummariesSupported: true,
@@ -8376,7 +8446,7 @@ async function heartbeat(db, body, now) {
   if (!renewed) fail3("Collector lease expired or changed.", 409);
   return { leaseUntil: renewed.lease_until };
 }
-async function publicationEmails(env, body, now, state, available) {
+async function publicationEmails(env, body, now, state, available, links = []) {
   const db = env.ENTRY_LISTS_DB;
   const bindings = fenceValues2(body, now);
   const statements = [], receipt = {};
@@ -8386,17 +8456,20 @@ async function publicationEmails(env, body, now, state, available) {
     if (!object5(report) || typeof report.body !== "string" || !report.body.trim() || report.cutoff !== null && !day5(report.cutoff)) fail3("Invalid Points Breakdown email.");
     emails.push(["pointsQueued", await pointsEmail(env, body.jobId, report, now, fence2, bindings)]);
   }
-  if (body.identityEmail !== void 0) {
-    if (typeof body.identityEmail !== "string" || !body.identityEmail.trim()) fail3("Invalid player identity email.");
+  if (body.identityEmail !== void 0 || links.length) {
+    const review = body.identityEmail ?? "";
+    if (body.identityEmail !== void 0 && (typeof review !== "string" || !review.trim())) {
+      fail3("Invalid player identity email.");
+    }
     emails.push(["identityQueued", sourceEmail(
       env,
       `identities-${body.jobId}`,
       "WTARG player identities",
-      [],
+      links,
       now,
       fence2,
       bindings,
-      body.identityEmail.trim()
+      review.trim()
     )]);
   }
   if (body.wtnEmail !== void 0) {
@@ -8545,7 +8618,8 @@ async function commit(db, env, body, now) {
   if (sourceExisting && sourceExisting.payload_json !== json2(staged.sourceManifest)) fail3("An accepted source checkpoint cannot be replaced.", 409);
   const capacity = await requireWtargStorage(db, env, storageCharge(payloadBytes(manifest) + payloadBytes(staged.sourceManifest), 10));
   await reserveWrites(db, body, 12, env, now, { websiteOnly: state.websiteOnly });
-  const emails = await publicationEmails(env, body, now, state, capacity.limitBytes - capacity.projectedBytes);
+  const links = journal.batches && (body.identityEmail === void 0 || body.identityReviewOnly === true) ? await confirmedPlayerLinks(db, body.jobId) : [];
+  const emails = await publicationEmails(env, body, now, state, capacity.limitBytes - capacity.projectedBytes, links);
   const current = { schemaVersion: 1, releaseId: manifest.releaseId };
   const next = {
     ...state,

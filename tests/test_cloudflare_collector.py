@@ -1232,6 +1232,36 @@ def test_confirmed_wta_failures_and_singles_wtn_leave_only_uncovered_warnings(tm
     assert runner.EMAIL.read_text(encoding="utf-8").rstrip().endswith("None detected.")
 
 
+def test_missing_singles_wtn_receipts_preserve_profile_failures_and_other_draws(tmp_path, monkeypatch):
+    (tmp_path / "before").mkdir()
+    (tmp_path / "data").mkdir()
+    monkeypatch.setattr(runner, "EMAIL", tmp_path / "email.md")
+    monkeypatch.setattr(runner, "SUMMARY", tmp_path / "summary.json")
+    key = "https://www.wtatennis.com/tournaments/10/example/2026/player-list"
+    player = {"name": "Ana Dos", "itf_id": "800001", "draw": "MDS", "tournament": key,
+              "reason": "Fresh singles WTN unavailable"}
+    issue = {"component": "itf-wtn", "severity": "degraded", "context": {"players": [
+        player, {**player, "name": "Bea", "itf_id": "800002", "reason": "Blocked profile"},
+        {**player, "draw": "entry"}, {**player, "draw": "QS"},
+    ]}}
+    state = {"status": "degraded", "finished_at": STAMP, "issues": [issue]}
+    summary = {"status": "degraded", "published": True, "finished_at": STAMP, "work_dir": str(tmp_path),
+               "notification_needed": True, "run_status": state}
+    client = Mock()
+    client.call.return_value = {"events": [{"action": "missing-singles-wtn", "key": key, "type": "MDS",
+                                            "players": [player, {"name": "Bea", "itf_id": "800002"}]}]}
+    request = {}
+    prepared = runner.prepare_publication_emails(summary, client, request, {"wtnEmailSupported": True})
+    body = request["wtnEmail"]
+    assert "main draw) — Ana Dos" not in body
+    assert "Bea: Blocked profile" in body
+    assert "entry list) — Ana Dos" in body and "qualifying draw) — Ana Dos" in body
+    assert len(state["issues"][0]["context"]["players"]) == 4
+    summary["wtn_email_queued"] = True
+    runner.write_private_report(summary, client, prepared)
+    assert not summary["notification_needed"]
+
+
 def test_worker_receipts_omit_only_the_matching_flag_and_draw_score(tmp_path):
     from generate_run_report import compute_report
 
@@ -1503,6 +1533,14 @@ def test_identity_email_keeps_match_issues_and_leaves_other_results_in_collector
     assert "has no verified WTA crosswalk" in body
     assert "missing from the canonical player table" in body
     assert "def. Bea Uno" not in body
+    review = {}
+    runner.prepare_publication_emails(summary, client, review, {"identityEmailSupported": True,
+                                                                "identityLinksSupported": True})
+    assert review["identityReviewOnly"] is True
+    assert "Player Identities Linked Automatically" not in review["identityEmail"]
+    assert "Ana Dos [ITF 800001, WTA 1] and Ana Dos [ITF 800002]" in review["identityEmail"]
+    assert "Player Identity Candidates for Manual Review" in review["identityEmail"]
+    assert "has no verified WTA crosswalk" in review["identityEmail"]
     summary["identity_email_queued"] = True
     runner.write_private_report(summary, client, prepared)
     report = runner.EMAIL.read_text(encoding="utf-8")
