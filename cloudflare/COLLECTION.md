@@ -156,6 +156,16 @@ seven-day email receipt to avoid repeats. The collector keeps its retry state an
 It omits only failures covered by a pending or sent alert for the same tournament, draw and
 week within the drawsheet fallback window. Unconfirmed failures stay in the collector report.
 
+WTA draw alerts use the next scheduled 30-minute poll as the retry. During the tournament,
+the Worker checks for the main draw and any previously published, unfinished qualifying or
+doubles draw. Two consecutive misses for the same draw trigger one email. The last good bracket
+stays available. A successful refresh resets the retry count for that draw.
+
+The Worker checks newly saved entry lists and WTA rankings for player countries without a site
+flag. It groups affected players by country and checks recent email receipts across lists.
+WTA and ITF draw emails flag completed results with no complete set, excluding retirements,
+defaults and walkovers. The collector matches the tournament, draw, round, match, winner and score.
+
 The Worker reports duplicate player IDs in the entry-list email once per tournament and player.
 It keeps the main draw ahead of qualifying and qualifying ahead of alternates. The alert names
 the player and shows the retained and removed sections. For WTA lists it checks complete main and
@@ -179,8 +189,10 @@ The regular collector imports the saved snapshots. It checks pending and sent al
 private `GET /wtarg/internal/v1/update-email` endpoint before writing the report. It omits matching
 changes by tournament, draw type or match identity. For seed alerts it matches the tournament,
 ITF player ID and main position. For rankings it matches the week and confirmation status.
-The Worker confirms which Points Breakdown and player identity emails it queued. The collector
-keeps unconfirmed alerts, singles WTN failures and other diagnostics in its report.
+The collector submits missing singles WTNs, failed profile checks and profile-limit deferrals
+with the release or a completed unchanged draw check. The Worker queues a private
+`WTARG singles WTN` email and reuses the latest receipt if the same report arrived within
+24 hours. The collector keeps any unconfirmed alerts and other diagnostics in its report.
 
 The regular collector prepares its usual report. The notification job queues its existing subject
 and complete report body through the private `/wtarg/internal/v1/update-email` endpoint. The
@@ -580,6 +592,18 @@ need monitoring before production is enabled.
 The collector verifies a rolling 55-week WTA and ITF singles archive. Its public ledger and compressed
 recovery copy follow the accepted release in the existing immutable ranking-file bundle. The website
 ships an accepted copy and reads the latest accepted archive when Points Breakdown opens.
+
+Special Ranking checks use a separate two-calendar-year singles history ending on the last verified
+match date. The initial seed covers 21 December 2024 through 21 December 2026. It combines the saved
+2024 and 2025 singles results with the accepted match archive. Each release replaces the overlapping
+editions with the latest verified results and removes matches outside the two-year window. The
+collector saves this history as `entry-special-history.bin` and publishes the compact eligibility
+summary as `entry-special-rankings.json`. Both files follow the ranking bundle's checksum checks.
+
+The Worker checks for a gap of more than ten places or an unranked player below ranked entries.
+It can infer an SR from a qualifying absence, a player missing from the verified singles history,
+or an official Australian Open SR for an earlier event using the same season and ranking date.
+Explicit entry types take priority. Points Breakdown uses its existing scoring periods and ledger.
 
 The Points Breakdown email compares all WTA singles totals at the publication cutoff and includes
 newly effective deductions and zeros. Provider gaps leave the last verified cutoff in place and

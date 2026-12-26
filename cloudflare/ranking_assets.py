@@ -43,6 +43,7 @@ PROJECT = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?")
 DEFAULT_PROJECT = "wtarg-ranking-files"
 POINTS_FILES = {"points-archive.json", "points-matches.bin", "points-state.json"}
 ENTRY_SPECIAL_RANKINGS = "entry-special-rankings.json"
+ENTRY_SPECIAL_HISTORY = "entry-special-history.bin"
 POINTS_CORS = (b"/manifest.json\n  Access-Control-Allow-Origin: *\n"
                b"/points-archive.json\n  Access-Control-Allow-Origin: *\n")
 
@@ -94,7 +95,8 @@ def _validate_core(core: dict) -> dict:
             or not 0 < len(core["weeks"]) <= 10000):
         raise ValueError("Incomplete ranking asset inventory.")
     if "points" in core and (
-        not isinstance(core["points"], dict) or set(core["points"]) - {ENTRY_SPECIAL_RANKINGS} != POINTS_FILES
+        not isinstance(core["points"], dict)
+        or set(core["points"]) - {ENTRY_SPECIAL_RANKINGS, ENTRY_SPECIAL_HISTORY} != POINTS_FILES
         or any(not isinstance(item, dict) or set(item) != {"sha256", "bytes"}
                or not isinstance(item["sha256"], str) or not HASH.fullmatch(item["sha256"])
                or type(item["bytes"]) is not int or not 0 < item["bytes"] <= MAX_ASSET_BYTES
@@ -325,6 +327,9 @@ def read_points_assets(reference, names, requester=None):
         return None
     files = {}
     for name in names:
+        # Older accepted bundles predate the separate Special Ranking history.
+        if name == ENTRY_SPECIAL_HISTORY and name not in descriptors:
+            continue
         item = descriptors[name]
         body = _remote_bytes(origin + "/" + name, requester, limit=item["bytes"],
                              content_type="application/json" if name.endswith(".json") else "")

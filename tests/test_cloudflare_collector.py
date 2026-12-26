@@ -1191,6 +1191,66 @@ def test_worker_draw_failure_suppresses_only_the_matching_collector_warning(tmp_
     assert issue["message"] in runner.EMAIL.read_text(encoding="utf-8")
 
 
+def test_confirmed_wta_failures_and_singles_wtn_leave_only_uncovered_warnings(tmp_path, monkeypatch):
+    (tmp_path / "before").mkdir()
+    (tmp_path / "data").mkdir()
+    monkeypatch.setattr(runner, "EMAIL", tmp_path / "email.md")
+    monkeypatch.setattr(runner, "SUMMARY", tmp_path / "summary.json")
+    key = "https://www.wtatennis.com/tournaments/10/example/2026/player-list"
+    wta = {"component": "wta-draws", "operation": "fetch published draw", "severity": "degraded",
+           "message": "WTA unavailable", "context": {"tournament_key": key, "draw_types": ["MDS", "QS"]}}
+    player = {"name": "Ana Dos", "draw": "QS", "tournament": key, "reason": "Blocked profile"}
+    wtn_issue = {"component": "itf-wtn", "severity": "degraded", "message": "WTN unavailable",
+                 "context": {"players": [player, {**player, "draw": "MDD", "name": "Doubles Only"}]}}
+    state = {"status": "degraded", "started_at": "2026-11-14T02:00:00Z", "finished_at": STAMP,
+             "issues": [wta, wtn_issue], "notices": [
+                 {"component": "itf-wtn", "context": {"players": [
+                     {**player, "name": "Bea", "reason": "Deferred by 40-profile run limit"},
+                 ]}},
+             ]}
+    summary = {"status": "degraded", "published": True, "finished_at": STAMP, "work_dir": str(tmp_path),
+               "notification_needed": True, "run_status": state}
+    client = Mock()
+    event = {"action": "wta-draw-failure", "key": key, "type": "MDS", "observed_at": "2026-11-14T01:40:00Z"}
+    client.call.return_value = {"events": [event]}
+    request = {}
+    prepared = runner.prepare_publication_emails(summary, client, request, {"wtnEmailSupported": True})
+    assert "Ana Dos: Blocked profile" in request["wtnEmail"]
+    assert "WTN updates deferred" in request["wtnEmail"]
+    assert "Doubles Only" not in request["wtnEmail"]
+    runner.write_private_report(summary, prepared=prepared)
+    assert "Ana Dos" in runner.EMAIL.read_text(encoding="utf-8")
+    summary["wtn_email_queued"] = True
+    runner.write_private_report(summary, client)
+    body = runner.EMAIL.read_text(encoding="utf-8")
+    assert "WTA unavailable" in body
+    assert "Ana Dos" not in body and "WTN updates deferred" not in body
+    client.call.return_value = {"events": [event, {**event, "type": "QS"}]}
+    runner.write_private_report(summary, client)
+    assert not summary["notification_needed"]
+    assert state["issues"] == [wta, wtn_issue]
+    assert runner.EMAIL.read_text(encoding="utf-8").rstrip().endswith("None detected.")
+
+
+def test_worker_receipts_omit_only_the_matching_flag_and_draw_score(tmp_path):
+    from generate_run_report import compute_report
+
+    before, after = tmp_path / "before", tmp_path / "data"
+    before.mkdir()
+    after.mkdir()
+    key = "w-itf-arg-2026-100"
+    players = [{"name": "Ana", "country": "ZZZ"}, {"name": "Bea", "country": "ZZZ"}]
+    (after / "entry_lists_cache.json").write_text(json.dumps({key: players}), encoding="utf-8")
+    match = {"winner_name": "A. Dos", "round": 1, "match_num": 0, "score": "42"}
+    draws = {"MDS": {"matches": [match, {**match, "match_num": 1}]}}
+    (after / "draws_store_cache.json").write_text(json.dumps({key: {"meta": {}, "draws": draws}}), encoding="utf-8")
+    events = [{"action": "missing-flag", "key": "ZZZ", "players": ["ANA"]},
+              {"action": "invalid-draw-score", "key": key, "type": "MDS", **match}]
+    report = compute_report(before, after, worker_events=events, sync_identities=False)
+    assert report["flagless_player_countries"] == [{"country": "ZZZ", "players": ["Bea"]}]
+    assert [row["match_num"] for row in report["bad_draw_scores"]] == [1]
+
+
 def test_ranking_only_report_checks_worker_confirmation_and_keeps_fallback(tmp_path, monkeypatch):
     before, after = tmp_path / "before", tmp_path / "data"
     before.mkdir()
@@ -1380,7 +1440,7 @@ def test_new_draw_player_triggers_email_once_and_stays_in_review(tmp_path, monke
 
     summary.update(notification_needed=False, identity_email_queued=True)
     request = {}
-    prepared = runner.prepare_identity_email(summary, None, request)
+    prepared = runner.prepare_publication_emails(summary, None, request, {"identityEmailSupported": True})
     assert "Ana <Green>" in request["identityEmail"]
     assert "Possible WTA IDs 123458" in request["identityEmail"]
     assert "https://github.com/owner/repo/actions/runs/7654#artifacts" in request["identityEmail"]
@@ -1421,7 +1481,7 @@ def test_identity_email_keeps_match_issues_and_leaves_other_results_in_collector
     summary = {"status": "success", "published": True, "finished_at": STAMP, "work_dir": str(tmp_path),
                "notification_needed": False, "run_status": {"status": "success", "finished_at": STAMP}}
     request = {}
-    prepared = runner.prepare_identity_email(summary, client, request)
+    prepared = runner.prepare_publication_emails(summary, client, request, {"identityEmailSupported": True})
     body = request["identityEmail"]
     assert "ITF 800001, WTA 1" in body
     assert "Player Identity Candidates for Manual Review" in body

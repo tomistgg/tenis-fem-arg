@@ -2,7 +2,7 @@ import { decodeHTML } from "entities";
 import { addDays, slug } from "./entry-utils.mjs";
 import { deferTournamentScan, tournamentScanDeferred } from "./tournament-scan.mjs";
 import { payloadBytes, requireWtargStorage, storageCharge } from "./wtarg-storage.mjs";
-import { drawAlert, sourceEmail } from "./update-email.mjs";
+import { drawAlert, drawLabels, drawScoreAlerts, sourceEmail } from "./update-email.mjs";
 
 const TYPES = { LS: "MDS", RS: "QS", LD: "MDD" };
 const KIND = "wtarg:wta_bracket";
@@ -173,6 +173,37 @@ export async function parseWtaBrackets(response, event) {
     }));
 }
 
+async function fetchBrackets(fetcher, path, id, year) {
+    try {
+        const response = await fetcher(`https://www.wtatennis.com${path}/draws/`, {
+            redirect: "manual", headers: { Accept: "text/html" }, signal: AbortSignal.timeout(15000), cache: "no-store",
+        });
+        if (!response.ok) return { draws: {}, reason: `WTA returned HTTP ${response.status}` };
+        const draws = await parseWtaBrackets(response, { id, year });
+        return { draws, reason: "WTA returned no valid bracket for this draw" };
+    } catch (error) {
+        const reason = error.name === "TimeoutError" ? "The draw request timed out" : "The draw request or parsing failed";
+        return { draws: {}, reason };
+    }
+}
+
+function refreshFailures(saved, draws, today, stamp, reason, alerts) {
+    const failures = {};
+    if (today < saved.start_date || today > saved.end_date) return failures;
+    for (const type of Object.values(TYPES)) {
+        const previous = saved.draws[type];
+        if (draws[type] || previous?.complete || (type !== "MDS" && !previous?.players?.length)) continue;
+        // The next scheduled poll is the retry. A successful refresh ends this failure sequence.
+        const prior = saved.refresh_failures?.[type];
+        failures[type] = { last: stamp, alerted: prior?.alerted || null };
+        if (!prior || prior.alerted) continue;
+        failures[type].alerted = stamp;
+        alerts.push({ action: "wta-draw-failure", key: saved.key, type, observed_at: stamp,
+            text: `Could not refresh ${saved.name} (${saved.start_date}). ${drawLabels[type]} failed after retry. ${reason}.` });
+    }
+    return failures;
+}
+
 export async function scheduledWtaDrawSource(env, { now = Date.now(), fetcher = fetch } = {}) {
     const db = env.ENTRY_LISTS_DB;
     if (!db || !wtaDrawSourceEnabled(env)) return;
@@ -216,35 +247,32 @@ export async function scheduledWtaDrawSource(env, { now = Date.now(), fetcher = 
         ON CONFLICT(kind,scope) DO UPDATE SET fetched_at=excluded.fetched_at WHERE fetched_at<? RETURNING payload_json`)
         .bind(KIND, key, JSON.stringify(initial), fetchedAt, expires, new Date(slot).toISOString()).first("payload_json");
     if (!row) return;
-    const response = await fetcher(`https://www.wtatennis.com${path}/draws/`, {
-        redirect: "manual", headers: { Accept: "text/html" }, signal: AbortSignal.timeout(15000), cache: "no-store",
-    });
-    if (!response.ok) {
-        console.warn(`WTA bracket ${key}: draw page returned HTTP ${response.status}.`);
-        return;
-    }
-    const draws = await parseWtaBrackets(response, { id, year });
-    if (!Object.keys(draws).length) {
-        console.warn(`WTA bracket ${key}: draw page contained no valid bracket.`);
-        return;
-    }
+    const { draws, reason } = await fetchBrackets(fetcher, path, id, year);
     const saved = JSON.parse(row);
     const first_seen_at = saved.first_seen_at || {};
     const alerts = [];
+    const failures = refreshFailures(saved, draws, today, fetchedAt, reason, alerts);
     for (const [type, draw] of Object.entries(draws)) {
         if (!Object.hasOwn(saved.draws, type)) {
             first_seen_at[type] = fetchedAt;
             alerts.push(drawAlert(initial.key, initial.name, start, type));
         }
-        if (draw.matches.length >= (saved.draws[type]?.matches.length || 0)) saved.draws[type] = draw;
+        if (draw.matches.length >= (saved.draws[type]?.matches.length || 0)) {
+            alerts.push(...drawScoreAlerts(initial.key, initial.name, type, draw.matches, saved.draws[type]?.matches));
+            saved.draws[type] = draw;
+        }
     }
+    const refreshed = Object.keys(draws).length > 0;
+    if (!refreshed && !Object.keys(failures).length) return;
     // Keep checking for newly published draw types until the edition ends.
     const complete = (Object.keys(saved.draws).length === Object.keys(TYPES).length || end < today) &&
         Object.values(saved.draws).every(draw => draw.complete);
-    const payload = JSON.stringify({ ...initial, draws: saved.draws, complete, saved_at: fetchedAt, first_seen_at });
+    const payload = JSON.stringify({ ...initial, draws: saved.draws, complete,
+        saved_at: refreshed ? fetchedAt : saved.saved_at, first_seen_at,
+        ...(Object.keys(failures).length && { refresh_failures: failures }) });
     const email = sourceEmail(env, `wta-${now}-draw-${id}-${year}`, "WTARG WTA draws", alerts, now,
-        "EXISTS(SELECT 1 FROM wta_snapshots WHERE kind=? AND scope=? AND fetched_at=? AND json_extract(payload_json,'$.saved_at')=?)",
-        [KIND, key, fetchedAt, fetchedAt]);
+        "EXISTS(SELECT 1 FROM wta_snapshots WHERE kind=? AND scope=? AND fetched_at=? AND payload_json=?)",
+        [KIND, key, fetchedAt, payload]);
     const growth = Math.max(0, payloadBytes(payload) - payloadBytes(row)) + (email?.bytes || 0);
     await requireWtargStorage(db, env, storageCharge(growth, email ? 2 : 1));
     const save = db.prepare("UPDATE wta_snapshots SET payload_json=?,expires_at=? WHERE kind=? AND scope=? AND fetched_at=?")

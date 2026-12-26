@@ -118,6 +118,21 @@ def test_points_archive_is_verified_with_the_accepted_ranking_bundle(prepared):
         return Response((directory / url.removeprefix(ORIGIN + "/")).read_bytes())
 
     assert assets.read_points_assets(reference, companions, requester) == companions
+    assert assets.read_points_assets(reference, [assets.ENTRY_SPECIAL_HISTORY], requester) == {}
+    companions[assets.ENTRY_SPECIAL_HISTORY] = b"two-year singles history"
+    with_history = assets.build_ranking_assets(prepared["data"], prepared["resources"], prepared["source"],
+                                               prepared["archives"], prepared["tmp"] / "with-history",
+                                               points=companions)
+    history_ref = {**reference, "bundleId": with_history["bundle_id"]}
+    history_path = Path(with_history["assets"]) / assets.ENTRY_SPECIAL_HISTORY
+
+    def with_history_request(url, **_kwargs):
+        return Response((history_path.parent / url.removeprefix(ORIGIN + "/")).read_bytes())
+
+    assert assets.read_points_assets(history_ref, companions, with_history_request) == companions
+    history_path.write_bytes(b"damaged")
+    with pytest.raises(ValueError, match="checksum"):
+        assets.read_points_assets(history_ref, [assets.ENTRY_SPECIAL_HISTORY], with_history_request)
     assert b"/points-archive.json\n  Access-Control-Allow-Origin: *" in (directory / "_headers").read_bytes()
     (directory / "points-archive.json").write_bytes(b'{"events":[1]}')
     with pytest.raises(ValueError, match="Points Breakdown"):

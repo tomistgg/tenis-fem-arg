@@ -1,4 +1,5 @@
 import calendarNames from "../calendar-names.json" with { type: "json" };
+import flags from "./order-of-play-flags.json" with { type: "json" };
 import { addDays, entryPlayerNames } from "./entry-utils.mjs";
 import { payloadBytes, storageCharge, wtargStorage } from "./wtarg-storage.mjs";
 
@@ -28,6 +29,38 @@ export function sourceEmail(env, id, subject, events, ready, guard, bindings, de
         ON CONFLICT(kind,scope) DO UPDATE SET payload_json=excluded.payload_json,fetched_at=excluded.fetched_at`)
         .bind(PENDING, id, payload, alertStamp(ready), ...bindings, SENT, id);
     return { statement, bytes: payloadBytes(payload) };
+}
+
+// The site also serves these historical flags locally. GLP is already in the shared map.
+const localFlags = new Set(["AHO", "CIS", "SCG", "URS", "YUG"]);
+
+export async function countryFlagAlerts(env, players, previous, source) {
+    if (!fromEnv(env)) return [];
+    const missing = new Map();
+    const add = ({ country, name }) => {
+        const code = country?.trim().toUpperCase();
+        if (!code || code === "-" || flags[code] || localFlags.has(code)) return;
+        if (!missing.has(code)) missing.set(code, new Set());
+        missing.get(code).add(name?.trim() || "");
+    };
+    for (const player of players) add(player);
+    if (!missing.size) return [];
+    const forget = ({ country, name }) => missing.get(country?.trim().toUpperCase())?.delete(name?.trim() || "");
+    for (const player of previous) forget(player);
+    if (![...missing.values()].some(names => names.size)) return [];
+    // A player can appear in several tournaments and in the weekly rankings.
+    const { results } = await env.ENTRY_LISTS_DB.prepare(`SELECT e.value AS event FROM wta_snapshots s,
+        json_each(s.payload_json,'$.events') e WHERE s.kind IN (?,?) AND json_extract(e.value,'$.action')='missing-flag'`)
+        .bind(PENDING, SENT).all().catch(() => ({ results: [] }));
+    for (const row of results) {
+        const { key, players } = JSON.parse(row.event);
+        for (const name of players) forget({ country: key, name });
+    }
+    return [...missing].filter(([, names]) => names.size).map(([key, names]) => {
+        const players = [...names].sort();
+        return { action: "missing-flag", key, players,
+            text: `Player country without a flag in ${source}. ${key}: ${players.join("; ")}.` };
+    });
 }
 
 // Keep alert history with the edition, even if a later refresh has no duplicates.
@@ -69,6 +102,15 @@ export async function pointsEmail(env, jobId, { cutoff, body }, now, guard, bind
     const events = pending ? JSON.parse(pending).events : [];
     const subject = pending ? "WTARG WTA singles rankings and Points Breakdown" : "WTARG Points Breakdown";
     return sourceEmail(env, pending ? rankingId : `points-${jobId}`, subject, events, now, guard, bindings, body.trim());
+}
+
+export async function wtnEmail(env, jobId, body, now, guard, bindings) {
+    // Draw-only runs can carry the same outstanding players as the last full collection.
+    const previous = await env.ENTRY_LISTS_DB.prepare(`SELECT json_extract(payload_json,'$.body') AS body
+        FROM wta_snapshots WHERE kind IN (?,?) AND scope GLOB 'wtn-*' AND fetched_at>=?
+        ORDER BY fetched_at DESC LIMIT 1`).bind(PENDING, SENT, alertStamp(now - ALERT_DAY)).first("body");
+    if (previous === body.trim() + "\n") return { confirmed: true };
+    return sourceEmail(env, `wtn-${jobId}`, "WTARG singles WTN", [], now, guard, bindings, body.trim());
 }
 
 function calendarLabel(event) {
@@ -137,9 +179,34 @@ export function calendarAlerts(records) {
     return events;
 }
 
+export const drawLabels = { MDS: "Main draw", QS: "Qualifying draw", MDD: "Doubles draw" };
+
 export function drawAlert(key, name, startDate, type) {
-    const label = { MDS: "Main draw", QS: "Qualifying draw", MDD: "Doubles draw" }[type];
-    return { action: "draw", key, type, text: `${name} (${startDate}) — ${label} published` };
+    return { action: "draw", key, type, text: `${name} (${startDate}) — ${drawLabels[type]} published` };
+}
+
+// Match the collector's check for a completed match with no complete set.
+function invalidScore(score) {
+    const sets = score.trim().toUpperCase().split(/\s+/);
+    if (sets.some(set => ["RET", "DEF", "W/O", "WO", "W.O."].includes(set))) return false;
+    return !sets.some(set => {
+        const separated = /^\[?(\d+)[-:/](\d+)\]?(?:\(\d+\))?$/.exec(set);
+        if (separated) return Math.max(Number(separated[1]), Number(separated[2])) >= 6;
+        const digits = /^(\d+)(?:\(\d+\))?$/.exec(set)?.[1];
+        if (!digits) return false;
+        const split = digits.length === 3 ? 2 : Math.floor(digits.length / 2);
+        return Math.max(Number(digits.slice(0, split)), Number(digits.slice(split))) >= 6;
+    });
+}
+
+export function drawScoreAlerts(key, name, type, matches, previous = []) {
+    const signature = match => JSON.stringify([match.round, match.match_num, match.winner_name, match.score]);
+    const known = new Set(previous.map(signature));
+    return matches.filter(match => match.winner_name && match.score?.trim() && invalidScore(match.score) &&
+        !known.has(signature(match))).map(({ round, match_num, winner_name, score }) => ({
+        action: "invalid-draw-score", key, type, round, match_num, winner_name, score,
+        text: `Invalid score in ${name} (${drawLabels[type]}), R${round}M${match_num}. ${winner_name} won ${score}.`,
+    }));
 }
 
 export async function itfDrawFailureEmail(env, job, result, now, guard, bindings) {
@@ -206,6 +273,17 @@ export async function recentSourceAlerts(db) {
         ORDER BY fetched_at,scope`)
         .bind(PENDING, SENT).all();
     const events = results.flatMap(row => JSON.parse(row.events));
+    const wtaFailures = events.filter(event => event.action === "wta-draw-failure");
+    if (wtaFailures.length) {
+        const { results: rows } = await db.prepare(`SELECT json_extract(payload_json,'$.key') AS key,
+            json_extract(payload_json,'$.refresh_failures') AS failures FROM wta_snapshots
+            WHERE kind='wtarg:wta_bracket' AND json_type(payload_json,'$.refresh_failures')='object'`).all();
+        const latest = new Map(rows.map(row => [row.key, JSON.parse(row.failures)]));
+        for (const event of wtaFailures) {
+            const failure = latest.get(event.key)?.[event.type];
+            if (failure?.alerted === event.observed_at) event.last_failure_at = failure.last;
+        }
+    }
     const failures = events.filter(event => event.action === "itf-draw-failure");
     if (failures.length) {
         // A persistent failure can outlast the first email. Only extend its coverage for the same

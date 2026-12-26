@@ -313,6 +313,8 @@ def wtn_alert_lines(run_state: dict[str, Any] | None, main_draw_errors=None) -> 
         if not isinstance(issue, dict) or issue.get("component") not in {"itf-wtn", "main-draw-wtn"}:
             continue
         for player in (issue.get("context") or {}).get("players") or []:
+            if player.get("draw") in {"MDD", "QD", "D", "doubles"}:
+                continue
             name = _clean(player.get("name")) or "Unknown player"
             tournament = _clean(player.get("tournament_name") or player.get("tournament")) or "Unknown tournament"
             draw = {"MDS": "main draw", "QS": "qualifying draw", "entry": "entry list"}.get(

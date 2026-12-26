@@ -635,10 +635,15 @@ def compute_report(before_dir, after_dir, *, sync_identities=True, today=None, w
         except (OSError, UnicodeError, csv.Error):
             continue
 
-    report["flagless_player_countries"] = [
-        {"country": country, "players": sorted(entry["players"])}
-        for country, entry in sorted(flagless_player_countries.items())
-    ]
+    flagged = {
+        (event["key"], normalize_exact_name(name))
+        for event in worker_events if event["action"] == "missing-flag"
+        for name in event["players"]
+    }
+    for country, entry in sorted(flagless_player_countries.items()):
+        names = [name for name in sorted(entry["players"]) if (country, normalize_exact_name(name)) not in flagged]
+        if names or not entry["players"] and (country, "") not in flagged:
+            report["flagless_player_countries"].append({"country": country, "players": names})
 
     for t_key in sorted(before_entry.keys() | after_entry.keys()):
         old_entries = before_entry.get(t_key, [])
@@ -931,6 +936,11 @@ def compute_report(before_dir, after_dir, *, sync_identities=True, today=None, w
 
     # Bad draw scores: concluded matches whose score violates tennis rules
     bad_draw_scores = []
+    notified_scores = {
+        (event["key"], event["type"], event["round"], event["match_num"],
+         normalize_exact_name(event["winner_name"]), event["score"])
+        for event in worker_events if event["action"] == "invalid-draw-score"
+    }
     for t_key, entry in draws_store.items():
         if not isinstance(entry, dict):
             continue
@@ -945,6 +955,10 @@ def compute_report(before_dir, after_dir, *, sync_identities=True, today=None, w
                 winner = m.get("winner_name") or ""
                 score = m.get("score") or ""
                 if winner and score and _is_bad_draw_score(score):
+                    identity = (t_key, draw_type, m.get("round"), m.get("match_num"),
+                                normalize_exact_name(winner), score)
+                    if identity in notified_scores:
+                        continue
                     bad_draw_scores.append(
                         {
                             "tournament_name": t_name,
@@ -1207,9 +1221,35 @@ def identity_alert_lines(report):
     return lines
 
 
-def render_email_markdown(report, *, update_result=None):
+def singles_wtn_alert_lines(report):
     from execution_analysis import wtn_alert_lines, wtn_profile_deferral_limit
 
+    run_status = report.get("run_status") or {}
+    deferred_wtn = [
+        player
+        for notice in run_status.get("notices") or []
+        if notice.get("component") == "itf-wtn"
+        for player in notice.get("context", {}).get("players", [])
+        if player.get("draw") in {"entry", "MDS", "QS"} and wtn_profile_deferral_limit(player.get("reason"))
+    ]
+    deferred_entries = {
+        (player["tournament"], normalized_name(player["name"]))
+        for player in deferred_wtn if player.get("draw") == "entry"
+    }
+    main_draw_wtn = report.get("main_draw_players_missing_wtn") or []
+    entry_wtn = []
+    for group in report.get("wta_players_missing_wtn") or []:
+        players = [
+            {**player, "draw": "entry", "reason": "WTN unavailable"}
+            for player in group.get("players") or []
+            if (group.get("tournament_key"), normalized_name(player.get("name"))) not in deferred_entries
+        ]
+        if players:
+            entry_wtn.append({**group, "players": players})
+    return wtn_alert_lines(run_status, [*main_draw_wtn, *entry_wtn])
+
+
+def render_email_markdown(report, *, update_result=None):
     now_utc = utc_now().strftime("%Y-%m-%d %H:%M:%S UTC")
     lines = []
     lines.append(f"# Website Update Alerts ({now_utc})")
@@ -1228,27 +1268,7 @@ def render_email_markdown(report, *, update_result=None):
     withdrawals = [
         row for row in report.get("withdrawals", []) if not grand_slam.search(row["tournament_key"])
     ]
-    deferred_wtn = [
-        player
-        for notice in run_status.get("notices") or []
-        if notice.get("component") == "itf-wtn"
-        for player in notice.get("context", {}).get("players", [])
-        if wtn_profile_deferral_limit(player.get("reason"))
-    ]
-    deferred_entries = {
-        (player["tournament"], normalized_name(player["name"]))
-        for player in deferred_wtn if player.get("draw") == "entry"
-    }
-    main_draw_wtn = report.get("main_draw_players_missing_wtn") or []
-    entry_wtn = []
-    for group in report.get("wta_players_missing_wtn") or []:
-        players = [
-            {**player, "draw": "entry", "reason": "WTN unavailable"}
-            for player in group.get("players") or []
-            if (group.get("tournament_key"), normalized_name(player.get("name"))) not in deferred_entries
-        ]
-        if players:
-            entry_wtn.append({**group, "players": players})
+    wtn_lines = [] if report.get("wtn_email_queued") else singles_wtn_alert_lines(report)
     draw_update_warning = bool(
         report.get("failed_draw_fetches")
         or report.get("blocked_itf_responses")
@@ -1267,9 +1287,7 @@ def render_email_markdown(report, *, update_result=None):
             bool(withdrawals),
             bool(new_entry_lists),
             bool(report.get("itf_seed_missing_rankings")),
-            bool(deferred_wtn),
-            bool(entry_wtn),
-            bool(main_draw_wtn),
+            bool(wtn_lines),
             bool(report.get("added_matches")),
             bool(report.get("match_identity_issues")),
             bool(report.get("new_draws")),
@@ -1326,7 +1344,7 @@ def render_email_markdown(report, *, update_result=None):
 
     lines.extend(points_alert_lines(report))
 
-    lines.extend(wtn_alert_lines(run_status, [*main_draw_wtn, *entry_wtn]))
+    lines.extend(wtn_lines)
 
     if withdrawals:
         lines.append("## 1) Argentine Withdrawals (WTA/ITF)")

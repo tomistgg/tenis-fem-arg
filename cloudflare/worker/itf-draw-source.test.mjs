@@ -109,6 +109,28 @@ test("the draw queue includes tournaments regardless of acceptance-list national
     assert.deepEqual(fetched, ["100", "100", "101", "101", "102", "102", "103", "103", "104", "104"]);
 });
 
+test("ITF checks finished draw scores outside the Argentine archive and ignores repeated or unfinished scores", async t => {
+    const env = await setup(t);
+    Object.assign(env, mailBindings);
+    const match = (status, resultStatusCode, a, b) => ({
+        playStatusCode: status, resultStatusCode, teams: [
+            { isWinner: true, players: [{ givenName: "Ana", familyName: "Dos", nationality: "ITA" }], scores: [{ score: a }] },
+            { isWinner: false, players: [{ givenName: "Bea", familyName: "Uno", nationality: "FRA" }], scores: [{ score: b }] },
+        ],
+    });
+    const matches = [match("PC", "", 4, 2), match("PC", "RET", 4, 1), match("PC", "WO", 0, 0),
+        match("PC", "DEF", 3, 0), match("IP", "", 4, 2), match("PC", "", 7, 6)];
+    const fetcher = async url => Response.json({
+        koGroups: [{ rounds: [{ matches: url.searchParams.get("eventClassificationCode") === "Q" ? matches : [matches[5]] }] }],
+    });
+    await runAt(env, now, fetcher);
+    await runAt(env, now + 60000, fetcher);
+    matches[4].teams[0].scores[0].score = 5;
+    await runAt(env, now + 3600000, fetcher);
+    const alerts = (await recentSourceAlerts(env.ENTRY_LISTS_DB)).events.filter(row => row.action === "invalid-draw-score");
+    assert.deepEqual(alerts.map(row => [row.type, row.winner_name, row.score]), [["QS", "A. Dos", "42"]]);
+});
+
 test("public draws include tournaments with no ARG singles players and rankings retain recent results", async t => {
     const env = await setup(t);
     Object.assign(env, mailBindings);
