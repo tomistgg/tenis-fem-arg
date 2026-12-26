@@ -1,7 +1,7 @@
-import { addDays, monday } from "./entry-utils.mjs";
+import { addDays, entryPlayerNames, monday } from "./entry-utils.mjs";
 import { ITF_LIVE_CALENDAR as CALENDAR, reserveItf } from "./itf-draw-source.mjs";
 import { strengthNameKey } from "./tournament-strength.mjs";
-import { calendarAlerts, itfUpdateEmail } from "./update-email.mjs";
+import { calendarAlerts, entryDuplicateAlert, itfUpdateEmail } from "./update-email.mjs";
 import { payloadBytes, requireWtargStorage, storageCharge } from "./wtarg-storage.mjs";
 import { activePlayerAlias, projectSeeds, readRankingWeek, readSeedingWeek, wtaIdsForItfPlayers } from "./wta-ranking-weeks.mjs";
 
@@ -97,7 +97,7 @@ function calendarChanges(previous, current, day) {
     return { changes, records };
 }
 
-function entryAlerts(previous, current) {
+async function entryAlerts(db, previous, current, earlyDates, now) {
     const { key, name, startDate, players, withdrawals } = current;
     const label = `${name} (${startDate})`;
     const events = [];
@@ -106,13 +106,36 @@ function entryAlerts(previous, current) {
         events.push({ action: "entry", key, text: `Entry list published for ${label}. ${count} players listed.` });
     }
     const listed = new Set(players.map(player => player.player_id));
-    const previouslyListed = new Set(previous?.players?.map(player => player.player_id));
+    const prior = previous?.players || [];
+    const previouslyListed = new Set(prior.map(player => player.player_id));
     const known = new Set((previous?.withdrawals || []).filter(row => !previouslyListed.has(row.player_id))
         .map(row => `${row.player_id}:${row.date}`));
+    const departures = new Map();
     for (const row of withdrawals) {
         if (row.country !== "ARG" || listed.has(row.player_id) || known.has(`${row.player_id}:${row.date}`)) continue;
-        events.push({ action: "withdrawal", key, player: row.name, date: row.date,
-            text: `${row.name} withdrew from ${label} on ${row.date}.` });
+        departures.set(row.player_id, row);
+    }
+    // Compare the entire roster, including alternates, even before the public withdrawal cutoff.
+    const activeSections = new Set(players.filter(row => row.player_id).map(row => row.type));
+    const complete = prior.every(row => !row.player_id ||
+        (current.sections.includes(row.type) && activeSections.has(row.type)));
+    for (const row of prior) {
+        const id = row.player_id;
+        if (row.country !== "ARG" || !id || listed.has(id) || departures.has(id)) continue;
+        const date = earlyDates.get(id);
+        if (date || complete) departures.set(id, { ...row, date });
+    }
+    const names = await entryPlayerNames(db, "itf", [...departures.keys()]);
+    const observed_at = iso(now);
+    for (const [player_id, row] of departures) {
+        const player = names.get(player_id) || row.name;
+        if (row.date) {
+            events.push({ action: "withdrawal", key, player_id, player, observed_at, date: row.date,
+                text: `${player} withdrew from ${label} on ${row.date}.` });
+        } else {
+            events.push({ action: "itf-removal", key, player_id, player, observed_at,
+                text: `${player} is no longer on the entry list for ${label}.` });
+        }
     }
     return events;
 }
@@ -236,7 +259,7 @@ function withdrawalDate(information) {
     return date(value) ? value : "";
 }
 
-export function normalizeItfAcceptance(data, event, previous, day) {
+export function normalizeItfAcceptance(data, event, previous, day, earlyDates, duplicates) {
     const groups = Array.isArray(data) && data.filter(group => /^women['’]s$/i.test(group?.playerTypeDesc || ""));
     if (groups?.length !== 1 || !Array.isArray(groups[0].entryClassifications)) throw new Error("Unrecognized ITF acceptance list.");
     const old = new Map((previous?.players || []).filter(player => player.player_id).map(player => [player.player_id, player]));
@@ -275,7 +298,11 @@ export function normalizeItfAcceptance(data, event, previous, day) {
             const rank = ranking || (itfRank ? `ITF ${itfRank}` : wtn === "-" ? "-" : `WTN ${wtn}`);
             if (code === "W") {
                 const observed = withdrawalDate(entry.information);
-                if (!observed || observed < deadline || observed > day) continue;
+                if (!observed || observed > day) continue;
+                if (observed < deadline) {
+                    earlyDates?.set(player_id, observed);
+                    continue;
+                }
                 const saved = withdrawals.get(player_id);
                 const former = saved?.date === observed ? saved : old.get(player_id);
                 withdrawals.set(player_id, { player_id, name, country, date: observed, pos: former?.pos || "",
@@ -291,10 +318,22 @@ export function normalizeItfAcceptance(data, event, previous, day) {
     for (const player of previous?.players || []) if (!sections.has(player.type)) players.push(player);
     players.sort((a, b) => ["MAIN", "QUAL", "ALT"].indexOf(a.type) - ["MAIN", "QUAL", "ALT"].indexOf(b.type) ||
         Number(Boolean(b.player_id)) - Number(Boolean(a.player_id)) || a.pos_num - b.pos_num);
-    const seen = new Set();
+    const seen = new Map();
+    const unique = players.filter(player => {
+        const { player_id, type } = player;
+        if (!player_id) return true;
+        const kept = seen.get(player_id);
+        if (!kept) {
+            seen.set(player_id, player);
+            return true;
+        }
+        if (duplicates && !duplicates.has(player_id)) {
+            duplicates.set(player_id, { name: kept.name, kept: kept.type, removed: type });
+        }
+        return false;
+    });
     return { ...event, key: event.key.replace(/^itf:/, ""), deadline, sections: [...sections],
-        players: players.filter(player => !player.player_id || !seen.has(player.player_id) && seen.add(player.player_id)),
-        withdrawals: [...withdrawals.values()] };
+        players: unique, withdrawals: [...withdrawals.values()] };
 }
 
 async function providerJson(db, fetcher, now, endpoint, query) {
@@ -419,7 +458,9 @@ async function advanceEntries(db, fetcher, job, slot, now, env, attempts) {
             ? await browserTournamentData(env.ITF_BROWSER, "GetAcceptanceList", parameters, now, attempts)
             : await providerJson(db, fetcher, now, "GetAcceptanceList", parameters);
         const previous = await snapshot(db, ITF_LIVE_ENTRIES, event.key);
-        const accepted = normalizeItfAcceptance(data, event, previous, slot.day);
+        const earlyDates = new Map();
+        const duplicates = new Map();
+        const accepted = normalizeItfAcceptance(data, event, previous, slot.day, earlyDates, duplicates);
         const entryWeek = missingEntryRankingWeek(accepted);
         const [week, deadline] = await Promise.all([
             readSeedingWeek(env, monday(event.startDate), slot.day).catch(() => null),
@@ -429,7 +470,9 @@ async function advanceEntries(db, fetcher, job, slot, now, env, attempts) {
             const ids = await itfEntryRankingIds(db, accepted.players).catch(() => null);
             if (ids) applyDeadlineRanks(accepted, rankingIndex(deadline), ids);
         }
-        const events = entryAlerts(previous, accepted);
+        const events = await entryAlerts(db, previous, accepted, earlyDates, now);
+        const duplicate = await entryDuplicateAlert(env, "itf", previous, accepted, duplicates);
+        if (duplicate) events.push(duplicate);
         if (week) {
             const ids = await wtaIdsForItfPlayers(db, accepted.players.map(player => player.player_id)).catch(() => null);
             if (ids) {

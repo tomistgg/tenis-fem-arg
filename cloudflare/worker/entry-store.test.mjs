@@ -316,6 +316,16 @@ test("D1 persists authoritative snapshots, coordinates visitors, and keeps the p
         assert.equal((await finish()).response.status, 200);
         const alerts = (await recentSourceAlerts(db)).events;
         assert.deepEqual(alerts.map(event => event.player), ["Main Player", "Qualifier"]);
+
+        qualifierId = mainId;
+        for (const repeat of [false, true]) {
+            await db.prepare("UPDATE entry_list_state SET next_refresh_at = 0 WHERE id = 1").run();
+            const { state } = await finish();
+            assert.deepEqual(state.snapshot.models[0].qualifying, []);
+            const duplicates = (await recentSourceAlerts(db)).events.filter(event => event.action === "entry-duplicate");
+            assert.equal(duplicates.length, 1, repeat ? "An unchanged list must not alert again" : "First duplicate");
+            assert.match(duplicates[0].text, /Main Player \(MAIN \/ QUAL\)/);
+        }
     });
 });
 

@@ -56,7 +56,7 @@ using the existing Pages archive for older weeks.
 | WTA entry lists and changes | Cloudflare refreshes every 30 minutes. The GitHub collector imports complete sections for saved entries and withdrawals. The Worker also collects current-week events on Mondays for WTARG. |
 | WTA calendar and changes | Cloudflare refreshes at 10:00 and 20:00 Madrid time. The GitHub collector combines the saved Worker calendar with ITF and manual calendar data. |
 | ITF match history and singles draws | The Cloudflare queue starts at :15 and :45 every Madrid hour when enabled. Each valid drawsheet stays fresh for one hour, including unchanged responses. The native collector reuses the same saved drawsheet for history and brackets. |
-| ITF acceptance lists and withdrawals | Cloudflare Worker at 06:00, 08:00 and 10:00 Madrid time, with the existing Wednesday withdrawal boundary. The Worker emails new lists and dated Argentine withdrawals in three-minute batches. |
+| ITF acceptance lists and withdrawals | Cloudflare Worker at 06:00, 08:00 and 10:00 Madrid time. The Worker emails new lists and Argentine withdrawals in three-minute batches. Public withdrawal history starts at the Wednesday cutoff. |
 | ITF calendar and changes | Cloudflare Worker at 07:00, 09:00, 11:00, and 19:00 Madrid time. The Worker queues an email when it saves a complete calendar with additions, changes or cancellations. |
 | ITF player details | The Worker pilot checks at 02:00 and 02:30 Madrid time. The native collector imports verified new details and fetches the remaining profiles at 02:00 with its existing retry rules. |
 | Singles WTN profiles | Part of the two-hour full cycle at :15 of even Madrid hours. Entry-list jobs can reuse published singles WTN values without requesting player profiles. |
@@ -129,11 +129,22 @@ The Worker saves each live alert with the verified snapshot in the same D1 trans
 complete calendar establishes the baseline. Later refreshes include only newly detected changes.
 The next minute tick can send WTA and ITF calendar changes, new WTA entry lists and Argentine
 withdrawals, published WTA draws, ITF singles draws with Argentine players and new Argentine
-singles results. ITF entry lists, seed alerts and dated withdrawals use three-minute batches. The
+singles results. ITF entry lists, duplicate players, seed alerts and withdrawals use three-minute batches. The
 publication email includes missing WTA rankings for the first eight main positions, or the first
 16 when the main list has more than 24 slots. The Worker repeats the check when the roster changes.
-WTA withdrawals require complete sections and absence from the entire singles list. A move
-between sections does not trigger a withdrawal.
+The Worker checks the full ITF roster for Argentine players who leave the list, including
+alternates before the Wednesday cutoff. It uses the official withdrawal date when available.
+For a roster change alone, the email says the player is no longer listed. A move between
+sections does not trigger a withdrawal. The collector matches these alerts by tournament,
+player ID and the interval between imported Worker snapshots.
+WTA withdrawals require complete sections and absence from the entire singles list.
+
+The Worker reports duplicate player IDs in the entry-list email once per tournament and player.
+It keeps the main draw ahead of qualifying and qualifying ahead of alternates. The alert names
+the player and shows the retained and removed sections. For WTA lists it checks complete main and
+qualifying sections. The Worker respects prior collector alerts. If a duplicate first appears when
+the collector merges saved sections, the Worker queues an entry-list email with the accepted release.
+The collector includes those details in its report if Cloudflare cannot confirm the email.
 
 For each new WTA singles ranking week, the Worker compares player IDs, ranks and points with the
 previous week. It queues one confirmation and allows up to two hours for the matching Points

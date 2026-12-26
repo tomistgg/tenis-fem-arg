@@ -395,7 +395,7 @@ def _canonicalize_player_names(players, source="", names_only=False):
     return players
 
 
-def _remove_duplicate_entry_players(players, tournament_key, tournament_name):
+def _remove_duplicate_entry_players(players, tournament_key, tournament_name, *, worker_alerted=()):
     cleaned, duplicates = deduplicate_entry_list(players)
     if not duplicates:
         return cleaned
@@ -407,6 +407,10 @@ def _remove_duplicate_entry_players(players, tournament_key, tournament_name):
         if str(name or "").strip()
     ]
     alerted_keys = {name.casefold() for name in alerted_names}
+    alerted_keys.update(
+        " ".join(row["name"].split()).casefold()
+        for row in players if str(row.get("player_id")) in worker_alerted
+    )
     new_duplicates = []
     for item in duplicates:
         player_name = " ".join(str(item.get("name") or "").split())
@@ -432,7 +436,7 @@ def _remove_duplicate_entry_players(players, tournament_key, tournament_name):
             "entry-list",
             "remove duplicate players",
             ValueError(message),
-            severity="degraded",
+            severity="notice" if os.getenv("WTARG_CLOUDFLARE_PACING") == "1" else "degraded",
             context={"tournament_key": tournament_key, "duplicates": new_duplicates},
         )
     else:
@@ -1399,6 +1403,7 @@ def process_tournaments(
                 published_draws = ((wta_draws or {}).get(store_key) or {}).get("draws") or {}
 
                 entry_refresh_closed = qualifying_draw_available or main_draw_available
+                observation = {}
                 if is_manual_entry or entry_refresh_closed:
                     if entry_refresh_closed:
                         draw_name = "main" if main_draw_available else "qualifying"
@@ -1409,7 +1414,6 @@ def process_tournaments(
                         state_entry.get("qualifying_draw_available_date") or today_str,
                     )
                 else:
-                    observation = {}
                     observed_date = today_str
                     entry_rank_date = t_info.get("entryRankDate")
                     if entry_rank_date:
@@ -1462,7 +1466,9 @@ def process_tournaments(
                     )
                 if not is_manual_entry:
                     _canonicalize_player_names(t_list, source="wta", names_only=True)
-                t_list = _remove_duplicate_entry_players(t_list, key, t_name)
+                t_list = _remove_duplicate_entry_players(
+                    t_list, key, t_name, worker_alerted=observation.get("duplicate_alerted", ()),
+                )
                 entry_cache[key] = t_list
                 tournament_store[key] = t_list
 
@@ -1681,7 +1687,9 @@ def process_tournaments(
                     tourney_players_list = merge_entry_list(tourney_players_list, fresh_players)
 
                 _canonicalize_player_names(tourney_players_list, source="itf", names_only=True)
-                tourney_players_list = _remove_duplicate_entry_players(tourney_players_list, key, t_name)
+                tourney_players_list = _remove_duplicate_entry_players(
+                    tourney_players_list, key, t_name, worker_alerted=(worker_model or {}).get("duplicate_alerted", ()),
+                )
                 if itf_entries_need_deadline_ranks(tourney_players_list):
                     event_week = get_previous_monday(start_date_str) or week_monday
                     deadline_week = get_monday_offset(event_week, 3)

@@ -1,7 +1,7 @@
 import { createEntryJob, advanceEntryJob } from "./entry-collector.mjs";
 import { previousEntryModels, withEntryHistory, withLegacyHistory, wtaEntryAlerts } from "./entry-history.mjs";
-import { sourceEmail } from "./update-email.mjs";
-import { addDays } from "./entry-utils.mjs";
+import { entryDuplicateAlert, sourceEmail } from "./update-email.mjs";
+import { addDays, entryPlayerNames } from "./entry-utils.mjs";
 import { createSharedIO } from "./shared-io.mjs";
 import { rankingEntrySpecialRankings } from "./wtarg-ranking-assets.mjs";
 
@@ -155,15 +155,31 @@ function validateCompleteModels(models, job) {
 
 async function applyEntryPlayerNames(db, models) {
     const players = models.filter(model => !model.retained).flatMap(({ main, qualifying }) => [...main, ...qualifying]);
-    if (!players.length) return;
     const ids = [...new Set(players.map(player => player.id))];
-    // Older entry-list databases can still publish using the names from WTA.
-    const aliases = await db.prepare(`SELECT i.source_id AS id, coalesce(nullif(p.presentation_name,''),p.display_name) AS name
-        FROM json_each(?) requested
-        CROSS JOIN wtarg_player_ids i ON i.source='wta' AND i.source_id=requested.value
-        CROSS JOIN wtarg_players p ON p.player_key=i.player_key`).bind(JSON.stringify(ids)).all().catch(() => null);
-    const names = new Map(aliases?.results.map(({ id, name }) => [id, name.replace(/\s+\((?:ITF|WTA)\s+\d+\)$/i, "")]));
+    const names = await entryPlayerNames(db, "wta", ids);
     for (const player of players) player.name = names.get(player.id) || player.name;
+}
+
+async function wtaDuplicateAlerts(env, models, previous) {
+    const saved = new Map(previousEntryModels(previous).map(model => [model.id + ":" + model.week, model]));
+    const alerts = [];
+    for (const model of models) {
+        if (model.retained || model.sources || model.level === "Grand Slam") continue;
+        const old = saved.get(model.id + ":" + model.week);
+        const complete = model.complete || model.verified || {};
+        const duplicates = new Map();
+        if (!model.main_retained && complete.main && complete.qualifying) {
+            const main = new Map(model.main.map(player => [player.id, player.name]));
+            model.qualifying = model.qualifying.filter(({ id }) => {
+                if (!main.has(id)) return true;
+                duplicates.set(id, { name: main.get(id), kept: "MAIN", removed: "QUAL" });
+                return false;
+            });
+        }
+        const alert = await entryDuplicateAlert(env, "wta", old, model, duplicates);
+        if (alert) alerts.push(alert);
+    }
+    return alerts;
 }
 
 async function advanceStoredRefresh(env) {
@@ -186,13 +202,14 @@ async function advanceStoredRefresh(env) {
         if (result.done) {
             validateCompleteModels(result.models, result.job);
             await applyEntryPlayerNames(db, result.models);
+            const duplicates = await wtaDuplicateAlerts(env, result.models, previous);
             const completedAt = Date.now();
             const models = withEntryHistory(result.models, previous, completedAt);
             const snapshot = { schema_version: 1, fetched_at: result.job.started_at,
                 saved_at: new Date(completedAt).toISOString(), window_start: result.job.window_start,
                 window_end: result.job.window_end, models };
             const email = sourceEmail(env, `wta-${completedAt}-entries`, "WTARG WTA entry list update",
-                wtaEntryAlerts(models, previous), completedAt,
+                [...wtaEntryAlerts(models, previous), ...duplicates], completedAt,
                 "EXISTS(SELECT 1 FROM entry_list_state WHERE id=1 AND lease_token=?)", [token]);
             await saveEntrySnapshot(db, snapshot, token, email);
             await db.prepare("DELETE FROM entry_ranking_cache WHERE expires_at <= ?").bind(completedAt).run().catch(() => {});

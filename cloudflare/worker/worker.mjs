@@ -7,6 +7,14 @@ var addDays = (date4, days) => dateString(Date.parse(date4) + days * DAY);
 function monday(date4) {
   return addDays(date4, -((new Date(date4).getUTCDay() + 6) % 7));
 }
+async function entryPlayerNames(db, source, ids) {
+  if (!ids.length) return /* @__PURE__ */ new Map();
+  const aliases = await db.prepare(`SELECT i.source_id AS id, coalesce(nullif(p.presentation_name,''),p.display_name) AS name
+        FROM json_each(?) requested
+        CROSS JOIN wtarg_player_ids i ON i.source=? AND i.source_id=requested.value
+        CROSS JOIN wtarg_players p ON p.player_key=i.player_key`).bind(JSON.stringify(ids), source).all().catch(() => null);
+  return new Map(aliases?.results.map(({ id, name }) => [id, name.replace(/\s+\((?:ITF|WTA)\s+\d+\)$/i, "")]));
+}
 function rankingDates(start, today2, openingRank) {
   const weekend = [0, 6].includes(new Date(start).getUTCDay());
   const main = addDays(monday(start), -7 * (weekend ? 3 : 4));
@@ -1555,6 +1563,35 @@ function sourceEmail(env, id, subject, events2, ready, guard, bindings, details 
         ON CONFLICT(kind,scope) DO UPDATE SET payload_json=excluded.payload_json,fetched_at=excluded.fetched_at`).bind(PENDING, id, payload, alertStamp(ready), ...bindings, SENT, id);
   return { statement, bytes: payloadBytes(payload) };
 }
+async function entryDuplicateAlert(env, source, previous, current, duplicates) {
+  const alerted = new Set(previous?.duplicate_alerted);
+  if (alerted.size) current.duplicate_alerted = [...alerted];
+  const fresh = [...duplicates].filter(([id]) => !alerted.has(id));
+  if (!fresh.length || !fromEnv(env)) return;
+  const key = source === "itf" ? current.key : "https://www.wtatennis.com" + current.player_list_path;
+  const label = source === "itf" ? `${current.name} (${current.startDate})` : `${current.label} (week of ${current.week})`;
+  const db = env.ENTRY_LISTS_DB;
+  const [legacy, names] = await Promise.all([
+    db.prepare("SELECT json_extract(payload_json,'$.duplicatePlayersAlerted') AS names FROM wtarg_source_state WHERE source='wtarg:legacy_cache_entry:entry_lists_cache.json' AND scope=?").bind(key).first().catch(() => null),
+    entryPlayerNames(db, source, fresh.map(([id]) => id))
+  ]);
+  const normalize = (name) => name.trim().replace(/\s+/g, " ").toLowerCase();
+  const known = new Set(JSON.parse(legacy?.names || "[]").map(normalize));
+  const details = [];
+  for (const [id, { name, kept, removed }] of fresh) {
+    alerted.add(id);
+    const display = names.get(id) || name;
+    if (!known.has(normalize(display)) && !known.has(normalize(name))) {
+      details.push(`${display} (${kept} / ${removed})`);
+    }
+  }
+  current.duplicate_alerted = [...alerted];
+  if (details.length) return {
+    action: "entry-duplicate",
+    key,
+    text: `Duplicate players removed from ${label}. ${details.join(", ")}.`
+  };
+}
 async function pointsEmail(env, jobId, { cutoff, body }, now, guard, bindings) {
   const rankingId = `wta-${cutoff}-ranking`;
   const pending = cutoff && await env.ENTRY_LISTS_DB.prepare(
@@ -2122,14 +2159,30 @@ function validateCompleteModels(models, job) {
 }
 async function applyEntryPlayerNames(db, models) {
   const players = models.filter((model) => !model.retained).flatMap(({ main, qualifying }) => [...main, ...qualifying]);
-  if (!players.length) return;
   const ids = [...new Set(players.map((player2) => player2.id))];
-  const aliases = await db.prepare(`SELECT i.source_id AS id, coalesce(nullif(p.presentation_name,''),p.display_name) AS name
-        FROM json_each(?) requested
-        CROSS JOIN wtarg_player_ids i ON i.source='wta' AND i.source_id=requested.value
-        CROSS JOIN wtarg_players p ON p.player_key=i.player_key`).bind(JSON.stringify(ids)).all().catch(() => null);
-  const names = new Map(aliases?.results.map(({ id, name }) => [id, name.replace(/\s+\((?:ITF|WTA)\s+\d+\)$/i, "")]));
+  const names = await entryPlayerNames(db, "wta", ids);
   for (const player2 of players) player2.name = names.get(player2.id) || player2.name;
+}
+async function wtaDuplicateAlerts(env, models, previous) {
+  const saved = new Map(previousEntryModels(previous).map((model) => [model.id + ":" + model.week, model]));
+  const alerts = [];
+  for (const model of models) {
+    if (model.retained || model.sources || model.level === "Grand Slam") continue;
+    const old = saved.get(model.id + ":" + model.week);
+    const complete = model.complete || model.verified || {};
+    const duplicates = /* @__PURE__ */ new Map();
+    if (!model.main_retained && complete.main && complete.qualifying) {
+      const main = new Map(model.main.map((player2) => [player2.id, player2.name]));
+      model.qualifying = model.qualifying.filter(({ id }) => {
+        if (!main.has(id)) return true;
+        duplicates.set(id, { name: main.get(id), kept: "MAIN", removed: "QUAL" });
+        return false;
+      });
+    }
+    const alert = await entryDuplicateAlert(env, "wta", old, model, duplicates);
+    if (alert) alerts.push(alert);
+  }
+  return alerts;
 }
 async function advanceStoredRefresh(env) {
   const db = env.ENTRY_LISTS_DB;
@@ -2146,6 +2199,7 @@ async function advanceStoredRefresh(env) {
     if (result.done) {
       validateCompleteModels(result.models, result.job);
       await applyEntryPlayerNames(db, result.models);
+      const duplicates = await wtaDuplicateAlerts(env, result.models, previous);
       const completedAt2 = Date.now();
       const models = withEntryHistory(result.models, previous, completedAt2);
       const snapshot3 = {
@@ -2160,7 +2214,7 @@ async function advanceStoredRefresh(env) {
         env,
         `wta-${completedAt2}-entries`,
         "WTARG WTA entry list update",
-        wtaEntryAlerts(models, previous),
+        [...wtaEntryAlerts(models, previous), ...duplicates],
         completedAt2,
         "EXISTS(SELECT 1 FROM entry_list_state WHERE id=1 AND lease_token=?)",
         [token]
@@ -5359,7 +5413,7 @@ function calendarChanges(previous, current, day6) {
   }
   return { changes, records };
 }
-function entryAlerts(previous, current) {
+async function entryAlerts(db, previous, current, earlyDates, now) {
   const { key, name, startDate, players, withdrawals } = current;
   const label = `${name} (${startDate})`;
   const events2 = [];
@@ -5368,17 +5422,46 @@ function entryAlerts(previous, current) {
     events2.push({ action: "entry", key, text: `Entry list published for ${label}. ${count} players listed.` });
   }
   const listed = new Set(players.map((player2) => player2.player_id));
-  const previouslyListed = new Set(previous?.players?.map((player2) => player2.player_id));
+  const prior = previous?.players || [];
+  const previouslyListed = new Set(prior.map((player2) => player2.player_id));
   const known = new Set((previous?.withdrawals || []).filter((row) => !previouslyListed.has(row.player_id)).map((row) => `${row.player_id}:${row.date}`));
+  const departures = /* @__PURE__ */ new Map();
   for (const row of withdrawals) {
     if (row.country !== "ARG" || listed.has(row.player_id) || known.has(`${row.player_id}:${row.date}`)) continue;
-    events2.push({
-      action: "withdrawal",
-      key,
-      player: row.name,
-      date: row.date,
-      text: `${row.name} withdrew from ${label} on ${row.date}.`
-    });
+    departures.set(row.player_id, row);
+  }
+  const activeSections = new Set(players.filter((row) => row.player_id).map((row) => row.type));
+  const complete = prior.every((row) => !row.player_id || current.sections.includes(row.type) && activeSections.has(row.type));
+  for (const row of prior) {
+    const id = row.player_id;
+    if (row.country !== "ARG" || !id || listed.has(id) || departures.has(id)) continue;
+    const date4 = earlyDates.get(id);
+    if (date4 || complete) departures.set(id, { ...row, date: date4 });
+  }
+  const names = await entryPlayerNames(db, "itf", [...departures.keys()]);
+  const observed_at = iso3(now);
+  for (const [player_id, row] of departures) {
+    const player2 = names.get(player_id) || row.name;
+    if (row.date) {
+      events2.push({
+        action: "withdrawal",
+        key,
+        player_id,
+        player: player2,
+        observed_at,
+        date: row.date,
+        text: `${player2} withdrew from ${label} on ${row.date}.`
+      });
+    } else {
+      events2.push({
+        action: "itf-removal",
+        key,
+        player_id,
+        player: player2,
+        observed_at,
+        text: `${player2} is no longer on the entry list for ${label}.`
+      });
+    }
   }
   return events2;
 }
@@ -5489,7 +5572,7 @@ function withdrawalDate(information) {
   const value = `${match[3]}-${String(month).padStart(2, "0")}-${match[1].padStart(2, "0")}`;
   return date3(value) ? value : "";
 }
-function normalizeItfAcceptance(data, event, previous, day6) {
+function normalizeItfAcceptance(data, event, previous, day6, earlyDates, duplicates) {
   const groups = Array.isArray(data) && data.filter((group) => /^women['’]s$/i.test(group?.playerTypeDesc || ""));
   if (groups?.length !== 1 || !Array.isArray(groups[0].entryClassifications)) throw new Error("Unrecognized ITF acceptance list.");
   const old = new Map((previous?.players || []).filter((player2) => player2.player_id).map((player2) => [player2.player_id, player2]));
@@ -5536,7 +5619,11 @@ function normalizeItfAcceptance(data, event, previous, day6) {
       const rank = ranking || (itfRank ? `ITF ${itfRank}` : wtn === "-" ? "-" : `WTN ${wtn}`);
       if (code === "W") {
         const observed = withdrawalDate(entry.information);
-        if (!observed || observed < deadline || observed > day6) continue;
+        if (!observed || observed > day6) continue;
+        if (observed < deadline) {
+          earlyDates?.set(player_id, observed);
+          continue;
+        }
         const saved = withdrawals.get(player_id);
         const former = saved?.date === observed ? saved : old.get(player_id);
         withdrawals.set(player_id, {
@@ -5568,13 +5655,26 @@ function normalizeItfAcceptance(data, event, previous, day6) {
   if (!players.some((player2) => player2.player_id)) throw new Error("ITF acceptance list is unpublished or empty.");
   for (const player2 of previous?.players || []) if (!sections.has(player2.type)) players.push(player2);
   players.sort((a, b) => ["MAIN", "QUAL", "ALT"].indexOf(a.type) - ["MAIN", "QUAL", "ALT"].indexOf(b.type) || Number(Boolean(b.player_id)) - Number(Boolean(a.player_id)) || a.pos_num - b.pos_num);
-  const seen = /* @__PURE__ */ new Set();
+  const seen = /* @__PURE__ */ new Map();
+  const unique = players.filter((player2) => {
+    const { player_id, type } = player2;
+    if (!player_id) return true;
+    const kept = seen.get(player_id);
+    if (!kept) {
+      seen.set(player_id, player2);
+      return true;
+    }
+    if (duplicates && !duplicates.has(player_id)) {
+      duplicates.set(player_id, { name: kept.name, kept: kept.type, removed: type });
+    }
+    return false;
+  });
   return {
     ...event,
     key: event.key.replace(/^itf:/, ""),
     deadline,
     sections: [...sections],
-    players: players.filter((player2) => !player2.player_id || !seen.has(player2.player_id) && seen.add(player2.player_id)),
+    players: unique,
     withdrawals: [...withdrawals.values()]
   };
 }
@@ -5706,7 +5806,9 @@ async function advanceEntries(db, fetcher, job, slot, now, env, attempts) {
   try {
     const data = retryInBrowser && env.ITF_BROWSER ? await browserTournamentData(env.ITF_BROWSER, "GetAcceptanceList", parameters, now, attempts) : await providerJson(db, fetcher, now, "GetAcceptanceList", parameters);
     const previous = await snapshot(db, ITF_LIVE_ENTRIES, event.key);
-    const accepted = normalizeItfAcceptance(data, event, previous, slot.day);
+    const earlyDates = /* @__PURE__ */ new Map();
+    const duplicates = /* @__PURE__ */ new Map();
+    const accepted = normalizeItfAcceptance(data, event, previous, slot.day, earlyDates, duplicates);
     const entryWeek = missingEntryRankingWeek(accepted);
     const [week, deadline] = await Promise.all([
       readSeedingWeek(env, monday(event.startDate), slot.day).catch(() => null),
@@ -5716,7 +5818,9 @@ async function advanceEntries(db, fetcher, job, slot, now, env, attempts) {
       const ids = await itfEntryRankingIds(db, accepted.players).catch(() => null);
       if (ids) applyDeadlineRanks(accepted, rankingIndex(deadline), ids);
     }
-    const events2 = entryAlerts(previous, accepted);
+    const events2 = await entryAlerts(db, previous, accepted, earlyDates, now);
+    const duplicate = await entryDuplicateAlert(env, "itf", previous, accepted, duplicates);
+    if (duplicate) events2.push(duplicate);
     if (week) {
       const ids = await wtaIdsForItfPlayers(db, accepted.players.map((player2) => player2.player_id)).catch(() => null);
       if (ids) {
@@ -7218,6 +7322,7 @@ async function claim(db, env, body, now) {
     staticHistorySupported: true,
     pointsEmailSupported: true,
     identityEmailSupported: true,
+    entryDuplicateEmailSupported: true,
     itfEntrySummariesSupported: true,
     itfDrawSourceEnabled: itfDrawSourceEnabled(env),
     itfEntriesManaged,
@@ -7598,6 +7703,20 @@ async function publicationEmails(env, body, now, state, available) {
       body.identityEmail.trim()
     )]);
   }
+  if (body.entryDuplicateEmail !== void 0) {
+    const report = body.entryDuplicateEmail;
+    if (typeof report !== "string" || !report.trim()) fail3("Invalid duplicate entry player email.");
+    emails.push(["entryDuplicatesQueued", sourceEmail(
+      env,
+      `entry-duplicates-${body.jobId}`,
+      "WTARG entry list update",
+      [],
+      now,
+      fence2,
+      bindings,
+      report.trim()
+    )]);
+  }
   for (const [flag, email] of emails) {
     if (!email || storageCharge(email.bytes) > available) continue;
     try {
@@ -7617,9 +7736,14 @@ async function finish(db, env, body, now) {
   if (body.state === "unchanged" && state.itfOnly) {
     if ((await journalState(db, body.jobId)).remaining) fail3("Unpublished changes require rollback.", 409);
     const next2 = { ...state, phase: "complete", progress: "Saved data is current." };
-    const emails = body.identityEmail === void 0 ? { statements: [], receipt: {} } : await publicationEmails(
+    const emails = body.identityEmail === void 0 && body.entryDuplicateEmail === void 0 ? { statements: [], receipt: {} } : await publicationEmails(
       env,
-      { jobId: body.jobId, leaseToken: body.leaseToken, identityEmail: body.identityEmail },
+      {
+        jobId: body.jobId,
+        leaseToken: body.leaseToken,
+        identityEmail: body.identityEmail,
+        entryDuplicateEmail: body.entryDuplicateEmail
+      },
       now,
       state,
       (await wtargStorage(db, env)).availableBytes
@@ -7684,6 +7808,7 @@ async function commit(db, env, body, now) {
     outcome: receipt.outcome || "success",
     pointsQueued: !!receipt.pointsQueued,
     identityQueued: !!receipt.identityQueued,
+    entryDuplicatesQueued: !!receipt.entryDuplicatesQueued,
     alreadyCommitted: true
   };
   const { state } = await activeJob(db, body, now);

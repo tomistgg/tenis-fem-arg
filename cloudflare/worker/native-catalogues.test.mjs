@@ -431,6 +431,39 @@ test("acceptance lists warm up once, then use Madrid slots and the Wednesday wit
     assert.equal(browserCalls, 1);
 });
 
+test("ITF withdrawals before the cutoff alert once by player ID and stay out of public history", async t => {
+    const { env, db } = await setup(t);
+    Object.assign(env, mailBindings);
+    const advance = (when, fetcher) => scheduledItfCalendarEntries(env, { now: Date.parse(when), fetcher });
+    const items = ["W15 Blumenau", "W35 Le Lamentin"].map((tournamentName, i) => ({
+        ...event, tournamentName, tournamentKey: `W-ITF-ARG-2027-00${i + 1}`,
+        startDate: "2027-01-11", endDate: "2027-01-17",
+    }));
+    await db.prepare(`INSERT INTO wtarg_players(player_key,display_name,name_key,updated_at)
+        VALUES('a','Daphne Márquez','daphne marquez','2026-12-25')`).run();
+    await db.prepare("INSERT INTO wtarg_player_ids(source,source_id,player_key) VALUES('itf','800631187','a')").run();
+    const roster = (initial, dated, partial = false) => Response.json([{ playerTypeDesc: "Women's", entryClassifications: [
+        { entryClassificationCode: "MDA", entries: [entry("1", player(800, "Dos", "FRA")),
+            ...(initial ? [] : [entry("2", player(802, "Tres", "ARG"))])] },
+        { entryClassificationCode: "A", entries: [entry("1", player(803, "Cuatro", "FRA")),
+            ...(initial ? [entry("2", player(800631187, "Uno", "ARG")), entry("3", player(802, "Tres", "ARG"))] : [])] },
+        ...(partial ? [] : [{ entryClassificationCode: "Q", entries: [entry("1", player(804, "Cinco", "ITA"))] }]),
+        { entryClassificationCode: "W", entries: dated ? [entry("1", player(800631187, "Uno", "ARG"), "W 26 Dec 2026")] : [] },
+    ] }]);
+    await advance("2026-12-25T18:00:00Z", async () => calendar(items));
+    for (const hour of ["05", "07", "09"]) {
+        await advance(`2026-12-26T${hour}:00:00Z`, async () => roster(hour === "05", true, hour === "07"));
+        await advance(`2026-12-26T${hour}:01:00Z`, async () => roster(hour === "05", false));
+    }
+    const alerts = (await recentSourceAlerts(db)).events;
+    assert.deepEqual(alerts.map(row => row.action), ["entry", "entry", "withdrawal", "itf-removal"]);
+    assert.match(alerts[2].text, /Daphne Márquez withdrew from W15 Blumenau .* on 2026-12-26/);
+    assert.match(alerts[3].text, /Daphne Márquez is no longer on the entry list for W35 Le Lamentin/);
+    assert.equal(alerts[3].player_id, "800631187");
+    const { results } = await db.prepare("SELECT payload_json FROM wta_snapshots WHERE kind='wtarg:itf_entries_live'").all();
+    for (const row of results) assert.deepEqual(JSON.parse(row.payload_json).withdrawals, []);
+});
+
 test("entry lists collected in the same three-minute window share one queued email", async t => {
     const { env, db } = await setup(t);
     Object.assign(env, mailBindings);
@@ -446,6 +479,57 @@ test("entry lists collected in the same three-minute window share one queued ema
     assert.deepEqual(events.map(row => row.key), ["w-itf-arg-2026-004", "w-itf-arg-2026-005"]);
     assert.match(body, /W35 Nuevo/);
     assert.match(body, /W35 Other/);
+});
+
+test("ITF duplicate alerts share the entry email and follow the player across refreshes", async t => {
+    const { env, db } = await setup(t);
+    Object.assign(env, mailBindings);
+    const advance = (when, fetcher) => scheduledItfCalendarEntries(env, { now: Date.parse(when), fetcher });
+    const santiago = { ...event, tournamentName: "W35 Santiago", tournamentKey: "W-ITF-CHI-2027-001",
+        startDate: "2027-01-11", endDate: "2027-01-17" };
+    const gonzalez = { ...player(801, "Gonzalez", "CHI"), givenName: "Antonia" };
+    const landa = { ...player(802, "Landa", "ARG"), givenName: "Agostina" };
+    const roster = alternates => Response.json([{ playerTypeDesc: "Women's",
+        entryClassifications: [
+            { entryClassificationCode: "A", entries: alternates.map((p, i) => entry(String(i + 1), p)) },
+            { entryClassificationCode: "Q", entries: [entry("1", gonzalez), entry("2", landa)] },
+            { entryClassificationCode: "MDA", entries: [{ isExemption: true }, { isExemption: true }] },
+        ] }]);
+    await advance("2026-12-25T18:00:00Z", async () => calendar([santiago]));
+    await advance("2026-12-26T05:00:00Z", async () => roster([gonzalez, landa, landa, player(803, "Otro", "USA")]));
+    const { results } = await db.prepare("SELECT payload_json FROM wta_snapshots WHERE kind='wtarg:update_email_pending'").all();
+    assert.equal(results.length, 1);
+    const { events, body } = JSON.parse(results[0].payload_json);
+    assert.deepEqual(events.map(row => row.action), ["entry", "entry-duplicate"]);
+    assert.equal(body, "Entry list published for W35 Santiago (2027-01-11). 3 players listed.\n" +
+        "Duplicate players removed from W35 Santiago (2027-01-11). Antonia Gonzalez (QUAL / ALT), Agostina Landa (QUAL / ALT).\n");
+    const saved = await db.prepare("SELECT payload_json FROM wta_snapshots WHERE kind='wtarg:itf_entries_live'").first();
+    assert.deepEqual(JSON.parse(saved.payload_json).players.map(row => row.type), ["MAIN", "MAIN", "QUAL", "QUAL", "ALT"]);
+    await advance("2026-12-26T07:00:00Z", async () => roster([player(803, "Otro", "USA")]));
+    await advance("2026-12-26T09:00:00Z", async () => roster([{ ...gonzalez, givenName: "Antonia María" }, landa]));
+    assert.deepEqual((await recentSourceAlerts(db)).events, events);
+});
+
+test("ITF keeps prior collector alerts and reports a new duplicate in a retained section", async t => {
+    const { env, db } = await setup(t);
+    Object.assign(env, mailBindings);
+    const key = event.tournamentKey.toLowerCase();
+    await db.prepare("INSERT INTO wtarg_source_state(source,scope,payload_json) VALUES(?,?,?)")
+        .bind("wtarg:legacy_cache_entry:entry_lists_cache.json", key, JSON.stringify({
+            duplicatePlayersAlerted: ["ANA UNO"],
+        })).run();
+    const advance = (when, fetcher) => scheduledItfCalendarEntries(env, { now: Date.parse(when), fetcher });
+    const section = (code, ...players) => Response.json([{ playerTypeDesc: "Women's", entryClassifications: [
+        { entryClassificationCode: code, entries: players.map((p, i) => entry(String(i + 1), p)) },
+    ] }]);
+    const uno = player(801, "Uno", "FRA"), dos = player(802, "Dos", "FRA");
+    await advance("2026-11-07T18:00:00Z", async () => calendar());
+    await advance("2026-11-08T05:00:00Z", async () => section("A", uno, dos));
+    await advance("2026-11-08T07:00:00Z", async () => section("Q", uno, dos));
+    const alerts = (await recentSourceAlerts(db)).events;
+    assert.deepEqual(alerts.map(row => row.action), ["entry", "entry-duplicate"]);
+    assert.match(alerts[1].text, /Ana Dos \(QUAL \/ ALT\)/);
+    assert.doesNotMatch(alerts[1].text, /Ana Uno/);
 });
 
 test("ITF seed gaps share the publication email and ignore ranking-only refreshes", async t => {

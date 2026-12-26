@@ -850,6 +850,8 @@ def import_cloudflare_wta_entries(
     entry_rank_date = model.get("entry_rank_date") or entry_rank_date
     ranking_dates = model.get("dates") or {}
     observation.update(complete_sections=[], section_player_ids={})
+    if model.get("duplicate_alerted"):
+        observation["duplicate_alerted"] = model["duplicate_alerted"]
     entries = []
     for side, section, rankings in (("main", "MAIN", md_rankings), ("qualifying", "QUAL", qual_rankings)):
         players = model.get(side)

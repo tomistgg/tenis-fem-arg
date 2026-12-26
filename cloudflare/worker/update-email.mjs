@@ -1,3 +1,4 @@
+import { entryPlayerNames } from "./entry-utils.mjs";
 import { payloadBytes, storageCharge, wtargStorage } from "./wtarg-storage.mjs";
 
 const ALERT_DAY = 86400000;
@@ -26,6 +27,37 @@ export function sourceEmail(env, id, subject, events, ready, guard, bindings, de
         ON CONFLICT(kind,scope) DO UPDATE SET payload_json=excluded.payload_json,fetched_at=excluded.fetched_at`)
         .bind(PENDING, id, payload, alertStamp(ready), ...bindings, SENT, id);
     return { statement, bytes: payloadBytes(payload) };
+}
+
+// Keep alert history with the edition, even if a later refresh has no duplicates.
+export async function entryDuplicateAlert(env, source, previous, current, duplicates) {
+    const alerted = new Set(previous?.duplicate_alerted);
+    if (alerted.size) current.duplicate_alerted = [...alerted];
+    const fresh = [...duplicates].filter(([id]) => !alerted.has(id));
+    if (!fresh.length || !fromEnv(env)) return;
+    const key = source === "itf" ? current.key : "https://www.wtatennis.com" + current.player_list_path;
+    const label = source === "itf" ? `${current.name} (${current.startDate})` : `${current.label} (week of ${current.week})`;
+    const db = env.ENTRY_LISTS_DB;
+    // The native collector recorded earlier alerts by display name.
+    const [legacy, names] = await Promise.all([
+        db.prepare("SELECT json_extract(payload_json,'$.duplicatePlayersAlerted') AS names " +
+            "FROM wtarg_source_state WHERE source='wtarg:legacy_cache_entry:entry_lists_cache.json' AND scope=?")
+            .bind(key).first().catch(() => null),
+        entryPlayerNames(db, source, fresh.map(([id]) => id)),
+    ]);
+    const normalize = name => name.trim().replace(/\s+/g, " ").toLowerCase();
+    const known = new Set(JSON.parse(legacy?.names || "[]").map(normalize));
+    const details = [];
+    for (const [id, { name, kept, removed }] of fresh) {
+        alerted.add(id);
+        const display = names.get(id) || name;
+        if (!known.has(normalize(display)) && !known.has(normalize(name))) {
+            details.push(`${display} (${kept} / ${removed})`);
+        }
+    }
+    current.duplicate_alerted = [...alerted];
+    if (details.length) return { action: "entry-duplicate", key,
+        text: `Duplicate players removed from ${label}. ${details.join(", ")}.` };
 }
 
 export async function pointsEmail(env, jobId, { cutoff, body }, now, guard, bindings) {

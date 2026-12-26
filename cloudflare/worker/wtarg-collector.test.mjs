@@ -445,7 +445,8 @@ test("the verified release queues one email with the matching ranking and points
         now + 7200000, "1", []);
     await pending.statement.run();
     const commit = { ...lease, pointsEmail: { cutoff: week, body: "Points Breakdown\nOne discrepancy." },
-        identityEmail: "New player to review\nAna Dos, ITF 800123" };
+        identityEmail: "New player to review\nAna Dos, ITF 800123",
+        entryDuplicateEmail: "Duplicate players removed from W35 Santiago. Agostina Landa (QUAL / ALT)." };
     await f.stage(lease);
     assert.equal((await f.call("commit", commit)).status, 409);
     const messages = [];
@@ -461,12 +462,15 @@ test("the verified release queues one email with the matching ranking and points
         const { data } = await f.call("commit", commit);
         assert.equal(data.pointsQueued, true);
         assert.equal(data.identityQueued, true);
+        assert.equal(data.entryDuplicatesQueued, true);
         assert.equal(!!data.alreadyCommitted, retry);
     }
     assert.equal(await deliver(now), true);
     assert.equal(await deliver(now), true);
+    assert.equal(await deliver(now), true);
     assert.equal(await deliver(now + 7200000), undefined);
-    assert.deepEqual(messages, ["New player to review\nAna Dos, ITF 800123\n",
+    assert.deepEqual(messages, ["Duplicate players removed from W35 Santiago. Agostina Landa (QUAL / ALT).\n",
+        "New player to review\nAna Dos, ITF 800123\n",
         "WTA rankings changed.\n\nPoints Breakdown\nOne discrepancy.\n"]);
     assert.deepEqual((await f.call("update-email")).data.events, [ranking]);
 });
