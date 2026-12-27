@@ -11,8 +11,6 @@ from dataclasses import dataclass
 from datetime import timedelta
 from pathlib import Path
 
-import requests
-
 from canonical_data import (
     IGNORED_ITF_IDENTITY_IDS,
     PlayerIdentityIndex,
@@ -31,7 +29,6 @@ REGISTRY = "player_aliases_wta_itf.json"
 REVIEW_FILE = "draw-player-review.html"
 OTHER = {"itf": "wta", "wta": "itf"}
 PLACEHOLDERS = {"bye", "lucky loser", "qualifier", "qualifying", "to be determined", "tbd", "unknown"}
-WTA_DIRECTORY_URL = "https://api.wtatennis.com/tennis/players"
 WTA_DIRECTORY_LIMIT = 48
 WTA_DIRECTORY_RECHECK = timedelta(days=30)
 
@@ -397,19 +394,10 @@ def audit_draw_aliases(data: Path, client: CollectorClient, reviewed_path: Path,
 
 
 def _directory_page(client, surname, page):
-    client.pace("wta", "api")
-    response = requests.get(
-        WTA_DIRECTORY_URL, params={"name": surname, "page": page, "pageSize": 100},
-        headers={"Accept": "application/json", "Origin": "https://www.wtatennis.com",
-                 "Referer": "https://www.wtatennis.com/", "account": "wta"},
-        timeout=(5, 15), allow_redirects=False,
-    )
-    if response.status_code in (403, 429):
-        client.call("POST", "/pace", {"provider": "wta", "kind": "api", "backoffMs": 60000})
-    if response.status_code != 200:
-        raise ValueError(f"WTA directory returned HTTP {response.status_code}")
-    data = response.json()
-    if not isinstance(data, dict) or not isinstance(data.get("pageInfo"), dict):
+    data = client.paced_request("/wta-directory", {"name": surname, "page": page})
+    if status := data.get("providerStatus"):
+        raise ValueError(f"HTTP {status}")
+    if not isinstance(data.get("pageInfo"), dict):
         raise ValueError("Invalid WTA directory response")
     info, rows = data["pageInfo"], data.get("content")
     pages = info.get("numPages")
@@ -483,7 +471,7 @@ def review_wta_directory(data, client, aliases, previous, today):
                     rows.extend(batch)
                 pages[surname] = rows
             matches = _directory_matches(name, country, pages[surname])
-        except (requests.RequestException, ValueError, CollectorError) as error:
+        except (ValueError, CollectorError) as error:
             aliases["unavailable"].append(f"WTA directory: {error}")
             break
         cache[pid] = {"checked": today.isoformat(), "name": name, "country": country, "matches": matches}

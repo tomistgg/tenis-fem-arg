@@ -24,6 +24,8 @@ function requestDetails(path, params, now) {
     let kind, allowed;
     if (canonical === "/tennis/tournaments") {
         kind = "calendar"; allowed = ["from", "to", "page", "pageSize", "excludeLevels"];
+    } else if (canonical === "/tennis/players") {
+        kind = "directory"; allowed = ["name", "page", "pageSize"];
     } else if (canonical === "/tennis/players/ranked") {
         kind = "rankings"; allowed = ["metric", "type", "sort", "at", "page", "pageSize"];
     } else if (/^\/tennis\/tournaments\/\d+\/\d{4}\/matches$/.test(canonical)) {
@@ -47,6 +49,8 @@ function requestDetails(path, params, now) {
             !/^\d+$/.test(query.get("pageSize")) || Number(query.get("pageSize")) < 1 ||
             Number(query.get("pageSize")) > 1000) throw new Error("Invalid WTA pagination.");
     }
+    if (kind === "directory" && (!/^[\p{L}\p{M}.'’\p{Pd}]{1,160}$/u.test(query.get("name") || "") ||
+        Number(query.get("pageSize")) > 100)) throw new Error("Invalid WTA directory search.");
     if (kind === "calendar" && (!date(query.get("from")) || !date(query.get("to")) ||
         query.get("from") > query.get("to") || query.has("excludeLevels") && query.get("excludeLevels") !== "ITF")) {
         throw new Error("Invalid WTA calendar window.");
@@ -92,6 +96,15 @@ function validateResponse(data, details) {
         if (rows.some(row => !validTournament(row, false))) {
             throw new Error("Invalid WTA tournament identity.");
         }
+    } else if (details.kind === "directory") {
+        const rows = validatePage(data, details.query);
+        const pages = Math.ceil(data.pageInfo.numEntries / Number(details.query.get("pageSize")));
+        if (data.pageInfo.numPages !== pages || rows.some(row => !object(row) || !numericId(row.id) ||
+            typeof row.fullName !== "string" || !row.fullName.trim() || row.fullName.length > 160)) {
+            throw new Error("Invalid WTA directory response.");
+        }
+        return { pageInfo: { page: data.pageInfo.page, numPages: pages },
+            content: rows.map(({ id, fullName, countryCode }) => ({ id, fullName, countryCode })) };
     } else if (details.kind === "rankings") {
         const rows = Array.isArray(data) ? data : validatePage(data, details.query);
         if (!Number(details.query.get("page")) && !rows.length || rows.length > Number(details.query.get("pageSize")) ||
@@ -188,7 +201,8 @@ export function createSharedIO(db, { now = Date.now, fetch: upstream = globalThi
             const response = await upstream(details.url, { headers: { Accept: "application/json", account: "wta",
                 Origin: "https://www.wtatennis.com", Referer: "https://www.wtatennis.com/" },
                 redirect: "manual", signal: AbortSignal.timeout(12000), cache: "no-store" });
-            if (!response.ok) throw new Error("WTA returned an unsuccessful collection response.");
+            if (!response.ok) throw Object.assign(new Error("WTA returned an unsuccessful collection response."),
+                { wtaStatus: response.status });
             const data = validateResponse(await responseJSON(response), details);
             if (saveSource) await cache("source", details.scope, data, details.ttl);
             return data;

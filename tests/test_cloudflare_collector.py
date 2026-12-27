@@ -788,7 +788,8 @@ def test_runner_publishes_only_after_bounded_deltas_checkpoint_and_parts(
             return {"jobId": self.job_id, "leaseToken": self.lease_token, "baseSourceVersion": source["sourceVersion"],
                     "baseReleaseId": self.current["releaseId"], "repairing": False,
                     "pointsEmailSupported": retrying_points, "identityEmailSupported": changes_aliases,
-                    "entryDuplicateEmailSupported": not identity_only, "wtaDirectoryCache": {}}
+                    "entryDuplicateEmailSupported": not identity_only, "wtaDirectorySupported": True,
+                    "wtaDirectoryCache": {}}
 
         def heartbeat(self, state, progress):
             return {}

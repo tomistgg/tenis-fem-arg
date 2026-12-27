@@ -8,6 +8,7 @@ import { saveNativeItfAudit } from "./itf-request-audit.mjs";
 import { readOrderOfPlay, saveOrderOfPlay } from "./order-of-play-store.mjs";
 import { rankingStrengthEnabled } from "./tournament-strength-store.mjs";
 import { drawIdentityPage } from "./draw-identities.mjs";
+import { createSharedIO } from "./shared-io.mjs";
 import { pointsEmail, queueUpdateEmail, recentSourceAlerts, sourceEmail, wtnEmail } from "./update-email.mjs";
 import { RANKING_SOURCE_FILES, rankingSourceBlob, validRankingAssetRef, validateRankingAssets,
     validateRankingWeekIndex } from "./wtarg-ranking-assets.mjs";
@@ -108,6 +109,7 @@ export function getWtargCollectorRoute(pathname) {
     if (pathname === "/wtarg/internal/v1/write-budget") return { operation: "write-budget", method: "GET", public: false };
     if (pathname === "/wtarg/internal/v1/itf-request-audit") return { operation: "itf-request-audit", method: "POST", public: false };
     if (pathname === "/wtarg/internal/v1/itf-player-details") return { operation: "itf-player-details", method: "GET", public: false };
+    if (pathname === "/wtarg/internal/v1/wta-directory") return { operation: "wta-directory", method: "POST", public: false };
     if (pathname === "/wtarg/internal/v1/update-email") return { operation: "update-email", method: "GET, POST", public: false };
     if (pathname === "/wtarg/internal/v1/order-of-play") return { operation: "order-of-play", method: "GET, POST", public: false };
     if (pathname === "/wtarg/internal/v1/tournament-source-baselines") {
@@ -344,7 +346,8 @@ async function claim(db, env, body, now) {
         staticHistorySupported: true,
         pointsEmailSupported: true,
         identityEmailSupported: true,
-        ...(!body.websiteOnly && !repairing ? { wtaDirectoryCache: parsed(await snapshot(db, WTA_DIRECTORY)) || {} } : {}),
+        ...(!body.websiteOnly && !repairing ? { wtaDirectorySupported: true,
+            wtaDirectoryCache: parsed(await snapshot(db, WTA_DIRECTORY)) || {} } : {}),
         wtnEmailSupported: true,
         entryDuplicateEmailSupported: true,
         itfEntrySummariesSupported: true,
@@ -673,6 +676,23 @@ async function pace(db, body, now) {
     if (granted) return { granted: true, waitMs: 0 };
     const row = await db.prepare("SELECT not_before,backoff_until FROM wtarg_source_state WHERE source=? AND scope=?").bind(source, scope).first();
     return { granted: false, waitMs: Math.max(1, (Math.max(row?.not_before || 0, row?.backoff_until || 0) - now)) };
+}
+
+async function directoryPage(db, body, now) {
+    if (typeof body.name !== "string" || !Number.isInteger(body.page) || body.page < 0 || body.page >= 48) {
+        fail("Invalid WTA directory search.");
+    }
+    const request = { ...body, provider: "wta", kind: "api", backoffMs: undefined };
+    const grant = await pace(db, request, now);
+    if (!grant.granted) return grant;
+    try {
+        const data = await createSharedIO(db).fetchJSON("/tennis/players",
+            { name: body.name, page: body.page, pageSize: 100 }, { saveSource: false });
+        return { granted: true, ...data };
+    } catch (error) {
+        if ([401, 403, 429].includes(error.wtaStatus)) await pace(db, { ...request, backoffMs: 60000 }, now);
+        return { granted: true, providerStatus: error.wtaStatus || 0 };
+    }
 }
 
 async function verifiedWtn(db, env, body, now) {
@@ -1151,6 +1171,7 @@ export async function wtargCollectorResponse(request, env, headers = {}, now = D
         if (route.operation === "commit") return reply(await commit(db, env, body, now));
         if (route.operation === "finish") return reply(await finish(db, env, body, now));
         if (route.operation === "pace") return reply(await pace(db, body, now));
+        if (route.operation === "wta-directory") return reply(await directoryPage(db, body, now));
         if (route.operation === "wtn") return reply(await verifiedWtn(db, env, body, now));
         if (route.operation === "wtn-page") { await activeJob(db, body, now, true); return reply(await wtnPage(db, body.cursor || "")); }
         if (route.operation === "gc") return reply(await garbageCollect(db, env, body, now));
