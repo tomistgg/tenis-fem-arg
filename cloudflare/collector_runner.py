@@ -964,6 +964,26 @@ def itf_history_report(client, data_dir):
     return reconcile_itf_history(read, accepted_itf_matches(data_dir), run_madrid_date())
 
 
+def claim_collection(client: CollectorClient, scheduled_itf_job: str | None, *, website_only: bool,
+                     retry_points_coverage: bool) -> tuple[dict, str | None]:
+    # Scheduled runs try the full lease first, regardless of when GitHub started the workflow.
+    automatic = scheduled_itf_job == "auto"
+    if automatic:
+        scheduled_itf_job = "full"
+    options = {"website_only": True} if website_only else {}
+    if scheduled_itf_job not in {None, "full"} or retry_points_coverage:
+        options["itf_only"] = True
+    claim = client.claim(**options)
+    if not claim.get("jobId"):
+        delay = (claim.get("nextCollectionAt", 0) - time.time() * 1000) / 1000
+        if 0 < delay <= 300:
+            time.sleep(delay + 1)
+            claim = client.claim(**options)
+        elif automatic and delay > 0:
+            return client.claim(itf_only=True), "draws"
+    return claim, scheduled_itf_job
+
+
 def collect(*, client: CollectorClient | None = None, pipeline=run_pipeline, asset_publisher=publish_ranking_assets,
             recovery_status: Path | None = None, seed_data: Path | None = None,
             identity_patch: Path | None = None, repair_keys: list[str] | None = None,
@@ -977,7 +997,6 @@ def collect(*, client: CollectorClient | None = None, pipeline=run_pipeline, ass
     needs_finish = False
     identity_only = identity_patch is not None
     website_only = identity_only or repair_keys == []
-    scoped_itf_job = scheduled_itf_job not in {None, "full"}
     if retry_points_coverage:
         summary["retry_points_coverage"] = True
     if scheduled_itf_job:
@@ -994,15 +1013,12 @@ def collect(*, client: CollectorClient | None = None, pipeline=run_pipeline, ass
         verify_source_head(revision, client.origin)
         phase = "claim collection and check storage"
         summary["cleanup_before"] = cleanup(client, website_only=website_only)
-        claim_options = {"website_only": True} if website_only else {}
-        if scoped_itf_job or retry_points_coverage:
-            claim_options["itf_only"] = True
-        claim = client.claim(**claim_options)
-        if not claim.get("jobId"):
-            delay = (claim.get("nextCollectionAt", 0) - time.time() * 1000) / 1000
-            if 0 < delay <= 300:
-                time.sleep(delay + 1)
-                claim = client.claim(**claim_options)
+        claim, scheduled_itf_job = claim_collection(
+            client, scheduled_itf_job, website_only=website_only, retry_points_coverage=retry_points_coverage,
+        )
+        scoped_itf_job = scheduled_itf_job not in {None, "full"}
+        if summary.get("scheduled_itf_job") == "auto":
+            summary["scheduled_itf_job"] = scheduled_itf_job
         if not claim.get("jobId"):
             summary.update(status="skipped", skipped=True, notification_needed=False)
             return summary
@@ -1423,7 +1439,7 @@ def main() -> None:
     parser.add_argument("--identity-patch", type=Path, help="Publish a reviewed identity patch against saved data.")
     parser.add_argument("--repair-itf-entries", help="Space-separated active ITF keys, or website for site fixes only.")
     parser.add_argument("--retry-points-coverage", action="store_true", help="Retry the pending singles points audit.")
-    parser.add_argument("--scheduled-itf-job", choices=("full", "draws", "entries06", "entries08", "entries10",
+    parser.add_argument("--scheduled-itf-job", choices=("auto", "full", "draws", "entries06", "entries08", "entries10",
                                                        "calendar", "details", "history", "itf-gaps"))
     args = parser.parse_args()
     if args.repair_itf_entries is not None and (args.seed_data or args.identity_patch):

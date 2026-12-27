@@ -2,11 +2,7 @@ name: Collect Cloudflare Data
 
 on:
   schedule:
-    - cron: "15 */2 * * *"
-      timezone: "Europe/Madrid"
-    - cron: "15 1-23/2 * * *"
-      timezone: "Europe/Madrid"
-    - cron: "45 * * * *"
+    - cron: "15,45 * * * *"
       timezone: "Europe/Madrid"
     - cron: "0 2 * * *"
       timezone: "Europe/Madrid"
@@ -157,8 +153,7 @@ jobs:
             args+=("--identity-patch=$patch_path")
           fi
           case "$TRIGGER_SCHEDULE" in
-            '15 */2 * * *') args+=(--scheduled-itf-job=full) ;;
-            '15 1-23/2 * * *'|'45 * * * *') args+=(--scheduled-itf-job=draws) ;;
+            '15,45 * * * *') args+=(--scheduled-itf-job=auto) ;;
             '0 2 * * *') args+=(--scheduled-itf-job=details) ;;
             '')
               manual_jobs=()

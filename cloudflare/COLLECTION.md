@@ -59,7 +59,7 @@ using the existing Pages archive for older weeks.
 | ITF acceptance lists and withdrawals | Cloudflare Worker at 06:00, 08:00 and 10:00 Madrid time. The Worker emails new lists and Argentine withdrawals in three-minute batches. Public withdrawal history starts at the Wednesday cutoff. |
 | ITF calendar and changes | Cloudflare Worker at 07:00, 09:00, 11:00, and 19:00 Madrid time. The Worker queues an email when it saves a complete calendar with additions, changes or cancellations. |
 | ITF player details | The Worker pilot checks at 02:00 and 02:30 Madrid time. The native collector imports verified new details and fetches the remaining profiles at 02:00 with its existing retry rules. |
-| Singles WTN profiles | Part of the two-hour full cycle at :15 of even Madrid hours. Entry-list jobs can reuse published singles WTN values without requesting player profiles. |
+| Singles WTN profiles | Part of the two-hour full cycle. Entry-list jobs can reuse published singles WTN values without requesting player profiles. |
 | WTA Ranking Strength | With `WTARG_RANKING_STRENGTH_ENABLED=true`, the Worker checks one completed singles draw at :07, :22, :37 and :52 using shared WTA results and accepted ranking weeks. With `WTARG_RANKING_STRENGTH_MANAGED=true` as well, GitHub imports the verified scores into the archive and skips its calculation. Keep the managed switch off when comparing the two calculations. |
 | Main-draw WTN averages and draw sizes | The Worker scores recent saved singles rosters from D1. The collector can import those scores and verified draw sizes into the published archives. |
 | BJK Cup match results | The native collector checks Argentina's current season once per Madrid day in April and November. Failed checks are retried on a later collector run. |
@@ -84,8 +84,10 @@ gate. The website checks for new saved releases while the page is visible and au
 a compatible update while preserving the current view.
 
 GitHub Actions starts the native publication jobs, and the Cloudflare Worker coordinates request pacing
-and publishes accepted releases. The ITF-only jobs share the publication lease and preserve the
-two-hour full-collection gate. The full job also covers the draw/history slot at even hours.
+and publishes accepted releases. At :15 and :45 each Madrid hour, the collector asks the Worker for
+a full run. If the two-hour interval ends within five minutes, the collector waits and retries.
+Otherwise, while the interval is still open, it requests an ITF draw run. Both jobs share the
+publication lease. A full run also covers draws and match history.
 If an ITF-only run gets the same saved data for the current site version, it releases the lease
 without publishing another copy.
 The jobs share a concurrency queue with website publishing. GitHub can delay a scheduled start.
