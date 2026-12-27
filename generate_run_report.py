@@ -1153,7 +1153,10 @@ def new_draw_player_lines(players, review_url):
         lines.append(f"- {player['name'] or 'Name missing'} · {player['country'] or 'Country missing'} · "
                      f"{player['source'].upper()} {player['id']} · {player['draw']}")
         provider = "WTA" if player["source"] == "itf" else "ITF"
-        lines.append(f"  Possible {provider} IDs {', '.join(player['candidate_ids'])}")
+        directory = player.get("wta_matches", {})
+        ids = player.get("new_candidate_ids") or player["candidate_ids"]
+        matches = [f"{pid} ({directory[pid]})" if pid in directory else pid for pid in ids]
+        lines.append(f"  Possible {provider} IDs {', '.join(matches)}")
     if review_url:
         lines.extend(["", f"Open [this run’s artifacts]({review_url}) and download the collector report. "
                       "Open `draw-player-review.html` to review the players."])

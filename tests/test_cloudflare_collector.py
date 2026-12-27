@@ -702,6 +702,8 @@ def test_runner_publishes_only_after_bounded_deltas_checkpoint_and_parts(
         alias_rendered.append(site)
 
     monkeypatch.setattr("cloudflare.draw_aliases.audit_draw_aliases", alias_audit)
+    directory = {"800565717": {"name": "Disha Behera", "country": "IND", "checked": "2026-11-14", "matches": {}}}
+    monkeypatch.setattr("cloudflare.draw_aliases.review_wta_directory", lambda *args: directory)
     monkeypatch.setattr("cloudflare.build_website._render", render_new_site)
     points_calls = []
     if retrying_points:
@@ -786,7 +788,7 @@ def test_runner_publishes_only_after_bounded_deltas_checkpoint_and_parts(
             return {"jobId": self.job_id, "leaseToken": self.lease_token, "baseSourceVersion": source["sourceVersion"],
                     "baseReleaseId": self.current["releaseId"], "repairing": False,
                     "pointsEmailSupported": retrying_points, "identityEmailSupported": changes_aliases,
-                    "entryDuplicateEmailSupported": not identity_only}
+                    "entryDuplicateEmailSupported": not identity_only, "wtaDirectoryCache": {}}
 
         def heartbeat(self, state, progress):
             return {}
@@ -833,6 +835,8 @@ def test_runner_publishes_only_after_bounded_deltas_checkpoint_and_parts(
                     assert "Pending verification." in body["pointsEmail"]["body"]
                 elif scheduled_job == "history":
                     assert body["entryDuplicateEmail"] == "Duplicate players removed from W35 Santiago."
+                elif changes_aliases:
+                    assert body == {"outcome": outcome, "wtaDirectory": directory}
                 else:
                     assert body == {"outcome": outcome}
                 self.current = self.staged["manifest"]
@@ -1534,6 +1538,14 @@ def test_only_draw_players_with_possible_matches_trigger_an_email(tmp_path, monk
     assert summary["notification_needed"] is False
     assert "## Possible player ID matches" not in email.read_text(encoding="utf-8")
     assert "800000002" in email.with_name("draw-player-review.html").read_text(encoding="utf-8")
+
+    new.update(candidate_ids=["123458"], new_candidate_ids=["123458"], wta_matches={"123458": "Ana Green"})
+    request = {}
+    prepared = runner.prepare_publication_emails(summary, None, request, {"identityEmailSupported": True})
+    assert "Possible WTA IDs 123458 (Ana Green)" in request["identityEmail"]
+    runner.write_private_report(summary, prepared=prepared)
+    review = email.with_name("draw-player-review.html").read_text(encoding="utf-8")
+    assert '"wta_matches": {"123458": "Ana Green"}' in review
 
 
 def test_identity_email_keeps_match_issues_and_leaves_other_results_in_collector_report(tmp_path, monkeypatch):

@@ -1064,8 +1064,9 @@ def collect(*, client: CollectorClient | None = None, pipeline=run_pipeline, ass
                 summary["itf_history_reconciliation"] = {"unavailable": str(error)[:250]}
         release_site = work / "site"
         restored_points = None
+        directory = None
         if full_collection or scheduled_itf_job == "draws":
-            from cloudflare.draw_aliases import audit_draw_aliases
+            from cloudflare.draw_aliases import audit_draw_aliases, review_wta_directory
 
             phase = "check draw player aliases"
             heartbeat.update("Checking player aliases in the saved ITF and WTA draws")
@@ -1077,6 +1078,13 @@ def collect(*, client: CollectorClient | None = None, pipeline=run_pipeline, ass
                 work / "data", client, ROOT / "data/points_archive_identities.json",
                 work / "points-matches.sqlite" if restored_points else None, work / "before",
             )
+            if "wtaDirectoryCache" in claim:
+                heartbeat.update("Checking unlinked ITF players in the WTA directory")
+                directory = review_wta_directory(
+                    work / "data", client, summary["draw_aliases"], claim["wtaDirectoryCache"], utc_now().date(),
+                )
+                if directory == claim["wtaDirectoryCache"]:
+                    directory = None
             if summary["draw_aliases"]["added"] or summary["draw_aliases"]["linked"]:
                 release_site = work / "site-with-aliases"
                 render_saved_website(work, client, heartbeat, site=release_site)
@@ -1116,8 +1124,10 @@ def collect(*, client: CollectorClient | None = None, pipeline=run_pipeline, ass
             if current.get("applicationVersion") == frontend_application_version():
                 finish = {"state": "unchanged", **duplicate_email}
                 aliases = summary.get("draw_aliases", {})
-                if aliases.get("missing_aliases") or claim.get("wtnEmailSupported") is True:
+                if directory is not None or aliases.get("missing_aliases") or claim.get("wtnEmailSupported") is True:
                     prepared = prepare_publication_emails(summary, client, finish, claim)
+                if directory is not None and prepared:
+                    finish["wtaDirectory"] = directory
                 receipt = client.call("POST", "/finish", finish)
                 needs_finish = False
                 if receipt.get("identityQueued") is True:
@@ -1241,6 +1251,8 @@ def collect(*, client: CollectorClient | None = None, pipeline=run_pipeline, ass
         if points_report and claim.get("pointsEmailSupported") is True:
             commit["pointsEmail"] = points_email(points_report)
         prepared = prepare_publication_emails(summary, client, commit, claim)
+        if directory is not None and prepared:
+            commit["wtaDirectory"] = directory
         heartbeat.check()
         verify_source_head(revision, client.origin)
         phase = "commit the release"

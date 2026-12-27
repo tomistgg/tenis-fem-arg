@@ -12,7 +12,7 @@
   thead { background: #eaf0f4; }
 </style>
 <h1>WTARG player review</h1>
-<p>New players appear first. Share the downloaded decisions to apply your changes.</p>
+<p>New players and matches appear first. Share the downloaded decisions to apply your changes.</p>
 <label>Filter players <input id="filter" type="search"></label>
 <button id="download" type="button" disabled>Download decisions</button>
 <output id="count" aria-live="polite"></output>
@@ -44,7 +44,19 @@
   function addDecision(cell, player, candidate, other) {
     const key = matchKey(player, candidate);
     const label = document.createElement('label');
-    label.textContent = `${other} ${candidate} `;
+    const name = player.wta_matches?.[candidate];
+    if (name && other === 'WTA') {
+      const link = document.createElement('a');
+      const slug = name.normalize('NFKD').toLowerCase().replace(/[\u0300-\u036f]/g, '')
+        .replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+      link.href = `https://www.wtatennis.com/players/${candidate}/${slug || 'player'}`;
+      link.target = '_blank';
+      link.rel = 'noopener noreferrer';
+      link.textContent = `WTA ${candidate} · ${name}`;
+      label.append(link, ' ');
+    } else {
+      label.textContent = `${other} ${candidate} `;
+    }
     const menu = document.createElement('select');
     menu.dataset.match = key;
     for (const option of ['Review', 'Accept', 'Reject']) menu.add(new Option(option, option.toLowerCase()));
@@ -73,7 +85,8 @@
   function render() {
     const search = filter.value.trim().toLowerCase();
     const shown = rows.filter(player => [player.name, player.country, player.draw, player.id, player.source,
-      ...(player.candidate_ids || [])].some(value => value.toLowerCase().includes(search)));
+      ...(player.candidate_ids || []), ...Object.values(player.wta_matches || {})]
+      .some(value => value.toLowerCase().includes(search)));
     body.replaceChildren();
     for (const player of shown) {
       const row = body.insertRow();

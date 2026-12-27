@@ -7760,6 +7760,7 @@ async function drawIdentityPage(db, { source, key }, now) {
 // wtarg-collector.mjs
 var JOB4 = "wtarg:collector:global";
 var CONTROL = "wtarg:collector";
+var WTA_DIRECTORY = "wtarg:wta_directory";
 var NO_ADMIN = "NOT EXISTS (SELECT 1 FROM wta_snapshots WHERE kind='wtarg:admin_lock' AND scope='global')";
 var INTERVAL2 = 2 * 60 * 60 * 1e3;
 var LEASE3 = 18e4;
@@ -8156,6 +8157,7 @@ async function claim(db, env, body, now) {
     staticHistorySupported: true,
     pointsEmailSupported: true,
     identityEmailSupported: true,
+    ...!body.websiteOnly && !repairing ? { wtaDirectoryCache: parsed(await snapshot2(db, WTA_DIRECTORY)) || {} } : {},
     wtnEmailSupported: true,
     entryDuplicateEmailSupported: true,
     itfEntrySummariesSupported: true,
@@ -8515,6 +8517,10 @@ async function heartbeat(db, body, now) {
   if (!renewed) fail3("Collector lease expired or changed.", 409);
   return { leaseUntil: renewed.lease_until };
 }
+function validDirectory(cache, now) {
+  const name = (value) => typeof value === "string" && value.trim() && value.length <= 160;
+  return object5(cache) && payloadBytes(cache) <= 5e5 && Object.entries(cache).every(([id, entry]) => /^800\d{1,12}$/.test(id) && object5(entry) && day5(entry.checked) && entry.checked <= iso6(now).slice(0, 10) && name(entry.name) && typeof entry.country === "string" && /^(?:[A-Z]{3})?$/.test(entry.country) && object5(entry.matches) && Object.entries(entry.matches).every(([wta, fullName]) => /^[1-9]\d{0,14}$/.test(wta) && name(fullName)));
+}
 async function publicationEmails(env, body, now, state, available) {
   const db = env.ENTRY_LISTS_DB;
   const bindings = fenceValues2(body, now);
@@ -8561,7 +8567,15 @@ async function publicationEmails(env, body, now, state, available) {
       report.trim()
     )]);
   }
+  if (body.wtaDirectory !== void 0) {
+    if (state.websiteOnly || !validDirectory(body.wtaDirectory, now)) fail3("Invalid WTA directory review cache.");
+    emails.push(["directorySaved", {
+      bytes: payloadBytes(body.wtaDirectory),
+      statement: put(db, WTA_DIRECTORY, "global", body.wtaDirectory, body, now)
+    }]);
+  }
   for (const [flag, email] of emails) {
+    if (flag === "directorySaved" && body.identityEmail && !receipt.identityQueued) continue;
     if (!email || storageCharge(email.bytes) > available) continue;
     try {
       await reserveWrites(db, body, 1, env, now, { websiteOnly: state.websiteOnly });
@@ -8580,11 +8594,12 @@ async function finish(db, env, body, now) {
   if (body.state === "unchanged" && state.itfOnly) {
     if ((await journalState(db, body.jobId)).remaining) fail3("Unpublished changes require rollback.", 409);
     const next2 = { ...state, phase: "complete", progress: "Saved data is current." };
-    const emails = body.identityEmail === void 0 && body.entryDuplicateEmail === void 0 && body.wtnEmail === void 0 ? { statements: [], receipt: {} } : await publicationEmails(
+    const emails = body.identityEmail === void 0 && body.entryDuplicateEmail === void 0 && body.wtnEmail === void 0 && body.wtaDirectory === void 0 ? { statements: [], receipt: {} } : await publicationEmails(
       env,
       {
         jobId: body.jobId,
         leaseToken: body.leaseToken,
+        wtaDirectory: body.wtaDirectory,
         identityEmail: body.identityEmail,
         entryDuplicateEmail: body.entryDuplicateEmail,
         wtnEmail: body.wtnEmail

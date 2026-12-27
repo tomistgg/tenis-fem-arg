@@ -193,6 +193,11 @@ results. The Worker queues a private `WTARG player identities` email for possibl
 aliases, incomplete alias checks and match identity issues. A completed draw check can report
 missing aliases even when the release stays current. Automatic additions and links are recorded
 in the collector report. The run artifact `draw-player-review.html` lists all unlinked players.
+The collector searches the WTA player directory for ITF players without a WTA ID. It checks
+current draws first and uses up to 48 requests per run. It repeats completed searches after
+30 days or when a player's name or country changes. The private review page links to possible
+WTA profiles. A newly found ID triggers a review email even for a previously registered player.
+Directory suggestions require a reviewed identity patch before they can change the registry.
 
 The regular collector imports the saved snapshots. It checks pending and sent alerts through the
 private `GET /wtarg/internal/v1/update-email` endpoint before writing the report. It omits matching

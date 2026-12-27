@@ -8,7 +8,10 @@ import sqlite3
 from collections import defaultdict
 from contextlib import closing, suppress
 from dataclasses import dataclass
+from datetime import timedelta
 from pathlib import Path
+
+import requests
 
 from canonical_data import (
     IGNORED_ITF_IDENTITY_IDS,
@@ -28,6 +31,9 @@ REGISTRY = "player_aliases_wta_itf.json"
 REVIEW_FILE = "draw-player-review.html"
 OTHER = {"itf": "wta", "wta": "itf"}
 PLACEHOLDERS = {"bye", "lucky loser", "qualifier", "qualifying", "to be determined", "tbd", "unknown"}
+WTA_DIRECTORY_URL = "https://api.wtatennis.com/tennis/players"
+WTA_DIRECTORY_LIMIT = 48
+WTA_DIRECTORY_RECHECK = timedelta(days=30)
 
 
 @dataclass(frozen=True)
@@ -390,9 +396,122 @@ def audit_draw_aliases(data: Path, client: CollectorClient, reviewed_path: Path,
     return {**result, "unavailable": unavailable}
 
 
+def _directory_page(client, surname, page):
+    client.pace("wta", "api")
+    response = requests.get(
+        WTA_DIRECTORY_URL, params={"name": surname, "page": page, "pageSize": 100},
+        headers={"Accept": "application/json", "Origin": "https://www.wtatennis.com",
+                 "Referer": "https://www.wtatennis.com/", "account": "wta"},
+        timeout=(5, 15), allow_redirects=False,
+    )
+    if response.status_code in (403, 429):
+        client.call("POST", "/pace", {"provider": "wta", "kind": "api", "backoffMs": 60000})
+    if response.status_code != 200:
+        raise ValueError(f"WTA directory returned HTTP {response.status_code}")
+    data = response.json()
+    if not isinstance(data, dict) or not isinstance(data.get("pageInfo"), dict):
+        raise ValueError("Invalid WTA directory response")
+    info, rows = data["pageInfo"], data.get("content")
+    pages = info.get("numPages")
+    if (info.get("page") != page or type(pages) is not int or pages < 0 or
+            not isinstance(rows, list) or len(rows) > 100 or (not rows and pages > 0) or (rows and not pages)):
+        raise ValueError("Incomplete WTA directory page")
+    return rows, pages
+
+
+def _directory_matches(name, country, rows):
+    words = normalized_name(name).split()
+    matches = {}
+    for row in rows:
+        if not isinstance(row, dict):
+            raise ValueError("Invalid WTA directory player")
+        identifier = player_id("wta", row.get("id"))
+        raw_name = row.get("fullName")
+        full_name = compact_text(raw_name) if isinstance(raw_name, str) else ""
+        if not identifier or not full_name or len(full_name) > 160:
+            raise ValueError("Invalid WTA directory identity")
+        if country and country_key(row.get("countryCode")) != country:
+            continue
+        candidate = normalized_name(full_name).split()
+        # A provider may include extra middle names. Require the exact first and last names.
+        if candidate == words or (country and candidate and candidate[0] == words[0] and candidate[-1] == words[-1]
+                                  and set(words) <= set(candidate)):
+            matches[identifier] = full_name
+    return matches
+
+
+def review_wta_directory(data, client, aliases, previous, today):
+    """Search unpaired ITF identities for review only. Never feed directory hits into auto-linking."""
+    index = PlayerIdentityIndex(load_player_rows(data / REGISTRY))
+    active = {row["id"]: row for row in aliases["unlinked"] if row["source"] == "itf"}
+    players = {}
+    for record in index.records:
+        pid = player_id("itf", record.itf_id)
+        if not pid or pid in IGNORED_ITF_IDENTITY_IDS or record.source_ids("wta"):
+            continue
+        name = display_order(record.itf_name or record.presentation_name)
+        if len(name) > 160 or not name_key(name, "ANY"):
+            continue
+        players[pid] = (name, country_key(record.country))
+
+    cache = {pid: entry for pid, entry in previous.items()
+             if pid in players and (entry["name"], entry["country"]) == players[pid]}
+    cutoff = (today - WTA_DIRECTORY_RECHECK).isoformat()
+    due = [pid for pid in players if pid not in cache or cache[pid]["checked"] <= cutoff]
+    due.sort(key=lambda pid: (pid not in active, cache.get(pid, {}).get("checked", ""), pid))
+    pages = {}
+    requests_made = 0
+    for pid in due:
+        name, country = players[pid]
+        surname = normalized_name(name).split()[-1]
+        try:
+            if surname not in pages:
+                if requests_made >= WTA_DIRECTORY_LIMIT:
+                    break
+                requests_made += 1
+                rows, count = _directory_page(client, surname, 0)
+                if count > WTA_DIRECTORY_LIMIT:
+                    aliases["unavailable"].append(f"WTA directory: too many pages for {surname}")
+                    continue
+                if requests_made + count - 1 > WTA_DIRECTORY_LIMIT:
+                    break
+                for page in range(1, count):
+                    requests_made += 1
+                    batch, total = _directory_page(client, surname, page)
+                    if total != count:
+                        raise ValueError("WTA directory changed during pagination")
+                    rows.extend(batch)
+                pages[surname] = rows
+            matches = _directory_matches(name, country, pages[surname])
+        except (requests.RequestException, ValueError, CollectorError) as error:
+            aliases["unavailable"].append(f"WTA directory: {error}")
+            break
+        cache[pid] = {"checked": today.isoformat(), "name": name, "country": country, "matches": matches}
+
+    for pid, entry in cache.items():
+        matches = entry["matches"]
+        if not matches:
+            continue
+        if pid not in active:
+            active[pid] = {"id": pid, "source": "itf", "name": entry["name"], "country": entry["country"],
+                           "draw": "ITF registry"}
+            aliases["unlinked"].append(active[pid])
+        row = active[pid]
+        row["wta_matches"] = matches
+        row["candidate_ids"] = sorted(set(row.get("candidate_ids", [])) | matches.keys())
+        new = sorted(matches.keys() - previous.get(pid, {}).get("matches", {}).keys())
+        if new:
+            row["new_candidate_ids"] = new
+    aliases["directory"] = {"requests": requests_made, "checked": len(cache), "eligible": len(players)}
+    return cache
+
+
 def new_unlinked_draw_players(accepted_data, unlinked):
     index = PlayerIdentityIndex(load_player_rows(accepted_data / REGISTRY))
-    return [item for item in unlinked if not index.resolve(item["source"], player_id=item["id"])]
+    return [
+        item for item in unlinked
+        if item.get("new_candidate_ids") or not index.resolve(item["source"], player_id=item["id"])
+    ]
 
 
 def write_draw_review(path, unlinked, new):
