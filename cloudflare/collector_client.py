@@ -191,16 +191,18 @@ class CollectorClient:
         return self.call("POST", "/heartbeat", {"state": state, "progress": progress[:160]})
 
     def pace(self, provider: str, kind: str = "api", *, sleeper=time.sleep):
-        request = {"provider": provider, "kind": kind}
+        self.paced_request("/pace", {"provider": provider, "kind": kind}, sleeper=sleeper)
+
+    def paced_request(self, path: str, request: dict, *, sleeper=time.sleep) -> dict:
         for _ in range(120):
             try:
-                result = self.call("POST", "/pace", request)
+                result = self.call("POST", path, request)
             except CollectorTransportError:
-                # The Worker may have granted the lost request. Ask for a new grant before fetching the provider.
+                # The Worker may have granted the lost request. Ask for a new grant.
                 sleeper(1)
-                result = self.call("POST", "/pace", request)
+                result = self.call("POST", path, request)
             if result.get("granted") is True:
-                return
+                return result
             wait = result.get("waitMs")
             if type(wait) is not int or not 0 < wait <= 300000:
                 raise CollectorError("Collector service returned an invalid pacing delay.")

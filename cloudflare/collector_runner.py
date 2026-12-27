@@ -1078,7 +1078,7 @@ def collect(*, client: CollectorClient | None = None, pipeline=run_pipeline, ass
                 work / "data", client, ROOT / "data/points_archive_identities.json",
                 work / "points-matches.sqlite" if restored_points else None, work / "before",
             )
-            if "wtaDirectoryCache" in claim:
+            if claim.get("wtaDirectorySupported") is True:
                 heartbeat.update("Checking unlinked ITF players in the WTA directory")
                 directory = review_wta_directory(
                     work / "data", client, summary["draw_aliases"], claim["wtaDirectoryCache"], utc_now().date(),

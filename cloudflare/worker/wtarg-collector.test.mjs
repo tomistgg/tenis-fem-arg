@@ -563,6 +563,29 @@ test("the verified release queues one email with the matching ranking and points
     assert.deepEqual((await f.call("update-email")).data.events, [ranking]);
 });
 
+test("the private WTA directory uses the collector lease and provider pace and returns only identity fields", async t => {
+    const f = await setup(t), lease = await f.claim();
+    assert.equal(lease.wtaDirectorySupported, true);
+    const request = { ...lease, name: "behera", page: 0 };
+    const upstream = t.mock.method(globalThis, "fetch", async url => {
+        assert.equal(url.href, "https://api.wtatennis.com/tennis/players?name=behera&page=0&pageSize=100");
+        return Response.json({ pageInfo: { page: 0, numEntries: 1, numPages: 1 },
+            content: [{ id: 335401, fullName: "Disha Behera", countryCode: "IND", metadata: { extra: true } }] });
+    });
+    assert.equal((await f.call("wta-directory", { ...request, leaseToken: crypto.randomUUID() })).status, 409);
+    assert.equal((await f.call("wta-directory", { ...request, page: -1 })).status, 400);
+    assert.deepEqual((await f.call("wta-directory", request)).data, {
+        granted: true, pageInfo: { page: 0, numPages: 1 },
+        content: [{ id: 335401, fullName: "Disha Behera", countryCode: "IND" }],
+    });
+    assert.deepEqual((await f.call("wta-directory", request)).data, { granted: false, waitMs: 1000 });
+    assert.equal(upstream.mock.callCount(), 1);
+    upstream.mock.mockImplementation(async () => new Response("private response", { status: 401 }));
+    assert.deepEqual((await f.call("wta-directory", request, now + 1000)).data, { granted: true, providerStatus: 401 });
+    assert.deepEqual((await f.call("wta-directory", request, now + 2000)).data, { granted: false, waitMs: 59000 });
+    assert.equal(upstream.mock.callCount(), 2);
+});
+
 test("directory results survive unchanged draws and require a successful review notification", async t => {
     const f = await setup(t);
     const cache = { "800565717": { checked: "2026-11-14", name: "Disha Behera", country: "IND",
