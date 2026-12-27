@@ -36,6 +36,7 @@ from runtime_logging import get_logger
 from time_utils import madrid_today, parse_utc_timestamp, utc_now
 from utils import (
     compact_tournament_name,
+    entry_seed_gaps,
     expand_calendar_snapshot,
     expand_draws_snapshot,
     expand_draws_store_cache,
@@ -43,6 +44,7 @@ from utils import (
     expand_tournament_snapshot,
     fix_encoding,
     get_cache_timestamp,
+    previous_seed_gap_ids,
     write_text_if_changed,
 )
 
@@ -372,6 +374,7 @@ def _acceptance_list_fingerprint(players):
         return ""
     key_fields = sorted(
         (
+            str(row.get("player_id") or ""),
             normalize_exact_name((row or {}).get("name") or ""),
             str((row or {}).get("type") or "").strip().upper(),
             _safe_int((row or {}).get("pos_num"), 9999),
@@ -419,14 +422,12 @@ def get_arg_players(entries, *, exclude_ids=()):
     return players
 
 
-def notified_itf_removals(before_dir, after_dir, events):
+def notified_itf_removals(before, after, events):
     """Match the fetched roster interval so an older email cannot hide a second withdrawal."""
     removals = [event for event in events if event["action"] in {"withdrawal", "itf-removal"}
                 and event.get("player_id")]
     if not removals:
         return {}
-    before = load_json(os.path.join(before_dir, "itf_acceptance_state.json")) or {}
-    after = load_json(os.path.join(after_dir, "itf_acceptance_state.json")) or {}
     notified = {}
     for event in removals:
         key = event["key"]
@@ -517,7 +518,7 @@ def compute_report(before_dir, after_dir, *, sync_identities=True, today=None, w
     notified_draws = {(event["key"], event["type"]) for event in worker_events if event["action"] == "draw"}
     notified_rankings = {(event["key"], event["status"]) for event in worker_events if event["action"] == "ranking"}
     notified_seeds = {
-        (event["key"], player["player_id"], player["pos_num"])
+        (event["key"], str(player["player_id"]))
         for event in worker_events if event["action"] == "itf-seed"
         for player in event["players"]
     }
@@ -565,7 +566,9 @@ def compute_report(before_dir, after_dir, *, sync_identities=True, today=None, w
 
     before_entry = load_json(os.path.join(before_dir, "entry_lists_cache.json")) or {}
     after_entry = load_json(os.path.join(after_dir, "entry_lists_cache.json")) or {}
-    notified_removals = notified_itf_removals(before_dir, after_dir, worker_events)
+    before_acceptance = load_json(os.path.join(before_dir, "itf_acceptance_state.json")) or {}
+    after_acceptance = load_json(os.path.join(after_dir, "itf_acceptance_state.json")) or {}
+    notified_removals = notified_itf_removals(before_acceptance, after_acceptance, worker_events)
     history = load_json(os.path.join(after_dir, "wtn_singles_draw_history.json"))
     wtn_eligibility = None
     if history is not None:
@@ -583,12 +586,6 @@ def compute_report(before_dir, after_dir, *, sync_identities=True, today=None, w
             after_entry, load_json(os.path.join(after_dir, "itf_wtn_cache.json")) or {}, resolve_wtn_player,
         )
         wtn_eligibility = SinglesRefreshEligibility(history.items(), today, resolver)
-        report["main_draw_players_missing_wtn"] = [
-            {**group, "players": players}
-            for group in report["main_draw_players_missing_wtn"]
-            if (players := [player for player in group.get("players", [])
-                            if wtn_eligibility.allows(player, group.get("tournament_key", ""))])
-        ]
     before_ranking_status = load_json(os.path.join(before_dir, "wta_ranking_refresh_status.json")) or {}
     ranking_status = load_json(os.path.join(after_dir, "wta_ranking_refresh_status.json")) or {}
     ranking_status_is_accepted = isinstance(ranking_status, dict) and ranking_status.get("status") in {
@@ -712,43 +709,19 @@ def compute_report(before_dir, after_dir, *, sync_identities=True, today=None, w
         if not new_has:
             continue
 
-        main_entries = [
-            row for row in new_entries if isinstance(row, dict) and str(row.get("type") or "").upper() == "MAIN"
-        ]
-        if not main_entries:
+        seed_count, gaps = entry_seed_gaps(new_entries)
+        if not gaps:
             continue
-
-        main_count = len(main_entries)
-        seed_count = 8 if main_count <= 24 else 16
-        placeholder_names = {"(AVAILABLE SLOT)", "(SPECIAL EXEMPT)"}
-        missing_seed_rank_players = []
-        for row in sorted(
-            main_entries,
-            key=lambda item: (
-                _safe_int((item or {}).get("pos_num"), 9999),
-                normalize_exact_name((item or {}).get("name") or ""),
-            ),
-        ):
-            name = repair_name_text((row or {}).get("name") or "").strip()
-            if not name:
-                continue
-            if name.upper() in placeholder_names:
-                continue
-            pos_num = _safe_int((row or {}).get("pos_num"), 9999)
-            if pos_num > seed_count:
-                continue
-            if str((row or {}).get("seed_rank") or "").strip():
-                continue
-            if (t_key, str(row.get("player_id") or ""), pos_num) in notified_seeds:
-                continue
-            missing_seed_rank_players.append(
-                {
-                    "name": name,
-                    "pos_num": pos_num,
-                    "entry_rank": str((row or {}).get("rank") or "").strip(),
-                }
-            )
-
+        key = t_key.lower() if t_key.lower().startswith("w-itf-") else t_key
+        previous = before_acceptance.get(key, {})
+        # Only the Worker can have already reported a gap from the current refresh.
+        alerted = previous_seed_gap_ids(previous, old_entries)
+        alerted.update(previous.get("seed_alerted", ()))
+        alerted.update(after_acceptance.get(key, {}).get("seed_alerted", ()))
+        missing_seed_rank_players = sorted(
+            (row for pid, row in gaps.items() if pid not in alerted and (key, pid) not in notified_seeds),
+            key=lambda row: (row["pos_num"], normalize_exact_name(row["name"])),
+        )
         if missing_seed_rank_players:
             report["itf_seed_missing_rankings"].append(
                 {
@@ -1214,31 +1187,10 @@ def identity_alert_lines(report):
 
 
 def singles_wtn_alert_lines(report):
-    from execution_analysis import wtn_alert_lines, wtn_profile_deferral_limit
+    from execution_analysis import wtn_alert_lines
 
-    run_status = report.get("run_status") or {}
-    deferred_wtn = [
-        player
-        for notice in run_status.get("notices") or []
-        if notice.get("component") == "itf-wtn"
-        for player in notice.get("context", {}).get("players", [])
-        if player.get("draw") in {"entry", "MDS", "QS"} and wtn_profile_deferral_limit(player.get("reason"))
-    ]
-    deferred_entries = {
-        (player["tournament"], normalized_name(player["name"]))
-        for player in deferred_wtn if player.get("draw") == "entry"
-    }
-    main_draw_wtn = report.get("main_draw_players_missing_wtn") or []
-    entry_wtn = []
-    for group in report.get("wta_players_missing_wtn") or []:
-        players = [
-            {**player, "draw": "entry", "reason": "WTN unavailable"}
-            for player in group.get("players") or []
-            if (group.get("tournament_key"), normalized_name(player.get("name"))) not in deferred_entries
-        ]
-        if players:
-            entry_wtn.append({**group, "players": players})
-    return wtn_alert_lines(run_status, [*main_draw_wtn, *entry_wtn])
+    # A blank entry-list field is a coverage gap. Lookup failures carry their own player and draw.
+    return wtn_alert_lines(report.get("run_status"), report.get("main_draw_players_missing_wtn"))
 
 
 def render_email_markdown(report, *, update_result=None):

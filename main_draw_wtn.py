@@ -9,7 +9,7 @@ from pathlib import Path
 
 from cloudflare.collector_client import CollectorClient, CollectorError
 from draws import fetch_itf_tournament_draws, fetch_tournament_draws
-from execution_analysis import wtn_profile_deferral_limit
+from execution_analysis import wtn_profile_deferred
 from itf_wtn import (
     SinglesRefreshEligibility,
     _latest_profile_url,
@@ -198,9 +198,10 @@ def collect_main_draws(
                 cached = draws_store.get(key) or {}
                 cached_draws = cached.get("draws") or {}
                 if source == "ITF":
-                    draw = cached_draws.get("MDS")
-                    # The website parser can discard a main draw without ARG
-                    # players. Parse the raw ITF cache with that filter disabled.
+                    # The website parser can discard singles draws without ARG players.
+                    # Reuse published qualifying sheets for WTN eligibility without adding ITF requests.
+                    codes = ["MDS"] if key in pending_draws else ["MDS", "QS"]
+                    available = {**(prefetched.get(key) or {}), **cached_draws}
                     tid = info.get("tournamentId") or itf_tournament_ids.get(key)
                     if tid:
                         info = {**info, "tournamentId": tid}
@@ -210,16 +211,16 @@ def collect_main_draws(
                                 is_multiweek=info.get("is_multiweek", False),
                                 driver=driver,
                                 tournament_name=info.get("name", key),
-                                draw_types=["MDS"],
+                                draw_types=codes,
                                 include_all_players=True,
+                                cache_only_types=("QS",),
                             )
-                            draw = (all_draws or {}).get("MDS") or draw
+                            available.update(all_draws or {})
                         except Exception as exc:
                             report_run_issue("main-draw-wtn", "fetch main draw", exc, context={"key": key})
-                    draw = draw or (prefetched.get(key) or {}).get("MDS")
-                    if draw and draw.get("players") and cached_draws.get("MDS"):
-                        cached_draws["MDS"] = draw
-                    singles = {"MDS": draw} if draw and draw.get("players") else {}
+                    singles = {kind: available[kind] for kind in codes if (available.get(kind) or {}).get("players")}
+                    if "MDS" in singles and cached_draws.get("MDS"):
+                        cached_draws["MDS"] = singles["MDS"]
                 else:
                     codes = _score_draw_types(key, source)
                     if key in pending_draws:
@@ -333,7 +334,10 @@ def refresh_main_draw_wtn(
         profiles,
         resolve_itf_player or _wta_player_with_itf_id,
     )
-    eligibility = SinglesRefreshEligibility(recent_draws, today, resolver) if recent_draws is not None else None
+    eligibility = (
+        SinglesRefreshEligibility([*recent_draws, *tournaments], today, resolver)
+        if recent_draws is not None else None
+    )
     errors = []
 
     for key, tournament, kind, draw in score_draws:
@@ -372,14 +376,10 @@ def refresh_main_draw_wtn(
                 values.append(wtn)
                 player["wtn"] = str(profiles[player_id].get("wtn", wtn))
                 continue
-            if not refresh_allowed:
-                missing.append({"name": name, "itf_id": player_id, "refresh_skipped": True})
-                continue
             record = profiles.get(player_id, {})
-            reason = (
-                "ITF profile has no valid singles WTN" if _recent_no_wtn_check(record, today)
-                else (profile_failures or {}).get(player_id, "Fresh singles profile WTN unavailable")
-            )
+            reason = (profile_failures or {}).get(player_id)
+            if not reason and eligibility is None and _recent_no_wtn_check(record, today):
+                reason = "ITF profile has no valid singles WTN"
             missing.append({
                 "name": name, "itf_id": player_id,
                 "profile_url": player_profile_alert_url(player_id, _latest_profile_url(record)), "reason": reason,
@@ -408,7 +408,8 @@ def refresh_main_draw_wtn(
         }
         draw["wtn_gm"] = archive[archive_key]["wtn_gm"]
         reportable = [{**player, "draw": kind} for player in missing
-                      if not player.get("refresh_skipped") and not wtn_profile_deferral_limit(player.get("reason"))]
+                      if not player.get("refresh_skipped") and player.get("reason")
+                      and not wtn_profile_deferred(player["reason"])]
         if reportable and _tournament_is_current(tournament, today):
             errors.append({"tournament_key": key, "tournament_name": tournament.get("name", key),
                            "draw": kind, "players": reportable})

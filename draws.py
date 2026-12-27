@@ -1312,6 +1312,7 @@ def fetch_itf_tournament_draws(
     return_meta=False,
     draw_types=None,
     include_all_players=False,
+    cache_only_types=(),
 ):
     """Fetch and parse ITF draws for a tournament. Returns dict like WTA draws.
 
@@ -1350,7 +1351,7 @@ def fetch_itf_tournament_draws(
             raw, allow_direct = cloudflare_drawsheet(tournament_id, classification, week_number)
             if raw is None:
                 raw = get_cached_drawsheet(tournament_id, classification, week_number)
-            if allow_direct and not (raw and raw.get("koGroups")):
+            if allow_direct and dtype_code not in cache_only_types and not (raw and raw.get("koGroups")):
                 # ITF API is highly sensitive to bot-rate patterns. Use only the
                 # paced direct GET; loading the protected print page in Selenium
                 # makes the API request inherit an Incapsula-blocked context.

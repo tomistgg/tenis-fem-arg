@@ -60,6 +60,9 @@ def test_wtn_refresh_gm_and_email_keep_sunday_date_after_midnight(tmp_path, monk
     }}
     key = "w-itf-next"
     cache_path = after / "itf_wtn_cache.json"
+    cache_path.write_text(json.dumps({
+        newly_due["itf_id"]: {"wtn": 16, "source": "profile", "retrieved_at": "2026-10-25"},
+    }), encoding="utf-8")
     archive_path = after / "main_draw_wtn_gm.json"
     errors_path = after / "main_draw_wtn_errors.json"
     fetched = []
@@ -74,13 +77,16 @@ def test_wtn_refresh_gm_and_email_keep_sunday_date_after_midnight(tmp_path, monk
         None, {}, cache_path, main_draws=[(key, draw)], today=run_day,
         require_previous_week_draw=True, recent_draws=history.items(), fetch_source=fetch,
     )
-    assert len(fetched) == 1 and "/800000001/" in fetched[0]
+    assert len(fetched) == 2 and "/800000001/" in fetched[0] and "/800000002/" in fetched[1]
+    profiles = json.loads(cache_path.read_text(encoding="utf-8"))
+    assert profiles[newly_due["itf_id"]]["retrieved_at"] == "2026-11-15"
     assert time_utils.madrid_today() == date(2026, 11, 16)
     archive = main_draw_wtn.refresh_main_draw_wtn(
         [(key, draw)], archive_path, cache_path, errors_path, today=run_day, recent_draws=history.items(),
     )
     assert archive[key]["observedOn"] == "2026-11-15"
-    assert archive[key]["wtnPlayerCount"] == 1
+    assert archive[key]["wtnPlayerCount"] == 2
+    assert archive[key]["wtn_gm"] == 9
     assert json.loads(errors_path.read_text(encoding="utf-8")) == []
     entries = {"https://wta.example/current": [{**newly_due, "wtn": "-", "type": "MAIN"}]}
     for directory in (before, after):
@@ -109,4 +115,4 @@ def test_wtn_refresh_gm_and_email_keep_sunday_date_after_midnight(tmp_path, monk
         None, {}, cache_path, main_draws=[(key, draw)], today=run_madrid_date({}),
         require_previous_week_draw=True, recent_draws=history.items(), fetch_source=fetch,
     )
-    assert len(fetched) == 2 and "/800000002/" in fetched[1]
+    assert len(fetched) == 2

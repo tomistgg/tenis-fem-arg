@@ -179,50 +179,40 @@ explicit forced refreshes can also fetch an open list.
 
 Each live refresh also archives main-draw singles WTN geometric means in
 `data/main_draw_wtn_gm.json`, covering WTA and ITF tournaments regardless of
-Argentine participation or Draws-page visibility. On publication, every named
-player's singles WTN comes from a recent ITF entry list or player profile, without a per-run player
-limit. A saved WTN up to five days old is reused across tournaments.
+Argentine participation or Draws-page visibility. The collector checks up to 40
+singles profiles per run. It reuses saved WTNs across tournaments.
 The archive keeps the GM and tournament/coverage metadata;
 individual WTNs remain in the operational profile and active draw caches.
 A completed roster's GM is frozen unless its participants change. Unnamed
-qualifier slots or unavailable WTNs leave `status: "pending"` and
-`wtn_gm: null`; a partial average is never presented as the full draw GM.
-Pending tournaments are retried even after they leave the current calendar.
-Successful WTN observations are retained for that tournament in the operational
-cache. Retries fetch missing players and observations over five days old;
-filled qualifier slots or replacement players use a fresh saved WTN
-or receive a new lookup. Pending GMs use the latest fresh WTNs;
-completed historical GMs remain frozen.
+qualifier slots leave `status: "pending"` and `wtn_gm: null`. Once every slot
+is known, a pending GM uses 30 for each missing value until the collector
+supplies the player's WTN. Pending tournaments are retried even after they
+leave the current calendar.
 
 `data/itf_wtn_cache.json` keeps one latest WTN per player, with its source and
 observation date. That value is propagated to every cached entry list and active
-draw where the player appears, including older lists. ITF list WTNs are consumed
-only on the first fetch of a list and dated to its publication; rereading an old
-list cannot renew or overwrite a newer WTN. `data/itf_wtn_entry_lists_seen.json`
-retains those first-fetch markers. Direct profile lookups provide current WTNs.
+draw where the player appears, including older lists. The collector records the
+publication and first retrieval dates in `data/itf_wtn_entry_lists_seen.json`.
+A saved ITF list can supply a player's first WTN when they reach a singles draw.
+The observation keeps those original dates.
 The permanent tournament GM archive remains frozen independently of displayed
 player WTNs.
 
 Every run collects entry lists and all available main draws before refreshing
 WTNs. One combined queue covers current main and qualifying entry players, active singles main and
 qualifying draws, and pending GM draws, including tournaments without ARG
-players and players whose entry lists have already been removed. Missing WTNs
-and observations more than five days old trigger a profile lookup only for
-players recorded in the previous week's singles draws. Players who did not
-play singles that week keep their saved WTN without an expiry alert; their
-observation date is not renewed. Finished singles rosters remain in the next
-week's refresh queue even without an upcoming entry list. A WTN is reusable
-through day five and becomes due on day six when participation makes the
-player eligible. A fresh
-entry-list WTN also satisfies a pending GM. Each player
-is refreshed once per run, then their value is propagated everywhere before
-pending GMs are calculated. ALTs receive entry-list WTNs without profile lookups
-until they appear in a singles qualifying or main draw. Doubles draws
-never trigger WTN lookups. If a refresh fails or is blocked, the stale singles
-draw value is shown as unavailable and retried on the next run; the last saved
-observation and archived tournament GM are retained.
-Unavailable active singles WTNs also appear in the scheduled email alert with
-the player, tournament, draw and reason. Unidentified ITF profiles are reported
+players and players whose entry lists have already been removed. A player in
+an active singles draw with no saved WTN gets a profile lookup if the ITF
+entry list also lacks a value. A saved WTN becomes due on day six if the player
+appeared in a singles draw the previous week. When next week's singles draw
+is published early, players in both that draw and this week's singles draws
+qualify for the same five-day check before Monday. Other players keep their saved WTN for scoring and display
+with its original date. Finished singles rosters qualify for the following week's
+refresh even without an upcoming entry list. Each player is checked once per run.
+Doubles draws never trigger WTN lookups.
+The scheduled email lists failed singles WTN checks with the player, tournament,
+draw and reason. The run log records players deferred by the 40-profile limit
+or a blocked request for another player. Unidentified ITF profiles are reported
 by name; known profiles include their link. These details are retained even
 when the email must be generated from run status after a rejected update.
 The email consolidates entry-list, qualifying-draw and main-draw WTN failures.

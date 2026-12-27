@@ -7,7 +7,14 @@ import tempfile
 import unicodedata
 from urllib.parse import urlsplit
 
-from config import CALENDAR_NAMES, CITY_CASE_FIXES, COUNTRY_TO_CONTINENT, ITF_PUBLIC_HOST, TOURNAMENT_NAME_OVERRIDES
+from config import (
+    CALENDAR_NAMES,
+    CITY_CASE_FIXES,
+    COUNTRY_TO_CONTINENT,
+    ITF_PUBLIC_HOST,
+    TOURNAMENT_NAME_OVERRIDES,
+    repair_name_text,
+)
 from runtime_logging import get_logger
 from runtime_paths import DATA_DIR
 from time_utils import utc_timestamp
@@ -406,6 +413,35 @@ def merge_entry_list(cached_players, new_players):
     final_qual = new_qual or cached_qual
     final_alt = new_alt or cached_alt
     return final_main + final_qual + final_alt
+
+
+def entry_seed_gaps(players):
+    """Return the seed limit and missing rankings keyed by player, including legacy rows without IDs."""
+    main = [row for row in players if isinstance(row, dict) and str(row.get("type") or "").upper() == "MAIN"]
+    limit = 8 if len(main) <= 24 else 16
+    gaps = {}
+    for row in main:
+        name = repair_name_text(row.get("name") or "").strip()
+        if not name or name.upper() in {"(AVAILABLE SLOT)", "(SPECIAL EXEMPT)"}:
+            continue
+        if str(row.get("seed_rank") or "").strip():
+            continue
+        try:
+            position = int(row.get("pos_num"))
+        except (TypeError, ValueError):
+            continue
+        if position <= limit:
+            player_id = str(row.get("player_id") or "") or " ".join(name.upper().split())
+            gaps[player_id] = {"name": name, "pos_num": position, "entry_rank": str(row.get("rank") or "").strip()}
+    return limit, gaps
+
+
+def previous_seed_gap_ids(state, players):
+    """Use the last roster for checkpoints created before seed gap history was saved."""
+    prior = state.get("seed_gap_ids")
+    if prior is None:
+        prior = entry_seed_gaps(players)[1]
+    return set(prior)
 
 
 def deduplicate_entry_list(players):

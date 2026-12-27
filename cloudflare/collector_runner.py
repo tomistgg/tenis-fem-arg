@@ -685,51 +685,6 @@ def omit_worker_draw_failures(report: dict, events: list[dict], state: dict) -> 
         report["unreported_issues"] = unreported
 
 
-def omit_worker_wtn_alerts(report: dict, events: list[dict], state: dict) -> None:
-    from generate_run_report import normalize_exact_name
-
-    covered = {}
-    for event in events:
-        if event["action"] == "missing-singles-wtn":
-            covered.setdefault((event["key"], event["type"]), []).extend(event["players"])
-    if not covered:
-        return
-
-    def unreported(player, tournament, draw):
-        if player.get("reason") not in {
-            None, "WTN unavailable", "Fresh singles WTN unavailable", "Fresh singles profile WTN unavailable",
-            "ITF profile has no valid singles WTN",
-        }:
-            return True
-        for saved in covered.get((tournament, draw), []):
-            if saved.get("itf_id") and player.get("itf_id"):
-                if saved["itf_id"] == str(player["itf_id"]):
-                    return False
-            elif normalize_exact_name(saved["name"]) == normalize_exact_name(player["name"]):
-                return False
-        return True
-
-    report["main_draw_players_missing_wtn"] = [
-        {**group, "players": players}
-        for group in report.get("main_draw_players_missing_wtn", [])
-        if (players := [player for player in group["players"]
-                        if unreported(player, group["tournament_key"], player.get("draw", group.get("draw", "MDS")))])
-    ]
-    issues = report.get("unreported_issues", state.get("issues") or [])
-    remaining = []
-    for issue in issues:
-        context = issue.get("context") or {}
-        if issue.get("component") in {"itf-wtn", "main-draw-wtn"} and context.get("players"):
-            players = [player for player in context["players"]
-                       if unreported(player, player.get("tournament"), player.get("draw"))]
-            if not players:
-                continue
-            issue = {**issue, "context": {**context, "players": players}}
-        remaining.append(issue)
-    if remaining != issues:
-        report["unreported_issues"] = remaining
-
-
 def collector_alerts(work: Path, client: CollectorClient | None, state: dict) -> tuple[dict, bool]:
     from generate_run_report import compute_report
 
@@ -738,9 +693,9 @@ def collector_alerts(work: Path, client: CollectorClient | None, state: dict) ->
     live_files = ("calendar_snapshot.json", "entry_lists_cache.json", "draws_snapshot.json",
                   "wta_ranking_refresh_status.json", "wta_matches_arg.csv", "itf_matches_arg.csv",
                   "bjkc_matches_arg.csv", "draw_fetch_errors.json", "itf_blocked_responses.json",
-                  "draws_store_cache.json", "wta_rankings_20_29.csv", "main_draw_wtn_errors.json")
+                  "draws_store_cache.json", "wta_rankings_20_29.csv")
     events = []
-    draw_issues = any(issue.get("component") in {"itf-loader", "wta-draws", "itf-wtn", "main-draw-wtn"}
+    draw_issues = any(issue.get("component") in {"itf-loader", "wta-draws"}
                       for issue in state.get("issues", []))
     if client and (draw_issues or any(before.get(name) != after.get(name) for name in live_files)):
         # Older Workers and transient read failures fall back to the full report.
@@ -751,7 +706,6 @@ def collector_alerts(work: Path, client: CollectorClient | None, state: dict) ->
     if events:
         omit_worker_alerts(alerts, events, work / "data")
         omit_worker_draw_failures(alerts, events, state)
-        omit_worker_wtn_alerts(alerts, events, state)
     return alerts, before != after
 
 

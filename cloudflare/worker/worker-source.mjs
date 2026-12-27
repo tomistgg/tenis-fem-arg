@@ -9,7 +9,7 @@ import { scheduledWtaDrawSource } from "./wta-draw-source.mjs";
 import { scheduledItfCalendarEntries } from "./itf-calendar-entries.mjs";
 import { sendPendingUpdateEmail } from "./update-email.mjs";
 import { scheduledItfProfiles } from "./itf-profile-source.mjs";
-import { attemptStatements, auditItfFetch } from "./itf-request-audit.mjs";
+import { attemptStatements } from "./itf-request-audit.mjs";
 import { scheduledBjkcSource } from "./bjkc-source.mjs";
 import { ORDER_OF_PLAY_CRON, refreshItfOrderOfPlay, refreshOrderOfPlay } from "./order-of-play-source.mjs";
 
@@ -265,9 +265,8 @@ export default {
         }
         ctx.waitUntil((async () => {
             const attempts = [];
-            const options = { fetcher: auditItfFetch(attempts) };
-            let nextItfRequest = await (async () => await scheduledItfCalendarEntries(env, { ...options, attempts }) ||
-                await scheduledItfProfiles(env, options))()
+            let nextItfRequest = await (async () => await scheduledItfCalendarEntries(env, { attempts }) ||
+                await scheduledItfProfiles(env, { attempts }))()
                 .catch(() => { console.warn("The ITF calendar, acceptance-list or profile job could not advance."); });
             if (attempts.length) {
                 await env.ENTRY_LISTS_DB.batch(attemptStatements(env.ENTRY_LISTS_DB, attempts)).catch(() => {

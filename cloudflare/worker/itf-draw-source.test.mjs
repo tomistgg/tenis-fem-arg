@@ -301,7 +301,9 @@ test("a blocked response waits before its one retry and keeps the last good draw
     const fetcher = async () => Response.json(payload);
     await runAt(env, now, fetcher);
     await runAt(env, now + 60000, fetcher);
-    const slot = now + 60 * 60000;
+    const confirmedAt = now + 60 * 60000;
+    await runAt(env, confirmedAt, fetcher);
+    const slot = confirmedAt + 60 * 60000;
     let attempts = 0;
     const blocked = async () => { attempts++; return new Response("<html>blocked</html>"); };
     await runAt(env, slot, blocked);
@@ -320,7 +322,12 @@ test("a blocked response waits before its one retry and keeps the last good draw
     assert.equal(alert.key, "w-itf-arg-2026-100");
     assert.equal(alert.type, "QS");
     assert.equal(alert.observed_at, timestamp(slot + 60000));
-    assert.match(alert.text, /W15 Example .*Qualifying draw failed after one retry.*HTML/);
+    assert.equal(alert.first_attempt.timestamp, timestamp(slot));
+    assert.equal(alert.status, 200);
+    assert.equal(alert.reason, "unexpected_html");
+    assert.equal(alert.last_success_at, timestamp(confirmedAt));
+    assert.match(alert.text, /Qualifying draw failed after one retry.*Both attempts returned HTTP 200.*HTML/);
+    assert.match(alert.text, /cause is unknown.*Last successful check.*14:15 Madrid time/);
     const blocks = (await readAttempts(env.ENTRY_LISTS_DB)).filter(entry => entry.outcome === "html_blocks");
     assert.deepEqual(blocks.map(entry => [entry.timestamp, entry.http_status, entry.counts.retries ?? 0,
         entry.counts.blocked_after_retry ?? 0]),
@@ -343,6 +350,36 @@ test("a blocked response waits before its one retry and keeps the last good draw
     const { events } = await recentSourceAlerts(env.ENTRY_LISTS_DB);
     assert.deepEqual(events.map(event => event.type), ["QS", "MDS"]);
     assert.equal(events[0].last_failure_at, timestamp(slot + 31 * 60000));
+});
+
+test("a main draw failure reports both responses and the existing qualifying draw", async t => {
+    const env = await setup(t);
+    Object.assign(env, mailBindings);
+    await runAt(env, now, async url => url.searchParams.get("eventClassificationCode") === "Q"
+        ? Response.json(payload)
+        : new Response("<html>challenge</html>", { headers: { "Content-Type": "text/html", "cf-mitigated": "challenge" } }));
+    await runAt(env, now + 120000, async () => new Response(null, { status: 429, headers: { "Retry-After": "120" } }));
+    const [alert] = (await recentSourceAlerts(env.ENTRY_LISTS_DB)).events;
+    assert.equal(alert.type, "MDS");
+    assert.equal(alert.first_attempt.reason, "browser_challenge");
+    assert.equal(alert.reason, "rate_limited");
+    assert.equal(alert.qualifying_at, timestamp(now));
+    assert.equal(alert.last_success_at, undefined);
+    assert.match(alert.text, /HTTP 200.*browser challenge.*HTTP 429.*rate limit.*Retry-After 120/);
+    assert.match(alert.text, /Qualifying data was saved. No main draw was saved yet/);
+});
+
+test("only explicit publication messages identify an unpublished draw in HTML", async t => {
+    const env = await setup(t);
+    Object.assign(env, mailBindings);
+    const fetcher = async () => new Response("<html>The draw has not yet been published.</html>",
+        { headers: { "Content-Type": "text/html" } });
+    await runAt(env, now, fetcher);
+    await runAt(env, now + 60000, fetcher);
+    const [alert] = (await recentSourceAlerts(env.ENTRY_LISTS_DB)).events;
+    assert.equal(alert.reason, "draw_not_published");
+    assert.match(alert.text, /HTML stating that the draw was still awaiting publication/);
+    assert.doesNotMatch(alert.text, /cause is unknown/);
 });
 
 test("draw alerts exclude early probes and unpublished lists, and distinguish terminal errors", async t => {

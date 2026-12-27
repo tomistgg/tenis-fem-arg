@@ -241,7 +241,7 @@ test("only a complete calendar becomes visible and a blocked page preserves acce
         return Response.json({ id: "gmail-accepted" });
     } });
     assert.equal(await deliver("2026-11-08T18:16:00Z"), true);
-    assert.match(messages[0], /ITF blocked the calendar request/);
+    assert.match(messages[0], /ITF calendar request returned HTTP 200.*HTML instead of JSON.*cause is unknown/);
     assert.equal(await deliver("2026-11-08T18:17:00Z"), true);
     assert.match(messages[1], /W15 Monastir \(2027-03-01\) — added/);
     assert.deepEqual(await (await alerts(env.WTARG_COLLECTOR_TOKEN)).json(), pending);
@@ -343,6 +343,7 @@ test("Cloudflare sends one complete collector report with the original subject a
 
 test("the Browser Run calendar survives cleanup and checks three Madrid morning slots", async t => {
     const { env } = await setup(t);
+    env.WTARG_ITF_ENTRIES_ENABLED = "false";
     const april = { ...event, tournamentKey: "W-ITF-USA-2027-022", tournamentName: "W100 Charlotte, NC",
         hostNationCode: "USA", category: "W100", startDate: "2027-04-12", endDate: "2027-04-18" };
     const calls = [], attempts = [];
@@ -579,7 +580,7 @@ test("ITF keeps prior collector alerts and reports a new duplicate in a retained
     assert.doesNotMatch(alerts[1].text, /Ana Uno/);
 });
 
-test("ITF seed gaps share the publication email and ignore ranking-only refreshes", async t => {
+test("ITF seed gaps alert once per player and edition, including after a change of position", async t => {
     const { env, db } = await setup(t);
     Object.assign(env, mailBindings);
     const advance = (when, fetcher) => scheduledItfCalendarEntries(env, { now: Date.parse(when), fetcher });
@@ -587,12 +588,12 @@ test("ITF seed gaps share the publication email and ignore ranking-only refreshe
         .bind("wtarg:wta_ranking_week", week, JSON.stringify({ date: week, rows }), week).run();
     await save("2026-11-02", [{ id: "123", name: "Ana Dos", country: "ARG", rank: 87 }]);
     await save("2026-10-19", [{ id: "456", name: "Ana Cuatro", country: "ITA", rank: 120 }]);
-    const roster = (size, rank = 0, position = "5") => Response.json([{ playerTypeDesc: "Women's", entryClassifications: [
+    const roster = (size, rank = 0, position = "5", first = 8) => Response.json([{ playerTypeDesc: "Women's", entryClassifications: [
         { entryClassificationCode: "MDA", entries: [
             entry("1", { ...player(800, "Dos", "ARG"), atpWtaRank: rank }),
             { positionDisplay: "2", players: null, isExemption: true },
             entry(position, player(801, "Cuatro", "ITA")),
-            ...Array.from({ length: size - 3 }, (_, i) => entry(String(i + 8), player(802 + i, "Otro", "USA"))),
+            ...Array.from({ length: size - 3 }, (_, i) => entry(String(i + first), player(802 + i, "Otro", "USA"))),
         ] },
         { entryClassificationCode: "Q", entries: [entry("1", player(999, "Qual", "USA"))] },
     ] }]);
@@ -612,10 +613,46 @@ test("ITF seed gaps share the publication email and ignore ranking-only refreshe
     assert.equal(events[3].players.at(-1).pos_num, 16);
     assert.doesNotMatch(body, /Ana Dos|Special Exempt|Ana Qual|main pos 17/);
 
+    // Both editions were originally saved before the Worker stored the alerted IDs.
+    await db.prepare(`UPDATE wta_snapshots SET payload_json=json_remove(payload_json,'$.seed_alerted')
+        WHERE kind='wtarg:itf_entries_live'`).run();
     await advance("2026-11-08T09:00:00Z", async () => roster(24, 125, "4"));
-    const alerts = (await recentSourceAlerts(db)).events;
-    assert.deepEqual(alerts.slice(events.length).map(row => row.action), ["itf-seed"]);
-    assert.equal(alerts.at(-1).players[0].pos_num, 4);
+    await advance("2026-11-08T09:01:00Z", async () => roster(25, 125, "4"));
+    assert.deepEqual((await recentSourceAlerts(db)).events, events);
+
+    await advance("2026-11-09T05:00:00Z", async () => roster(24, 125, "4", 7));
+    const fresh = (await recentSourceAlerts(db)).events.slice(events.length);
+    assert.deepEqual(fresh.map(row => row.action), ["itf-seed"]);
+    assert.deepEqual(fresh[0].players, [{ player_id: "803", pos_num: 8 }]);
+    assert.doesNotMatch(fresh[0].text, /Ana Cuatro|main pos 7/);
+});
+
+test("ITF seed history survives a withdrawal, missing ranking week and expired sent receipt", async t => {
+    const { env, db } = await setup(t);
+    Object.assign(env, mailBindings);
+    const advance = (when, fetcher) => scheduledItfCalendarEntries(env, { now: Date.parse(when), fetcher });
+    const saveRanking = () => db.prepare("INSERT INTO wta_snapshots VALUES(?,?,?,?,NULL)")
+        .bind("wtarg:wta_ranking_week", "2026-11-02", JSON.stringify({ date: "2026-11-02",
+            rows: [{ id: "123", name: "Ana Dos", country: "ARG", rank: 87 }] }), "2026-11-02").run();
+    const roster = (...players) => Response.json([{ playerTypeDesc: "Women's", entryClassifications: [
+        { entryClassificationCode: "MDA", entries: players.map((p, i) => entry(String(i + 1), p)) },
+    ] }]);
+    const missing = player(801, "Uno", "FRA"), ranked = player(800, "Dos", "ARG");
+    await saveRanking();
+    await advance("2026-11-07T18:00:00Z", async () => calendar());
+    await advance("2026-11-08T05:00:00Z", async () => roster(missing, ranked));
+    assert.equal((await recentSourceAlerts(db)).events.at(-1).action, "itf-seed");
+    await db.prepare(`UPDATE wta_snapshots SET kind='wtarg:update_email_sent',expires_at=?
+        WHERE kind='wtarg:update_email_pending'`).bind(Date.parse("2026-11-08T06:00:00Z")).run();
+    await db.prepare(`UPDATE wta_snapshots SET payload_json=json_remove(payload_json,'$.seed_alerted')
+        WHERE kind='wtarg:itf_entries_live'`).run();
+    await db.prepare("DELETE FROM wta_snapshots WHERE kind='wtarg:wta_ranking_week'").run();
+    await advance("2026-11-08T07:00:00Z", async () => roster(ranked));
+    await pruneSharedData(db, Date.parse("2026-11-08T08:00:00Z"));
+    assert.deepEqual((await recentSourceAlerts(db)).events, []);
+    await saveRanking();
+    await advance("2026-11-08T09:00:00Z", async () => roster(ranked, { ...missing, givenName: "Anna" }));
+    assert.deepEqual((await recentSourceAlerts(db)).events, []);
 });
 
 test("ITF rosters without reported WTA ranks use the exact deadline week before and after collection", async t => {
@@ -997,7 +1034,8 @@ test("the ITF profile pilot reads singles in its Madrid slots and keeps failed a
         await db.prepare(`INSERT INTO wtarg_match_participants(source,source_match_key,side,position,player_key,name,country)
             VALUES('itf',?,0,1,?,?,'ARG')`).bind(key, key, `Player ${index}`).run();
     }
-    const run = (time, fetcher) => scheduledItfProfiles(env, { now: Date.parse(time), fetcher });
+    const attempts = [];
+    const run = (time, fetcher) => scheduledItfProfiles(env, { now: Date.parse(time), fetcher, attempts });
     await run("2026-11-21T00:59:00Z", () => assert.fail("Before the Madrid slot"));
     await run("2026-11-21T01:00:00Z", async url => {
         assert.equal(url.searchParams.get("playerId"), "800000002");
@@ -1007,17 +1045,40 @@ test("the ITF profile pilot reads singles in its Madrid slots and keeps failed a
     await run("2026-11-21T01:01:00Z", () => assert.fail("Between the Madrid pilot slots"));
     await run("2026-11-21T01:30:00Z", async url => {
         assert.equal(url.searchParams.get("playerId"), "800000003");
-        return blocked();
+        return new Response("<title>World Tennis private-value</title><body>private-value</body>", {
+            headers: { "Content-Type": "text/html; charset=utf-8", "CF-Ray": "0123456789abcdef-MAD",
+                "Set-Cookie": "private-value" },
+        });
     });
     await run("2026-11-21T01:31:00Z", () => assert.fail("After the Madrid pilot slots"));
     const { events: blocks } = await recentSourceAlerts(db);
     assert.equal(blocks.length, 1);
     assert.equal(blocks[0].operation, "player profile");
-    assert.match(blocks[0].text, /800000003/);
+    assert.equal(blocks[0].status, 200);
+    assert.equal(blocks[0].reason, "unexpected_html");
+    assert.equal(blocks[0].observed_at, attempts.at(-1).timestamp);
+    assert.equal(attempts.at(-1).content_type, "text/html");
+    assert.equal(attempts.at(-1).html_page, "tennis_site");
+    assert.match(blocks[0].text, /800000003.*HTTP 200.*cause is unknown.*GetHeadToHeadPlayerDetails/);
+    assert.match(blocks[0].text, /Cloudflare Ray ID 0123456789abcdef-MAD/);
+    assert.doesNotMatch(JSON.stringify({ attempts, blocks }), /private-value/);
     await db.prepare("INSERT INTO wtarg_source_state(source,scope,payload_json) VALUES('itf_player_details',?,?)")
         .bind("800000004", JSON.stringify({ profile: { displayName: "Saved Four", birthYear: "2001",
             playHand: "L", backHandStyle: "2H" } })).run();
     await run("2026-11-22T01:00:00Z", async url => {
+        assert.equal(url.searchParams.get("playerId"), "800000004");
+        return new Response("<html>challenge</html>", { headers: { "Content-Type": "text/html", "cf-mitigated": "challenge" } });
+    });
+    const verification = (await recentSourceAlerts(db)).events.at(-1);
+    assert.equal(verification.reason, "browser_challenge");
+    assert.equal(verification.profile_check, "comparison");
+    assert.match(verification.text, /browser challenge.*saved profile/);
+    // The failed lookup takes priority over a comparison when both are due again.
+    await run("2026-11-23T01:00:00Z", async url => {
+        assert.equal(url.searchParams.get("playerId"), "800000003");
+        return Response.json({ playerId: 800000003, FullName: "Player Three" });
+    });
+    await run("2026-11-23T01:30:00Z", async url => {
         assert.equal(url.searchParams.get("playerId"), "800000004");
         return Response.json({ playerId: 800000004, FullName: "Player Four", birthYear: 2001,
             playHand: "L", backHandStyle: "2H" });

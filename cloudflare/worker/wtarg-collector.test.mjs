@@ -306,6 +306,8 @@ test("the private ITF audit accepts native batches without a lease and stores re
     const alerts = await f.call("update-email");
     assert.deepEqual(alerts.data.events.map(event => [event.action, event.operation, event.status]),
         [["itf-request-blocked", "calendar", 429]]);
+    assert.equal(alerts.data.events[0].reason, "rate_limited");
+    assert.match(alerts.data.events[0].text, /HTTP 429.*rate limit.*GitHub collector.*Retry-After 120/);
 });
 
 test("Order of Play accepts only authenticated changes and serves the saved catalogue", async t => {
@@ -337,7 +339,7 @@ test("scheduled claims adopt a legacy queue and enforce a two-hour provider-star
     assert.notEqual((await f.claim(now + 2 * 60 * 60 * 1000)).jobId, lease.jobId);
 });
 
-test("the Worker alerts once for an expired heartbeat and once for a missed full cycle after recovery", async t => {
+test("the Worker alerts once for an expired heartbeat and stays silent when the next full cycle is late", async t => {
     const f = await setup(t);
     Object.assign(f.env, mailBindings);
     const lease = await f.claim();
@@ -355,13 +357,8 @@ test("the Worker alerts once for an expired heartbeat and once for a missed full
     assert.equal((await check(heartbeat.data.leaseUntil + 60000)).length, 1);
     const drawJob = (await f.call("claim", { itfOnly: true }, now + 300000)).data;
     assert.equal((await f.call("finish", { ...drawJob, state: "unchanged" }, now + 310000)).status, 200);
-    const overdue = lease.nextCollectionAt + 3600000;
-    assert.equal((await check(overdue - 1)).length, 1);
-    await f.save("wtarg:admin_lock", "global", {});
-    assert.equal((await check(overdue)).length, 1);
-    await f.db.prepare("DELETE FROM wta_snapshots WHERE kind='wtarg:admin_lock'").run();
-    assert.match((await check(overdue))[1], /No full collection started/);
-    assert.equal((await check(overdue + 60000)).length, 2);
+    assert.equal((await check(lease.nextCollectionAt + 3600000)).length, 1);
+    assert.equal((await check(lease.nextCollectionAt + 6 * 3600000)).length, 1);
 });
 
 test("a detailed report covers a failed collector and a missing report triggers a Cloudflare alert", async t => {
@@ -532,7 +529,7 @@ test("the verified release queues one email with the matching ranking and points
         now + 7200000, "1", []);
     await pending.statement.run();
     const commit = { ...lease, pointsEmail: { cutoff: week, body: "Points Breakdown\nOne discrepancy." },
-        wtnEmail: "WTN updates deferred for 2 singles players.",
+        wtnEmail: "ITF profile has no valid singles WTN.",
         identityEmail: "Review a possible match for Ana Dos, ITF 800123",
         entryDuplicateEmail: "Duplicate players removed from W35 Santiago. Agostina Landa (QUAL / ALT)." };
     await f.stage(lease);
@@ -562,7 +559,7 @@ test("the verified release queues one email with the matching ranking and points
     assert.deepEqual(messages, ["Duplicate players removed from W35 Santiago. Agostina Landa (QUAL / ALT).\n",
         "Review a possible match for Ana Dos, ITF 800123\n",
         "WTA rankings changed.\n\nPoints Breakdown\nOne discrepancy.\n",
-        "WTN updates deferred for 2 singles players.\n"]);
+        "ITF profile has no valid singles WTN.\n"]);
     assert.deepEqual((await f.call("update-email")).data.events, [ranking]);
 });
 

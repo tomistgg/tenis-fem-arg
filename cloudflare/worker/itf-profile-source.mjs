@@ -1,5 +1,6 @@
 import { fetchItfData } from "./itf-calendar-entries.mjs";
 import { reserveItf } from "./itf-draw-source.mjs";
+import { auditItfFetch } from "./itf-request-audit.mjs";
 import { LIVE_HISTORY } from "./wtarg-live-history.mjs";
 import { itfBlockEmail } from "./update-email.mjs";
 
@@ -45,7 +46,7 @@ async function findPlayer(db, now, compareSaved) {
         LIVE_HISTORY, iso(now - 45 * DAY).slice(0, 10), KIND, iso(now), Number(compareSaved), iso(now)).first();
 }
 
-export async function scheduledItfProfiles(env, { now = Date.now(), fetcher = fetch } = {}) {
+export async function scheduledItfProfiles(env, { now = Date.now(), fetcher = fetch, attempts = [] } = {}) {
     const db = env.ENTRY_LISTS_DB;
     if (!db || env.WTARG_ITF_PROFILES_ENABLED !== "true" || !["02:00", "02:30"].includes(madrid.format(now))) return;
     if (await db.prepare("SELECT 1 FROM wta_snapshots WHERE kind='wtarg:admin_lock' AND scope='global'").first()) return;
@@ -61,7 +62,7 @@ export async function scheduledItfProfiles(env, { now = Date.now(), fetcher = fe
     url.search = new URLSearchParams({ circuitCode: "WT", playerId: player.id });
     let profile;
     try {
-        const data = await fetchItfData(db, fetcher, now, url);
+        const data = await fetchItfData(db, auditItfFetch(attempts, fetcher), now, url);
         if (!data || Array.isArray(data) || String(data.playerId || "") !== player.id) throw new Error("Invalid ITF profile identity.");
         const year = Number(data.birthYear);
         profile = { birthYear: Number.isInteger(year) && year >= 1900 && year < Number(iso(now).slice(0, 4)) ? year : null,
@@ -80,7 +81,9 @@ export async function scheduledItfProfiles(env, { now = Date.now(), fetcher = fe
             await db.prepare(`INSERT INTO wta_snapshots(kind,scope,payload_json,fetched_at,expires_at) VALUES(?,'paused','{}',?,?)
                 ON CONFLICT(kind,scope) DO UPDATE SET fetched_at=excluded.fetched_at,expires_at=excluded.expires_at`)
                 .bind(KIND, iso(now), now + 60 * 60000).run();
-            await itfBlockEmail(env, "player profile", error.status, player.id, now);
+            const request = attempts.at(-1);
+            request.profile_check = player.baseline ? "comparison" : "lookup";
+            await itfBlockEmail(env, "player profile", request, player.id, now);
         }
     }
     await db.prepare(`INSERT INTO wta_snapshots(kind,scope,payload_json,fetched_at) VALUES(?,?,?,?)

@@ -131,7 +131,7 @@ def test_email_omits_grand_slam_entry_alerts_but_keeps_other_tournaments():
     assert "Player B" in email
 
 
-def test_email_reports_wta_entry_list_players_missing_wtn(tmp_path):
+def test_blank_wta_entry_list_wtn_is_not_a_failed_lookup(tmp_path):
     before_dir = tmp_path / "before"
     after_dir = tmp_path / "after"
     before_dir.mkdir()
@@ -171,9 +171,8 @@ def test_email_reports_wta_entry_list_players_missing_wtn(tmp_path):
         }
     ]
     markdown = render_email_markdown(report)
-    assert "## Singles Players Missing Current WTN" in markdown
-    assert "WTA 125 Suzhou (entry list)" in markdown
-    assert "Yue Yuan: WTN unavailable" in markdown
+    assert "## Singles Players Missing Current WTN" not in markdown
+    assert "Yue Yuan" not in markdown
     assert "Has Rating" not in markdown
     assert "ITF Missing" not in markdown
 

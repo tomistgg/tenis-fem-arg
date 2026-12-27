@@ -90,13 +90,13 @@ export async function saveNativeItfAudit(db, env, body, now) {
             ["http_403", "http_429", "html_blocks"].includes(record.outcome));
         if (blocked) {
             const { tournamentKey, playerId } = blocked.parameters;
-            await itfBlockEmail(env, operation, blocked.http_status, tournamentKey || playerId, now);
+            await itfBlockEmail(env, operation, blocked, tournamentKey || playerId, now);
         }
     }
     return { count: records.length };
 }
 
-export function itfBlockReason(status, headers, html = "") {
+export function itfBlockReason(status, headers, html = "", operation) {
     if (status === 429 || /too many requests|rate limit exceeded|you are being rate limited/i.test(html)) {
         return "rate_limited";
     }
@@ -105,7 +105,21 @@ export function itfBlockReason(status, headers, html = "") {
     }
     if (/access denied|request (?:was )?blocked/i.test(html)) return "access_denied";
     if (status === 403) return "forbidden";
+    if (operation === "GetDrawsheet" &&
+        /\bdraw(?:sheet)? (?:has not (?:yet )?been published|(?:is )?not yet (?:published|available))\b/i.test(html)) {
+        return "draw_not_published";
+    }
     return "unexpected_html";
+}
+
+// Keep only known page categories. Titles and body text can contain private values.
+function htmlPageType(sample) {
+    const title = /<title\b[^>]*>([^<]{1,200})<\/title>/i.exec(sample)?.[1];
+    if (!title) return;
+    if (/\bmaintenance\b/i.test(title)) return "maintenance";
+    if (/\b(?:page not found|404)\b/i.test(title)) return "not_found";
+    if (/\b(?:service unavailable|server error|bad gateway)\b/i.test(title)) return "server_error";
+    if (/\b(?:world tennis|international tennis federation|itf)\b/i.test(title)) return "tennis_site";
 }
 
 async function htmlSample(response) {
@@ -138,14 +152,24 @@ export function auditItfFetch(attempts, fetcher = fetch, clock = Date.now) {
             const response = await fetcher(url, { ...options, redirect: "manual" });
             const status = record.http_status = response.status;
             const redirected = status >= 300 && status < 400;
-            const html = (response.headers.get("content-type") || "").includes("text/html");
+            const contentType = (response.headers.get("content-type") || "").split(";")[0].trim().toLowerCase();
+            const html = contentType === "text/html";
             record.outcome = [403, 429].includes(status) ? `http_${status}` : redirected ? "redirects" :
                 !response.ok ? "other_http_errors" : html || response.headers.get("cf-mitigated") === "challenge"
                     ? "html_blocks" : "http_success";
             if (record.outcome === "html_blocks" || [403, 429].includes(status) || html && status >= 500) {
+                if (/^[a-z0-9.+-]+\/[a-z0-9.+-]+$/.test(contentType) && contentType.length <= 80) {
+                    record.content_type = contentType;
+                }
+                const ray = response.headers.get("cf-ray") || "";
+                if (/^[a-f0-9]{16,32}(?:-[a-z]{3})?$/i.test(ray)) record.cf_ray = ray;
                 const sample = html && status !== 429 ? await htmlSample(response).catch(() => "") : "";
-                const reason = itfBlockReason(status, response.headers, sample);
+                const reason = itfBlockReason(status, response.headers, sample, record.operation);
                 if (reason !== "unexpected_html" || record.outcome === "html_blocks") record.reason = reason;
+                if (reason === "unexpected_html") {
+                    const page = htmlPageType(sample);
+                    if (page) record.html_page = page;
+                }
             }
             const retryAfter = response.headers.get("retry-after") || "";
             if (retryAfterValue.test(retryAfter)) record.retry_after = retryAfter;

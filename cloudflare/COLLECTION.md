@@ -70,9 +70,10 @@ tournament edition and skips writes when the saved results are identical. It sto
 data before the existing 400 MB storage ceiling and preserves the 32 MiB recovery reserve. Historical
 WTA backfill and a separate all-player ITF singles archive are outside this first shared collection path.
 
-The WTN scoring job processes one recent saved main draw per scoring trigger. It uses the singles WTN
-observations already in D1 and uses 30.00 for a missing WTN when all
-slots are known. It honors frozen metrics for the same roster. A six-hour retry gate gives the native
+The WTN scoring job processes one recent saved singles roster per trigger. It uses saved
+singles WTNs from D1 and can fill a first value from the tournament's saved ITF entry list.
+It uses 30.00 for a missing WTN when all slots are known. It honors frozen metrics
+for the same roster. A six-hour retry gate gives the native
 profile collector time to add observations. With `WTARG_WTN_SCORES_MANAGED=true`, the collector
 archives Worker scores for the saved site and preserves reviewed complete scores. The collector's
 singles profile checks continue to supply observations.
@@ -133,7 +134,9 @@ The next minute tick can send WTA and ITF calendar changes, new WTA entry lists 
 withdrawals, published WTA draws, ITF singles draws with Argentine players and new Argentine
 singles results. ITF entry lists, duplicate players, seed alerts and withdrawals use three-minute batches. The
 publication email includes missing WTA rankings for the first eight main positions, or the first
-16 when the main list has more than 24 slots. The Worker repeats the check when the roster changes.
+16 when the main list has more than 24 slots. When the roster changes, the Worker alerts only for
+players it has yet to report for that edition. It saves the ITF player IDs with the entry list so
+position changes, withdrawals and returns cannot trigger a second alert.
 The Worker checks the full ITF roster for Argentine players who leave the list, including
 alternates before the Wednesday cutoff. It uses the official withdrawal date when available.
 For a roster change alone, the email says the player is no longer listed. A move between
@@ -153,6 +156,10 @@ the email with the results. The collector matches the tournament, season and mat
 For active ITF tournaments, the Worker emails draw refresh failures. HTTP 403, HTTP 429 and
 HTML blocks must persist through the existing retry. Other failed requests qualify when the
 Worker marks the draw for fallback. Unpublished draws and successful retries stay quiet.
+The email describes the HTTP response and any explicit reason for each failed attempt. It includes
+the latest available confirmation of the affected draw, including unchanged checks from the last
+three hours. If only qualifying data was saved, the email describes that history. An HTML response
+alone leaves the cause unknown. A publication message must appear in the response to identify that reason.
 The Worker groups failures for the same tournament for three minutes and uses the existing
 seven-day email receipt to avoid repeats. The collector keeps its retry state and diagnostics.
 It omits only failures covered by a pending or sent alert for the same tournament, draw and
@@ -189,10 +196,12 @@ in the collector report. The run artifact `draw-player-review.html` lists all un
 
 The regular collector imports the saved snapshots. It checks pending and sent alerts through the
 private `GET /wtarg/internal/v1/update-email` endpoint before writing the report. It omits matching
-changes by tournament, draw type or match identity. For seed alerts it matches the tournament,
-ITF player ID and main position. For rankings it matches the week and confirmation status.
-The collector submits missing singles WTNs, failed profile checks and profile-limit deferrals
-with the release or a completed unchanged draw check. The Worker queues a private
+changes by tournament, draw type or match identity. For seed alerts it matches the tournament
+and ITF player ID using the saved entry list and email receipts. For rankings it matches the week
+and confirmation status.
+The collector reports singles profiles it cannot identify, checks that return no valid WTN
+and failed or blocked lookups. A pending score or a deferred lookup stays out of email.
+The collector submits failures with the release or a completed unchanged draw check. The Worker queues a private
 `WTARG singles WTN` email and reuses the latest receipt if the same report arrived within
 24 hours. The collector keeps any unconfirmed alerts and other diagnostics in its report.
 
@@ -297,6 +306,10 @@ ORDER BY json_extract(request, '$.timestamp');
 
 Use `reason` to distinguish explicit rate limits, browser challenges, access-denied responses, and unexpected HTML.
 HTTP 429 and explicit rate-limit messages provide rate-limit evidence. Unexpected HTML leaves the cause unknown.
+Alerts for calendar, entry-list and player-detail requests include the endpoint, source, timestamp, HTTP status and
+observed reason. A failed Worker profile check records whether it was a lookup or a comparison with a saved profile.
+The Worker records the response media type, a validated Cloudflare Ray ID and a recognized page category when
+available. It keeps only the category derived from the page title.
 Report timeouts, redirects and incomplete observations separately. An interrupted or failed upload can leave a
 gap. The audit retains classifications and allowed request metadata. It discards response body samples.
 
@@ -622,8 +635,12 @@ entry feed is optional for this check. Wild cards, special rankings and qualifyi
 the cutoff. An absent player within that range needs review for acceptance and eligibility before a zero
 can be considered.
 
-WTN eligibility remains singles-only: doubles draws do not enqueue profile lookups. The existing
-five-day reuse rules, previous-week eligibility, forty-player bound and quiet periods remain.
+A current singles draw qualifies a player for a first WTN. The collector checks saved
+ITF entries first, then queues a singles profile lookup if the value is still missing.
+Later refreshes require a WTN older than five days and a singles draw in the previous week.
+For a published next-week singles draw, the collector checks this week's singles rosters
+as soon as the draw is available.
+The collector checks up to 40 players per run. Doubles draws never enqueue profile lookups.
 Verified profile observations and negative checks are independently recoverable when the broader
 run fails. Their original observation/check dates survive; recovery does not manufacture freshness.
 Positive evidence and later negative checks merge independently so replaying an older cached value
