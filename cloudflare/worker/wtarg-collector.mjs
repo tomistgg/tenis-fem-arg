@@ -17,7 +17,6 @@ const CONTROL = "wtarg:collector";
 const NO_ADMIN = "NOT EXISTS (SELECT 1 FROM wta_snapshots WHERE kind='wtarg:admin_lock' AND scope='global')";
 const INTERVAL = 2 * 60 * 60 * 1000;
 const LEASE = 180000;
-const SCHEDULE_GRACE = 60 * 60000;
 const REPORT_GRACE = 10 * 60000;
 const BODY_LIMIT = 1400000;
 const PART_LIMIT = 1000000;
@@ -181,13 +180,12 @@ async function statusState(db, env, now) {
 export async function scheduledCollectorAlerts(env, now = Date.now()) {
     const db = env.ENTRY_LISTS_DB;
     if (!db || env.WTARG_COLLECTION_ENABLED !== "true" || !env.WTARG_COLLECTOR_TOKEN) return;
-    const row = await db.prepare(`SELECT j.status,j.payload_json,j.lease_until,j.job_expires_at,j.error,g.not_before
-        FROM wtarg_jobs j LEFT JOIN wtarg_source_state g ON g.source=? AND g.scope='global'
-        WHERE j.job_key=? AND ${NO_ADMIN}`).bind(CONTROL, JOB).first();
+    const row = await db.prepare(`SELECT status,payload_json,lease_until,job_expires_at,error
+        FROM wtarg_jobs WHERE job_key=? AND ${NO_ADMIN}`).bind(JOB).first();
     const state = parsed(row);
     if (!JOB_ID.test(state?.jobId || "")) return;
     const deadline = Math.min(row.lease_until, row.job_expires_at);
-    let id = "collector-" + state.jobId;
+    const id = "collector-" + state.jobId;
     let message;
     if (row.status === "running") {
         if (deadline > now) return;
@@ -197,16 +195,13 @@ export async function scheduledCollectorAlerts(env, now = Date.now()) {
         if (now < state.finishedAt + REPORT_GRACE) return;
         message = row.status === "failed" ? row.error || "The collector could not finish." :
             "The collector published with warnings. Some sources may be out of date.";
-    } else if (row.not_before > 0 && now >= row.not_before + SCHEDULE_GRACE) {
-        id = "collector-overdue-" + row.not_before;
-        message = `No full collection started within an hour of the scheduled refresh at ${iso(row.not_before)}.`;
     } else return;
     const guard = `${NO_ADMIN} AND EXISTS(SELECT 1 FROM wtarg_jobs WHERE job_key=? AND payload_json=?
         AND lease_until=? AND status=?) AND NOT EXISTS(SELECT 1 FROM wta_snapshots WHERE kind IN
         ('wtarg:update_email_pending','wtarg:update_email_sent') AND (scope=? OR
         (scope GLOB 'github-*' AND json_extract(payload_json,'$.collectorJobId')=?)))`;
     const email = sourceEmail(env, id, "WTARG collector alert", [], now, guard,
-        [JOB, row.payload_json, row.lease_until, row.status, id, id === "collector-" + state.jobId ? state.jobId : ""],
+        [JOB, row.payload_json, row.lease_until, row.status, id, state.jobId],
         message);
     if (email && storageCharge(email.bytes) <= (await wtargStorage(db, env)).availableBytes) {
         await email.statement.run();

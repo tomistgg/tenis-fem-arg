@@ -303,6 +303,35 @@ def test_scheduled_itf_entries_keep_their_slot_when_the_runner_is_delayed(monkey
     assert state[key]["last_cloudflare_poll_slot"] == "2026-12-06T10:00"
 
 
+def test_itf_seed_report_remembers_returning_players_without_worker_receipts(monkeypatch, tmp_path):
+    from generate_run_report import compute_report
+
+    key, start = "w-itf-fra-2027-001", "2027-01-11"
+    groups = {"Week": {key: {"name": "W35 Le Lamentin", "level": "W35", "startDate": start}}}
+    player = {"player_id": "8001", "name": "Ana Uno", "country": "FRA", "type": "MAIN", "pos": "1", "pos_num": 1}
+    other = {**player, "player_id": "8002", "name": "Bea Dos"}
+    monkeypatch.setattr(main, "ITF_ACCEPTANCE_STATE_FILE", str(tmp_path / "itf_acceptance_state.json"))
+    monkeypatch.setattr(main, "get_wta_rankings_cached", lambda *args, **kwargs: [])
+    monkeypatch.setattr(main, "get_itf_players", lambda *args, **kwargs: ["entries"])
+    cache = {}
+    returning = {**player, "pos": "2", "pos_num": 2}
+    updates = [([player], ["Ana Uno"]), ([other], ["Bea Dos"]), ([other, returning], [])]
+    for day, (roster, expected) in enumerate(updates, 1):
+        before = tmp_path / str(day)
+        before.mkdir()
+        (before / "entry_lists_cache.json").write_text(json.dumps(cache), encoding="utf-8")
+        if day > 1:
+            (before / "itf_acceptance_state.json").write_bytes(
+                (tmp_path / "itf_acceptance_state.json").read_bytes()
+            )
+        monkeypatch.setattr(main, "utc_now", lambda day=day: datetime(2027, 1, day, 9, tzinfo=UTC))
+        monkeypatch.setattr(main, "parse_itf_entry_list", lambda entries, roster=roster: roster)
+        _, cache = main.process_tournaments(None, groups, {start: "Week"}, cache)
+        (tmp_path / "entry_lists_cache.json").write_text(json.dumps(cache), encoding="utf-8")
+        report = compute_report(before, tmp_path, sync_identities=False)
+        assert [p["name"] for alert in report["itf_seed_missing_rankings"] for p in alert["players"]] == expected
+
+
 def test_managed_itf_entries_reuse_worker_lists_and_keep_saved_data_on_failure(monkeypatch):
     now = datetime(2026, 12, 17, 11, 30, tzinfo=UTC)
     key = "w-itf-arg-2026-004"
@@ -313,6 +342,7 @@ def test_managed_itf_entries_reuse_worker_lists_and_keep_saved_data_on_failure(m
     model = {
         "key": key,
         "fetched_at": "2026-12-17T10:00:00.000Z",
+        "seed_alerted": ["8001", "8003"],
         "sections": ["MAIN"],
         "players": [{**prior, "player_id": "8003", "name": "Ana Tres"}],
         "withdrawals": [{**prior, "date": "2026-12-16"}],
@@ -338,6 +368,7 @@ def test_managed_itf_entries_reuse_worker_lists_and_keep_saved_data_on_failure(m
                                           use_saved_itf_entries=True)
     assert requests == [("GET", "/wtarg/v1/itf-entries", True)]
     assert [row["player_id"] for row in updated[key]] == ["8003", "8002"]
+    assert state[key]["seed_alerted"] == ["8001", "8003"]
     withdrawals = json.loads(main.Path(main.ENTRY_WITHDRAWALS_FILE).read_text(encoding="utf-8"))[key]["withdrawals"]
     assert [(row["player_id"], row["pos"], row["date"]) for row in withdrawals] == [("8001", "1", "2026-12-16")]
 
@@ -358,7 +389,7 @@ def test_managed_itf_entries_keep_worker_withdrawals_when_qualifying_is_publishe
     player = {"player_id": "8001", "name": "Ana Uno", "country": "ARG", "type": "MAIN", "pos": "1", "pos_num": 1}
     model = {
         "sections": ["MAIN"],
-        "players": [{**player, "player_id": "8002", "name": "Ana Dos"}],
+        "players": [{**player, "player_id": "8002", "name": "Ana Dos", "wtn": "16.41"}],
         "withdrawals": [{**player, "date": "2026-12-18"}],
     }
     state = {key: {"last_fetched_date": "2026-12-17"}}
@@ -372,8 +403,12 @@ def test_managed_itf_entries_keep_worker_withdrawals_when_qualifying_is_publishe
     monkeypatch.setattr(main, "get_itf_players", lambda *args, **kwargs: pytest.fail("GitHub fetched World Tennis"))
 
     for _ in range(2):
+        fresh = {}
         _, updated = main.process_tournaments(None, groups, {start: "Week"}, {key: [player]},
-                                              qualifying_draw_available_keys={key}, use_saved_itf_entries=True)
+                                              qualifying_draw_available_keys={key}, use_saved_itf_entries=True,
+                                              fresh_itf_entry_lists=fresh)
+        assert fresh[key]["players"][0]["wtn"] == "16.41"
+        assert fresh[key]["fetched_at"] == "2026-12-18"
         assert [row["player_id"] for row in updated[key]] == ["8001"]
         withdrawals = json.loads(main.Path(main.ENTRY_WITHDRAWALS_FILE).read_text(encoding="utf-8"))[key]
         assert withdrawals["last_checked_date"] == "2026-12-18"

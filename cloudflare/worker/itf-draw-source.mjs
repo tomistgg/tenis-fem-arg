@@ -42,8 +42,10 @@ async function recordDay(db, now, counts) {
     }
 }
 
-async function drawCacheExpiry(db, now) {
-    const stamp = iso(now), cutoff = iso(now - HOUR);
+async function lastDrawChecks(db, now, scopes) {
+    // Failure alerts need older confirmations, including the other draw from the same week.
+    const stamp = iso(now), cutoff = iso(now - (scopes ? 3 : 1) * HOUR);
+    const filter = scopes ? "good.scope IN (?,?)" : "(good.fetched_at>? OR confirmed.checked_at IS NOT NULL)";
     // An unchanged response confirms the cached payload without rewriting it.
     const { results } = await db.prepare(`WITH attempts AS (
             SELECT a.value FROM wta_snapshots s CROSS JOIN json_each(s.payload_json) a
@@ -61,9 +63,26 @@ async function drawCacheExpiry(db, now) {
         )
         SELECT good.scope, max(good.fetched_at,coalesce(confirmed.checked_at,'')) AS checked_at
         FROM wta_snapshots good LEFT JOIN confirmed ON good.scope=confirmed.key
-        WHERE good.kind=? AND good.expires_at>? AND (good.fetched_at>? OR confirmed.checked_at IS NOT NULL)`)
-        .bind(ITF_ATTEMPTS, attemptHour(cutoff), attemptHour(stamp), JOB, cutoff, stamp, KIND, now, cutoff).all();
-    return new Map(results.map(row => [row.scope, Date.parse(row.checked_at) + HOUR]));
+        WHERE good.kind=? AND good.expires_at>? AND ${filter}`)
+        .bind(ITF_ATTEMPTS, attemptHour(cutoff), attemptHour(stamp), JOB, cutoff, stamp, KIND, now, ...(scopes || [cutoff])).all();
+    return new Map(results.map(row => [row.scope, row.checked_at]));
+}
+
+async function drawCacheExpiry(db, now) {
+    const confirmed = await lastDrawChecks(db, now);
+    return new Map([...confirmed].map(([key, stamp]) => [key, Date.parse(stamp) + HOUR]));
+}
+
+async function drawFailureContext(db, job, now, attempts) {
+    const scopes = ["M", "Q"].map(code => drawKey({ ...job, code }));
+    const checks = await lastDrawChecks(db, now, scopes);
+    // The current tick can have confirmed the other draw before the queue checkpoint was written.
+    for (const attempt of attempts) {
+        if (attempt.event_id !== job.id || attempt.week !== job.week || attempt.outcome !== "valid_draws") continue;
+        const key = drawKey({ ...job, code: attempt.draw });
+        if (attempt.timestamp > (checks.get(key) || "")) checks.set(key, attempt.timestamp);
+    }
+    return { main: checks.get(scopes[0]), qualifying: checks.get(scopes[1]) };
 }
 
 function drawsDueThisSlot(queue, cachedUntil, slotEnd) {
@@ -101,14 +120,17 @@ async function fetchDrawsheet(job, fetcher) {
     if (httpStatus >= 300 && httpStatus < 400) return { outcome: "redirects", httpStatus };
     if ([403, 429].includes(httpStatus)) return { blocked: true, outcome: `http_${httpStatus}`, httpStatus };
     if (!response.ok) return { outcome: "other_http_errors", httpStatus };
-    if (!response.body) return { outcome: "invalid_payloads", httpStatus };
+    if (!response.body) return { outcome: "invalid_payloads", httpStatus, reason: "empty_body" };
     const reader = response.body.getReader(), chunks = [];
     let length = 0;
     while (true) {
         const { done, value } = await reader.read();
         if (done) break;
         length += value.length;
-        if (length > MAX_DRAW_BYTES) { await reader.cancel(); return { outcome: "invalid_payloads", httpStatus }; }
+        if (length > MAX_DRAW_BYTES) {
+            await reader.cancel();
+            return { outcome: "invalid_payloads", httpStatus, reason: "oversized_body" };
+        }
         chunks.push(value);
     }
     const raw = new Uint8Array(length);
@@ -116,12 +138,14 @@ async function fetchDrawsheet(job, fetcher) {
     for (const chunk of chunks) { raw.set(chunk, offset); offset += chunk.length; }
     try {
         const text = new TextDecoder("utf-8", { fatal: true }).decode(raw).trim();
+        if (!text) return { outcome: "invalid_payloads", httpStatus, reason: "empty_body" };
         if (text.startsWith("<")) return { blocked: true, outcome: "html_blocks", httpStatus,
-            reason: itfBlockReason(httpStatus, response.headers, text.slice(0, 8192)) };
+            reason: itfBlockReason(httpStatus, response.headers, text.slice(0, 8192), "GetDrawsheet") };
         const data = parseDrawsheet(text);
         return { data, outcome: data ? "valid_draws" : "unpublished_draws", httpStatus };
-    } catch {
-        return { outcome: "invalid_payloads", httpStatus };
+    } catch (error) {
+        return { outcome: "invalid_payloads", httpStatus,
+            reason: error instanceof SyntaxError ? "invalid_json" : "invalid_draw_structure" };
     }
 }
 
@@ -339,9 +363,9 @@ function drawIndexStatement(db, job, key, data, now, confirmedAt) {
     return { statement, charge: storageCharge(payloadBytes(index)), alert };
 }
 
-async function saveDrawFailure(db, env, job, result, now) {
+async function saveDrawFailure(db, env, job, attempt, now, attempts) {
     const key = drawKey(job), stamp = iso(now);
-    const details = JSON.stringify({ key: job.event?.key, blocked: Boolean(result.blocked) });
+    const details = JSON.stringify({ key: job.event?.key, blocked: Boolean(attempt.blocked) });
     const failure = db.prepare(`INSERT INTO wta_snapshots(kind,scope,payload_json,fetched_at,expires_at) VALUES(?,?,?,?,?)
         ON CONFLICT(kind,scope) DO UPDATE SET payload_json=excluded.payload_json,
         fetched_at=excluded.fetched_at,expires_at=excluded.expires_at`)
@@ -356,7 +380,8 @@ async function saveDrawFailure(db, env, job, result, now) {
     }
     const guard = "EXISTS(SELECT 1 FROM wta_snapshots WHERE kind=? AND scope=? AND fetched_at=?)";
     try {
-        const email = await itfDrawFailureEmail(env, job, result, now, guard, [FAILED, key, stamp]);
+        const email = await itfDrawFailureEmail(env, job, attempt, now, guard, [FAILED, key, stamp],
+            () => drawFailureContext(db, job, now, attempts));
         if (email && storageCharge(email.bytes) <= (await wtargStorage(db, env)).availableBytes) {
             await db.batch([failure, email.statement]);
             return;
@@ -420,11 +445,18 @@ async function collectDrawsheet(db, env, queue, fetcher, now, attempts) {
     }
     const counts = { requests: 1, [result.outcome]: 1 };
     if (job.retried) counts.retries = 1;
+    const attempt = { ...request[0], timestamp: iso(now), event_id: job.id, draw: job.code, week: job.week,
+        outcome: result.outcome, http_status: result.httpStatus ?? request[0]?.http_status ?? null,
+        ...(result.reason && { reason: result.reason }), counts };
     try {
         if (result.blocked) {
             await db.prepare("UPDATE wtarg_source_state SET backoff_until=max(backoff_until,?) " +
                 "WHERE source='wtarg:pace' AND scope='itf'").bind(now + BACKOFF).run();
-            if (!job.retried) { job.retried = true; return true; }
+            if (!job.retried) {
+                job.retried = true;
+                job.firstFailure = attempt;
+                return true;
+            }
         }
         if (result.data) {
             const payload = JSON.stringify(result.data);
@@ -476,7 +508,7 @@ async function collectDrawsheet(db, env, queue, fetcher, now, attempts) {
             if (unchanged) counts.draws_unchanged = 1;
             if (job.retried) counts.recovered_after_block = 1;
         } else if (result.outcome !== "unpublished_draws") {
-            await saveDrawFailure(db, env, job, result, now);
+            await saveDrawFailure(db, env, job, { ...attempt, blocked: Boolean(result.blocked) }, now, attempts);
             counts.fallback_eligible = 1;
             if (result.blocked) counts.blocked_after_retry = 1;
         }
@@ -487,9 +519,7 @@ async function collectDrawsheet(db, env, queue, fetcher, now, attempts) {
         counts.storage_errors = 1;
         throw error;
     } finally {
-        attempts.push({ ...request[0], timestamp: iso(now), event_id: job.id, draw: job.code, week: job.week,
-            outcome: result.outcome, http_status: result.httpStatus ?? request[0]?.http_status ?? null,
-            ...(result.reason && { reason: result.reason }), counts });
+        attempts.push(attempt);
     }
 }
 

@@ -16,7 +16,7 @@ from cloudflare.collector_client import CollectorError
 from cloudflare.provider_pacing import collector_client, report_provider_backoff, wait_for_provider
 from cloudflare.wtn_recovery import load_pending, merge_observations, save_pending
 from config import ITF_BASE_URL
-from execution_analysis import wtn_profile_deferral_limit
+from execution_analysis import wtn_profile_deferred
 from runtime_logging import get_logger
 from time_utils import madrid_today
 from utils import canonical_itf_url, save_json_file
@@ -421,37 +421,50 @@ def singles_draw_finished(tournament, kind, *, today=None):
     return bool(end and end < today.isoformat()) or _draw_is_complete(draw, is_qualifying=kind == "QS")
 
 
-def _previous_week_singles_roster(draws, today):
-    this_monday = today - timedelta(days=today.weekday())
-    previous_monday = this_monday - timedelta(days=7)
-    previous_week = previous_monday.isoformat()
+def _singles_week_roster(draws, monday, resolver, *, upcoming=False):
+    from main_draw_wtn import _player_name, _resolve_player
+
+    week = monday.isoformat()
+    players = {}
+    names = set()
     for key, tournament in draws:
         meta = tournament.get("meta") or tournament
         start_week = _week_start(meta.get("startDate"))
         end_date = str(meta.get("endDate") or "")[:10]
-        if not start_week or start_week > previous_week or (start_week < previous_week and end_date < previous_week):
+        if not start_week or start_week > week or (start_week < week and end_date < week):
+            continue
+        if upcoming and start_week != week:
             continue
         for kind in ("MDS", "QS"):
-            for player in ((tournament.get("draws") or {}).get(kind) or {}).get("players", []):
-                yield key, player
+            draw = (tournament.get("draws") or {}).get(kind)
+            if not draw or (upcoming and singles_draw_finished(tournament, kind, today=monday)):
+                continue
+            for player in draw.get("players", []):
+                name = _slug(_player_name(player))
+                if name in {"player", "qualifier", "bye", "q", "tbd", "available-slot", "special-exempt"}:
+                    continue
+                names.add(name)
+                resolved = _resolve_player(player, key, resolver)
+                if resolved:
+                    players[str(resolved["player_id"])] = resolved
+    return players, names
 
 
 class SinglesRefreshEligibility:
-    """Keep previous-week singles participation separate from observation age."""
+    """Use the week before a published singles draw to decide who qualifies for a refresh."""
 
     def __init__(self, draws, today, resolver):
-        from main_draw_wtn import _player_name, _resolve_player
-
         self.resolver = resolver
-        self.players = {}
-        self.names = set()
-        for key, player in _previous_week_singles_roster(draws, today):
-            name = _slug(_player_name(player))
-            if name not in {"player", "qualifier", "bye", "q", "tbd", "available-slot", "special-exempt"}:
-                self.names.add(name)
-                resolved = _resolve_player(player, key, resolver)
-                if resolved:
-                    self.players[str(resolved["player_id"])] = resolved
+        draws = list(draws)
+        monday = today - timedelta(days=today.weekday())
+        self.players, self.names = _singles_week_roster(draws, monday - timedelta(days=7), resolver)
+
+        # A draw published before Monday can already make this week's players due.
+        upcoming, upcoming_names = _singles_week_roster(draws, monday + timedelta(days=7), resolver, upcoming=True)
+        if upcoming or upcoming_names:
+            current, current_names = _singles_week_roster(draws, monday, resolver)
+            self.players.update({pid: player for pid, player in upcoming.items() if pid in current})
+            self.names.update(current_names & upcoming_names)
 
     def allows(self, player, key=""):
         from main_draw_wtn import _player_name, _resolve_player
@@ -464,7 +477,9 @@ class SinglesRefreshEligibility:
 
 def previous_week_singles_players(draws, today, resolver):
     """Resolve players in singles draws from the previous Monday through Sunday."""
-    return set(SinglesRefreshEligibility(draws, today, resolver).players)
+    previous_monday = today - timedelta(days=today.weekday() + 7)
+    players, _ = _singles_week_roster(draws, previous_monday, resolver)
+    return set(players)
 
 
 def propagate_wtn(
@@ -630,39 +645,64 @@ def refresh_entry_list_wtn(
         ) if recent_draws is not None else None
     )
     eligible_ids = set(eligibility.players) if eligibility is not None else None
+    draw_player_ids = {str(player["player_id"]) for player in draw_players or ()}
+
+    # A first lookup only requires a published singles draw. Refreshes also need prior participation.
+    first_ids = {
+        pid for pid in draw_player_ids | (eligible_ids or set()) if not _valid_wtn(cache.get(pid, {}).get("wtn"))
+    }
 
     seen_path = Path(cache_path).with_name(Path(cache_path).stem.removesuffix("_cache") + "_entry_lists_seen.json")
     seen_lists = _load_cache(seen_path)
-    # A live re-read still contains the WTN from the list's publication day.
-    # Consume each list only once, including players added on later re-reads.
-    for key, players in (fresh_itf_entry_lists or {}).items():
-        if str(key).startswith("http") or key in seen_lists or not players:
+    # A saved list can supply a first WTN when a player reaches a singles draw.
+    # Reuse the original dates so a later read cannot renew the observation.
+    lists = dict(fresh_itf_entry_lists or {})
+    if first_ids:
+        for key, players in (entry_cache or {}).items():
+            if key in seen_lists:
+                lists.setdefault(key, players)
+    for key, data in lists.items():
+        # Worker snapshots include their fetch date. Direct ITF responses are lists fetched today.
+        model = data if isinstance(data, dict) else {}
+        players = model.get("players") if model else data
+        if str(key).startswith("http") or not players:
             continue
-        published = tournament_weeks.get(str(key).removesuffix("#qual"))
-        observed_on = (
-            min(today, date.fromisoformat(str(published)[:10]) - timedelta(days=17)).isoformat()
-            if published else today_text
-        )
-        seen_lists[key] = {"first_seen": today_text, "observed_on": observed_on}
+        seen = seen_lists.get(key)
+        if seen and not first_ids:
+            continue
+        if not seen:
+            first_seen = model.get("fetched_at") or today_text
+            published = tournament_weeks.get(str(key).removesuffix("#qual")) or model.get("startDate")
+            observed_on = (
+                min(today, date.fromisoformat(str(published)[:10]) - timedelta(days=17)).isoformat()
+                if published else first_seen
+            )
+            seen_lists[key] = {"first_seen": first_seen, "observed_on": observed_on}
+        publication = seen_lists[key]
         for player in players or []:
             player_id = str(player.get("player_id") or "").strip()
             value = player.get("wtn")
-            is_due = eligible_ids is None or (
-                player_id in eligible_ids and not _select_recent_observation(cache.get(player_id, {}), today)
+            record = cache.get(player_id, {})
+            if seen and player_id not in first_ids:
+                continue
+            if not player_id or not _valid_wtn(value):
+                continue
+            if eligible_ids is not None and player_id not in first_ids and (
+                player_id not in eligible_ids or _select_recent_observation(record, today)
+            ):
+                continue
+            _store_observation(
+                cache,
+                player_id,
+                player,
+                {
+                    "wtn": str(value),
+                    "source": "entry_list",
+                    "source_key": str(key),
+                    "retrieved_at": publication["first_seen"],
+                    "observed_on": publication["observed_on"],
+                },
             )
-            if player_id and value not in (None, "", "-") and is_due:
-                _store_observation(
-                    cache,
-                    player_id,
-                    player,
-                    {
-                        "wtn": str(value),
-                        "source": "entry_list",
-                        "source_key": str(key),
-                        "retrieved_at": today_text,
-                        "observed_on": observed_on,
-                    },
-                )
     save_json_file(seen_path, seen_lists)
 
     resolve_itf_player = _resolver_with_entry_cache_fallback(entry_cache, cache, base_resolver)
@@ -687,10 +727,8 @@ def refresh_entry_list_wtn(
                 if previous is None or (previous.get("type") != "MAIN" and itf_player.get("type") == "MAIN"):
                     players_by_id[player_id] = itf_player
 
-    draw_player_ids = set()
     for player in draw_players or []:
         player_id = str(player["player_id"])
-        draw_player_ids.add(player_id)
         players_by_id.setdefault(player_id, player)
 
     # Finished singles events still make their players due during the following
@@ -703,10 +741,13 @@ def refresh_entry_list_wtn(
         player_id: keys - set(cache.get(player_id, {}).get("entry_lists_checked", {}))
         for player_id, keys in player_entry_lists.items()
     } if check_new_entry_lists else {}
+    profile_ids = None if eligible_ids is None else eligible_ids | {
+        pid for pid in first_ids if not _valid_wtn(cache.get(pid, {}).get("wtn"))
+    }
     targets = [
         (player_id, player)
         for player_id, player in players_by_id.items()
-        if (eligible_ids is None or player_id in eligible_ids)
+        if (profile_ids is None or player_id in profile_ids)
         and not _select_recent_observation(cache.get(player_id, {}), today)
         and not _recent_no_wtn_check(cache.get(player_id, {}), today)
     ] if fetch_profiles else []
@@ -755,7 +796,7 @@ def refresh_entry_list_wtn(
             if not _valid_wtn(wtn):
                 _store_no_wtn_check(cache, player_id, player, profile_url, today)
                 checkpoint_profile_wtn(cache_path, cache, player_id)
-                failures.pop(player_id, None)
+                failures[player_id] = "ITF profile has no valid singles WTN"
                 continue
             _store_observation(
                 cache,
@@ -776,8 +817,9 @@ def refresh_entry_list_wtn(
             failures.pop(player_id, None)
             succeeded += 1
         except ITFProfileBlocked as exc:
-            for pending_id, _ in targets[index - 1:]:
-                failures[pending_id] = f"ITF profiles blocked: {exc}"
+            failures[player_id] = f"ITF profiles blocked: {exc}"
+            for pending_id, _ in targets[index:]:
+                failures[pending_id] = "Deferred after a blocked profile request"
             logger.warning(f"ITF WTN refresh paused after {index - 1} profiles: {exc}")
             break
         except Exception as exc:
@@ -827,6 +869,11 @@ def refresh_draw_wtn(
     pending = []
     for key, tournament in main_draws:
         pending_draws = {}
+        # Hidden ITF qualifying rosters are eligible for lookups without a separate GM.
+        if key.startswith("w-itf-") and (qualifying := (tournament.get("draws") or {}).get("QS")):
+            visible = ((draws_store or {}).get(key) or {}).get("draws") or {}
+            if not visible.get("QS"):
+                pending_draws["QS"] = qualifying
         for kind, draw in _score_draws(key, tournament):
             previous = archive.get(_archive_key(key, kind), {})
             if previous.get("status") != "complete" or previous.get("rosterHash") != _roster(draw)[2]:
@@ -839,7 +886,6 @@ def refresh_draw_wtn(
     ]
     eligibility_draws = [*(draws_store or {}).items(), *main_draws, *(recent_draws or [])]
     eligibility = SinglesRefreshEligibility(eligibility_draws, today, resolver) if require_previous_week_draw else None
-    eligible_ids = set(eligibility.players) if eligibility is not None else None
     for key, tournament, for_gm in all_draws:
         meta = tournament.get("meta") or tournament
         for kind, draw in (tournament.get("draws") or {}).items():
@@ -853,8 +899,6 @@ def refresh_draw_wtn(
                     "qualifier", "bye", "q", "tbd", "(available slot)", "(special exempt)"
                 }:
                     continue
-                if eligibility is not None and not eligibility.allows(player, key):
-                    continue
                 resolved = _resolve_player(player, key, resolver)
                 if not resolved:
                     unresolved.append({
@@ -863,9 +907,9 @@ def refresh_draw_wtn(
                     })
                     continue
                 pid = str(resolved["player_id"])
-                if eligible_ids is not None and pid not in eligible_ids:
-                    continue
                 record = cache.get(pid, {})
+                if eligibility is not None and pid not in eligibility.players and _valid_wtn(record.get("wtn")):
+                    continue
                 needs_refresh = (not _draw_observation(record, key, today=today) if for_gm
                                  else not _select_recent_observation(record, today))
                 if needs_refresh and not _recent_no_wtn_check(record, today):
@@ -901,7 +945,7 @@ def refresh_draw_wtn(
                 if not pid:
                     unresolved.append({"name": name, "tournament": key, "draw": "entry",
                                        "reason": "ITF profile not identified: no unambiguous ITF player ID"})
-                if pid in failures and pid not in targets and not _recent_no_wtn_check(cache.get(pid, {}), today):
+                if pid in failures and pid not in targets and not _select_recent_observation(cache.get(pid, {}), today):
                     unresolved.append({"name": _player_name(player), "itf_id": pid,
                                        "tournament": key, "draw": "entry",
                                        "profile_url": player_profile_alert_url(
@@ -909,15 +953,13 @@ def refresh_draw_wtn(
                                        ),
                                        "reason": failures[pid]})
     for pid, player in targets.items():
-        if not _select_recent_observation(cache.get(pid, {}), today) and not _recent_no_wtn_check(
-            cache.get(pid, {}), today
-        ):
+        if pid in failures and not _select_recent_observation(cache.get(pid, {}), today):
             unresolved.extend(
                 {**location, "name": player.get("name", pid), "itf_id": pid,
                  "profile_url": player_profile_alert_url(
                      pid, _latest_profile_url(cache.get(pid, {})) or player_profile_url(player)
                  ),
-                 "reason": failures.get(pid, "Fresh singles WTN unavailable")}
+                 "reason": failures[pid]}
                 for location in locations[pid]
             )
     unresolved = list({
@@ -926,11 +968,11 @@ def refresh_draw_wtn(
     }.values())
     deferred, missing = [], []
     for player in unresolved:
-        (deferred if wtn_profile_deferral_limit(player["reason"]) else missing).append(player)
+        (deferred if wtn_profile_deferred(player["reason"]) else missing).append(player)
     if deferred:
         report_run_issue(
             "itf-wtn", "defer singles WTN profiles",
-            ValueError("Reached the singles WTN profile run limit"),
+            ValueError("Singles WTN profiles remain queued for the next eligible refresh"),
             severity="notice", context={"players": deferred},
         )
     if missing:

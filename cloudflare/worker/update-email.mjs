@@ -63,6 +63,16 @@ export async function countryFlagAlerts(env, players, previous, source) {
     });
 }
 
+// Recover alerts queued before the entry snapshot carried its own history.
+export async function previousItfSeedAlerts(db, key) {
+    const { results } = await db.prepare(`SELECT DISTINCT json_extract(p.value,'$.player_id') AS player_id
+        FROM wta_snapshots s, json_each(s.payload_json,'$.events') e, json_each(e.value,'$.players') p
+        WHERE s.kind IN (?,?) AND s.scope GLOB 'itf-*-entries'
+            AND json_extract(e.value,'$.action')='itf-seed' AND json_extract(e.value,'$.key')=?`)
+        .bind(PENDING, SENT, key).all();
+    return results.map(row => row.player_id);
+}
+
 // Keep alert history with the edition, even if a later refresh has no duplicates.
 export async function entryDuplicateAlert(env, source, previous, current, duplicates) {
     const alerted = new Set(previous?.duplicate_alerted);
@@ -209,7 +219,27 @@ export function drawScoreAlerts(key, name, type, matches, previous = []) {
     }));
 }
 
-export async function itfDrawFailureEmail(env, job, result, now, guard, bindings) {
+const madridTime = new Intl.DateTimeFormat("en-GB", {
+    timeZone: "Europe/Madrid", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", hourCycle: "h23",
+});
+
+function drawFailureDescription(attempt) {
+    const errors = {
+        redirects: "ITF redirected the request.",
+        invalid_json: "The response was not valid JSON.",
+        invalid_draw_structure: "The JSON lacked the expected draw groups, rounds or matches.",
+        empty_body: "The response was empty.",
+        oversized_body: "The response exceeded the drawsheet size limit.",
+        timeouts: "The request timed out.",
+        network_errors: "The network request failed.",
+    };
+    const status = attempt.http_status && `HTTP ${attempt.http_status}.`;
+    const explanation = itfReasons[attempt.reason] || errors[attempt.reason] || errors[attempt.outcome];
+    return [status, explanation, itfPages[attempt.html_page],
+        attempt.retry_after && `Retry-After ${attempt.retry_after}.`].filter(Boolean).join(" ");
+}
+
+export async function itfDrawFailureEmail(env, job, result, now, guard, bindings, getChecks) {
     if (!fromEnv(env)) return null;
     const { key, name, start_date } = job.event;
     const scope = `itf-draw-failure-${key}`;
@@ -221,35 +251,69 @@ export async function itfDrawFailureEmail(env, job, result, now, guard, bindings
     const events = existing ? JSON.parse(existing.payload_json).events : [];
     const type = job.code === "M" ? "MDS" : "QS";
     if (events.some(event => event.type === type && event.week_number === job.week)) return null;
-    const draw = type === "MDS" ? "Main draw" : "Qualifying draw";
+    const draw = drawLabels[type];
     const week = job.week ? `, week ${job.week}` : "";
-    const reasons = {
-        http_403: "ITF returned HTTP 403", http_429: "ITF returned HTTP 429",
-        html_blocks: "ITF returned HTML instead of draw data", redirects: "ITF redirected the request",
-        other_http_errors: `ITF returned HTTP ${result.httpStatus}`,
-        invalid_payloads: "ITF returned invalid draw data", timeouts: "The request timed out",
-        network_errors: "The network request failed",
-    };
+    const checks = await getChecks().catch(() => null);
+    const lastGood = type === "MDS" ? checks?.main : checks?.qualifying;
+    const first = job.firstFailure;
+    const final = drawFailureDescription(result);
+    const initial = first && drawFailureDescription(first);
+    const details = !initial ? final : initial === final ? `Both attempts returned ${final}`
+        : `First attempt. ${initial} Retry. ${final}`;
+    const history = !checks ? "Previous draw checks were unavailable."
+        : lastGood ? `Last successful check on ${madridTime.format(new Date(lastGood))} Madrid time.`
+        : type === "MDS" && checks.qualifying ? "Qualifying data was saved. No main draw was saved yet."
+        : "No earlier successful check for this draw was recorded.";
     const retry = job.retried ? " after one retry" : "";
     events.push({
         action: "itf-draw-failure", key, tournament_id: job.id, type, week_number: job.week,
         observed_at: alertStamp(now), blocked: Boolean(result.blocked),
-        text: `Could not refresh ${name} (${start_date}). ${draw}${week} failed${retry}. ${reasons[result.outcome]}.`,
+        status: result.http_status, reason: result.reason || result.outcome, last_success_at: lastGood,
+        qualifying_at: checks?.qualifying, first_attempt: first, retry_after: result.retry_after,
+        cf_ray: result.cf_ray, content_type: result.content_type, html_page: result.html_page,
+        text: `Could not refresh ${name} (${start_date}). ${draw}${week} failed${retry}. ${details} ${history}`,
     });
     const ready = existing ? Date.parse(existing.fetched_at) : now + 3 * MINUTE;
     return sourceEmail(env, scope, "WTARG ITF draw refresh failed", events, ready, guard, bindings);
 }
 
-export async function itfBlockEmail(env, operation, status, target, now) {
+const itfReasons = {
+    rate_limited: "The response indicated a rate limit.",
+    browser_challenge: "The response contained a browser challenge.",
+    access_denied: "The response stated that access was denied.",
+    forbidden: "The server refused access.",
+    unexpected_html: "The response contained HTML instead of JSON. The cause is unknown.",
+    draw_not_published: "ITF returned HTML stating that the draw was still awaiting publication.",
+};
+const itfPages = {
+    maintenance: "The page title mentioned maintenance.",
+    not_found: "The page title indicated a missing page.",
+    server_error: "The page title indicated a server error.",
+    tennis_site: "The page title mentioned ITF or World Tennis.",
+};
+
+export async function itfBlockEmail(env, operation, request, target, now) {
     if (!fromEnv(env)) return;
-    const reason = status === 403 || status === 429 ? `HTTP ${status}` : "HTML instead of data";
+    const { http_status: status, source, transport, retry_after, cf_ray, content_type, html_page, profile_check } = request;
+    const reason = request.reason || (status === 429 ? "rate_limited" : status === 403 ? "forbidden" : "unexpected_html");
     const key = `itf-block-${operation.replaceAll(" ", "-")}-`;
     const detail = target ? ` (${target})` : "";
-    const event = { action: "itf-request-blocked", operation, status, observed_at: alertStamp(now),
-        text: `ITF blocked the ${operation} request${detail}. The server returned ${reason}.` };
+    const client = source === "worker" ? "Cloudflare Worker" : "GitHub collector";
+    const text = [
+        `ITF ${operation} request${detail} returned HTTP ${status}. ${itfReasons[reason]}`,
+        profile_check === "comparison" && "This check compares a saved profile with ITF data.",
+        itfPages[html_page],
+        `${client} called ${request.operation} via ${transport} at ${request.timestamp}.`,
+        retry_after && `Retry-After ${retry_after}.`,
+        cf_ray && `Cloudflare Ray ID ${cf_ray}.`,
+    ].filter(Boolean).join(" ");
+    const event = { action: "itf-request-blocked", operation, status, observed_at: request.timestamp,
+        endpoint: request.operation, source, transport, reason, retry_after, cf_ray, content_type, html_page,
+        profile_check, text };
     // A blocked list can affect many tournaments in a single pass.
     const guard = "NOT EXISTS(SELECT 1 FROM wta_snapshots WHERE kind IN (?,?) AND scope GLOB ? AND fetched_at>=?)";
-    const email = sourceEmail(env, key + now, "WTARG ITF request blocked", [event], now, guard,
+    const subject = reason === "unexpected_html" ? "WTARG ITF unexpected response" : "WTARG ITF request blocked";
+    const email = sourceEmail(env, key + now, subject, [event], now, guard,
         [PENDING, SENT, key + "*", alertStamp(now - 60 * MINUTE)]);
     try {
         const storage = await wtargStorage(env.ENTRY_LISTS_DB, env);
@@ -288,8 +352,7 @@ export async function itfUpdateEmail(env, { kind, key, token, now, events, calen
 
 export async function recentSourceAlerts(db) {
     const { results } = await db.prepare(`SELECT json_extract(payload_json,'$.events') AS events
-        FROM wta_snapshots WHERE kind IN (?,?) AND (scope GLOB 'itf-*' OR scope GLOB 'wta-*' OR scope GLOB 'bjkc-*'
-            OR scope GLOB 'draw-wtn-*')
+        FROM wta_snapshots WHERE kind IN (?,?) AND (scope GLOB 'itf-*' OR scope GLOB 'wta-*' OR scope GLOB 'bjkc-*')
         ORDER BY fetched_at,scope`)
         .bind(PENDING, SENT).all();
     const events = results.flatMap(row => JSON.parse(row.events));

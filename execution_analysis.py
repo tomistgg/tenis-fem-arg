@@ -292,18 +292,16 @@ def analyze_execution(
     }
 
 
-def wtn_profile_deferral_limit(reason: str | None) -> str | None:
-    limit = re.fullmatch(r"Deferred by (\d+)-profile run limit", _clean(reason))
-    return limit.group(1) if limit else None
+def wtn_profile_deferred(reason: str | None) -> bool:
+    return _clean(reason).startswith("Deferred ")
 
 
 def wtn_alert_lines(run_state: dict[str, Any] | None, main_draw_errors=None) -> list[str]:
-    """Summarize deferred updates and retain details for other WTN failures."""
+    """Report failed singles lookups. Deferred players stay in the run notices."""
     lines = []
     seen = set()
-    deferred = {}
     state = run_state or {}
-    issues = [*(state.get("issues") or []), *(state.get("notices") or [])]
+    issues = list(state.get("issues") or [])
     issues.extend({"component": "main-draw-wtn", "context": {"players": [
         {**player, "tournament": item.get("tournament_key"),
          "tournament_name": item.get("tournament_name"), "draw": player.get("draw", "MDS")}
@@ -320,12 +318,8 @@ def wtn_alert_lines(run_state: dict[str, Any] | None, main_draw_errors=None) -> 
             draw = {"MDS": "main draw", "QS": "qualifying draw", "entry": "entry list"}.get(
                 player.get("draw"), "singles draw"
             )
-            reason = _clean(player.get("reason")) or "WTN unavailable"
-            limit = wtn_profile_deferral_limit(reason)
-            if limit:
-                players, tournaments = deferred.setdefault(limit, (set(), set()))
-                players.add(str(player.get("itf_id") or player.get("profile_url") or name.casefold()))
-                tournaments.add(_clean(player.get("tournament")) or tournament.casefold())
+            reason = _clean(player.get("reason"))
+            if not reason or wtn_profile_deferred(reason) or player.get("refresh_skipped"):
                 continue
             key = (name.casefold(), tournament.casefold(), draw)
             if key in seen:
@@ -334,17 +328,7 @@ def wtn_alert_lines(run_state: dict[str, Any] | None, main_draw_errors=None) -> 
             profile = player.get("profile_url")
             label = f"[{name}]({profile})" if profile else name
             lines.append(f"- {tournament} ({draw}) — {label}: {reason}.")
-    alerts = ["## Singles Players Missing Current WTN", *lines, ""] if lines else []
-    for limit, (players, tournaments) in deferred.items():
-        player_label = "singles player" if len(players) == 1 else "singles players"
-        tournament_label = "tournament" if len(tournaments) == 1 else "tournaments"
-        alerts.extend([
-            f"**WTN updates deferred:** {len(players)} {player_label} across "
-            f"{len(tournaments)} {tournament_label}. The {limit}-profile run limit was reached. "
-            "The remaining players will be checked in the next eligible WTN refresh.",
-            "",
-        ])
-    return alerts
+    return ["## Singles Players Missing Current WTN", *lines, ""] if lines else []
 
 
 def update_result_lines(analysis: dict[str, Any]) -> list[str]:

@@ -1,7 +1,10 @@
 import { addDays, entryPlayerNames, monday } from "./entry-utils.mjs";
 import { ITF_LIVE_CALENDAR as CALENDAR, reserveItf } from "./itf-draw-source.mjs";
+import { auditItfFetch } from "./itf-request-audit.mjs";
 import { strengthNameKey } from "./tournament-strength.mjs";
-import { calendarAlerts, countryFlagAlerts, entryDuplicateAlert, itfBlockEmail, itfUpdateEmail } from "./update-email.mjs";
+import {
+    calendarAlerts, countryFlagAlerts, entryDuplicateAlert, itfBlockEmail, itfUpdateEmail, previousItfSeedAlerts,
+} from "./update-email.mjs";
 import { payloadBytes, requireWtargStorage, storageCharge } from "./wtarg-storage.mjs";
 import { activePlayerAlias, projectSeeds, readRankingWeek, readSeedingWeek, wtaIdsForItfPlayers } from "./wta-ranking-weeks.mjs";
 
@@ -145,7 +148,9 @@ function acceptanceFingerprint(players) {
 }
 
 function seedAlert(previous, current, main, limit, week, ids) {
-    const candidates = main.filter(player => player.player_id && player.pos_num <= limit && !player.seed_rank);
+    const alerted = new Set(current.seed_alerted);
+    const candidates = main.filter(player => player.player_id && player.pos_num <= limit &&
+        !player.seed_rank && !alerted.has(player.player_id));
     if (!candidates.length || previous && acceptanceFingerprint(previous.players) === acceptanceFingerprint(current.players)) {
         return null;
     }
@@ -344,12 +349,13 @@ async function providerJson(db, fetcher, now, endpoint, query) {
 
 export async function fetchItfData(db, fetcher, now, url) {
     const response = await fetcher(url, { headers: { Accept: "application/json" }, redirect: "error", signal: AbortSignal.timeout(15000) });
-    const contentType = response.headers.get("content-type") || "";
-    if (response.status === 403 || response.status === 429 || contentType.includes("text/html")) {
+    const contentType = (response.headers.get("content-type") || "").toLowerCase();
+    if (response.status === 403 || response.status === 429 || contentType.includes("text/html") ||
+        response.headers.get("cf-mitigated") === "challenge") {
         await response.body?.cancel();
         await pauseItf(db, now);
-        throw Object.assign(new Error("ITF blocked the request."), { blocked: true, status: response.status,
-            retryInBrowser: response.ok });
+        throw Object.assign(new Error("ITF did not return JSON (HTTP " + response.status + ")."),
+            { blocked: true, retryInBrowser: response.ok });
     }
     if (!response.ok || !contentType.includes("json")) throw new Error("ITF did not return JSON.");
     const value = await response.text();
@@ -462,6 +468,7 @@ async function advanceEntries(db, fetcher, job, slot, now, env, attempts) {
         const earlyDates = new Map();
         const duplicates = new Map();
         const accepted = normalizeItfAcceptance(data, event, previous, slot.day, earlyDates, duplicates);
+        accepted.seed_alerted = previous?.seed_alerted ?? await previousItfSeedAlerts(db, event.key);
         const entryWeek = missingEntryRankingWeek(accepted);
         const [week, deadline] = await Promise.all([
             readSeedingWeek(env, monday(event.startDate), slot.day).catch(() => null),
@@ -498,7 +505,7 @@ async function advanceEntries(db, fetcher, job, slot, now, env, attempts) {
             return { job: [{ ...event, retryInBrowser: true }, ...remaining], error: error.message, retry: now + 60000 };
         }
         if (retryInBrowser && error.blocked) await pauseItf(db, now);
-        if (error.blocked) await itfBlockEmail(env, "entry list", error.status, event.key, now);
+        if (error.blocked) await itfBlockEmail(env, "entry list", attempts.at(-1), event.key, now);
         return { job: remaining.length ? remaining : null, error: error.message };
     }
 }
@@ -531,16 +538,20 @@ export async function scheduledItfCalendarEntries(env, {
     const job = stored?.slot === slot.id ? stored.queue : null;
     let result, email;
     try {
-        result = await (calendarSlot ? advanceCalendar : advanceEntries)(db, fetcher, job, slot, now, env, attempts);
+        const audited = auditItfFetch(attempts, fetcher);
+        result = await (calendarSlot ? advanceCalendar : advanceEntries)(db, audited, job, slot, now, env, attempts);
         if (result.data) {
             email = await itfUpdateEmail(env, {
                 kind, key: result.key, token, now, events: result.events, calendar: Boolean(calendarSlot),
             });
+            // Save the IDs in the same guarded batch as the email, including across ranking outages.
+            const seed = email && result.events.find(event => event.action === "itf-seed");
+            if (seed) result.data.seed_alerted.push(...seed.players.map(player => player.player_id));
             await requireWtargStorage(db, env, storageCharge(payloadBytes(result.data) + (email?.bytes || 0), email ? 2 : 1));
         }
     } catch (error) {
         // Keep the accepted snapshot after interrupted or blocked calendar pagination.
-        if (calendarSlot && error.blocked) await itfBlockEmail(env, "calendar", error.status, "", now);
+        if (calendarSlot && error.blocked) await itfBlockEmail(env, "calendar", attempts.at(-1), "", now);
         const year = Number(slot.day.slice(0, 4));
         result = { job: job || (calendarSlot ? { from: `${year}-01-01`, to: `${year + 1}-12-31`, offset: 0, items: [] } : null),
             error: error.message, retry: now + 15 * 60000 };

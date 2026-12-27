@@ -1235,7 +1235,8 @@ def test_confirmed_wta_failures_and_singles_wtn_leave_only_uncovered_warnings(tm
     request = {}
     prepared = runner.prepare_publication_emails(summary, client, request, {"wtnEmailSupported": True})
     assert "Ana Dos: Blocked profile" in request["wtnEmail"]
-    assert "WTN updates deferred" in request["wtnEmail"]
+    assert "WTN updates deferred" not in request["wtnEmail"]
+    assert "Bea" not in request["wtnEmail"]
     assert "Doubles Only" not in request["wtnEmail"]
     runner.write_private_report(summary, prepared=prepared)
     assert "Ana Dos" in runner.EMAIL.read_text(encoding="utf-8")
@@ -1251,14 +1252,14 @@ def test_confirmed_wta_failures_and_singles_wtn_leave_only_uncovered_warnings(tm
     assert runner.EMAIL.read_text(encoding="utf-8").rstrip().endswith("None detected.")
 
 
-def test_missing_singles_wtn_receipts_preserve_profile_failures_and_other_draws(tmp_path, monkeypatch):
+def test_old_score_receipts_cannot_hide_actual_wtn_profile_failures(tmp_path, monkeypatch):
     (tmp_path / "before").mkdir()
     (tmp_path / "data").mkdir()
     monkeypatch.setattr(runner, "EMAIL", tmp_path / "email.md")
     monkeypatch.setattr(runner, "SUMMARY", tmp_path / "summary.json")
     key = "https://www.wtatennis.com/tournaments/10/example/2026/player-list"
     player = {"name": "Ana Dos", "itf_id": "800001", "draw": "MDS", "tournament": key,
-              "reason": "Fresh singles WTN unavailable"}
+              "reason": "ITF profile has no valid singles WTN"}
     issue = {"component": "itf-wtn", "severity": "degraded", "context": {"players": [
         player, {**player, "name": "Bea", "itf_id": "800002", "reason": "Blocked profile"},
         {**player, "draw": "entry"}, {**player, "draw": "QS"},
@@ -1272,13 +1273,32 @@ def test_missing_singles_wtn_receipts_preserve_profile_failures_and_other_draws(
     request = {}
     prepared = runner.prepare_publication_emails(summary, client, request, {"wtnEmailSupported": True})
     body = request["wtnEmail"]
-    assert "main draw) — Ana Dos" not in body
+    assert "main draw) — Ana Dos: ITF profile has no valid singles WTN" in body
     assert "Bea: Blocked profile" in body
     assert "entry list) — Ana Dos" in body and "qualifying draw) — Ana Dos" in body
     assert len(state["issues"][0]["context"]["players"]) == 4
     summary["wtn_email_queued"] = True
     runner.write_private_report(summary, client, prepared)
     assert not summary["notification_needed"]
+
+
+def test_deferred_wtn_players_alone_do_not_queue_an_email(tmp_path, monkeypatch):
+    (tmp_path / "before").mkdir()
+    (tmp_path / "data").mkdir()
+    monkeypatch.setattr(runner, "EMAIL", tmp_path / "email.md")
+    monkeypatch.setattr(runner, "SUMMARY", tmp_path / "summary.json")
+    player = {"name": "Ana Dos", "draw": "MDS", "tournament": "w-itf-tun-2026-047",
+              "reason": "Deferred by 40-profile run limit"}
+    notice = {"component": "itf-wtn", "severity": "notice", "context": {"players": [player]}}
+    state = {"status": "success", "finished_at": STAMP, "notices": [notice]}
+    summary = {"status": "success", "published": True, "finished_at": STAMP, "work_dir": str(tmp_path),
+               "notification_needed": False, "run_status": state}
+    request = {}
+    prepared = runner.prepare_publication_emails(summary, None, request, {"wtnEmailSupported": True})
+    assert "wtnEmail" not in request
+    runner.write_private_report(summary, prepared=prepared)
+    assert not summary["notification_needed"]
+    assert state["notices"] == [notice]
 
 
 def test_worker_receipts_omit_only_the_matching_flag_and_draw_score(tmp_path):
@@ -1320,7 +1340,7 @@ def test_ranking_only_report_checks_worker_confirmation_and_keeps_fallback(tmp_p
     assert "Ranking unchanged." in runner.EMAIL.read_text(encoding="utf-8")
 
 
-def test_itf_seed_alerts_only_omit_players_already_reported_in_the_same_slot(tmp_path):
+def test_itf_seed_alerts_match_tournament_and_player_across_positions(tmp_path):
     from generate_run_report import compute_report, render_email_markdown
 
     before, after = tmp_path / "before", tmp_path / "after"
@@ -1336,16 +1356,16 @@ def test_itf_seed_alerts_only_omit_players_already_reported_in_the_same_slot(tmp
     fallback = compute_report(before, after, worker_events=events, sync_identities=False)
     assert len(fallback["itf_seed_missing_rankings"][0]["players"]) == 2
 
-    events.append({"action": "itf-seed", "key": key, "players": [
-        {"player_id": "800", "pos_num": 2}, {"player_id": "801", "pos_num": 4},
-    ]})
+    events.append({"action": "itf-seed", "key": key, "players": [{"player_id": "800", "pos_num": 5}]})
+    events.append({"action": "itf-seed", "key": "w-itf-tun-2027-010", "players": [{"player_id": "801", "pos_num": 5}]})
     report = compute_report(before, after, worker_events=events, sync_identities=False)
     body = render_email_markdown(report)
     assert "Ana Dos" not in body
     assert "Bea Uno (main pos 5" in body
 
-    events[-1]["players"][1]["pos_num"] = 5
-    report = compute_report(before, after, worker_events=events, sync_identities=False)
+    state = {key: {"seed_alerted": ["800", "801"]}}
+    (after / "itf_acceptance_state.json").write_text(json.dumps(state), encoding="utf-8")
+    report = compute_report(before, after, sync_identities=False)
     assert not report["itf_seed_missing_rankings"]
 
 

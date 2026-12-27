@@ -908,6 +908,35 @@ def test_unidentified_singles_profile_records_player_and_tournament_for_email(tm
     assert draws["https://wta.example/active"]["draws"]["QS"]["players"][0]["wtn"] == "-"
 
 
+def test_singles_alerts_require_a_failed_or_empty_profile_check(tmp_path, monkeypatch):
+    from execution_analysis import wtn_alert_lines
+    from run_state import initialize_run_state, load_run_state
+
+    path = tmp_path / "run_status.json"
+    initialize_run_state(path, "first", tmp_path)
+    monkeypatch.setenv("WTARG_RUN_STATUS_PATH", str(path))
+    players = [{"player_id": f"800{i}", "name": name, "country": "USA"}
+               for i, name in enumerate(["Ana", "Bea", "Carla", "Dora"], 1)]
+    draws = {"w-itf-event": {"draws": {"MDS": {"players": players}}}}
+    calls = []
+
+    def fetch(url):
+        calls.append(url)
+        if "/8002/" in url:
+            raise ITFProfileBlocked("HTTP 403")
+        return 'var props = {"wtnSingles":null};'
+
+    itf_wtn.refresh_draw_wtn(None, draws, tmp_path / "cache.json", today=date(2026, 10, 4),
+                             max_profile_fetches=3, require_previous_week_draw=True, fetch_source=fetch)
+    state = load_run_state(path)
+    assert len(calls) == 2
+    assert [p["name"] for notice in state["notices"] for p in notice["context"]["players"]] == ["Carla", "Dora"]
+    email = "\n".join(wtn_alert_lines(state))
+    assert "Ana" in email and "no valid singles WTN" in email
+    assert "Bea" in email and "HTTP 403" in email
+    assert "Carla" not in email and "Dora" not in email
+
+
 @pytest.mark.parametrize("lookup_failed", [False, True])
 def test_singles_deferrals_are_notices_and_are_retried(tmp_path, monkeypatch, lookup_failed):
     from run_state import initialize_run_state, load_run_state
@@ -930,7 +959,8 @@ def test_singles_deferrals_are_notices_and_are_retried(tmp_path, monkeypatch, lo
 
     def refresh():
         return itf_wtn.refresh_draw_wtn(
-            None, draws, cache_path, today=date(2026, 10, 4), max_profile_fetches=2, fetch_source=fetch,
+            None, draws, cache_path, today=date(2026, 10, 4), max_profile_fetches=2,
+            require_previous_week_draw=True, fetch_source=fetch,
         )
 
     initialize_run_state(status_path, "first", tmp_path)
@@ -997,6 +1027,41 @@ def test_profile_refresh_requires_stale_wtn_and_previous_week_singles_draw(tmp_p
     assert len(fetched) == 1 and "/8001/" in fetched[0]
     assert entries["w-itf-next"][0]["wtn"] == "9.0"
     assert draws["w-itf-current"]["draws"]["MDS"]["players"][0]["wtn"] == "12"
+
+
+def test_published_next_week_qualifying_checks_this_weeks_singles_players_on_sunday(tmp_path):
+    path = tmp_path / "cache.json"
+    marija = {"itf_id": "800403715", "name": "SEMENISTAJA, Marija", "country": "LAT"}
+    fresh, current_only, next_only, doubles_only = [
+        {"itf_id": f"80000000{i}", "name": f"Player {i}", "country": "ARG"} for i in range(1, 5)
+    ]
+    path.write_text(json.dumps({
+        player["itf_id"]: {"wtn": 15.92, "source": "entry_list", "retrieved_at": "2026-10-09"}
+        for player in (marija, current_only, next_only, doubles_only)
+    } | {fresh["itf_id"]: {"wtn": 12, "source": "profile", "retrieved_at": "2026-12-22"}}))
+    current = {"startDate": "2026-12-21", "endDate": "2026-12-27", "draws": {
+        "MDS": {"players": [marija, fresh, current_only]},
+        "MDD": {"players": [{"members": [doubles_only]}]},
+    }}
+    upcoming = {"startDate": "2026-12-28", "endDate": "2027-01-03", "draws": {
+        "QS": {"players": [marija, fresh, next_only, doubles_only]},
+    }}
+    calls = []
+
+    def refresh(day):
+        return itf_wtn.refresh_draw_wtn(
+            None, {}, path, today=day, require_previous_week_draw=True,
+            recent_draws=[("w-itf-tun-2026-047", current)], main_draws=[("w-itf-tun-2026-048", upcoming)],
+            fetch_source=lambda url: calls.append(url) or 'var props = {"wtnSingles": 16.24};',
+        )
+
+    cache = refresh(date(2026, 12, 27))
+    assert len(calls) == 1 and "/800403715/" in calls[0]
+    assert cache[marija["itf_id"]]["wtn"] == 16.24
+    assert cache[marija["itf_id"]]["retrieved_at"] == "2026-12-27"
+    refresh(date(2026, 12, 28))
+    assert {url.split("/")[6] for url in calls} == {marija["itf_id"], fresh["itf_id"], current_only["itf_id"]}
+    assert len(calls) == 3
 
 
 def test_new_entry_list_wtn_requires_previous_week_singles_draw(tmp_path):

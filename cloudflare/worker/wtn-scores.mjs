@@ -1,6 +1,5 @@
-import { addDays } from "./entry-utils.mjs";
+import { addDays, monday } from "./entry-utils.mjs";
 import { calculateWtnTournamentScore } from "./tournament-strength.mjs";
-import { sourceEmail, drawLabels } from "./update-email.mjs";
 import { payloadBytes, requireWtargStorage, storageCharge } from "./wtarg-storage.mjs";
 
 const KIND = "wtarg:wtn_tournament_score";
@@ -11,7 +10,7 @@ const DATE = new Intl.DateTimeFormat("en-CA", {
 
 async function dueRoster(db, today, now) {
     return db.prepare(`WITH rosters AS (
-        SELECT t.tournament_key,t.source,t.name,t.start_date,t.end_date,t.category,t.surface,
+        SELECT t.tournament_key,t.source,t.name,t.start_date,t.category,t.surface,
             d.draw_code,d.roster_hash,d.payload_json,d.week_number,
             t.tournament_key || CASE WHEN d.draw_code='QS' THEN ':QS' ELSE '' END AS score_scope
         FROM wtarg_tournaments t INDEXED BY wtarg_tournaments_by_start
@@ -41,6 +40,76 @@ async function dueRoster(db, today, now) {
         .bind(addDays(today, -21), today, KIND, KIND, now).first();
 }
 
+async function refreshPlayers(db, today) {
+    const week = monday(today);
+    const previous = addDays(week, -7);
+    const next = addDays(week, 7);
+    const { results } = await db.prepare(`SELECT DISTINCT e.source_player_id,e.player_key,t.start_date,t.end_date
+        FROM wtarg_tournaments t INDEXED BY wtarg_tournaments_by_start
+        JOIN wtarg_draw_wtn e ON e.tournament_key=t.tournament_key
+        WHERE t.start_date BETWEEN ? AND ? AND (t.start_date>=? OR t.end_date>=?)
+        AND e.draw_code IN ('MDS','QS') AND e.status<>'qualifier'`)
+        .bind(addDays(previous, -14), addDays(next, 6), previous, previous).all();
+    const due = new Set(), current = new Set(), upcoming = new Set();
+    for (const row of results) {
+        for (const id of [row.source_player_id, row.player_key]) {
+            if (!id) continue;
+            if (row.start_date < week) due.add(id);
+            if (row.start_date >= next) upcoming.add(id);
+            else if (row.start_date >= week || row.end_date >= week) current.add(id);
+        }
+    }
+    for (const id of upcoming) if (current.has(id)) due.add(id);
+    return due;
+}
+
+async function firstEntryValues(db, job) {
+    const raw = await db.prepare("SELECT payload_json FROM wta_snapshots WHERE kind='wtarg:itf_entries_live' AND scope=?")
+        .bind(job.source_key).first("payload_json");
+    const values = new Map();
+    for (const player of raw ? JSON.parse(raw).players || [] : []) {
+        if (!player.player_id || !["MAIN", "QUAL", "ALT"].includes(player.type)) continue;
+        const value = Number(player.wtn);
+        if (value > 0 && value <= 40) values.set(String(player.player_id), value);
+    }
+    return values;
+}
+
+async function drawValues(db, job, today) {
+    const { results } = await db.prepare(`SELECT e.row_key,e.status,e.source_player_id,e.player_key,
+        CASE WHEN e.status='observed' AND e.observed_on<=? THEN e.value END AS draw_value,
+        p.source_player_id AS itf_id,p.value AS saved_value,p.observed_on,
+        substr(coalesce(json_extract(p.payload_json,'$.retrieved_at'),
+            json_extract(p.payload_json,'$.checked_at'),p.observed_on),1,10) AS retrieved_at
+        FROM wtarg_draw_wtn e
+        LEFT JOIN wtarg_player_wtn p ON p.source='itf' AND p.source_player_id=coalesce(
+            (SELECT w.source_player_id FROM wtarg_player_wtn w WHERE w.player_key=e.player_key AND w.source='itf'
+                AND w.value IS NOT NULL AND w.observed_on<=? ORDER BY w.observed_on DESC,w.source_player_id LIMIT 1),
+            CASE WHEN ?='itf' THEN e.source_player_id END)
+        WHERE e.tournament_key=? AND e.draw_code=? AND e.week_number=? AND e.roster_hash=? LIMIT 129`)
+        .bind(today, today, job.source, job.tournament_key, job.draw_code, job.week_number, job.roster_hash).all();
+    if (results.some(row => row.status === "qualifier")) return null;
+
+    const cutoff = addDays(today, -5);
+    const needsHistory = results.some(row =>
+        row.draw_value === null && row.saved_value !== null && row.retrieved_at < cutoff);
+    const eligible = needsHistory ? await refreshPlayers(db, today) : null;
+    const needsEntries = job.source === "itf" && results.some(row => row.draw_value === null && row.saved_value === null);
+    const entries = needsEntries ? await firstEntryValues(db, job) : null;
+    const values = new Map();
+    for (const row of results) {
+        let value = row.draw_value;
+        if (value === null && row.saved_value !== null && row.observed_on <= today && row.retrieved_at <= today) {
+            const due = row.retrieved_at < cutoff && (eligible.has(row.itf_id) || eligible.has(row.player_key));
+            if (!due) value = row.saved_value;
+        } else if (value === null && row.saved_value === null) {
+            value = entries?.get(row.source_player_id) ?? null;
+        }
+        values.set(row.row_key, value);
+    }
+    return values;
+}
+
 export async function scheduledWtnScores(env, { now = Date.now() } = {}) {
     const db = env.ENTRY_LISTS_DB;
     if (!db || env.WTARG_WTN_SCORES_ENABLED !== "true") return false;
@@ -64,19 +133,8 @@ export async function scheduledWtnScores(env, { now = Date.now() } = {}) {
     if (new Set(slots).size !== size || slots.length !== size ||
         slots.some(pos => !Number.isInteger(pos) || pos < 1 || pos > size)) return false;
 
-    const { results } = await db.prepare(`SELECT e.row_key,e.status,e.name,e.source_player_id,coalesce(
-        CASE WHEN e.status='observed' AND e.observed_on<=? THEN e.value END,
-        (SELECT p.value FROM wtarg_player_wtn p WHERE p.player_key=e.player_key AND p.source='itf'
-            AND p.observed_on BETWEEN ? AND ? AND p.value IS NOT NULL
-            ORDER BY p.observed_on DESC,p.source_player_id LIMIT 1),
-        (SELECT p.value FROM wtarg_player_wtn p WHERE ?='itf' AND p.source='itf'
-            AND p.source_player_id=e.source_player_id AND p.observed_on BETWEEN ? AND ?)) AS value
-        FROM wtarg_draw_wtn e WHERE e.tournament_key=? AND e.draw_code=? AND e.week_number=? AND e.roster_hash=?
-        LIMIT 129`).bind(today, addDays(today, -5), today, job.source, addDays(today, -5), today,
-        job.tournament_key, job.draw_code, job.week_number, job.roster_hash).all();
-    if (results.length !== players.length || results.some(row => row.status === "qualifier")) return false;
-    const bySlot = new Map(results.map(row => [row.row_key, row.value]));
-    if (players.some(player => !bySlot.has(`slot:${player.pos}`))) return false;
+    const bySlot = await drawValues(db, job, today);
+    if (!bySlot || bySlot.size !== players.length || players.some(player => !bySlot.has(`slot:${player.pos}`))) return false;
     const score = calculateWtnTournamentScore(players.map(player => bySlot.get(`slot:${player.pos}`)), 0);
     if (!score?.wtn_gm) return false;
     const previous = job.previous ? JSON.parse(job.previous) : null;
@@ -87,34 +145,15 @@ export async function scheduledWtnScores(env, { now = Date.now() } = {}) {
         playerCount: score.playerCount, wtnPlayerCount: score.wtnPlayerCount, status: score.status,
         drawSize: size, rosterHash: job.roster_hash });
     if (payload === job.previous) return false;
-    const storage = await requireWtargStorage(db, env,
+    // Roster coverage alone cannot establish that a singles profile lookup failed.
+    await requireWtargStorage(db, env,
         storageCharge(Math.max(0, payloadBytes(payload) - payloadBytes(job.previous || ""))));
     const save = db.prepare(`INSERT INTO wta_snapshots(kind,scope,payload_json,fetched_at)
         SELECT ?,?,?,? WHERE NOT EXISTS(SELECT 1 FROM wta_snapshots WHERE kind='wtarg:admin_lock' AND scope='global')
         ON CONFLICT(kind,scope) DO UPDATE SET payload_json=excluded.payload_json,fetched_at=excluded.fetched_at
         WHERE wta_snapshots.payload_json IS NOT excluded.payload_json`)
         .bind(KIND, job.score_scope, payload, new Date(now).toISOString());
-    const statements = [save];
-    if (score.status === "pending" && (!job.end_date || job.end_date >= today)) {
-        const missing = results.filter(row => row.value === null).map(row => ({
-            name: row.name, itf_id: row.source_player_id?.startsWith("800") ? row.source_player_id : "",
-        }));
-        const event = { action: "missing-singles-wtn", key: job.source_key, type: job.draw_code,
-            rosterHash: job.roster_hash, players: missing,
-            text: `Missing singles WTN in ${job.name} (${drawLabels[job.draw_code]}). ${missing.map(p => p.name).join("; ")}.` };
-        // A later score can improve coverage for the same roster. Keep the original alert and its receipt.
-        const guard = `EXISTS(SELECT 1 FROM wta_snapshots WHERE kind=? AND scope=? AND payload_json=?)
-            AND NOT EXISTS(SELECT 1 FROM wta_snapshots WHERE kind='wtarg:delta_journal')
-            AND NOT EXISTS(SELECT 1 FROM wta_snapshots WHERE kind IN ('wtarg:update_email_pending','wtarg:update_email_sent')
-                AND scope GLOB 'draw-wtn-*' AND json_extract(payload_json,'$.events[0].key')=?
-                AND json_extract(payload_json,'$.events[0].type')=? AND json_extract(payload_json,'$.events[0].rosterHash')=?)`;
-        const email = sourceEmail(env, "draw-wtn-" + crypto.randomUUID(), "WTARG singles WTN", [event], now, guard,
-            [KIND, job.score_scope, payload, job.source_key, job.draw_code, job.roster_hash]);
-        if (email && storageCharge(email.bytes) <= storage.limitBytes - storage.projectedBytes) {
-            statements.push(email.statement);
-        }
-    }
-    const [result] = statements.length > 1 ? await db.batch(statements) : [await save.run()];
+    const result = await save.run();
     return result.meta.changes === 1;
 }
 

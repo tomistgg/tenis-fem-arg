@@ -11,7 +11,7 @@ import main_draw_wtn
 from draws import _parse_itf_draw
 from generate_run_report import compute_report, render_email_markdown
 from html_generator import _wtn_tstrength_rows
-from itf_wtn import ITFProfileBlocked, refresh_draw_wtn
+from itf_wtn import ITFProfileBlocked, refresh_draw_wtn, refresh_entry_list_wtn
 from utils import dumps_draws_store_cache, expand_draws_store_cache
 
 
@@ -137,6 +137,56 @@ def test_missing_player_prevents_partial_gm_and_retries_then_clears_email_errors
     assert json.loads((tmp_path / "main_draw_wtn_errors.json").read_text()) == []
 
 
+def test_monastir_first_singles_wtn_uses_saved_list_before_profile_requests(tmp_path):
+    key = "w-itf-tun-2026-047"
+    path = tmp_path / "profiles.json"
+    saved = {
+        pid: {"wtn": 12, "source": "profile", "retrieved_at": "2026-10-12"}
+        for pid in ("800403715", "800661913", "800512862", "800558176")
+    }
+    path.write_text(json.dumps(saved), encoding="utf-8")
+    entries = {"800700087": "16.41", "800564384": "17.03", "800602189": "18.51"}
+    profiles = {"800679348": 17.25, "800648388": 36.91}
+    draw = tournament(*[(f"Player {pid}", pid) for pid in (*saved, *entries, *profiles)])
+    draw.update(startDate="2026-12-21", endDate="2026-12-27")
+    lists = {key: {
+        "startDate": draw["startDate"], "fetched_at": "2026-12-04",
+        "players": [
+            {"player_id": pid, "type": "QUAL", "wtn": value}
+            for pid, value in {**entries, "800403715": "19"}.items()
+        ],
+    }}
+    refresh_entry_list_wtn(
+        None, {}, path, today=date(2026, 12, 5), fetch_profiles=False, recent_draws=[],
+        fresh_itf_entry_lists=lists,
+    )
+    lists[key]["fetched_at"] = "2026-12-18"
+    assert set(json.loads(path.read_text())) == set(saved)
+    calls = []
+
+    def fetch(url):
+        pid = url.split("/")[6]
+        calls.append(pid)
+        return "var props = " + json.dumps({"wtnSingles": profiles[pid]})
+
+    today = date(2026, 12, 27)
+    cache = refresh_draw_wtn(
+        None, {}, path, today=today, main_draws=[(key, draw)], fresh_itf_entry_lists=lists,
+        require_previous_week_draw=True, recent_draws=[], fetch_source=fetch,
+    )
+    assert sorted(calls) == sorted(profiles)
+    for pid, value in entries.items():
+        assert cache[pid]["wtn"] == value
+        assert cache[pid]["retrieved_at"] == cache[pid]["observed_on"] == "2026-12-04"
+    for pid, value in profiles.items():
+        assert float(cache[pid]["wtn"]) == value
+    for pid in saved:
+        assert cache[pid]["wtn"] == 12 and cache[pid]["retrieved_at"] == "2026-10-12"
+    record = refresh(tmp_path, [(key, draw)], today=today, recent_draws=[])[key]
+    assert record["wtnPlayerCount"] == 9 and record["status"] == "complete"
+    assert json.loads((tmp_path / "main_draw_wtn_errors.json").read_text()) == []
+
+
 def test_inactive_players_reuse_saved_wtn_without_email_or_renewing_observation(tmp_path, monkeypatch):
     import generate_run_report
 
@@ -146,12 +196,15 @@ def test_inactive_players_reuse_saved_wtn_without_email_or_renewing_observation(
     (tmp_path / "profiles.json").write_text(json.dumps({
         "800000001": {"wtn": 8, "source": "profile", "retrieved_at": "2026-10-01"},
     }))
+    calls = []
     record = refresh(
-        tmp_path, [("w-itf-current", draw)], lambda _: pytest.fail("Inactive player must not be fetched"),
+        tmp_path, [("w-itf-current", draw)], lambda url: calls.append(url) or 'var props = {"wtnSingles":18};',
         today=date(2026, 10, 17), recent_draws=[],
     )["w-itf-current"]
-    assert record["wtnPlayerCount"] == 1
-    assert record["status"] == "pending"
+    assert len(calls) == 1 and "/800000002/" in calls[0]
+    assert record["wtnPlayerCount"] == 2
+    assert record["wtn_gm"] == 12
+    assert record["status"] == "complete"
     profiles = json.loads((tmp_path / "profiles.json").read_text())
     assert profiles["800000001"]["retrieved_at"] == "2026-10-01"
     assert json.loads((tmp_path / "main_draw_wtn_errors.json").read_text()) == []
@@ -181,10 +234,10 @@ def test_inactive_players_reuse_saved_wtn_without_email_or_renewing_observation(
     }))
     report = compute_report(str(before), str(tmp_path))
     assert [p["name"] for p in report["wta_players_missing_wtn"][0]["players"]] == ["Unknown"]
-    assert "Singles Players Missing Current WTN" in render_email_markdown(report)
+    assert "Singles Players Missing Current WTN" not in render_email_markdown(report)
 
 
-def test_blocked_profiles_never_use_old_values_and_notify_for_unattempted_players(tmp_path):
+def test_blocked_profiles_never_use_old_values_and_only_report_the_blocked_player(tmp_path):
     draw = tournament(("A, Alice", "800000001"), ("B, Bea", "800000002"))
     (tmp_path / "profiles.json").write_text(
         json.dumps(
@@ -202,9 +255,10 @@ def test_blocked_profiles_never_use_old_values_and_notify_for_unattempted_player
     archive = refresh(tmp_path, [("w-itf-usa-2026-044", draw)], blocked)
     assert archive["w-itf-usa-2026-044"]["wtn_gm"] == 30
     errors = json.loads((tmp_path / "main_draw_wtn_errors.json").read_text())
-    assert len(errors[0]["players"]) == 2
+    assert [p["name"] for p in errors[0]["players"]] == ["Bea B"]
     assert all("blocked" in p["reason"] for p in errors[0]["players"])
     assert len(calls) == 1
+    assert "/800000002/" in calls[0]
 
 
 def test_pending_retry_uses_fresh_entry_wtn_after_another_block(tmp_path):
@@ -236,7 +290,7 @@ def test_pending_retry_uses_fresh_entry_wtn_after_another_block(tmp_path):
     assert next(p for p in draw["draws"]["MDS"]["players"] if p["itf_id"] == "800000001")["wtn"] == "25"
     assert len(calls) == 1
     errors = json.loads((tmp_path / "main_draw_wtn_errors.json").read_text())
-    assert {p["name"] for p in errors[0]["players"]} == {"Bea B", "Carla C"}
+    assert {p["name"] for p in errors[0]["players"]} == {"Bea B"}
     calls.clear()
 
     def recovered(url):
@@ -442,7 +496,7 @@ def test_entry_list_wtn_is_reused_for_five_days_then_refreshed_for_new_draw(tmp_
     assert len(calls) == 1 and record["wtn_gm"] == 9
 
 
-def test_itf_collection_includes_no_arg_main_draws_and_preserves_ids(monkeypatch):
+def test_itf_collection_includes_no_arg_singles_draws_and_preserves_ids(monkeypatch, tmp_path):
     raw = {
         "koGroups": [
             {
@@ -487,7 +541,7 @@ def test_itf_collection_includes_no_arg_main_draws_and_preserves_ids(monkeypatch
 
     def fetch(tid, **options):
         calls.append((tid, options))
-        return {"MDS": parsed}
+        return {"MDS": parsed, "QS": tournament(("Carla", "800000003"))["draws"]["MDS"]}
 
     monkeypatch.setattr(main_draw_wtn, "fetch_itf_tournament_draws", fetch)
     results = list(
@@ -504,7 +558,14 @@ def test_itf_collection_includes_no_arg_main_draws_and_preserves_ids(monkeypatch
     )
     assert results[0][0] == "w-itf-usa-2026-044"
     assert calls[0][1]["include_all_players"] is True
-    assert calls[0][1]["draw_types"] == ["MDS"]
+    assert calls[0][1]["draw_types"] == ["MDS", "QS"]
+    assert calls[0][1]["cache_only_types"] == ("QS",)
+    profiles = refresh_draw_wtn(
+        None, {}, tmp_path / "profiles.json", main_draws=results, require_previous_week_draw=True,
+        today=date(2026, 10, 4), fetch_source=lambda _: 'var props = {"wtnSingles":9};',
+    )
+    assert profiles["800000003"]["wtn"] == 9
+    assert list(refresh(tmp_path, results, recent_draws=[])) == ["w-itf-usa-2026-044"]
     # IDs survive the same cache format used by active website draws.
     restored = expand_draws_store_cache(json.loads(dumps_draws_store_cache(dict(results))))
     assert restored[results[0][0]]["draws"]["MDS"]["players"][0]["itf_id"] == "800000001"

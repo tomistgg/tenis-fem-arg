@@ -122,6 +122,7 @@ from utils import (
     dumps_calendar_snapshot,
     dumps_draws_store_cache,
     dumps_entry_lists_cache,
+    entry_seed_gaps,
     expand_calendar_snapshot,
     expand_draws_store_cache,
     expand_entry_lists_cache,
@@ -134,6 +135,7 @@ from utils import (
     load_cache,
     mark_draw_completed,
     merge_entry_list,
+    previous_seed_gap_ids,
     save_cache,
     save_json_file,
     set_cache_entry_meta,
@@ -1219,7 +1221,10 @@ def _acceptance_fingerprint(players):
     """Stable fingerprint of a player list used to detect acceptance-list changes."""
     if not players:
         return ""
-    key_fields = sorted((p.get("name", ""), p.get("type", ""), p.get("pos_num", 9999)) for p in players)
+    key_fields = sorted(
+        (str(p.get("player_id") or ""), p.get("name", ""), p.get("type", ""), p.get("pos_num", 9999))
+        for p in players
+    )
     return json.dumps(key_fields, ensure_ascii=False)
 
 
@@ -1314,6 +1319,11 @@ def process_tournaments(
         if cloudflare_collection and os.getenv("WTARG_ITF_ENTRIES_MANAGED") == "1"
         else None
     )
+    if fresh_itf_entry_lists is not None:
+        # A draw can open after the acceptance list closes. Keep the provider's original ratings
+        # available for first-time lookups even when the site no longer displays the list.
+        for key, (fetched_at, model) in (worker_entries or {}).items():
+            fresh_itf_entry_lists[key] = {**model, "fetched_at": fetched_at.astimezone(MADRID).date().isoformat()}
     worker_wta_entries = (
         read_cloudflare_wta_entries(_utc_now)
         if os.getenv("WTARG_SHARED_WTA_ENTRIES_ONLY") == "1" and scheduled_itf_entry_hour is None
@@ -1586,6 +1596,10 @@ def process_tournaments(
                             observed_date = worker_day
                             worker_withdrawals = worker_model["withdrawals"]
                             state_entry = acceptance_state.setdefault(store_key, {})
+                            seed_alerted = worker_model.get("seed_alerted")
+                            if seed_alerted and seed_alerted != state_entry.get("seed_alerted"):
+                                state_entry["seed_alerted"] = seed_alerted
+                                acceptance_state_dirty = True
                             if version != last_version:
                                 state_entry["last_worker_fetch"] = version
                                 acceptance_state_dirty = True
@@ -1602,6 +1616,7 @@ def process_tournaments(
                     )
                 fresh_players = []
                 itf_entries = []
+                roster_changed = False
 
                 if main_draw_available:
                     # The published main draw is the final roster boundary.
@@ -1639,7 +1654,7 @@ def process_tournaments(
                         except (AttributeError, KeyError, TypeError, ValueError) as exc:
                             logger.error(f"Error parsing ITF acceptance list for {key}: {exc}")
                             itf_entries = []
-                    if fresh_players and fresh_itf_entry_lists is not None:
+                    if fresh_players and fresh_itf_entry_lists is not None and worker_model is None:
                         fresh_itf_entry_lists[key] = copy.deepcopy(fresh_players)
                     # Record attempts so each daily polling window runs once, even without changes.
                     state_entry = acceptance_state.setdefault(store_key, {})
@@ -1661,7 +1676,8 @@ def process_tournaments(
                     if fresh_players:
                         cached_fp = _acceptance_fingerprint(cached_players)
                         fresh_fp = _acceptance_fingerprint(fresh_players)
-                        if cached_fp != fresh_fp:
+                        roster_changed = cached_fp != fresh_fp
+                        if roster_changed:
                             logger.info(f"  ITF acceptance list updated for: {t_name}")
                             state_entry["last_changed_date"] = today_str
                             acceptance_state_dirty = True
@@ -1732,6 +1748,16 @@ def process_tournaments(
                     if _p.get("type") == "MAIN":
                         _sv = _seed_map.get(_p["name"])
                         _p["seed"] = _sv if _sv is not None else ""
+
+                # The collector compares against the previous checkpoint. Preserve gaps from older
+                # rosters even when a player leaves or a later ranking refresh fills the gap.
+                if roster_changed:
+                    prior_ids = previous_seed_gap_ids(state_entry, cached_players)
+                    _, gaps = entry_seed_gaps(tourney_players_list)
+                    gap_ids = sorted((prior_ids | gaps.keys()) - set(state_entry.get("seed_alerted", ())))
+                    if gap_ids != state_entry.get("seed_gap_ids"):
+                        state_entry["seed_gap_ids"] = gap_ids
+                        acceptance_state_dirty = True
 
     if acceptance_state_dirty:
         _save_acceptance_state(acceptance_state)
@@ -2725,7 +2751,8 @@ def main():
             driver, draws_store, ITF_WTN_CACHE_FILE, entry_cache=entry_cache,
             main_draws=main_draws, archive_path=os.path.join(DATA_DIR, "main_draw_wtn_gm.json"),
             include_entry_players=True, profile_failures=profile_failures,
-            tournament_weeks=entry_tournament_weeks, max_profile_fetches=40,
+            tournament_weeks=entry_tournament_weeks, fresh_itf_entry_lists=fresh_itf_entry_lists,
+            max_profile_fetches=40,
             require_previous_week_draw=True, recent_draws=wtn_draw_history.items(),
             today=wtn_today,
         )
