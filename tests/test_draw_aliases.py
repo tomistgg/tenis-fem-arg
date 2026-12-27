@@ -51,6 +51,7 @@ def test_directory_reviews_unlinked_players_without_changing_the_registry(tmp_pa
 
     client = Mock(paced_request=search)
     aliases = update_draw_registry(path, [shinde, riddhi], [])
+    aliases["first_played"] = {p.identifier: "2026-12-13" for p in (disha, shinde, riddhi)}
     aliases["unavailable"] = []
     cache = review_wta_directory(tmp_path, client, aliases, {}, today)
     assert queries == [("shinde", 0), ("shinde", 1), ("behera", 0)]
@@ -83,9 +84,11 @@ def test_directory_retries_incomplete_searches_and_rechecks_empty_results(tmp_pa
     client.paced_request.side_effect = [{"providerStatus": 429}, found, none, found, none]
     aliases = update_draw_registry(path, players, [])
     aliases["unavailable"] = []
-    assert review_wta_directory(tmp_path, client, aliases, {}, today) == {}
+    aliases["first_played"] = {p.identifier: "2026-12-13" for p in players}
+    pending = review_wta_directory(tmp_path, client, aliases, {}, today)
+    assert all("checked" not in item for item in pending.values())
     assert "429" in aliases["unavailable"][0]
-    cache = review_wta_directory(tmp_path, client, aliases, {}, today)
+    cache = review_wta_directory(tmp_path, client, aliases, pending, today)
     assert cache["800662916"]["matches"] == {"334366": "Aakruti Sonkusa Narayan Sonkusare"}
     assert cache["800855977"]["matches"] == {}
     repeat = update_draw_registry(path, players, [])
@@ -95,6 +98,40 @@ def test_directory_retries_incomplete_searches_and_rechecks_empty_results(tmp_pa
     review_wta_directory(tmp_path, client, repeat, cache, today + timedelta(days=30))
     assert repeat["directory"]["requests"] == 2
     assert not new_unlinked_draw_players(tmp_path, repeat["unlinked"])
+
+
+def test_directory_waits_fourteen_days_from_first_played_singles_match(tmp_path):
+    path = tmp_path / REGISTRY
+    write_player_rows(path, [])
+    players = [player("itf", "800100001", "Bea One"), player("itf", "800100002", "Una Two"),
+               player("itf", "800100003", "Alice Three")]
+    (tmp_path / "itf_matches_arg.csv").write_text(
+        "matchType,tournamentId,matchId,date,draw,result,tournamentName,winnerId,loserId,resultStatusDesc\n"
+        "ITF,1,1,2026-11-01,Q,W/O,Example,800100003,800100001,Walkover\n"
+        "ITF,1,2,2026-11-02,M,-,Example,800100003,,Bye\n"
+        "ITF,1,3,2026-11-03,D,6-4 6-4,Example,800100003,800100001,\n"
+        "ITF,2,4,2026-12-13,Q,6-4 6-4,Example,800100001,800100002,\n"
+        "ITF,2,5,2026-12-14,M,6-4 6-4,Example,800100001,800100004,\n", encoding="utf-8",
+    )
+    client = Mock()
+    client.paced_request.return_value = {"pageInfo": {"page": 0, "numPages": 0}, "content": []}
+    aliases = update_draw_registry(path, players, [])
+    aliases["unavailable"] = []
+    legacy = {"800100001": {"checked": "2026-12-15", "name": "Bea One", "country": "FRA", "matches": {}}}
+    cache = review_wta_directory(tmp_path, client, aliases, legacy, date(2026, 12, 26))
+    assert aliases["directory"]["waiting_for_match"] == 1
+    assert aliases["directory"]["waiting_for_14_days"] == 2
+    assert set(cache) == {"800100001", "800100002"}
+    assert [row["search_pending"] for row in aliases["unlinked"]] == [
+        "Eligible from 2026-12-27", "Eligible from 2026-12-27", "Waiting for a played singles match",
+    ]
+    client.paced_request.assert_not_called()
+    (tmp_path / "itf_matches_arg.csv").unlink()
+    cache = review_wta_directory(tmp_path, client, aliases, cache, date(2026, 12, 27))
+    assert aliases["directory"]["checked"] == 2
+    assert all("search_pending" not in row for row in aliases["unlinked"][:2])
+    assert {call.args[1]["name"] for call in client.paced_request.call_args_list} == {"one", "two"}
+    assert all(item["firstPlayed"] == "2026-12-13" for item in cache.values())
 
 
 def test_draws_add_aliases_and_link_both_providers_without_replacing_manual_display(tmp_path):
@@ -204,13 +241,14 @@ def test_provider_draw_ids_get_calendar_names_for_review(tmp_path):
         def call(self, method, path):
             assert (method, path) == ("GET", "/draw-identities/itf")
             return {"draws": [{"event": "1100205943_M_0", "type": "MDS",
+                               "playedIds": ["800100002"], "resultsSavedAt": "2026-12-13T23:15:00Z",
                                "players": [{"id": "800100002", "name": "Sample Player", "country": "IND"}]}],
                     "next": None}
 
     names = draw_tournament_names(tmp_path)
     assert names["wta"]["1072:2026"] == "WTA 125 Limoges"
     assert list(live_draw_players(DrawFeed(), "itf", names["itf"])) == [
-        DrawPlayer("itf", "800100002", "Sample Player", "IND", "W35 Pune MDS"),
+        DrawPlayer("itf", "800100002", "Sample Player", "IND", "W35 Pune MDS", "2026-12-14"),
     ]
     shadow = {"itf": set()}
     assert list(live_draw_players(DrawFeed(), "itf", names["itf"], shadow))
@@ -240,9 +278,15 @@ def test_archive_uses_official_ids_and_skips_legacy_wta_slam_ids(tmp_path):
     db = tmp_path / "points.sqlite"
     side = [[["800100003", "Alice Green", "GBR"]]]
     with closing(sqlite3.connect(db)) as connection, connection:
-        connection.execute("CREATE TABLE wtarg_match_archive(source, draw, category, participants_json)")
-        connection.executemany("INSERT INTO wtarg_match_archive VALUES (?,?,?,?)", [
-            ("itf", "MDS", "W50", json.dumps(side)),
-            ("wta", "QS", "Grand Slam", json.dumps([[["123457", "Alice Green", "GBR"]]])),
+        connection.execute("CREATE TABLE wtarg_match_archive(source, draw, category, participants_json, "
+                           "winner_side, status, played_on, end_date)")
+        connection.executemany("INSERT INTO wtarg_match_archive VALUES (?,?,?,?,?,?,?,?)", [
+            ("itf", "MDS", "W50", json.dumps(side), 1, "completed", None, "2026-12-13"),
+            ("itf", "QS", "W50", json.dumps(side), 1, "walkover", "2026-11-01", "2026-11-08"),
+            ("itf", "QS", "W50", json.dumps(side), 1, "retired", "2026-12-06", "2026-12-13"),
+            ("wta", "QS", "Grand Slam", json.dumps([[["123457", "Alice Green", "GBR"]]]),
+             1, "completed", None, "2026-12-06"),
         ])
-    assert [(p.source, p.identifier) for p in archive_players(db)] == [("itf", "800100003")]
+    assert [(p.source, p.identifier, p.played_on) for p in archive_players(db)] == [
+        ("itf", "800100003", "2026-12-06"),
+    ]

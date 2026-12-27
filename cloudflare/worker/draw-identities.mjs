@@ -11,6 +11,26 @@ function itfPlayers(sheet) {
             }))))));
 }
 
+function playedSingles(sheet) {
+    const played = new Set();
+    for (const group of [...(sheet.koGroups || []), ...(sheet.rrGroups || [])]) {
+        for (const round of group.rounds || []) {
+            for (const match of round.matches || []) {
+                const teams = match.teams || [];
+                const status = match.resultStatusCode;
+                if (match.MatchTypeCode && match.MatchTypeCode !== "S" || ["BYE", "WO", "DEF"].includes(status) ||
+                    match.playStatusCode !== "PC" && status !== "RET" || teams.length !== 2 ||
+                    teams.filter(team => team.isWinner === true).length !== 1) continue;
+                const ids = teams.map(team => text(team.players?.[0]?.playerId));
+                if (ids[0] === ids[1] || !ids.every(id => /^800\d{1,12}$/.test(id)) ||
+                    !teams.some(team => team.scores?.some(set => set?.score > 0))) continue;
+                for (const id of ids) played.add(id);
+            }
+        }
+    }
+    return [...played];
+}
+
 export function drawPlayers(source, scope, document) {
     const rosters = source === "itf" ? [[scope.split("_")[1] === "M" ? "MDS" : "QS", itfPlayers(document)]] :
         Object.entries(document.draws || {}).map(([type, draw]) => [type, draw.players.flatMap(player =>
@@ -38,11 +58,19 @@ export async function unregisteredDrawIds(db, source, draws) {
 }
 
 export async function drawIdentityPage(db, { source, key }, now) {
-    const { results } = await db.prepare(`SELECT scope, payload_json FROM wta_snapshots
+    const { results } = await db.prepare(`SELECT scope, payload_json, fetched_at FROM wta_snapshots
         WHERE kind=? AND scope>? AND expires_at>? ORDER BY scope LIMIT ?`)
         .bind(KINDS[source], key, now, PAGE_SIZE + 1).all();
-    const draws = results.slice(0, PAGE_SIZE).flatMap(({ scope, payload_json }) =>
-        drawPlayers(source, scope, JSON.parse(payload_json)));
+    const draws = results.slice(0, PAGE_SIZE).flatMap(({ scope, payload_json, fetched_at }) => {
+        const document = JSON.parse(payload_json);
+        const rosters = drawPlayers(source, scope, document);
+        if (source === "itf") {
+            // The ITF sheet has no match date. Record when these results were available.
+            rosters[0].playedIds = playedSingles(document);
+            rosters[0].resultsSavedAt = fetched_at;
+        }
+        return rosters;
+    });
     const page = { draws, next: results.length > PAGE_SIZE ? results[PAGE_SIZE - 1].scope : null };
     try {
         page.unregisteredIds = await unregisteredDrawIds(db, source, draws);

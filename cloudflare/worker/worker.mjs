@@ -7738,6 +7738,22 @@ function itfPlayers(sheet) {
     country: player2.nationality
   }))))));
 }
+function playedSingles(sheet) {
+  const played = /* @__PURE__ */ new Set();
+  for (const group of [...sheet.koGroups || [], ...sheet.rrGroups || []]) {
+    for (const round of group.rounds || []) {
+      for (const match of round.matches || []) {
+        const teams = match.teams || [];
+        const status = match.resultStatusCode;
+        if (match.MatchTypeCode && match.MatchTypeCode !== "S" || ["BYE", "WO", "DEF"].includes(status) || match.playStatusCode !== "PC" && status !== "RET" || teams.length !== 2 || teams.filter((team) => team.isWinner === true).length !== 1) continue;
+        const ids = teams.map((team) => text4(team.players?.[0]?.playerId));
+        if (ids[0] === ids[1] || !ids.every((id) => /^800\d{1,12}$/.test(id)) || !teams.some((team) => team.scores?.some((set) => set?.score > 0))) continue;
+        for (const id of ids) played.add(id);
+      }
+    }
+  }
+  return [...played];
+}
 function drawPlayers(source, scope, document) {
   const rosters = source === "itf" ? [[scope.split("_")[1] === "M" ? "MDS" : "QS", itfPlayers(document)]] : Object.entries(document.draws || {}).map(([type, draw]) => [type, draw.players.flatMap((player2) => player2.members?.length ? player2.members : [{ ...player2, id: player2.wta_id }])]);
   return rosters.map(([type, roster2]) => {
@@ -7762,9 +7778,17 @@ async function unregisteredDrawIds(db, source, draws) {
   return results.map((row) => row.id);
 }
 async function drawIdentityPage(db, { source, key }, now) {
-  const { results } = await db.prepare(`SELECT scope, payload_json FROM wta_snapshots
+  const { results } = await db.prepare(`SELECT scope, payload_json, fetched_at FROM wta_snapshots
         WHERE kind=? AND scope>? AND expires_at>? ORDER BY scope LIMIT ?`).bind(KINDS2[source], key, now, PAGE_SIZE3 + 1).all();
-  const draws = results.slice(0, PAGE_SIZE3).flatMap(({ scope, payload_json }) => drawPlayers(source, scope, JSON.parse(payload_json)));
+  const draws = results.slice(0, PAGE_SIZE3).flatMap(({ scope, payload_json, fetched_at }) => {
+    const document = JSON.parse(payload_json);
+    const rosters = drawPlayers(source, scope, document);
+    if (source === "itf") {
+      rosters[0].playedIds = playedSingles(document);
+      rosters[0].resultsSavedAt = fetched_at;
+    }
+    return rosters;
+  });
   const page = { draws, next: results.length > PAGE_SIZE3 ? results[PAGE_SIZE3 - 1].scope : null };
   try {
     page.unregisteredIds = await unregisteredDrawIds(db, source, draws);
@@ -8559,7 +8583,14 @@ async function heartbeat(db, body, now) {
 }
 function validDirectory(cache, now) {
   const name = (value) => typeof value === "string" && value.trim() && value.length <= 160;
-  return object5(cache) && payloadBytes(cache) <= 5e5 && Object.entries(cache).every(([id, entry]) => /^800\d{1,12}$/.test(id) && object5(entry) && day5(entry.checked) && entry.checked <= iso6(now).slice(0, 10) && name(entry.name) && typeof entry.country === "string" && /^(?:[A-Z]{3})?$/.test(entry.country) && object5(entry.matches) && Object.entries(entry.matches).every(([wta, fullName]) => /^[1-9]\d{0,14}$/.test(wta) && name(fullName)));
+  const today2 = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Europe/Madrid",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit"
+  }).format(new Date(now));
+  const past = (value) => day5(value) && value <= today2;
+  return object5(cache) && payloadBytes(cache) <= 5e5 && Object.entries(cache).every(([id, entry]) => /^800\d{1,12}$/.test(id) && object5(entry) && (entry.firstPlayed === void 0 || past(entry.firstPlayed)) && (entry.checked === void 0 ? past(entry.firstPlayed) && object5(entry.matches) && !Object.keys(entry.matches).length : past(entry.checked)) && name(entry.name) && typeof entry.country === "string" && /^(?:[A-Z]{3})?$/.test(entry.country) && object5(entry.matches) && Object.entries(entry.matches).every(([wta, fullName]) => /^[1-9]\d{0,14}$/.test(wta) && name(fullName)));
 }
 async function publicationEmails(env, body, now, state, available) {
   const db = env.ENTRY_LISTS_DB;

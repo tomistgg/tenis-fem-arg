@@ -96,7 +96,7 @@
       for (const value of values) row.insertCell().textContent = value;
       const cell = row.insertCell();
       const candidates = player.candidate_ids || [];
-      if (!candidates.length) cell.textContent = 'No match found';
+      if (!candidates.length) cell.textContent = player.search_pending || 'No match found';
       for (const candidate of candidates) addDecision(cell, player, candidate, source === 'ITF' ? 'WTA' : 'ITF');
     }
     count.value = `${shown.length} of ${rows.length} players`;

@@ -8,7 +8,7 @@ import sqlite3
 from collections import defaultdict
 from contextlib import closing, suppress
 from dataclasses import dataclass
-from datetime import timedelta
+from datetime import date, timedelta
 from pathlib import Path
 
 from canonical_data import (
@@ -22,7 +22,9 @@ from canonical_data import (
 )
 from cloudflare.collector_client import CollectorClient, CollectorError
 from cloudflare.import_catalog import PROVIDER_CALENDARS, calendar_identity
+from cloudflare.itf_history_reconciliation import accepted_itf_matches
 from points_archive import COUNTRY_CODES
+from time_utils import madrid_today, parse_utc_timestamp
 from utils import expand_calendar_snapshot, expand_draws_store_cache
 
 REGISTRY = "player_aliases_wta_itf.json"
@@ -30,6 +32,7 @@ REVIEW_FILE = "draw-player-review.html"
 OTHER = {"itf": "wta", "wta": "itf"}
 PLACEHOLDERS = {"bye", "lucky loser", "qualifier", "qualifying", "to be determined", "tbd", "unknown"}
 WTA_DIRECTORY_LIMIT = 48
+WTA_DIRECTORY_WAIT = timedelta(days=14)
 WTA_DIRECTORY_RECHECK = timedelta(days=30)
 
 
@@ -40,6 +43,7 @@ class DrawPlayer:
     name: str
     country: str
     draw: str
+    played_on: str = ""
 
 
 def player_id(source, value):
@@ -61,14 +65,14 @@ def country_key(value):
     return COUNTRY_CODES.get(code, code) if re.fullmatch(r"[A-Z]{3}", code) else ""
 
 
-def draw_player(source, event, kind, value, *, label=False):
+def draw_player(source, event, kind, value, *, label=False, played_on=""):
     name = compact_text(value.get("name"))
     if name.lower() in PLACEHOLDERS:
         return None
     identifier = player_id(source, value.get(f"{source}_id") or value.get("id"))
     if identifier or name:
         return DrawPlayer(source, identifier, display_order(name) if label else name, country_key(value.get("country")),
-                          f"{event} {kind}".strip())
+                          f"{event} {kind}".strip(), played_on)
     return None
 
 
@@ -142,8 +146,15 @@ def live_draw_players(client, source, names, shadow=None):
         for draw in page["draws"]:
             event = draw["event"]
             label = names.get(event.split("_", 1)[0], event)
+            played = set()
+            observed = ""
+            if source == "itf" and draw["type"] in {"MDS", "QS"} and draw.get("playedIds"):
+                with suppress(TypeError, ValueError):
+                    observed = madrid_today(parse_utc_timestamp(draw.get("resultsSavedAt"))).isoformat()
+                    played = set(draw["playedIds"])
             for player in draw["players"]:
-                yield draw_player(source, label, draw["type"], player, label=source == "wta")
+                yield draw_player(source, label, draw["type"], player, label=source == "wta",
+                                  played_on=observed if player.get("id") in played else "")
         following = page["next"]
         if following is None:
             return
@@ -163,14 +174,19 @@ def name_key(name, country):
 def archive_players(database):
     with closing(sqlite3.connect(database.resolve().as_uri() + "?mode=ro", uri=True)) as connection:
         rows = connection.execute("""
-            SELECT DISTINCT m.source, json_extract(player.value,'$[0]'), json_extract(player.value,'$[1]'),
-                   json_extract(player.value,'$[2]')
+            SELECT m.source, json_extract(player.value,'$[0]'), json_extract(player.value,'$[1]'),
+                   json_extract(player.value,'$[2]'),
+                   min(CASE WHEN m.source='itf' AND m.winner_side IN (1, 2)
+                            AND m.status IN ('completed', 'retired')
+                       THEN coalesce(nullif(m.played_on, ''), m.end_date) END)
             FROM wtarg_match_archive m, json_each(m.participants_json) team, json_each(team.value) player
             WHERE m.draw IN ('MDS', 'QS') AND (m.source='itf' OR m.source='wta' AND lower(m.category)<>'grand slam')
+            GROUP BY m.source, 2, 3, 4
             ORDER BY m.source, 2, 3, 4
         """)
-        for source, identifier, name, country in rows:
-            player = draw_player(source, "", "", {"id": identifier, "name": name, "country": country})
+        for source, identifier, name, country, played_on in rows:
+            player = draw_player(source, "", "", {"id": identifier, "name": name, "country": country},
+                                 played_on=played_on or "")
             if player and player.identifier:
                 yield player
 
@@ -187,6 +203,7 @@ def update_draw_registry(path: Path, players, reviewed, archived=()):
     reviewed_details = {}
     verified = defaultdict(set)
     reviewed_ids = {}
+    first_played = {}
     ignored_keys = {("itf", identifier) for identifier in IGNORED_ITF_IDENTITY_IDS}
 
     def remember(key, name, country):
@@ -215,6 +232,9 @@ def update_draw_registry(path: Path, players, reviewed, archived=()):
 
     def remember_player(player):
         key = player.source, player.identifier
+        if player.played_on:
+            first_played[player.identifier] = min(first_played.get(player.identifier, player.played_on),
+                                                  player.played_on)
         previous = details.get(key, ("", ""))
         if not previous[0] and (player.source == "itf" or name_key(player.name, "ANY")):
             details[key] = (player.name, player.country)
@@ -333,7 +353,7 @@ def update_draw_registry(path: Path, players, reviewed, archived=()):
         PlayerIdentityIndex(rows)
         write_player_rows(path, rows)
     return {"checked": len(primary) + sum(not item["id"] for item in missing_rows), "added": added, "linked": linked,
-            "missing_aliases": missing_rows, "unlinked": list(unlinked.values())}
+            "missing_aliases": missing_rows, "unlinked": list(unlinked.values()), "first_played": first_played}
 
 
 def compare_draw_id_detection(accepted_data, live_players, shadow, unlinked):
@@ -428,6 +448,25 @@ def _directory_matches(name, country, rows):
     return matches
 
 
+def first_itf_results(data, observed):
+    """Include dated singles results from the accepted match history, including both sides."""
+    first = dict(observed)
+    if (data / "itf_matches_arg.csv").is_file():
+        for row in accepted_itf_matches(data):
+            if (row["matchType"] != "ITF" or row["draw"] not in {"M", "Q"} or
+                    not re.search(r"[1-9]", row["result"] or "") or
+                    normalized_name(row.get("resultStatusDesc")) in {"bye", "walkover"}):
+                continue
+            try:
+                played = date.fromisoformat(row["date"]).isoformat()
+            except (TypeError, ValueError):
+                continue
+            for field in ("winnerId", "loserId"):
+                if pid := player_id("itf", row.get(field)):
+                    first[pid] = min(first.get(pid, played), played)
+    return first
+
+
 def review_wta_directory(data, client, aliases, previous, today):
     """Search unpaired ITF identities for review only. Never feed directory hits into auto-linking."""
     index = PlayerIdentityIndex(load_player_rows(data / REGISTRY))
@@ -442,11 +481,33 @@ def review_wta_directory(data, client, aliases, previous, today):
             continue
         players[pid] = (name, country_key(record.country))
 
-    cache = {pid: entry for pid, entry in previous.items()
-             if pid in players and (entry["name"], entry["country"]) == players[pid]}
+    first = first_itf_results(data, aliases.pop("first_played", {}))
+    cache = {}
+    eligible = {}
+    for pid, (name, country) in players.items():
+        old = previous.get(pid, {})
+        if (old.get("name"), old.get("country")) == (name, country):
+            cache[pid] = old.copy()
+        # A draw may expire while the player is still waiting for the first search.
+        dates = [value for value in (first.get(pid), old.get("firstPlayed")) if value]
+        if not dates:
+            continue
+        try:
+            played = date.fromisoformat(min(dates))
+        except ValueError:
+            continue
+        if played > today:
+            continue
+        entry = cache.setdefault(pid, {"name": name, "country": country, "matches": {}})
+        entry["firstPlayed"] = played.isoformat()
+        start = played + WTA_DIRECTORY_WAIT
+        if start <= today:
+            eligible[pid] = start.isoformat()
+
     cutoff = (today - WTA_DIRECTORY_RECHECK).isoformat()
-    due = [pid for pid in players if pid not in cache or cache[pid]["checked"] <= cutoff]
-    due.sort(key=lambda pid: (pid not in active, cache.get(pid, {}).get("checked", ""), pid))
+    due = [pid for pid, since in eligible.items()
+           if cache[pid].get("checked", "") < since or cache[pid]["checked"] <= cutoff]
+    due.sort(key=lambda pid: (pid not in active, cache[pid].get("checked", ""), pid))
     pages = {}
     requests_made = 0
     for pid in due:
@@ -474,11 +535,24 @@ def review_wta_directory(data, client, aliases, previous, today):
         except (ValueError, CollectorError) as error:
             aliases["unavailable"].append(f"WTA directory: {error}")
             break
-        cache[pid] = {"checked": today.isoformat(), "name": name, "country": country, "matches": matches}
+        cache[pid].update(checked=today.isoformat(), matches=matches)
 
-    for pid, entry in cache.items():
+    for pid, row in active.items():
+        if pid not in players:
+            continue
+        row.pop("search_pending", None)
+        played = cache.get(pid, {}).get("firstPlayed")
+        if not played:
+            row["search_pending"] = "Waiting for a played singles match"
+        elif pid not in eligible:
+            row["search_pending"] = f"Eligible from {date.fromisoformat(played) + WTA_DIRECTORY_WAIT}"
+        elif cache[pid].get("checked", "") < eligible[pid]:
+            row["search_pending"] = "WTA search pending"
+
+    for pid, since in eligible.items():
+        entry = cache[pid]
         matches = entry["matches"]
-        if not matches:
+        if not matches or entry.get("checked", "") < since:
             continue
         if pid not in active:
             active[pid] = {"id": pid, "source": "itf", "name": entry["name"], "country": entry["country"],
@@ -490,7 +564,12 @@ def review_wta_directory(data, client, aliases, previous, today):
         new = sorted(matches.keys() - previous.get(pid, {}).get("matches", {}).keys())
         if new:
             row["new_candidate_ids"] = new
-    aliases["directory"] = {"requests": requests_made, "checked": len(cache), "eligible": len(players)}
+    with_results = sum("firstPlayed" in entry for entry in cache.values())
+    aliases["directory"] = {
+        "requests": requests_made, "eligible": len(eligible),
+        "checked": sum(cache[pid].get("checked", "") >= since for pid, since in eligible.items()),
+        "waiting_for_match": len(players) - with_results, "waiting_for_14_days": with_results - len(eligible),
+    }
     return cache
 
 
