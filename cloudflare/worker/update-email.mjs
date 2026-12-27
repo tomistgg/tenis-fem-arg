@@ -1,7 +1,6 @@
 import calendarNames from "../calendar-names.json" with { type: "json" };
 import flags from "./order-of-play-flags.json" with { type: "json" };
 import { addDays, entryPlayerNames } from "./entry-utils.mjs";
-import { drawPlayers, unregisteredDrawIds } from "./draw-identities.mjs";
 import { payloadBytes, storageCharge, wtargStorage } from "./wtarg-storage.mjs";
 
 const ALERT_DAY = 86400000;
@@ -184,41 +183,6 @@ export const drawLabels = { MDS: "Main draw", QS: "Qualifying draw", MDD: "Doubl
 
 export function drawAlert(key, name, startDate, type) {
     return { action: "draw", key, type, text: `${name} (${startDate}) — ${drawLabels[type]} published` };
-}
-
-export async function drawPlayerAlerts(env, source, scope, document, tournament) {
-    if (!fromEnv(env)) return [];
-    const db = env.ENTRY_LISTS_DB;
-    const draws = drawPlayers(source, scope, document);
-    const players = new Map();
-    for (const { type, players: roster } of draws) {
-        for (const player of roster) {
-            if (/^(bye|lucky loser|qualifier|qualifying|to be determined|tbd|unknown)$/i.test(player.name)) continue;
-            // This ITF ID is excluded from the reviewed registry in canonical_data.py.
-            if (source === "itf" && player.id === "800886413") continue;
-            if (!players.has(player.id)) players.set(player.id, { ...player, type });
-        }
-    }
-    try {
-        const ids = await unregisteredDrawIds(db, source, draws);
-        const fresh = ids.filter(id => players.has(id));
-        if (!fresh.length) return [];
-        // A qualifying player can appear in the main draw before the registry catches up.
-        const { results } = await db.prepare(`SELECT json_extract(e.value,'$.id') AS id
-            FROM wta_snapshots s, json_each(s.payload_json,'$.events') e
-            WHERE s.kind IN (?,?) AND s.scope GLOB ? AND json_extract(e.value,'$.action')='draw-player-id'`)
-            .bind(PENDING, SENT, source + "-*-draw-*").all();
-        const reported = new Set(results.map(row => row.id));
-        return fresh.filter(id => !reported.has(id)).map(id => {
-            const { name, country, type } = players.get(id);
-            const label = [name || "Name missing", country, source.toUpperCase() + " " + id].filter(Boolean).join(" · ");
-            return { action: "draw-player-id", source, id, type, text: `New player ID in ${tournament} (${type}). ${label}.` };
-        });
-    } catch {
-        // A registry lookup failure leaves the collector's normal review available.
-        console.warn("The draw player ID alert could not check the accepted registry.");
-        return [];
-    }
 }
 
 // Match the collector's check for a completed match with no complete set.

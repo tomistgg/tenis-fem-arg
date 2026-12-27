@@ -172,10 +172,7 @@ test("public draws include tournaments with no ARG singles players and rankings 
     }
     assert.deepEqual((await indexRows()).results, original);
     const alerts = (await recentSourceAlerts(db)).events;
-    assert.deepEqual(alerts.filter(row => row.action !== "draw-player-id").map(row => row.action),
-        ["draw", "match", "draw", "match"]);
-    const ids = alerts.filter(row => row.action === "draw-player-id");
-    assert.deepEqual(ids.map(row => [row.source, row.id]), [["itf", "800001"]]);
+    assert.deepEqual(alerts.map(row => row.action), ["draw", "match", "draw", "match"]);
     assert.deepEqual(alerts.filter(row => row.action === "match").map(row => row.key),
         ["itf|100:2026:900", "itf|100:2026:901"]);
     const schedule = await worker.fetch(new Request("https://relay.example/wtarg/v1/itf-schedule",

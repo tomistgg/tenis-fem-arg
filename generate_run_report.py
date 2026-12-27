@@ -1171,15 +1171,15 @@ def points_alert_lines(report):
 
 
 def new_draw_player_lines(players, review_url):
+    players = [player for player in players or () if player.get("candidate_ids")]
     if not players:
         return []
-    lines = ["## New players to review", ""]
+    lines = ["## Possible player ID matches", ""]
     for player in players:
         lines.append(f"- {player['name'] or 'Name missing'} · {player['country'] or 'Country missing'} · "
                      f"{player['source'].upper()} {player['id']} · {player['draw']}")
-        if candidates := player.get("candidate_ids"):
-            provider = "WTA" if player["source"] == "itf" else "ITF"
-            lines.append(f"  Possible {provider} IDs {', '.join(candidates)}")
+        provider = "WTA" if player["source"] == "itf" else "ITF"
+        lines.append(f"  Possible {provider} IDs {', '.join(player['candidate_ids'])}")
     if review_url:
         lines.extend(["", f"Open [this run’s artifacts]({review_url}) and download the collector report. "
                       "Open `draw-player-review.html` to review the players."])
@@ -1188,15 +1188,6 @@ def new_draw_player_lines(players, review_url):
 
 def identity_alert_lines(report):
     lines = new_draw_player_lines(report.get("new_draw_players"), report.get("draw_review_url"))
-    if report.get("player_identity_links"):
-        lines.append("## Player Identities Linked Automatically")
-        for item in report["player_identity_links"]:
-            source_ids = ", ".join(item.get("source_ids") or [])
-            new_ids = ", ".join(item.get("new_source_ids") or [])
-            new_note = f" (newly linked {new_ids})" if new_ids else ""
-            lines.append(f"- {item.get('name', '')}: {source_ids}{new_note}")
-        lines.append("")
-
     if report.get("player_identity_review_candidates"):
         lines.append("## Player Identity Candidates for Manual Review")
         for item in report["player_identity_review_candidates"]:
@@ -1259,7 +1250,7 @@ def render_email_markdown(report, *, update_result=None):
 
     run_status = report.get("run_status") or {}
     status_name = effective_run_status(run_status)
-    new_draw_players = report.get("new_draw_players") or []
+    identity_lines = identity_alert_lines(report)
     # Keep the snapshot report intact when a Grand Slam list first appears in the cache.
     grand_slam = re.compile(r"/tournaments/(?:901|903|904|905)/")
     new_entry_lists = [
@@ -1289,7 +1280,7 @@ def render_email_markdown(report, *, update_result=None):
             bool(report.get("itf_seed_missing_rankings")),
             bool(wtn_lines),
             bool(report.get("added_matches")),
-            bool(report.get("match_identity_issues")),
+            bool(identity_lines),
             bool(report.get("new_draws")),
             bool(report.get("added_calendar_tournaments")),
             bool(report.get("changed_calendar_tournaments")),
@@ -1304,9 +1295,6 @@ def render_email_markdown(report, *, update_result=None):
             bool(report.get("points_audits")),
             bool(report.get("points_commitment_notices")),
             bool(report.get("points_warnings")),
-            bool(report.get("player_identity_links")),
-            bool(report.get("player_identity_review_candidates")),
-            bool(new_draw_players),
             status_name in {"failed", "partial", "degraded"},
         ]
     )
@@ -1314,10 +1302,10 @@ def render_email_markdown(report, *, update_result=None):
         lines.append("None detected.")
         return "\n".join(lines).rstrip() + "\n"
 
-    next_step = "Review the new players listed below." if status_name == "success" and new_draw_players else None
+    next_step = "Review the player identities listed below." if status_name == "success" and identity_lines else None
     _append_execution_summary(lines, run_status, include_wtn_alerts=False, include_update_result=update_result is None,
                               next_step=next_step)
-    lines.extend(identity_alert_lines(report))
+    lines.extend(identity_lines)
 
     if draw_update_warning:
         lines.append("## Tournament draws that may be out of date")

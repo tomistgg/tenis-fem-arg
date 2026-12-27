@@ -2,7 +2,7 @@ import { payloadBytes, requireWtargStorage, storageCharge, wtargStorage } from "
 import { itfDrawRoster } from "./itf-draw-roster.mjs";
 import { attemptHour, attemptStatements, auditItfFetch, itfBlockReason, ITF_ATTEMPTS, ITF_LOG_RETENTION } from "./itf-request-audit.mjs";
 import { changedHistory, itfHistoryEvents } from "./wtarg-live-history.mjs";
-import { drawAlert, drawPlayerAlerts, drawScoreAlerts, itfDrawFailureEmail, matchAlerts, sourceEmail } from "./update-email.mjs";
+import { drawAlert, drawScoreAlerts, itfDrawFailureEmail, matchAlerts, sourceEmail } from "./update-email.mjs";
 
 const KIND = "wtarg:itf_drawsheet";
 const FAILED = "wtarg:itf_drawsheet_failed";
@@ -444,7 +444,6 @@ async function collectDrawsheet(db, env, queue, fetcher, now, attempts) {
             const alerts = [];
             if (!unchanged && job.event?.key) {
                 alerts.push(...await itfScoreAlerts(db, job, result.data));
-                alerts.push(...await drawPlayerAlerts(env, "itf", key, result.data, job.event.name));
             }
             if (index?.alert) {
                 const seen = await db.prepare("SELECT 1 FROM wta_snapshots WHERE kind=? AND scope=? " +

@@ -182,10 +182,10 @@ the release commit. The Worker queues the combined email in the publication tran
 audits and notices without a matching ranking week get their own Points Breakdown email.
 
 The collector checks new draw IDs against the accepted registry, reviewed links and saved singles
-results. The Worker queues a private `WTARG player identities` email with the accepted release.
-It includes new players, linked IDs, candidates for review, missing aliases and match identity
-issues. A completed draw check can also report missing aliases when the release stays current.
-The email links to the run artifacts for `draw-player-review.html`, which keeps the full review list.
+results. The Worker queues a private `WTARG player identities` email for possible matches, missing
+aliases, incomplete alias checks and match identity issues. A completed draw check can report
+missing aliases even when the release stays current. Automatic additions and links are recorded
+in the collector report. The run artifact `draw-player-review.html` lists all unlinked players.
 
 The regular collector imports the saved snapshots. It checks pending and sent alerts through the
 private `GET /wtarg/internal/v1/update-email` endpoint before writing the report. It omits matching

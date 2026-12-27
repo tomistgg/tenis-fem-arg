@@ -1,5 +1,5 @@
 import { acceptedWtargManifest, validWtargManifest, validateWtargResourceBackings } from "./wtarg-store.mjs";
-import { applyDelta, rollbackDelta, deltaJournal, deltaSummary, confirmedPlayerLinks } from "./wtarg-delta.mjs";
+import { applyDelta, rollbackDelta, deltaJournal, deltaSummary } from "./wtarg-delta.mjs";
 import { payloadBytes, storageCharge, wtargStorage, requireWtargStorage } from "./wtarg-storage.mjs";
 import { itfDrawSourceEnabled, readItfDrawSource } from "./itf-draw-source.mjs";
 import { readCollectedItfProfiles } from "./itf-profile-source.mjs";
@@ -348,7 +348,6 @@ async function claim(db, env, body, now) {
         staticHistorySupported: true,
         pointsEmailSupported: true,
         identityEmailSupported: true,
-        identityLinksSupported: true,
         wtnEmailSupported: true,
         entryDuplicateEmailSupported: true,
         itfEntrySummariesSupported: true,
@@ -743,7 +742,7 @@ async function heartbeat(db, body, now) {
     return { leaseUntil: renewed.lease_until };
 }
 
-async function publicationEmails(env, body, now, state, available, links = []) {
+async function publicationEmails(env, body, now, state, available) {
     const db = env.ENTRY_LISTS_DB;
     const bindings = fenceValues(body, now);
     const statements = [], receipt = {};
@@ -754,13 +753,13 @@ async function publicationEmails(env, body, now, state, available, links = []) {
             (report.cutoff !== null && !day(report.cutoff))) fail("Invalid Points Breakdown email.");
         emails.push(["pointsQueued", await pointsEmail(env, body.jobId, report, now, fence, bindings)]);
     }
-    if (body.identityEmail !== undefined || links.length) {
-        const review = body.identityEmail ?? "";
-        if (body.identityEmail !== undefined && (typeof review !== "string" || !review.trim())) {
+    if (body.identityEmail !== undefined) {
+        const review = body.identityEmail;
+        if (typeof review !== "string" || !review.trim()) {
             fail("Invalid player identity email.");
         }
         emails.push(["identityQueued", sourceEmail(env, `identities-${body.jobId}`, "WTARG player identities",
-            links, now, fence, bindings, review.trim())]);
+            [], now, fence, bindings, review.trim())]);
     }
     if (body.wtnEmail !== undefined) {
         if (typeof body.wtnEmail !== "string" || !body.wtnEmail.trim()) fail("Invalid singles WTN email.");
@@ -875,10 +874,7 @@ async function commit(db, env, body, now) {
     if (sourceExisting && sourceExisting.payload_json !== json(staged.sourceManifest)) fail("An accepted source checkpoint cannot be replaced.", 409);
     const capacity = await requireWtargStorage(db, env, storageCharge(payloadBytes(manifest) + payloadBytes(staged.sourceManifest), 10));
     await reserveWrites(db, body, 12, env, now, { websiteOnly: state.websiteOnly });
-    // Older collectors include confirmed links in their identity email.
-    const links = journal.batches && (body.identityEmail === undefined || body.identityReviewOnly === true)
-        ? await confirmedPlayerLinks(db, body.jobId) : [];
-    const emails = await publicationEmails(env, body, now, state, capacity.limitBytes - capacity.projectedBytes, links);
+    const emails = await publicationEmails(env, body, now, state, capacity.limitBytes - capacity.projectedBytes);
     const current = { schemaVersion: 1, releaseId: manifest.releaseId };
     const next = { ...state, phase: outcome === "degraded" ? "partial" : "complete", finishedAt: now,
         progress: outcome === "degraded" ? "Saved data was updated with warnings; some sources may be older." : "Saved data was updated.",

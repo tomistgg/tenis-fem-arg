@@ -488,10 +488,9 @@ test("verified release publication atomically changes source and public pointers
     assert.equal((await f.call("part", { ...lease, resource: "bootstrap", index: 0, text: "corrupt" })).status, 409);
 });
 
-test("the accepted release reports a newly linked WTA and ITF pair once alongside the review", async t => {
+test("the accepted release emails only the manual review when a WTA and ITF pair is linked", async t => {
     const f = await setup(t), lease = await f.claim();
     Object.assign(f.env, mailBindings);
-    assert.equal(lease.identityLinksSupported, true);
     const player = playerOperation("Ana Dos");
     const id = (source, source_id, player_key) => {
         const key = { source, source_id };
@@ -499,7 +498,6 @@ test("the accepted release reports a newly linked WTA and ITF pair once alongsid
             source_name: player_key, profile_json: "{}", updated_at: null } };
     };
     const known = playerOperation("Bea Uno");
-    const wta = id("wta", "1", player.key.player_key);
     const itf = id("itf", "800001", player.key.player_key);
     await f.db.prepare("INSERT INTO wtarg_players(player_key,display_name,name_key,updated_at) VALUES (?,?,?,?)")
         .bind(player.key.player_key, player.after.display_name, player.after.name_key, player.after.updated_at).run();
@@ -510,7 +508,7 @@ test("the accepted release reports a newly linked WTA and ITF pair once alongsid
     const delta = await f.call("delta", { ...lease, batchId: 0, operations });
     assert.equal(delta.status, 200, json(delta.data));
     await f.stage(lease, [delta.data.operationsHash]);
-    const commit = { ...lease, identityEmail: "Review a possible match for Bea Uno.", identityReviewOnly: true };
+    const commit = { ...lease, identityEmail: "Review a possible match for Bea Uno." };
     const emails = () => f.db.prepare("SELECT payload_json FROM wta_snapshots WHERE kind='wtarg:update_email_pending'").all();
     assert.equal((await f.call("commit", commit)).status, 409);
     assert.deepEqual((await emails()).results, []);
@@ -520,10 +518,8 @@ test("the accepted release reports a newly linked WTA and ITF pair once alongsid
     const { results } = await emails();
     assert.equal(results.length, 1);
     const email = JSON.parse(results[0].payload_json);
-    assert.deepEqual(email.events.map(event => [event.action, event.wta, event.itf]),
-        [["player-link", wta.key.source_id, itf.key.source_id]]);
-    assert.match(email.body, /Ana Dos: WTA 1, ITF 800001/);
-    assert.match(email.body, /Review a possible match for Bea Uno/);
+    assert.deepEqual(email.events, []);
+    assert.equal(email.body, "Review a possible match for Bea Uno.\n");
 });
 
 test("the verified release queues one email with the matching ranking and points audit", async t => {
@@ -537,7 +533,7 @@ test("the verified release queues one email with the matching ranking and points
     await pending.statement.run();
     const commit = { ...lease, pointsEmail: { cutoff: week, body: "Points Breakdown\nOne discrepancy." },
         wtnEmail: "WTN updates deferred for 2 singles players.",
-        identityEmail: "New player to review\nAna Dos, ITF 800123",
+        identityEmail: "Review a possible match for Ana Dos, ITF 800123",
         entryDuplicateEmail: "Duplicate players removed from W35 Santiago. Agostina Landa (QUAL / ALT)." };
     await f.stage(lease);
     assert.equal((await f.call("commit", commit)).status, 409);
@@ -564,7 +560,7 @@ test("the verified release queues one email with the matching ranking and points
     assert.equal(await deliver(now), true);
     assert.equal(await deliver(now + 7200000), undefined);
     assert.deepEqual(messages, ["Duplicate players removed from W35 Santiago. Agostina Landa (QUAL / ALT).\n",
-        "New player to review\nAna Dos, ITF 800123\n",
+        "Review a possible match for Ana Dos, ITF 800123\n",
         "WTA rankings changed.\n\nPoints Breakdown\nOne discrepancy.\n",
         "WTN updates deferred for 2 singles players.\n"]);
     assert.deepEqual((await f.call("update-email")).data.events, [ranking]);

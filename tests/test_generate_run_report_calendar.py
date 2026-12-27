@@ -311,7 +311,7 @@ def _player_row(player_key, display_name, *, country="", dob="", wta_id="", itf_
     }
 
 
-def test_email_reports_player_identity_link(tmp_path):
+def test_automatic_identity_link_is_recorded_without_an_email_alert(tmp_path):
     before_dir = tmp_path / "before"
     after_dir = tmp_path / "after"
     before_dir.mkdir()
@@ -341,8 +341,7 @@ def test_email_reports_player_identity_link(tmp_path):
 
     assert report["player_identity_links"][0]["source_ids"] == ["ITF 800000001", "WTA 123"]
     markdown = render_email_markdown(report)
-    assert "## Player Identities Linked Automatically" in markdown
-    assert "Same Name: ITF 800000001, WTA 123" in markdown
+    assert markdown.rstrip().endswith("None detected.")
 
 
 def test_email_reports_similar_player_identity_for_review(tmp_path):

@@ -831,15 +831,13 @@ def test_runner_publishes_only_after_bounded_deltas_checkpoint_and_parts(
                     assert body["pointsEmail"]["cutoff"] == "2026-11-09"
                     assert "Missing singles results." in body["pointsEmail"]["body"]
                     assert "Pending verification." in body["pointsEmail"]["body"]
-                elif changes_aliases:
-                    assert "added 1 aliases" in body["identityEmail"]
                 elif scheduled_job == "history":
                     assert body["entryDuplicateEmail"] == "Duplicate players removed from W35 Santiago."
                 else:
                     assert body == {"outcome": outcome}
                 self.current = self.staged["manifest"]
                 self.committed = True
-                return {"pointsQueued": retrying_points and outcome == "success", "identityQueued": changes_aliases,
+                return {"pointsQueued": retrying_points and outcome == "success",
                         "entryDuplicatesQueued": scheduled_job == "history" and outcome == "success"}
             return {}
 
@@ -910,7 +908,7 @@ def test_runner_publishes_only_after_bounded_deltas_checkpoint_and_parts(
         assert result["notification_needed"] == (outcome != "success")
         assert ("Missing singles results." in runner.EMAIL.read_text(encoding="utf-8")) == (outcome != "success")
     if changes_aliases:
-        assert result["identity_email_queued"]
+        assert not result.get("identity_email_queued")
         assert "## Draw player aliases" not in runner.EMAIL.read_text(encoding="utf-8")
     assert paths.index("/part") < paths.index("/commit") < len(paths) - 1 and paths[-1] == "/gc"
     assert "/finish" not in paths
@@ -1452,7 +1450,7 @@ def test_bjkc_only_update_checks_the_worker_receipt_by_tournament_season_and_mat
     assert report["added_matches"][filename]["count"] == 1
 
 
-def test_new_draw_player_triggers_email_once_and_stays_in_review(tmp_path, monkeypatch):
+def test_only_draw_players_with_possible_matches_trigger_an_email(tmp_path, monkeypatch):
     email = tmp_path / "email.md"
     before = tmp_path / "before"
     before.mkdir()
@@ -1477,7 +1475,7 @@ def test_new_draw_player_triggers_email_once_and_stays_in_review(tmp_path, monke
     runner.write_private_report(summary)
     body = email.read_text(encoding="utf-8")
     assert summary["notification_needed"] is True
-    assert "## New players to review" in body
+    assert "## Possible player ID matches" in body
     assert "Ana <Green> · ARG · ITF 800000002 · W35 Pune MDS" in body
     assert "Amy Hill" not in body
     assert "https://github.com/owner/repo/actions/runs/7654#artifacts" in body
@@ -1498,30 +1496,23 @@ def test_new_draw_player_triggers_email_once_and_stays_in_review(tmp_path, monke
     assert email.with_name("draw-player-review.html").read_text(encoding="utf-8") == review
     summary.pop("identity_email_queued")
 
-    client = Mock()
-    client.call.return_value = {"events": [{"action": "draw-player-id", "source": "itf", "id": new["id"]}]}
     new.pop("candidate_ids")
-    summary["draw_aliases"]["added"] = 0
-    (tmp_path / "data" / registry.name).write_text(registry.read_text(encoding="utf-8"), encoding="utf-8")
-    monkeypatch.setattr(runner, "fingerprints", lambda directory: [{"name": registry.name, "sha256": "same"}])
-    request = {}
-    prepared = runner.prepare_publication_emails(summary, client, request, {"identityEmailSupported": True})
-    assert "identityEmail" not in request
-    runner.write_private_report(summary, client, prepared)
-    assert not summary["notification_needed"]
-    assert "## New players to review" not in email.read_text(encoding="utf-8")
-    assert "800000002" in email.with_name("draw-player-review.html").read_text(encoding="utf-8")
-    client.call.return_value = {"events": [{"action": "draw-player-id", "source": "wta", "id": new["id"]}]}
-    runner.write_private_report(summary, client)
-    assert summary["notification_needed"]
-    assert "## New players to review" in email.read_text(encoding="utf-8")
-
     new_row = {"player_key": "itf:800000002", "display_name": "Ana Green", "itf_id": new["id"]}
+    (tmp_path / "data" / registry.name).write_text(json.dumps([old_row, new_row]), encoding="utf-8")
+    monkeypatch.setattr(runner, "fingerprints", lambda directory: [{"name": registry.name, "sha256": directory.name}])
+    request = {}
+    prepared = runner.prepare_publication_emails(summary, None, request, {"identityEmailSupported": True})
+    assert "identityEmail" not in request
+    runner.write_private_report(summary, prepared=prepared)
+    assert not summary["notification_needed"]
+    assert email.read_text(encoding="utf-8").rstrip().endswith("None detected.")
+    assert "800000002" in email.with_name("draw-player-review.html").read_text(encoding="utf-8")
+
     registry.write_text(json.dumps([old_row, new_row]), encoding="utf-8")
     summary["notification_needed"] = False
     runner.write_private_report(summary)
     assert summary["notification_needed"] is False
-    assert "## New players to review" not in email.read_text(encoding="utf-8")
+    assert "## Possible player ID matches" not in email.read_text(encoding="utf-8")
     assert "800000002" in email.with_name("draw-player-review.html").read_text(encoding="utf-8")
 
 
@@ -1549,19 +1540,12 @@ def test_identity_email_keeps_match_issues_and_leaves_other_results_in_collector
     request = {}
     prepared = runner.prepare_publication_emails(summary, client, request, {"identityEmailSupported": True})
     body = request["identityEmail"]
-    assert "ITF 800001, WTA 1" in body
+    assert "Ana Dos [ITF 800001, WTA 1] and Ana Dos [ITF 800002]" in body
+    assert "Player Identities Linked Automatically" not in body
     assert "Player Identity Candidates for Manual Review" in body
     assert "has no verified WTA crosswalk" in body
     assert "missing from the canonical player table" in body
     assert "def. Bea Uno" not in body
-    review = {}
-    runner.prepare_publication_emails(summary, client, review, {"identityEmailSupported": True,
-                                                                "identityLinksSupported": True})
-    assert review["identityReviewOnly"] is True
-    assert "Player Identities Linked Automatically" not in review["identityEmail"]
-    assert "Ana Dos [ITF 800001, WTA 1] and Ana Dos [ITF 800002]" in review["identityEmail"]
-    assert "Player Identity Candidates for Manual Review" in review["identityEmail"]
-    assert "has no verified WTA crosswalk" in review["identityEmail"]
     summary["identity_email_queued"] = True
     runner.write_private_report(summary, client, prepared)
     report = runner.EMAIL.read_text(encoding="utf-8")
