@@ -1081,10 +1081,12 @@ def collect(*, client: CollectorClient | None = None, pipeline=run_pipeline, ass
             if claim.get("wtaDirectorySupported") is True:
                 heartbeat.update("Checking unlinked ITF players in the WTA directory")
                 directory = review_wta_directory(
-                    work / "data", client, summary["draw_aliases"], claim["wtaDirectoryCache"], utc_now().date(),
+                    work / "data", client, summary["draw_aliases"], claim["wtaDirectoryCache"], run_madrid_date(state),
                 )
                 if directory == claim["wtaDirectoryCache"]:
                     directory = None
+            else:
+                summary["draw_aliases"].pop("first_played", None)
             if summary["draw_aliases"]["added"] or summary["draw_aliases"]["linked"]:
                 release_site = work / "site-with-aliases"
                 render_saved_website(work, client, heartbeat, site=release_site)

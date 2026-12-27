@@ -761,8 +761,14 @@ async function heartbeat(db, body, now) {
 
 function validDirectory(cache, now) {
     const name = value => typeof value === "string" && value.trim() && value.length <= 160;
+    const today = new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Madrid",
+        year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date(now));
+    const past = value => day(value) && value <= today;
     return object(cache) && payloadBytes(cache) <= 500000 && Object.entries(cache).every(([id, entry]) =>
-        /^800\d{1,12}$/.test(id) && object(entry) && day(entry.checked) && entry.checked <= iso(now).slice(0, 10) &&
+        /^800\d{1,12}$/.test(id) && object(entry) &&
+        (entry.firstPlayed === undefined || past(entry.firstPlayed)) &&
+        (entry.checked === undefined ? past(entry.firstPlayed) && object(entry.matches) && !Object.keys(entry.matches).length
+            : past(entry.checked)) &&
         name(entry.name) && typeof entry.country === "string" && /^(?:[A-Z]{3})?$/.test(entry.country) &&
         object(entry.matches) && Object.entries(entry.matches).every(([wta, fullName]) =>
             /^[1-9]\d{0,14}$/.test(wta) && name(fullName)));

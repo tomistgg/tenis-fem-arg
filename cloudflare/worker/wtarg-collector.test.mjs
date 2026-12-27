@@ -61,6 +61,25 @@ test("the private draw identity feed pages ITF sheets and returns both WTA doubl
     assert.deepEqual(wta.data.unregisteredIds, ["123457"]);
 });
 
+test("the private ITF draw feed dates only played singles results for both participants", async t => {
+    const f = await setup(t);
+    const result = (id, status, playStatusCode = "PC") => ({
+        resultStatusCode: status, playStatusCode,
+        teams: [id, id + 1].map((playerId, side) => ({
+            players: [{ playerId }], scores: [{ score: side ? 3 : 6 }], isWinner: side === 0,
+        })),
+    });
+    const matches = [result(800100001), result(800100003, "WO"), result(800100005, "BYE"),
+        result(800100007, null, "TP"), { ...result(800100009), MatchTypeCode: "D" },
+        result(800100011, "RET")];
+    await f.db.prepare("INSERT INTO wta_snapshots(kind,scope,payload_json,fetched_at,expires_at) VALUES(?,?,?,?,?)")
+        .bind("wtarg:itf_drawsheet", "100_Q_0", json({ koGroups: [{ rounds: [{ matches }] }] }),
+            new Date(now).toISOString(), now + 60000).run();
+    const { data } = await f.call("draw-identities/itf");
+    assert.deepEqual(data.draws[0].playedIds, ["800100001", "800100002", "800100011", "800100012"]);
+    assert.equal(data.draws[0].resultsSavedAt, new Date(now).toISOString());
+});
+
 test("the default daily reserve can cover insertion and retirement of one measured ranking week", () => {
     const weeklyPlayers = 1556;
     const operations = weeklyPlayers * 2;
@@ -607,8 +626,10 @@ test("directory results survive unchanged draws and require a successful review 
     await f.call("finish", { ...repeat, state: "failed", wtaDirectory: {} });
     const retry = await claim();
     assert.deepEqual(retry.wtaDirectoryCache, cache);
-    const empty = { ...cache, "800855977": { checked: "2026-11-14", name: "Prarthana Khedkar",
+    const empty = { ...cache, "800855977": { firstPlayed: "2026-11-14", name: "Prarthana Khedkar",
         country: "IND", matches: {} } };
+    const invalid = { ...empty, "800855977": { ...empty["800855977"], firstPlayed: "2026-11-15" } };
+    assert.equal((await f.call("finish", { ...retry, state: "unchanged", wtaDirectory: invalid })).status, 400);
     const noAlert = await f.call("finish", { ...retry, state: "unchanged", wtaDirectory: empty });
     assert.equal(noAlert.data.identityQueued, undefined);
     assert.deepEqual((await claim()).wtaDirectoryCache, empty);
