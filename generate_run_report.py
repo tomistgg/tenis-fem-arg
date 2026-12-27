@@ -94,6 +94,7 @@ _REVIEWED_DISTINCT_PAIRS = (
     ("ITF 800628907", "ITF 800513391"),  # Eunji Lee and Ji Eun Lee
     ("ITF 800662016", "ITF 800419757"),  # Matilde Magrini and Matilde Mariani
     ("ITF 800712179", "ITF 800519877"),  # Maria Carol and Maria Charl
+    ("ITF 800653267", "ITF 800210584"),  # Mina Markovic and Mia Marovic
     ("WTA 321742", "WTA 313228"),  # Ying Zhang and Ling Zhang
 )
 

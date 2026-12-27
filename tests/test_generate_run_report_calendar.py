@@ -390,6 +390,8 @@ def test_identity_review_omits_manual_decisions_but_keeps_other_candidates():
         _player_row("wta:327049", "Matilde Mariani", wta_id="327049", itf_id="800419757"),
         _player_row("itf:800712179", "Maria Carol", itf_id="800712179"),
         _player_row("wta:328441", "Maria Charl", wta_id="328441", itf_id="800519877"),
+        _player_row("itf:800653267", "Mina Markovic", country="SRB", itf_id="800653267"),
+        _player_row("wta:130685", "Mia Marovic", country="CRO", wta_id="130685", itf_id="800210584"),
         _player_row("wta:321742", "Ying Zhang", wta_id="321742", itf_id="800348577"),
         _player_row("wta:313228", "Ling Zhang", wta_id="313228"),
         _player_row("wta:300001", "Laura Vallverdu-Zaira", wta_id="300001"),
