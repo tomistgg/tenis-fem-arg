@@ -632,6 +632,27 @@ def test_provider_pacing_is_opt_in_and_covers_actual_sends_and_backoff(monkeypat
     assert feedback == ["wta"]
 
 
+def test_scheduled_run_catches_up_on_an_overdue_full_refresh_and_uses_draws_between_runs(monkeypatch):
+    clock = Mock()
+    monkeypatch.setattr(runner, "time", clock)
+    clock.time.return_value = datetime.fromisoformat("2026-12-26T23:39:17+00:00").timestamp()
+    next_full = int((clock.time() + 7200) * 1000)
+    client = Mock()
+    client.claim.side_effect = [
+        {"jobId": "full", "nextCollectionAt": next_full},
+        {"jobId": None, "nextCollectionAt": next_full},
+        {"jobId": "draws", "nextCollectionAt": next_full},
+    ]
+
+    lease, job = runner.claim_collection(client, "auto", website_only=False, retry_points_coverage=False)
+    assert (lease["jobId"], job) == ("full", "full")
+    clock.time.return_value += 1800
+    lease, job = runner.claim_collection(client, "auto", website_only=False, retry_points_coverage=False)
+    assert (lease["jobId"], job) == ("draws", "draws")
+    assert client.claim.call_args_list == [call(), call(), call(itf_only=True)]
+    clock.sleep.assert_not_called()
+
+
 @pytest.mark.parametrize("repair_keys,publication_failure,cleanup_fails,scheduled_job,identity_only", [
     (None, None, False, None, False), (None, "preflight", False, None, False), (None, None, True, None, False),
     (None, "ranking", False, None, False), (None, "planning", False, None, False), ([], None, False, None, False),
