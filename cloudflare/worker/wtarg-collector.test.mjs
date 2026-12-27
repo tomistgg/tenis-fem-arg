@@ -563,6 +563,34 @@ test("the verified release queues one email with the matching ranking and points
     assert.deepEqual((await f.call("update-email")).data.events, [ranking]);
 });
 
+test("directory results survive unchanged draws and require a successful review notification", async t => {
+    const f = await setup(t);
+    const cache = { "800565717": { checked: "2026-11-14", name: "Disha Behera", country: "IND",
+        matches: { "335401": "Disha Behera" } } };
+    const claim = async () => (await f.call("claim", { itfOnly: true })).data;
+    const lease = await claim();
+    assert.deepEqual(lease.wtaDirectoryCache, {});
+    const body = { ...lease, state: "unchanged", wtaDirectory: cache, identityEmail: "Review WTA 335401" };
+    assert.equal((await f.call("finish", { ...body, wtaDirectory: { bad: {} } })).status, 400);
+    assert.equal((await f.call("finish", body)).data.identityQueued, undefined);
+    const next = await claim();
+    assert.deepEqual(next.wtaDirectoryCache, {});
+    Object.assign(f.env, mailBindings);
+    const saved = await f.call("finish", { ...body, ...next });
+    assert.equal(saved.data.identityQueued, true);
+    const repeat = await claim();
+    assert.deepEqual(repeat.wtaDirectoryCache, cache);
+    assert.equal((await f.call("finish", { ...body, wtaDirectory: {} })).status, 409);
+    await f.call("finish", { ...repeat, state: "failed", wtaDirectory: {} });
+    const retry = await claim();
+    assert.deepEqual(retry.wtaDirectoryCache, cache);
+    const empty = { ...cache, "800855977": { checked: "2026-11-14", name: "Prarthana Khedkar",
+        country: "IND", matches: {} } };
+    const noAlert = await f.call("finish", { ...retry, state: "unchanged", wtaDirectory: empty });
+    assert.equal(noAlert.data.identityQueued, undefined);
+    assert.deepEqual((await claim()).wtaDirectoryCache, empty);
+});
+
 test("unchanged draw checks can report missing aliases but failed jobs cannot queue identity emails", async t => {
     const f = await setup(t);
     Object.assign(f.env, { WTARG_GMAIL_SENDER: "sender@example.test", WTARG_ALERT_RECIPIENT: "alerts@example.test",

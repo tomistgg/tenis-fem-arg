@@ -14,6 +14,7 @@ import { RANKING_SOURCE_FILES, rankingSourceBlob, validRankingAssetRef, validate
 
 const JOB = "wtarg:collector:global";
 const CONTROL = "wtarg:collector";
+const WTA_DIRECTORY = "wtarg:wta_directory";
 const NO_ADMIN = "NOT EXISTS (SELECT 1 FROM wta_snapshots WHERE kind='wtarg:admin_lock' AND scope='global')";
 const INTERVAL = 2 * 60 * 60 * 1000;
 const LEASE = 180000;
@@ -343,6 +344,7 @@ async function claim(db, env, body, now) {
         staticHistorySupported: true,
         pointsEmailSupported: true,
         identityEmailSupported: true,
+        ...(!body.websiteOnly && !repairing ? { wtaDirectoryCache: parsed(await snapshot(db, WTA_DIRECTORY)) || {} } : {}),
         wtnEmailSupported: true,
         entryDuplicateEmailSupported: true,
         itfEntrySummariesSupported: true,
@@ -737,6 +739,15 @@ async function heartbeat(db, body, now) {
     return { leaseUntil: renewed.lease_until };
 }
 
+function validDirectory(cache, now) {
+    const name = value => typeof value === "string" && value.trim() && value.length <= 160;
+    return object(cache) && payloadBytes(cache) <= 500000 && Object.entries(cache).every(([id, entry]) =>
+        /^800\d{1,12}$/.test(id) && object(entry) && day(entry.checked) && entry.checked <= iso(now).slice(0, 10) &&
+        name(entry.name) && typeof entry.country === "string" && /^(?:[A-Z]{3})?$/.test(entry.country) &&
+        object(entry.matches) && Object.entries(entry.matches).every(([wta, fullName]) =>
+            /^[1-9]\d{0,14}$/.test(wta) && name(fullName)));
+}
+
 async function publicationEmails(env, body, now, state, available) {
     const db = env.ENTRY_LISTS_DB;
     const bindings = fenceValues(body, now);
@@ -768,7 +779,14 @@ async function publicationEmails(env, body, now, state, available) {
         emails.push(["entryDuplicatesQueued", sourceEmail(env, `entry-duplicates-${body.jobId}`,
             "WTARG entry list update", [], now, fence, bindings, report.trim())]);
     }
+    if (body.wtaDirectory !== undefined) {
+        if (state.websiteOnly || !validDirectory(body.wtaDirectory, now)) fail("Invalid WTA directory review cache.");
+        // Save the search results in the same fenced batch as the review notification.
+        emails.push(["directorySaved", { bytes: payloadBytes(body.wtaDirectory),
+            statement: put(db, WTA_DIRECTORY, "global", body.wtaDirectory, body, now) }]);
+    }
     for (const [flag, email] of emails) {
+        if (flag === "directorySaved" && body.identityEmail && !receipt.identityQueued) continue;
         if (!email || storageCharge(email.bytes) > available) continue;
         try { await reserveWrites(db, body, 1, env, now, { websiteOnly: state.websiteOnly }); }
         catch (error) {
@@ -788,8 +806,9 @@ async function finish(db, env, body, now) {
         if ((await journalState(db, body.jobId)).remaining) fail("Unpublished changes require rollback.", 409);
         const next = { ...state, phase: "complete", progress: "Saved data is current." };
         const emails = body.identityEmail === undefined && body.entryDuplicateEmail === undefined &&
-            body.wtnEmail === undefined ? { statements: [], receipt: {} } :
+            body.wtnEmail === undefined && body.wtaDirectory === undefined ? { statements: [], receipt: {} } :
             await publicationEmails(env, { jobId: body.jobId, leaseToken: body.leaseToken,
+                wtaDirectory: body.wtaDirectory,
                 identityEmail: body.identityEmail, entryDuplicateEmail: body.entryDuplicateEmail, wtnEmail: body.wtnEmail },
                 now, state, (await wtargStorage(db, env)).availableBytes);
         const close = db.prepare("UPDATE wtarg_jobs SET status='complete',payload_json=?,error=NULL," +

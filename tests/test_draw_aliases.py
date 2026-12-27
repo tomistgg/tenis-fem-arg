@@ -1,14 +1,19 @@
 import json
 import sqlite3
 from contextlib import closing
+from datetime import date, timedelta
+from unittest.mock import Mock
 
 from canonical_data import PlayerIdentityIndex, PlayerRecord, load_player_rows, write_player_rows
 from cloudflare.draw_aliases import (
+    REGISTRY,
     DrawPlayer,
     archive_players,
     compare_draw_id_detection,
     draw_tournament_names,
     live_draw_players,
+    new_unlinked_draw_players,
+    review_wta_directory,
     saved_draw_players,
     update_draw_registry,
 )
@@ -16,6 +21,83 @@ from cloudflare.draw_aliases import (
 
 def player(source, identifier, name, country="FRA"):
     return DrawPlayer(source, identifier, name, country, "Sample MDS")
+
+
+def test_directory_reviews_unlinked_players_without_changing_the_registry(tmp_path, monkeypatch):
+    path = tmp_path / REGISTRY
+    write_player_rows(path, [])
+    disha = player("itf", "800565717", "Disha Behera", "IND")
+    shinde = player("itf", "800656713", "Prisha Nikhil Shinde", "IND")
+    riddhi = player("itf", "800656861", "RIDDHI SHINDE", "IND")
+    linked = player("itf", "800100001", "Alice Green")
+    update_draw_registry(path, [disha, shinde, riddhi, linked, player("wta", "123458", "Alice Green")], [])
+    saved = path.read_bytes()
+    today = date(2026, 12, 27)
+    queries = []
+
+    def search(url, params, **kwargs):
+        queries.append((params["name"], params["page"]))
+        results = {
+            "shinde": [[(336987, "Prisha Nikhil Shinde", "IND"), (336988, "Riddhi Shinde", "IND")],
+                       [(123459, "Prisha Nikhil Shinde", "USA"), (123460, "Prisha Shinde", "IND")]],
+            "behera": [[(335401, "Disha Behera", "IND")]],
+        }[params["name"]]
+        content = [{"id": pid, "fullName": name, "countryCode": country}
+                   for pid, name, country in results[params["page"]]]
+        return Mock(status_code=200, json=lambda: {
+            "pageInfo": {"page": params["page"], "numPages": len(results)}, "content": content,
+        })
+
+    monkeypatch.setattr("cloudflare.draw_aliases.requests.get", search)
+    client = Mock()
+    aliases = update_draw_registry(path, [shinde, riddhi], [])
+    aliases["unavailable"] = []
+    cache = review_wta_directory(tmp_path, client, aliases, {}, today)
+    assert queries == [("shinde", 0), ("shinde", 1), ("behera", 0)]
+    assert client.pace.call_count == len(queries)
+    review = new_unlinked_draw_players(tmp_path, aliases["unlinked"])
+    assert {row["id"]: row["candidate_ids"] for row in review} == {
+        disha.identifier: ["335401"], shinde.identifier: ["336987"], riddhi.identifier: ["336988"],
+    }
+    assert path.read_bytes() == saved
+    assert aliases["linked"] == 0
+    repeat = update_draw_registry(path, [shinde, riddhi], [])
+    repeat["unavailable"] = []
+    assert review_wta_directory(tmp_path, client, repeat, cache, today) == cache
+    assert repeat["directory"]["requests"] == 0
+    assert not new_unlinked_draw_players(tmp_path, repeat["unlinked"])
+    assert len(repeat["unlinked"]) == 3
+
+
+def test_directory_retries_incomplete_searches_and_rechecks_empty_results(tmp_path, monkeypatch):
+    path = tmp_path / REGISTRY
+    write_player_rows(path, [])
+    players = [player("itf", "800662916", "Aakruti Narayan Sonkusare", "IND"),
+               player("itf", "800855977", "Prarthana Khedkar", "IND")]
+    today = date(2026, 12, 27)
+    client = Mock()
+    none = Mock(status_code=200, json=lambda: {"pageInfo": {"page": 0, "numPages": 0}, "content": []})
+    found = Mock(status_code=200, json=lambda: {
+        "pageInfo": {"page": 0, "numPages": 1},
+        "content": [{"id": 334366, "fullName": "Aakruti Sonkusa Narayan Sonkusare", "countryCode": "IND"}],
+    })
+    search = Mock(side_effect=[Mock(status_code=429), found, none, found, none])
+    monkeypatch.setattr("cloudflare.draw_aliases.requests.get", search)
+    aliases = update_draw_registry(path, players, [])
+    aliases["unavailable"] = []
+    assert review_wta_directory(tmp_path, client, aliases, {}, today) == {}
+    assert "429" in aliases["unavailable"][0]
+    client.call.assert_called_once_with("POST", "/pace", {"provider": "wta", "kind": "api", "backoffMs": 60000})
+    cache = review_wta_directory(tmp_path, client, aliases, {}, today)
+    assert cache["800662916"]["matches"] == {"334366": "Aakruti Sonkusa Narayan Sonkusare"}
+    assert cache["800855977"]["matches"] == {}
+    repeat = update_draw_registry(path, players, [])
+    repeat["unavailable"] = []
+    review_wta_directory(tmp_path, client, repeat, cache, today + timedelta(days=29))
+    assert repeat["directory"]["requests"] == 0
+    review_wta_directory(tmp_path, client, repeat, cache, today + timedelta(days=30))
+    assert repeat["directory"]["requests"] == 2
+    assert not new_unlinked_draw_players(tmp_path, repeat["unlinked"])
 
 
 def test_draws_add_aliases_and_link_both_providers_without_replacing_manual_display(tmp_path):
