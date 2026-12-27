@@ -791,11 +791,7 @@ test("the official WTA draw page supplies new qualifying and main brackets witho
     assert.deepEqual(menu.snapshot.tournaments[0].first_seen_at,
         { MDS: new Date(now).toISOString(), QS: new Date(now).toISOString() });
     const alerts = (await recentSourceAlerts(db)).events;
-    assert.deepEqual(alerts.filter(event => event.action === "draw").map(event => event.type), ["MDS", "QS"]);
-    const ids = alerts.filter(event => event.action === "draw-player-id");
-    assert.deepEqual(ids.map(event => [event.source, event.id, event.type]), [
-        ["wta", "2", "MDS"], ["wta", "3", "QS"], ["wta", "4", "QS"],
-    ]);
+    assert.deepEqual(alerts.map(event => [event.action, event.type]), [["draw", "MDS"], ["draw", "QS"]]);
     const result = await (await mf.dispatchFetch("https://relay.example/wtarg/v1/draw-results/wta/10/2026/QS")).json();
     assert.equal(result.snapshot.draw.matches[0].score, "64");
     assert.equal(result.snapshot.draw.matches[0].winner_pos, 2);
