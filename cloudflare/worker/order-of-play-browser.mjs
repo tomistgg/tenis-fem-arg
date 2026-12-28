@@ -1,16 +1,14 @@
+import { itfBrowserScript } from "./itf-request-audit.mjs";
+
 // Browser Run evaluates this source in a separate runtime from the bundled Worker.
 const BROWSER_SCHEDULE = String.raw`async ({ page }, { url, key, today, tomorrow }) => {
     const api = "/tennis/api/TournamentApi/GetOrderOfPlay";
-    const attempts = [], schedules = new Map();
+    const schedules = new Map();
     const onResponse = response => {
         const target = new URL(response.url());
-        if (target.origin !== "https://www.world.tennis" || ![api, api + "Days"].includes(target.pathname)) return;
-        const status = response.status();
-        const contentType = response.headers()["content-type"] || "";
-        const parameters = target.pathname === api ? { orderOfPlayDayId: target.searchParams.get("orderOfPlayDayId") }
-            : { tournamentKey: target.searchParams.get("tournamentKey") };
-        attempts.push({ path: target.pathname, parameters, status, contentType });
-        if (target.pathname === api) schedules.set(target.searchParams.get("orderOfPlayDayId"), response);
+        if (target.origin === "https://www.world.tennis" && target.pathname === api) {
+            schedules.set(target.searchParams.get("orderOfPlayDayId"), response);
+        }
     };
     page.on("response", onResponse);
     try {
@@ -22,9 +20,9 @@ const BROWSER_SCHEDULE = String.raw`async ({ page }, { url, key, today, tomorrow
             }, { timeout: 12000 }),
             page.goto(url, { waitUntil: "domcontentloaded", timeout: 12000 }),
         ]);
-        if (!responses[0].ok() || !responses[0].headers()["content-type"]?.includes("json")) return { attempts };
+        if (!responses[0].ok() || !responses[0].headers()["content-type"]?.includes("json")) return null;
         const list = await responses[0].json();
-        if (!Array.isArray(list)) return { attempts };
+        if (!Array.isArray(list)) return null;
         await page.locator('a[href*="/order-of-play/print/"]').first()
             .waitFor({ state: "attached", timeout: 3500 }).catch(() => {});
         const days = [];
@@ -38,12 +36,10 @@ const BROWSER_SCHEDULE = String.raw`async ({ page }, { url, key, today, tomorrow
                     return response.ok && response.headers.get("content-type")?.includes("json")
                         ? response.json() : null;
                 }, api + "?orderOfPlayDayId=" + id);
-            if (!Array.isArray(courts)) return { attempts };
+            if (!Array.isArray(courts)) return null;
             days.push({ date, id, courts });
         }
-        return { attempts, days };
-    } catch {
-        return { attempts };
+        return { days };
     } finally {
         page.off("response", onResponse);
     }
@@ -58,7 +54,7 @@ export function itfScheduleBrowser(binding) {
             const remaining = deadline - now;
             if (remaining < 8000) throw new Error("ITF schedule browser time allowance reached.");
             const options = sessionId ? { sessionId, targetId } : { keepAlive: 30000 };
-            const code = `async (context) => (${BROWSER_SCHEDULE})(context, ${JSON.stringify(input)})`;
+            const code = itfBrowserScript(BROWSER_SCHEDULE, input);
             const response = await binding.script(code, { ...options, library: "playwright",
                 timeout: Math.min(18000, remaining) });
             sessionId ||= response.headers.get("cf-browser-session-id");

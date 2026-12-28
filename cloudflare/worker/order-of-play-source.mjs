@@ -1,6 +1,6 @@
 import { addDays } from "./entry-utils.mjs";
 import { ITF_EVENT_ID, ITF_LIVE_CALENDAR, itfDrawSourceEnabled, reserveItf } from "./itf-draw-source.mjs";
-import { attemptStatements } from "./itf-request-audit.mjs";
+import { appendItfBrowserAttempts, attemptStatements } from "./itf-request-audit.mjs";
 import { itfScheduleBrowser } from "./order-of-play-browser.mjs";
 import { readItfOrderOfPlay, readOrderOfPlay, saveItfOrderOfPlay, saveOrderOfPlay } from "./order-of-play-store.mjs";
 import { readWtaBrackets, wtaDrawSourceEnabled } from "./wta-draw-source.mjs";
@@ -49,16 +49,9 @@ function localWindow(now, timeZone) {
     return { day: `${parts.year}-${parts.month}-${parts.day}`, open: Number(parts.hour) >= 7 };
 }
 
-async function fromItf(browser, attempts, now, tournament, from, through) {
+async function fromItf(browser, attempts, tournament, from, through) {
     const result = await browser.read({ key: tournament.key, url: tournament.source, today: from, tomorrow: through });
-    for (const request of result?.attempts || []) {
-        const { path, parameters, status, contentType } = request;
-        const outcome = status === 403 || status === 429 ? `http_${status}` : status >= 400 ? "other_http_errors"
-            : status >= 300 ? "redirects" : contentType.includes("html") ? "html_blocks" : "http_success";
-        attempts.push({ timestamp: new Date(now).toISOString(), source: "worker", transport: "browser",
-            purpose: "order_of_play", method: "GET", host: "www.world.tennis", path, parameters,
-            operation: path.split("/").at(-1), http_status: status, outcome });
-    }
+    appendItfBrowserAttempts(attempts, result, "order_of_play");
     if (!Array.isArray(result?.days)) throw new Error("Official ITF page did not return valid schedule data.");
     return result.days.filter(({ date }) => date >= from && date <= through && date >= tournament.start && date <= tournament.end)
         .map(({ date, id, courts }) => projectItfDay(date, tournament.event_id, id, courts));
@@ -198,7 +191,7 @@ export async function refreshItfOrderOfPlay(env, { now = Date.now(), clock = Dat
         .bind(ITF_CHECK, key, stamp, started + 86400000).run();
     const browser = itfScheduleBrowser(env.ITF_BROWSER), attempts = [];
     try {
-        const days = await fromItf(browser, attempts, started, event, from, through);
+        const days = await fromItf(browser, attempts, event, from, through);
         const playable = days.filter(date => date.courts.length);
         if (playable.length) {
             const { snapshot, version } = await readItfOrderOfPlay(db, key);
@@ -213,7 +206,8 @@ export async function refreshItfOrderOfPlay(env, { now = Date.now(), clock = Dat
             await db.batch(attemptStatements(db, attempts))
                 .catch(() => console.warn("Order of Play requests could not be saved to the ITF audit."));
         }
-        if (attempts.some(({ outcome }) => ["http_403", "http_429", "html_blocks"].includes(outcome))) {
+        if (attempts.some(({ operation, outcome }) => ["GetOrderOfPlay", "GetOrderOfPlayDays"].includes(operation) &&
+            ["http_403", "http_429", "html_blocks"].includes(outcome))) {
             await db.prepare("UPDATE wtarg_source_state SET backoff_until=max(backoff_until,?) " +
                 "WHERE source='wtarg:pace' AND scope='itf'").bind(started + 60000).run();
         }
