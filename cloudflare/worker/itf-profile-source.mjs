@@ -1,4 +1,4 @@
-import { fetchItfData } from "./itf-calendar-entries.mjs";
+import { browserItfData, fetchItfData, pauseItf } from "./itf-calendar-entries.mjs";
 import { reserveItf } from "./itf-draw-source.mjs";
 import { auditItfFetch } from "./itf-request-audit.mjs";
 import { LIVE_HISTORY } from "./wtarg-live-history.mjs";
@@ -62,7 +62,9 @@ export async function scheduledItfProfiles(env, { now = Date.now(), fetcher = fe
     url.search = new URLSearchParams({ circuitCode: "WT", playerId: player.id });
     let profile;
     try {
-        const data = await fetchItfData(db, auditItfFetch(attempts, fetcher), now, url);
+        const data = env.ITF_BROWSER
+            ? await browserItfData(env.ITF_BROWSER, url, now, attempts)
+            : await fetchItfData(db, auditItfFetch(attempts, fetcher), now, url);
         if (!data || Array.isArray(data) || String(data.playerId || "") !== player.id) throw new Error("Invalid ITF profile identity.");
         const year = Number(data.birthYear);
         profile = { birthYear: Number.isInteger(year) && year >= 1900 && year < Number(iso(now).slice(0, 4)) ? year : null,
@@ -78,6 +80,7 @@ export async function scheduledItfProfiles(env, { now = Date.now(), fetcher = fe
         const failures = (player.failures || 0) + 1;
         profile = { failures, retryAt: iso(now + Math.min(7, 2 ** Math.min(failures - 1, 3)) * DAY), error: error.message };
         if (error.blocked) {
+            if (env.ITF_BROWSER) await pauseItf(db, now);
             await db.prepare(`INSERT INTO wta_snapshots(kind,scope,payload_json,fetched_at,expires_at) VALUES(?,'paused','{}',?,?)
                 ON CONFLICT(kind,scope) DO UPDATE SET fetched_at=excluded.fetched_at,expires_at=excluded.expires_at`)
                 .bind(KIND, iso(now), now + 60 * 60000).run();

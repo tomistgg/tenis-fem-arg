@@ -1065,24 +1065,42 @@ test("the ITF profile pilot reads singles in its Madrid slots and keeps failed a
     await db.prepare("INSERT INTO wtarg_source_state(source,scope,payload_json) VALUES('itf_player_details',?,?)")
         .bind("800000004", JSON.stringify({ profile: { displayName: "Saved Four", birthYear: "2001",
             playHand: "L", backHandStyle: "2H" } })).run();
-    await run("2026-11-22T01:00:00Z", async url => {
-        assert.equal(url.searchParams.get("playerId"), "800000004");
-        return new Response("<html>challenge</html>", { headers: { "Content-Type": "text/html", "cf-mitigated": "challenge" } });
-    });
+    const sessions = [];
+    let result = { status: 200, contentType: "text/html", challenge: "challenge", ray: "fedcba9876543210-LAX",
+        sample: "<html>private-value</html>" };
+    const browser = {
+        async script(code, options) {
+            assert.equal(options.library, "playwright");
+            assert.match(code, /https:\/\/www\.world\.tennis\/en\/players\//);
+            assert.match(code, /\/PlayerApi\/GetHeadToHeadPlayerDetails\?circuitCode=WT&playerId=800000004/);
+            return Response.json({ result }, { headers: { "cf-browser-session-id": "profile" } });
+        },
+        async closeSession(id) { sessions.push(id); },
+    };
+    env.ITF_BROWSER = browser;
+    await run("2026-11-22T01:00:00Z", () => assert.fail("Use the hosted browser for the saved profile"));
     const verification = (await recentSourceAlerts(db)).events.at(-1);
     assert.equal(verification.reason, "browser_challenge");
     assert.equal(verification.profile_check, "comparison");
-    assert.match(verification.text, /browser challenge.*saved profile/);
+    assert.match(verification.text, /browser challenge.*saved profile.*via browser.*fedcba9876543210-LAX/);
+    assert.doesNotMatch(JSON.stringify([attempts.at(-1), verification]), /private-value/);
+    await run("2026-11-22T01:30:00Z", () => assert.fail("Respect the profile cooldown"));
+    assert.deepEqual(sessions, ["profile"]);
     // The failed lookup takes priority over a comparison when both are due again.
+    delete env.ITF_BROWSER;
     await run("2026-11-23T01:00:00Z", async url => {
         assert.equal(url.searchParams.get("playerId"), "800000003");
         return Response.json({ playerId: 800000003, FullName: "Player Three" });
     });
-    await run("2026-11-23T01:30:00Z", async url => {
-        assert.equal(url.searchParams.get("playerId"), "800000004");
-        return Response.json({ playerId: 800000004, FullName: "Player Four", birthYear: 2001,
-            playHand: "L", backHandStyle: "2H" });
-    });
+    env.ITF_BROWSER = browser;
+    result = { status: 200, contentType: "application/json", data: { playerId: 800000004, FullName: "Player Four",
+        birthYear: 2001, playHand: "L", backHandStyle: "2H" } };
+    await run("2026-11-23T01:30:00Z", () => assert.fail("Use the hosted browser for the saved profile"));
+    assert.deepEqual(sessions, ["profile", "profile"]);
+    assert.equal(attempts.at(-1).transport, "browser");
+    assert.equal(attempts.at(-1).outcome, "http_success");
+    assert.deepEqual(attempts.at(-1).parameters, { circuitCode: "WT", playerId: "800000004" });
+    assert.equal((await recentSourceAlerts(db)).events.length, 2);
     const comparison = await db.prepare("SELECT payload_json FROM wta_snapshots WHERE kind=? AND scope=?")
         .bind("wtarg:itf_profile", "800000004").first("payload_json");
     assert.deepEqual(JSON.parse(comparison), { comparison: { birthYear: true, playHand: true, backHandStyle: true } });

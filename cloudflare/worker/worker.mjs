@@ -4546,7 +4546,7 @@ function htmlPageType(sample) {
   if (/\b(?:world tennis|international tennis federation|itf)\b/i.test(title)) return "tennis_site";
 }
 async function htmlSample(response) {
-  const reader = response.clone().body?.getReader();
+  const reader = response.body?.getReader();
   if (!reader) return "";
   const decoder2 = new TextDecoder();
   let sample = "", remaining = 8192;
@@ -4563,44 +4563,50 @@ async function htmlSample(response) {
     });
   }
 }
+function itfRequestRecord(target, timestamp2, transport, method = "GET") {
+  return {
+    timestamp: timestamp2,
+    source: "worker",
+    transport,
+    method,
+    host: target.hostname,
+    path: target.pathname,
+    operation: target.pathname.split("/").filter(Boolean).at(-1),
+    http_status: null,
+    parameters: Object.fromEntries([...target.searchParams].filter(([key, value]) => queryFields.has(key.toLowerCase()) && /^[A-Za-z0-9._:-]{1,120}$/.test(value)))
+  };
+}
+var mediaType = (headers) => (headers.get("content-type") || "").split(";")[0].trim().toLowerCase();
+function recordItfResponse(record2, status, headers, sample = "") {
+  record2.http_status = status;
+  const contentType = mediaType(headers);
+  const html = contentType === "text/html";
+  record2.outcome = [403, 429].includes(status) ? `http_${status}` : status >= 300 && status < 400 ? "redirects" : status < 200 || status >= 300 ? "other_http_errors" : html || headers.get("cf-mitigated") === "challenge" ? "html_blocks" : "http_success";
+  if (record2.outcome === "html_blocks" || [403, 429].includes(status) || html && status >= 500) {
+    if (/^[a-z0-9.+-]+\/[a-z0-9.+-]+$/.test(contentType) && contentType.length <= 80) {
+      record2.content_type = contentType;
+    }
+    const ray = headers.get("cf-ray") || "";
+    if (/^[a-f0-9]{16,32}(?:-[a-z]{3})?$/i.test(ray)) record2.cf_ray = ray;
+    const reason = itfBlockReason(status, headers, sample, record2.operation);
+    if (reason !== "unexpected_html" || record2.outcome === "html_blocks") record2.reason = reason;
+    if (reason === "unexpected_html") {
+      const page = htmlPageType(sample);
+      if (page) record2.html_page = page;
+    }
+  }
+  const retryAfter = headers.get("retry-after") || "";
+  if (retryAfterValue.test(retryAfter)) record2.retry_after = retryAfter;
+}
 function auditItfFetch(attempts, fetcher = fetch, clock = Date.now) {
   return async (url, options) => {
-    const target = new URL(url);
-    const record2 = {
-      timestamp: new Date(clock()).toISOString(),
-      source: "worker",
-      transport: "http",
-      method: options?.method || "GET",
-      host: target.hostname,
-      path: target.pathname,
-      operation: target.pathname.split("/").at(-1),
-      http_status: null,
-      parameters: Object.fromEntries([...target.searchParams].filter(([key, value]) => queryFields.has(key.toLowerCase()) && /^[A-Za-z0-9._:-]{1,120}$/.test(value)))
-    };
+    const record2 = itfRequestRecord(new URL(url), new Date(clock()).toISOString(), "http", options?.method);
     try {
       const response = await fetcher(url, { ...options, redirect: "manual" });
-      const status = record2.http_status = response.status;
-      const redirected = status >= 300 && status < 400;
-      const contentType = (response.headers.get("content-type") || "").split(";")[0].trim().toLowerCase();
-      const html = contentType === "text/html";
-      record2.outcome = [403, 429].includes(status) ? `http_${status}` : redirected ? "redirects" : !response.ok ? "other_http_errors" : html || response.headers.get("cf-mitigated") === "challenge" ? "html_blocks" : "http_success";
-      if (record2.outcome === "html_blocks" || [403, 429].includes(status) || html && status >= 500) {
-        if (/^[a-z0-9.+-]+\/[a-z0-9.+-]+$/.test(contentType) && contentType.length <= 80) {
-          record2.content_type = contentType;
-        }
-        const ray = response.headers.get("cf-ray") || "";
-        if (/^[a-f0-9]{16,32}(?:-[a-z]{3})?$/i.test(ray)) record2.cf_ray = ray;
-        const sample = html && status !== 429 ? await htmlSample(response).catch(() => "") : "";
-        const reason = itfBlockReason(status, response.headers, sample, record2.operation);
-        if (reason !== "unexpected_html" || record2.outcome === "html_blocks") record2.reason = reason;
-        if (reason === "unexpected_html") {
-          const page = htmlPageType(sample);
-          if (page) record2.html_page = page;
-        }
-      }
-      const retryAfter = response.headers.get("retry-after") || "";
-      if (retryAfterValue.test(retryAfter)) record2.retry_after = retryAfter;
-      if (redirected && options?.redirect === "error") {
+      const status = response.status;
+      const sample = mediaType(response.headers) === "text/html" && (response.ok || status === 403 || status >= 500) ? await htmlSample(response.clone()).catch(() => "") : "";
+      recordItfResponse(record2, status, response.headers, sample);
+      if (record2.outcome === "redirects" && options?.redirect === "error") {
         await response.body?.cancel();
         throw new TypeError("ITF redirected the request.");
       }
@@ -6385,10 +6391,10 @@ function normalizeItfAcceptance(data, event, previous, day6, earlyDates, duplica
     withdrawals: [...withdrawals.values()]
   };
 }
-async function providerJson(db, fetcher, now, endpoint, query) {
+function tournamentUrl(endpoint, query) {
   const url = new URL(endpoint, ITF_API);
   url.search = new URLSearchParams(query);
-  return fetchItfData(db, fetcher, now, url);
+  return url;
 }
 async function fetchItfData(db, fetcher, now, url) {
   const response = await fetcher(url, { headers: { Accept: "application/json" }, redirect: "error", signal: AbortSignal.timeout(15e3) });
@@ -6419,46 +6425,52 @@ function upsert(db, kind, key, payload, now, expires, token) {
         ON CONFLICT(kind,scope) DO UPDATE SET payload_json=excluded.payload_json,fetched_at=excluded.fetched_at,expires_at=excluded.expires_at
         WHERE wta_snapshots.fetched_at<excluded.fetched_at`).bind(kind, key, JSON.stringify(payload), iso3(now), expires, kind, token);
 }
-var CALENDAR_BROWSER_SCRIPT = String.raw`async ({ page }, path) => {
-    await page.goto("https://www.world.tennis/en/tournament-calendar/womens-world-tennis-tour-calendar/",
-        { waitUntil: "domcontentloaded", timeout: 12000 });
+var ITF_BROWSER_SCRIPT = String.raw`async ({ page }, start, path) => {
+    const landing = await page.goto(start, { waitUntil: "domcontentloaded", timeout: 12000 });
+    const headers = landing.headers();
+    if (!landing.ok() || headers["cf-mitigated"] === "challenge") {
+        return { landing: true, status: landing.status(), contentType: headers["content-type"],
+            challenge: headers["cf-mitigated"], ray: headers["cf-ray"], retryAfter: headers["retry-after"] };
+    }
     return page.evaluate(async endpoint => {
         if (location.origin !== "https://www.world.tennis") return null;
         const response = await fetch(endpoint, { headers: { "Content-Type": "application/json" } });
-        const contentType = response.headers.get("content-type") || "";
-        const data = response.ok && contentType.includes("json") ? await response.json() : null;
-        return { status: response.status, contentType, data };
+        const contentType = (response.headers.get("content-type") || "").toLowerCase();
+        const challenge = response.headers.get("cf-mitigated");
+        const data = response.ok && challenge !== "challenge" && contentType.includes("json") ? await response.json() : null;
+        const sample = contentType.includes("text/html") && response.status !== 429
+            ? await (${htmlSample})(response).catch(() => "") : "";
+        return { status: response.status, contentType, data, sample, challenge,
+            ray: response.headers.get("cf-ray"), retryAfter: response.headers.get("retry-after") };
     }, path);
 }`;
-async function browserTournamentData(browser, operation, parameters, now, attempts) {
-  const path = `/tennis/api/TournamentApi/${operation}`;
-  const request = path + "?" + new URLSearchParams(parameters);
-  const code = `async (context) => (${CALENDAR_BROWSER_SCRIPT})(context, ${JSON.stringify(request)})`;
+async function browserItfData(browser, url, now, attempts) {
+  const start = url.pathname.startsWith("/tennis/api/PlayerApi/") ? "https://www.world.tennis/en/players/" : "https://www.world.tennis/en/tournament-calendar/womens-world-tennis-tour-calendar/";
+  const request = url.pathname + url.search;
+  const code = `async (context) => (${ITF_BROWSER_SCRIPT})(context, ${JSON.stringify(start)}, ${JSON.stringify(request)})`;
   const response = await browser.script(code, { library: "playwright", timeout: 18e3, keepAlive: 1e4 });
   const sessionId = response.headers.get("cf-browser-session-id");
   try {
     if (!response.ok) throw new Error(`ITF browser session returned HTTP ${response.status}.`);
     const result = (await response.json()).result;
     if (!result) throw new Error("ITF browser did not reach the official site.");
-    const { status, contentType, data } = result;
-    const outcome = status === 403 || status === 429 ? `http_${status}` : status >= 400 ? "other_http_errors" : contentType.includes("html") ? "html_blocks" : data ? "http_success" : "incomplete";
-    const auditParameters = Object.fromEntries(["circuitCode", "tournamentKey", "skip", "take", "dateFrom", "dateTo"].filter((key) => Object.hasOwn(parameters, key)).map((key) => [key, String(parameters[key])]));
-    attempts.push({
-      timestamp: iso3(now),
-      source: "worker",
-      transport: "browser",
-      method: "GET",
-      host: "www.world.tennis",
-      path,
-      operation,
-      http_status: status,
-      outcome,
-      parameters: auditParameters
+    const { status, contentType, data, challenge, ray, retryAfter, sample } = result;
+    const attempt = itfRequestRecord(result.landing ? new URL(start) : url, iso3(now), "browser");
+    const headers = new Headers({
+      "content-type": contentType || "",
+      "cf-mitigated": challenge || "",
+      "cf-ray": ray || "",
+      "retry-after": retryAfter || ""
     });
-    if (!data) throw Object.assign(
-      new Error(`Official ITF ${operation} did not return JSON (HTTP ${status}).`),
-      { blocked: status === 403 || status === 429 || outcome === "html_blocks", status }
-    );
+    recordItfResponse(attempt, status, headers, sample);
+    if (attempt.outcome === "http_success" && !data) attempt.outcome = "incomplete";
+    attempts.push(attempt);
+    if (attempt.outcome !== "http_success") {
+      throw Object.assign(
+        new Error(`Official ITF ${attempt.operation} did not return JSON (HTTP ${status}).`),
+        { blocked: status === 403 || status === 429 || attempt.outcome === "html_blocks", status }
+      );
+    }
     return data;
   } finally {
     if (sessionId) await browser.closeSession(sessionId).catch(() => console.warn("ITF browser did not close."));
@@ -6477,7 +6489,8 @@ async function advanceCalendar(db, fetcher, job, slot, now, env, attempts) {
     isOrderAscending: "true",
     orderField: "startDate"
   };
-  const page = env.ITF_BROWSER ? await browserTournamentData(env.ITF_BROWSER, "GetCalendar", parameters, now, attempts) : await providerJson(db, fetcher, now, "GetCalendar", parameters);
+  const url = tournamentUrl("GetCalendar", parameters);
+  const page = env.ITF_BROWSER ? await browserItfData(env.ITF_BROWSER, url, now, attempts) : await fetchItfData(db, fetcher, now, url);
   const next = normalizeItfCalendarPage(page, state);
   if (next.offset !== next.total) return { job: next };
   const previous = await snapshot(db, ITF_LIVE_CALENDAR);
@@ -6512,9 +6525,9 @@ async function advanceEntries(db, fetcher, job, slot, now, env, attempts) {
   const queue = job || await acceptanceQueue(db, slot);
   if (!queue.length) return {};
   const [{ retryInBrowser, ...event }, ...remaining] = queue;
-  const parameters = { tournamentKey: event.key, circuitCode: "WT" };
+  const url = tournamentUrl("GetAcceptanceList", { tournamentKey: event.key, circuitCode: "WT" });
   try {
-    const data = retryInBrowser && env.ITF_BROWSER ? await browserTournamentData(env.ITF_BROWSER, "GetAcceptanceList", parameters, now, attempts) : await providerJson(db, fetcher, now, "GetAcceptanceList", parameters);
+    const data = retryInBrowser && env.ITF_BROWSER ? await browserItfData(env.ITF_BROWSER, url, now, attempts) : await fetchItfData(db, fetcher, now, url);
     const previous = await snapshot(db, ITF_LIVE_ENTRIES, event.key);
     const earlyDates = /* @__PURE__ */ new Map();
     const duplicates = /* @__PURE__ */ new Map();
@@ -6736,7 +6749,7 @@ async function scheduledItfProfiles(env, { now = Date.now(), fetcher = fetch, at
   url.search = new URLSearchParams({ circuitCode: "WT", playerId: player2.id });
   let profile;
   try {
-    const data = await fetchItfData(db, auditItfFetch(attempts, fetcher), now, url);
+    const data = env.ITF_BROWSER ? await browserItfData(env.ITF_BROWSER, url, now, attempts) : await fetchItfData(db, auditItfFetch(attempts, fetcher), now, url);
     if (!data || Array.isArray(data) || String(data.playerId || "") !== player2.id) throw new Error("Invalid ITF profile identity.");
     const year = Number(data.birthYear);
     profile = {
@@ -6757,6 +6770,7 @@ async function scheduledItfProfiles(env, { now = Date.now(), fetcher = fetch, at
     const failures = (player2.failures || 0) + 1;
     profile = { failures, retryAt: iso4(now + Math.min(7, 2 ** Math.min(failures - 1, 3)) * DAY10), error: error.message };
     if (error.blocked) {
+      if (env.ITF_BROWSER) await pauseItf(db, now);
       await db.prepare(`INSERT INTO wta_snapshots(kind,scope,payload_json,fetched_at,expires_at) VALUES(?,'paused','{}',?,?)
                 ON CONFLICT(kind,scope) DO UPDATE SET fetched_at=excluded.fetched_at,expires_at=excluded.expires_at`).bind(KIND4, iso4(now), now + 60 * 6e4).run();
       const request = attempts.at(-1);
