@@ -150,6 +150,9 @@ def test_entry_rank_uses_acceptance_list_rank_even_with_profile_wtn():
             [{rank: 'ITF 412', wtn: '11.2'}, 'ITF 412', '11.2'],
             [{rank: 'WTN 11.33', wtn: '8.7'}, 'WTN 11.33', '8.7'],
             [{rank: 'JA (-)', wtn: '18.2'}, 'JA (-)', '18.2'],
+            [{rank: 'SR', entry_rank: 82, current_rank: 447}, '82 (SR)', '-'],
+            [{rank: 'SR', current_rank: 447}, 'SR', '-'],
+            [{rank: '218 (SR)', special_ranking: 'inferred'}, '218 (SR)', '-'],
             [{wtn: '9.1'}, '-', '9.1'],
         ]) {
             if (entryRankDisplay(player) !== rank || entryWtnDisplay(player) !== wtn) {

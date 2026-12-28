@@ -1,4 +1,4 @@
-import { addDays, monday, rankingDates, slug } from "./entry-utils.mjs";
+import { addDays, freshSpecialRankings, monday, rankingDates, slug, specialRanks, validDate } from "./entry-utils.mjs";
 import { projectSeeds } from "./wta-ranking-weeks.mjs";
 import { decodeHTML } from "entities";
 import manualTournaments from "../../web/manual-tournaments.json" with { type: "json" };
@@ -6,8 +6,6 @@ import manualTournaments from "../../web/manual-tournaments.json" with { type: "
 const LEVELS = new Set(["WTA 125", "WTA 250", "WTA 500", "WTA 1000", "Finals", "WTA Finals", "Grand Slam"]);
 const titleCase = value => String(value).toLowerCase().replace(/(^|[\s'-])\p{L}/gu, letter => letter.toUpperCase());
 const legacyId = label => label.replaceAll(" ", "_").replaceAll(".", "").replaceAll("-", "_").replaceAll("'", "").toUpperCase();
-const validDate = date => /^\d{4}-\d{2}-\d{2}$/.test(date) && Number.isFinite(Date.parse(date)) &&
-    new Date(date).toISOString().slice(0, 10) === date;
 
 export function createEntryJob(nowMs = Date.now()) {
     const parts = Object.fromEntries(new Intl.DateTimeFormat("en", {
@@ -190,7 +188,7 @@ function applyRankings(job, date, rows) {
         if (model.retained || model.sources) continue;
         for (const side of ["main", "qualifying"]) {
             if (model.dates[side] !== date) continue;
-            model[side] = model[side].map(({ special_ranking, current_rank, ...player }) => {
+            model[side] = model[side].map(({ special_ranking, current_rank, entry_rank, entry_rank_inferred, ...player }) => {
                 const row = ranked.get(player.id);
                 const name = row?.name || player.name;
                 return { ...player, id: player.id, name, country: name.toUpperCase() === "CATHERINE HARRISON"
@@ -200,17 +198,24 @@ function applyRankings(job, date, rows) {
     }
 }
 
+function compareEntryRanks(a, b) {
+    const rank = player => player.entry_rank ?? player.current_rank ?? player.rank;
+    const first = rank(a), second = rank(b);
+    // At the same number, the ordinary WTA ranking takes precedence.
+    return (Number.isInteger(first) ? first : Infinity) - (Number.isInteger(second) ? second : Infinity) ||
+        Number(a.rank === "SR") - Number(b.rank === "SR");
+}
+
 function applySpecialRankings(job, evidence) {
-    const through = evidence?.verifiedThrough;
-    const fresh = validDate(through) && through <= job.today && through >= addDays(job.today, -14);
+    const fresh = freshSpecialRankings(evidence, job.today);
     // Missing IDs only demonstrate absence when we have a verified, complete singles index.
-    const played = fresh && validDate(evidence.from) && addDays(evidence.from, 26 * 7) <= through &&
+    const played = fresh && validDate(evidence.from) && addDays(evidence.from, 26 * 7) <= evidence.verifiedThrough &&
         Array.isArray(evidence.playedIds) && evidence.playedIds.length ? new Set(evidence.playedIds) : null;
     // The Australian Open PDFs can confirm an SR even when the player's absence
     // began before the rolling match archive. They do not confirm its use elsewhere.
     const open = job.models.find(model => model.wta_id === "901" && model.sources && model.entry_rank_date);
-    const openingSR = new Set(open ? [...open.main, ...open.qualifying]
-        .filter(player => player.special_ranking === "official").map(player => player.id) : []);
+    const openingSR = new Map(open ? [...open.main, ...open.qualifying]
+        .filter(player => player.special_ranking === "official").map(player => [player.id, player.entry_rank]) : []);
     const currentRank = player => player.current_rank ?? player.rank;
     for (const model of job.models) {
         if (model.retained || model.sources) continue;
@@ -222,28 +227,31 @@ function applySpecialRankings(job, evidence) {
             const publishedHobartMain = model.wta_id === "1050" && model.year === 2027 && side === "main";
             model[side] = list.map((player, index) => {
                 const rank = currentRank(player);
-                if (player.entry_type === "SR") {
-                    return { ...player, current_rank: rank ?? null, rank: "SR", special_ranking: "official" };
-                }
+                const official = player.entry_type === "SR";
+                const confirmed = sameDeadline && openingSR.get(player.id);
                 // Hobart published Wang's entry rank as 71, the SR confirmed by Melbourne's entry list.
                 // https://www.tennis.com.au/hobart-international/news/2026/12/full-field-revealed-for-hobart-international-2027
                 if (publishedHobartMain && player.id === "317510" && rank === null && !player.entry_type) {
-                    return { ...player, current_rank: rank, rank: "SR", special_ranking: "inferred" };
+                    return { ...player, current_rank: rank, rank: "SR", special_ranking: "inferred", entry_rank: 71 };
                 }
                 const above = index ? currentRank(list[index - 1]) : null;
-                if (!canInfer || player.entry_type || !Number.isInteger(above)) return player;
-                // A verified, unranked player below ranked entries also has a gap.
-                if (rank !== null && (!Number.isInteger(rank) || rank - above <= 10)) return player;
-                const windows = fresh && evidence.players?.[player.id];
+                if (!official) {
+                    if (!canInfer || player.entry_type || !Number.isInteger(above)) return player;
+                    // A verified, unranked player below ranked entries also has a gap.
+                    if (rank !== null && (!Number.isInteger(rank) || rank - above <= 10)) return player;
+                }
                 const returned = played && evidence.firstReturns?.[player.id];
                 const absent = played && (!played.has(player.id) ||
                     (validDate(returned) && returned <= model.week && model.week <= addDays(returned, 52 * 7)));
-                const inWindow = Array.isArray(windows) && windows.some(window => Number.isInteger(window?.rank) &&
-                    window.rank >= 1 && window.rank <= 750 && validDate(window.from) && window.from <= model.week &&
-                    (window.until === null || validDate(window.until) && model.week <= window.until));
-                const eligible = absent || (sameDeadline && openingSR.has(player.id)) || inWindow;
-                return eligible ? { ...player, current_rank: rank, rank: "SR", special_ranking: "inferred" } : player;
-            });
+                const ranks = specialRanks(fresh, [player.id], model.week);
+                if (!official && !absent && !confirmed && !ranks.length) return player;
+                // A published SR marker can still lack a number. Keep the provenance of the estimate separate.
+                const entryRank = confirmed || (ranks.length === 1 ? ranks[0] : null);
+                if (!official && entryRank && Number.isInteger(rank) && rank <= entryRank) return player;
+                return { ...player, current_rank: rank ?? null, rank: "SR", special_ranking: official ? "official" : "inferred",
+                    ...(entryRank ? { entry_rank: entryRank } : {}),
+                    ...(official && !confirmed && entryRank ? { entry_rank_inferred: true } : {}) };
+            }).sort(compareEntryRanks);
         }
     }
 }

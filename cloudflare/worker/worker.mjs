@@ -2,10 +2,28 @@
 
 // entry-utils.mjs
 var DAY = 864e5;
-var dateString = (date4) => new Date(date4).toISOString().slice(0, 10);
-var addDays = (date4, days) => dateString(Date.parse(date4) + days * DAY);
-function monday(date4) {
-  return addDays(date4, -((new Date(date4).getUTCDay() + 6) % 7));
+var dateString = (date3) => new Date(date3).toISOString().slice(0, 10);
+var addDays = (date3, days) => dateString(Date.parse(date3) + days * DAY);
+var validDate = (date3) => /^\d{4}-\d{2}-\d{2}$/.test(date3) && Number.isFinite(Date.parse(date3)) && dateString(date3) === date3;
+function freshSpecialRankings(evidence, today2) {
+  const through = evidence?.verifiedThrough;
+  return validDate(through) && through <= today2 && through >= addDays(today2, -14) ? evidence : null;
+}
+function specialRanks(evidence, ids, week) {
+  const ranks = /* @__PURE__ */ new Set();
+  for (const id of ids) {
+    const windows = evidence?.players?.[id];
+    if (!Array.isArray(windows)) continue;
+    for (const window of windows) {
+      if (Number.isInteger(window?.rank) && window.rank >= 1 && window.rank <= 750 && validDate(window.from) && window.from <= week && (window.until === null || validDate(window.until) && week <= window.until)) {
+        ranks.add(window.rank);
+      }
+    }
+  }
+  return [...ranks];
+}
+function monday(date3) {
+  return addDays(date3, -((new Date(date3).getUTCDay() + 6) % 7));
 }
 async function entryPlayerNames(db, source, ids) {
   if (!ids.length) return /* @__PURE__ */ new Map();
@@ -130,8 +148,8 @@ async function validateRankingAssets(env, manifest, sourceManifest) {
     if (!object(week) || !day(week.week_date) || weeks.has(week.week_date) || !checksum(week.sha256) || week.path !== `history/${week.week_date}-${week.sha256}.json` || !Number.isInteger(week.bytes) || week.bytes < 1 || week.bytes > 25 * 1024 * 1024 || !Number.isInteger(week.rows) || week.rows < 1 || !RANKING_SOURCE_FILES.has(week.source_file)) fail("Invalid lossless ranking archive inventory.");
     weeks.set(week.week_date, week);
   }
-  for (const [date4, checksum2] of Object.entries(sourceManifest.rankingCheckpointWeeks || {})) {
-    if (weeks.get(date4)?.sha256 !== checksum2) fail("Ranking archive metadata differs from its immutable file.");
+  for (const [date3, checksum2] of Object.entries(sourceManifest.rankingCheckpointWeeks || {})) {
+    if (weeks.get(date3)?.sha256 !== checksum2) fail("Ranking archive metadata differs from its immutable file.");
   }
   return bundle;
 }
@@ -975,7 +993,6 @@ var manual_tournaments_default = {
 var LEVELS = /* @__PURE__ */ new Set(["WTA 125", "WTA 250", "WTA 500", "WTA 1000", "Finals", "WTA Finals", "Grand Slam"]);
 var titleCase = (value) => String(value).toLowerCase().replace(/(^|[\s'-])\p{L}/gu, (letter) => letter.toUpperCase());
 var legacyId = (label) => label.replaceAll(" ", "_").replaceAll(".", "").replaceAll("-", "_").replaceAll("'", "").toUpperCase();
-var validDate = (date4) => /^\d{4}-\d{2}-\d{2}$/.test(date4) && Number.isFinite(Date.parse(date4)) && new Date(date4).toISOString().slice(0, 10) === date4;
 function createEntryJob(nowMs = Date.now()) {
   const parts = Object.fromEntries(new Intl.DateTimeFormat("en", {
     timeZone: "Europe/Madrid",
@@ -1193,7 +1210,7 @@ function compactRanking(row) {
     rank: Number(row.ranking) > 0 ? Number(row.ranking) : null
   };
 }
-function applyRankings(job, date4, rows) {
+function applyRankings(job, date3, rows) {
   if (!Array.isArray(rows) || !rows.length) throw new Error("The WTA entry rankings are unavailable.");
   const ranked = new Map(rows.map((row) => [row.id, row]));
   if (ranked.size !== rows.length || rows.some((row) => !/^\d+$/.test(row.id) || typeof row.name !== "string" || typeof row.country !== "string" || row.rank !== null && !(Number.isFinite(row.rank) && row.rank > 0))) {
@@ -1202,8 +1219,8 @@ function applyRankings(job, date4, rows) {
   for (const model of job.models) {
     if (model.retained || model.sources) continue;
     for (const side of ["main", "qualifying"]) {
-      if (model.dates[side] !== date4) continue;
-      model[side] = model[side].map(({ special_ranking, current_rank, ...player2 }) => {
+      if (model.dates[side] !== date3) continue;
+      model[side] = model[side].map(({ special_ranking, current_rank, entry_rank, entry_rank_inferred, ...player2 }) => {
         const row = ranked.get(player2.id);
         const name = row?.name || player2.name;
         return { ...player2, id: player2.id, name, country: name.toUpperCase() === "CATHERINE HARRISON" ? "USA" : row?.country && row.country !== "-" ? row.country : player2.country || "-", rank: row?.rank ?? null };
@@ -1211,12 +1228,16 @@ function applyRankings(job, date4, rows) {
     }
   }
 }
+function compareEntryRanks(a, b) {
+  const rank = (player2) => player2.entry_rank ?? player2.current_rank ?? player2.rank;
+  const first = rank(a), second = rank(b);
+  return (Number.isInteger(first) ? first : Infinity) - (Number.isInteger(second) ? second : Infinity) || Number(a.rank === "SR") - Number(b.rank === "SR");
+}
 function applySpecialRankings(job, evidence) {
-  const through = evidence?.verifiedThrough;
-  const fresh = validDate(through) && through <= job.today && through >= addDays(job.today, -14);
-  const played = fresh && validDate(evidence.from) && addDays(evidence.from, 26 * 7) <= through && Array.isArray(evidence.playedIds) && evidence.playedIds.length ? new Set(evidence.playedIds) : null;
+  const fresh = freshSpecialRankings(evidence, job.today);
+  const played = fresh && validDate(evidence.from) && addDays(evidence.from, 26 * 7) <= evidence.verifiedThrough && Array.isArray(evidence.playedIds) && evidence.playedIds.length ? new Set(evidence.playedIds) : null;
   const open = job.models.find((model) => model.wta_id === "901" && model.sources && model.entry_rank_date);
-  const openingSR = new Set(open ? [...open.main, ...open.qualifying].filter((player2) => player2.special_ranking === "official").map((player2) => player2.id) : []);
+  const openingSR = new Map(open ? [...open.main, ...open.qualifying].filter((player2) => player2.special_ranking === "official").map((player2) => [player2.id, player2.entry_rank]) : []);
   const currentRank = (player2) => player2.current_rank ?? player2.rank;
   for (const model of job.models) {
     if (model.retained || model.sources) continue;
@@ -1227,22 +1248,31 @@ function applySpecialRankings(job, evidence) {
       const publishedHobartMain = model.wta_id === "1050" && model.year === 2027 && side === "main";
       model[side] = list2.map((player2, index) => {
         const rank = currentRank(player2);
-        if (player2.entry_type === "SR") {
-          return { ...player2, current_rank: rank ?? null, rank: "SR", special_ranking: "official" };
-        }
+        const official = player2.entry_type === "SR";
+        const confirmed = sameDeadline && openingSR.get(player2.id);
         if (publishedHobartMain && player2.id === "317510" && rank === null && !player2.entry_type) {
-          return { ...player2, current_rank: rank, rank: "SR", special_ranking: "inferred" };
+          return { ...player2, current_rank: rank, rank: "SR", special_ranking: "inferred", entry_rank: 71 };
         }
         const above = index ? currentRank(list2[index - 1]) : null;
-        if (!canInfer || player2.entry_type || !Number.isInteger(above)) return player2;
-        if (rank !== null && (!Number.isInteger(rank) || rank - above <= 10)) return player2;
-        const windows = fresh && evidence.players?.[player2.id];
+        if (!official) {
+          if (!canInfer || player2.entry_type || !Number.isInteger(above)) return player2;
+          if (rank !== null && (!Number.isInteger(rank) || rank - above <= 10)) return player2;
+        }
         const returned = played && evidence.firstReturns?.[player2.id];
         const absent = played && (!played.has(player2.id) || validDate(returned) && returned <= model.week && model.week <= addDays(returned, 52 * 7));
-        const inWindow = Array.isArray(windows) && windows.some((window) => Number.isInteger(window?.rank) && window.rank >= 1 && window.rank <= 750 && validDate(window.from) && window.from <= model.week && (window.until === null || validDate(window.until) && model.week <= window.until));
-        const eligible = absent || sameDeadline && openingSR.has(player2.id) || inWindow;
-        return eligible ? { ...player2, current_rank: rank, rank: "SR", special_ranking: "inferred" } : player2;
-      });
+        const ranks = specialRanks(fresh, [player2.id], model.week);
+        if (!official && !absent && !confirmed && !ranks.length) return player2;
+        const entryRank2 = confirmed || (ranks.length === 1 ? ranks[0] : null);
+        if (!official && entryRank2 && Number.isInteger(rank) && rank <= entryRank2) return player2;
+        return {
+          ...player2,
+          current_rank: rank ?? null,
+          rank: "SR",
+          special_ranking: official ? "official" : "inferred",
+          ...entryRank2 ? { entry_rank: entryRank2 } : {},
+          ...official && !confirmed && entryRank2 ? { entry_rank_inferred: true } : {}
+        };
+      }).sort(compareEntryRanks);
     }
   }
 }
@@ -1363,10 +1393,10 @@ async function advanceEntryJob(job, io, previousModels = []) {
         job.progress = "Entry lists are ready to save.";
         return { job, done: true, models: job.models };
       }
-      const date4 = job.ranking_dates[job.ranking_index];
-      if (date4 >= monday(job.today)) {
-        const cached = await io.loadRankings(date4);
-        if (cached) applyRankings(job, date4, cached);
+      const date3 = job.ranking_dates[job.ranking_index];
+      if (date3 >= monday(job.today)) {
+        const cached = await io.loadRankings(date3);
+        if (cached) applyRankings(job, date3, cached);
         job.ranking_index++;
         job.ranking_page = 0;
         job.ranking_rows = [];
@@ -1374,9 +1404,9 @@ async function advanceEntryJob(job, io, previousModels = []) {
         continue;
       }
       if (!job.ranking_page) {
-        const cached = await io.loadRankings(date4);
+        const cached = await io.loadRankings(date3);
         if (cached) {
-          applyRankings(job, date4, cached);
+          applyRankings(job, date3, cached);
           job.ranking_index++;
           continue;
         }
@@ -1387,7 +1417,7 @@ async function advanceEntryJob(job, io, previousModels = []) {
         metric: "SINGLES",
         type: "rankSingles",
         sort: "asc",
-        at: date4,
+        at: date3,
         pageSize: 100,
         page
       });
@@ -1403,7 +1433,7 @@ async function advanceEntryJob(job, io, previousModels = []) {
       }
       const found = new Set(job.ranking_rows.map((row) => row.id));
       for (const row of rows) {
-        if (row?.rankedAt && String(row.rankedAt).slice(0, 10) !== date4) {
+        if (row?.rankedAt && String(row.rankedAt).slice(0, 10) !== date3) {
           throw new Error("WTA returned a different ranking week.");
         }
         const player2 = compactRanking(row);
@@ -1416,8 +1446,8 @@ async function advanceEntryJob(job, io, previousModels = []) {
       job.ranking_page++;
       job.progress = `Loading entry rankings (${job.ranking_index + 1}/${job.ranking_dates.length}, page ${job.ranking_page})\u2026`;
       if (rows.length < 100 || count === job.ranking_total) {
-        await io.saveRankings(date4, job.ranking_rows);
-        applyRankings(job, date4, job.ranking_rows);
+        await io.saveRankings(date3, job.ranking_rows);
+        applyRankings(job, date3, job.ranking_rows);
         job.ranking_index++;
         job.ranking_page = 0;
         job.ranking_rows = [];
@@ -1431,13 +1461,13 @@ async function advanceEntryJob(job, io, previousModels = []) {
 
 // entry-history.mjs
 var baseline = (players) => players.map(({ id, name, country: country2, rank }, index) => ({ id, name, country: country2, rank, pos: index + 1 }));
-function signature(date4, change) {
+function signature(date3, change) {
   const name = change.name.normalize("NFKD").replace(/[\u0300-\u036f]/g, "").toUpperCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
-  return [date4, change.draw, change.action, name].join("|");
+  return [date3, change.draw, change.action, name].join("|");
 }
 function withLegacyHistory(model, legacy, savedAt) {
   const changes = model.changes || [];
-  const known = new Set(changes.flatMap((change) => [change.date, change.at.slice(0, 10)].map((date4) => signature(date4, change))));
+  const known = new Set(changes.flatMap((change) => [change.date, change.at.slice(0, 10)].map((date3) => signature(date3, change))));
   const deadline = model.entry_rank_date ? addDays(model.dates.mainAvailable, -4) : model.dates.main;
   const imported = legacy.filter((change) => change.date >= deadline && change.at <= savedAt && !known.has(signature(change.date, change)));
   return { ...model, changes: [...changes, ...imported].sort((a, b) => b.at.localeCompare(a.at)) };
@@ -1484,7 +1514,7 @@ function withEntryHistory(models, previous, detectedAt) {
     month: "2-digit",
     day: "2-digit"
   }).formatToParts(new Date(at)).map((part) => [part.type, part.value]));
-  const date4 = `${parts.year}-${parts.month}-${parts.day}`;
+  const date3 = `${parts.year}-${parts.month}-${parts.day}`;
   const saved = new Map(previousEntryModels(previous).map((model) => [model.id + ":" + model.week, model]));
   return models.map((model) => {
     if (model.retained) return model;
@@ -1505,7 +1535,7 @@ function withEntryHistory(models, previous, detectedAt) {
           changes.push({
             id: `${at}:${draw}:${action}:${player2.id}`,
             at,
-            date: withdrawal?.date || date4,
+            date: withdrawal?.date || date3,
             draw,
             action,
             player_id: player2.id,
@@ -2698,8 +2728,8 @@ function collectionIO(env) {
       return shared.fetchJSON(path, params);
     },
     fetchHTML: (path) => wtaText(path),
-    loadRankings: (date4) => shared.loadRankings(date4),
-    saveRankings: (date4, rows) => shared.saveRankings(date4, rows),
+    loadRankings: (date3) => shared.loadRankings(date3),
+    saveRankings: (date3, rows) => shared.saveRankings(date3, rows),
     loadSpecialRankings: () => rankingEntrySpecialRankings(env).catch(() => null)
   };
 }
@@ -3227,7 +3257,7 @@ function itfHistoryEvents(job, data, now) {
   const groups = data.koGroups;
   const qualifying = job.code === "Q" ? [...new Map(groups.flatMap((group) => group.rounds).filter((round) => round.roundDesc).sort((a, b) => (a.roundNumber ?? 9999) - (b.roundNumber ?? 9999)).map((round) => [round.roundDesc, round])).keys()] : [];
   const rows = [];
-  const date4 = nyDate.format(new Date(now));
+  const date3 = nyDate.format(new Date(now));
   for (const group of groups) for (const round of group.rounds) for (const match of round.matches) {
     const code = match.resultStatusCode;
     if (match.teams.length !== 2 || match.MatchTypeCode && match.MatchTypeCode !== "S" || match.playStatusCode !== "PC" && !["BYE", "WO", "RET", "DEF"].includes(code)) continue;
@@ -3258,7 +3288,7 @@ function itfHistoryEvents(job, data, now) {
     const qRound = qualifying.indexOf(round.roundDesc);
     const row = historyRow(event, {
       id: text(match.matchId, 32),
-      date: date4,
+      date: date3,
       score,
       status,
       round: qRound >= 0 ? `QR${qRound + 1}` : text(round.roundDesc, 32)
@@ -3405,9 +3435,9 @@ var KINDS = /* @__PURE__ */ new Set(["calendar", "players", "matches", "player_f
 var validDate3 = (value) => /^\d{4}-\d{2}-\d{2}$/.test(value) && Number.isFinite(Date.parse(value)) && new Date(value).toISOString().slice(0, 10) === value;
 var isoDate = (value) => new Date(value).toISOString().slice(0, 10);
 var monday3 = (value) => {
-  const date4 = new Date(value);
-  date4.setUTCDate(date4.getUTCDate() - (date4.getUTCDay() + 6) % 7);
-  return isoDate(date4);
+  const date3 = new Date(value);
+  date3.setUTCDate(date3.getUTCDate() - (date3.getUTCDay() + 6) % 7);
+  return isoDate(date3);
 };
 function madridDate2(now) {
   const parts = Object.fromEntries(new Intl.DateTimeFormat("en", {
@@ -3778,27 +3808,27 @@ function localTime(time) {
   const parts = Object.fromEntries(madrid.formatToParts(time).map((part) => [part.type, part.value]));
   return { date: `${parts.year}-${parts.month}-${parts.day}`, hour: Number(parts.hour) };
 }
-function daysFrom(date4, days) {
-  return new Date(Date.parse(date4 + "T00:00:00Z") + days * 24 * HOUR).toISOString().slice(0, 10);
+function daysFrom(date3, days) {
+  return new Date(Date.parse(date3 + "T00:00:00Z") + days * 24 * HOUR).toISOString().slice(0, 10);
 }
 function calendarDue(now, fetchedAt) {
   const current = localTime(now);
-  const date4 = current.hour < 10 ? daysFrom(current.date, -1) : current.date;
+  const date3 = current.hour < 10 ? daysFrom(current.date, -1) : current.date;
   const hour = current.hour < 10 || current.hour >= 20 ? 20 : 10;
   const fetched = Date.parse(fetchedAt);
   if (!Number.isFinite(fetched) || fetched > now) return true;
   const previous = localTime(fetched);
-  return previous.date < date4 || previous.date === date4 && previous.hour < hour;
+  return previous.date < date3 || previous.date === date3 && previous.hour < hour;
 }
 function rankingDue(now, week, acceptedWeek, lastSuccess) {
-  const { date: date4, hour } = localTime(now);
-  if (date4 === daysFrom(week, 3) && hour === 20) {
+  const { date: date3, hour } = localTime(now);
+  if (date3 === daysFrom(week, 3) && hour === 20) {
     const successTime = Date.parse(lastSuccess);
     if (!Number.isFinite(successTime)) return true;
     const success = localTime(successTime);
-    return success.date !== date4 || success.hour < 20;
+    return success.date !== date3 || success.hour < 20;
   }
-  return acceptedWeek < week && (date4 !== week || hour >= 10);
+  return acceptedWeek < week && (date3 !== week || hour >= 10);
 }
 function nextRankingAttempt(now) {
   return Math.floor(now / HOUR) * HOUR + HOUR;
@@ -3830,41 +3860,41 @@ function events(source) {
   }));
 }
 function updateWtaCalendarChanges(previous, source, now) {
-  const date4 = madrid2.format(new Date(now));
-  const oldest = new Date(Date.parse(date4) - 2 * DAY4).toISOString().slice(0, 10);
+  const date3 = madrid2.format(new Date(now));
+  const oldest = new Date(Date.parse(date3) - 2 * DAY4).toISOString().slice(0, 10);
   const before = events(previous);
   const after = events(source);
-  const visible = new Map((previous?.changes || []).filter((group) => oldest <= group.date && group.date <= date4).map((group) => [group.date, [...group.changes]]));
+  const visible = new Map((previous?.changes || []).filter((group) => oldest <= group.date && group.date <= date3).map((group) => [group.date, [...group.changes]]));
   const changes = [];
   if (previous && before.size) {
     const covers = (window, day6) => window.from <= day6 && day6 <= window.to;
     for (const [key, old] of before) {
       const current = after.get(key);
       if (!current) {
-        if (old.startDate > date4 && covers(source, old.startDate)) {
+        if (old.startDate > date3 && covers(source, old.startDate)) {
           changes.push({ action: "cancelled", before: old });
         }
         continue;
       }
-      if (old.endDate < date4 && current.endDate < date4) continue;
+      if (old.endDate < date3 && current.endDate < date3) continue;
       const fields = trackedFields.filter((field) => old[field] && current[field] && String(old[field]).trim().toUpperCase() !== String(current[field]).trim().toUpperCase());
       if (fields.length) changes.push({ action: "changed", before: old, after: current, fields });
     }
     for (const [key, current] of after) {
-      if (!before.has(key) && current.startDate >= date4 && covers(previous, current.startDate)) {
+      if (!before.has(key) && current.startDate >= date3 && covers(previous, current.startDate)) {
         changes.push({ action: "added", after: current });
       }
     }
   }
   const records = [];
   if (changes.length) {
-    const day6 = visible.get(date4) || [];
+    const day6 = visible.get(date3) || [];
     for (const change of changes) {
       if (day6.some((saved) => JSON.stringify(saved) === JSON.stringify(change))) continue;
       day6.push(change);
       records.push(change);
     }
-    visible.set(date4, day6);
+    visible.set(date3, day6);
   }
   const history = [...visible.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([groupDate, entries2]) => ({ date: groupDate, changes: entries2 }));
   return { history, records };
@@ -3924,10 +3954,10 @@ async function readPlayers(db) {
     db.prepare("SELECT champion_id, title_json FROM wta_titles ORDER BY end_date, json_extract(title_json, '$.start_date'), tournament_id").all()
   ]);
   if (!metadata) return null;
-  const { snapshot_date: date4, previous_ranks: previousRanks } = JSON.parse(metadata.payload_json);
+  const { snapshot_date: date3, previous_ranks: previousRanks } = JSON.parse(metadata.payload_json);
   const current = previousRanks && ranking ? JSON.parse(ranking.payload_json) : null;
-  const ranked = new Map(current?.date === date4 ? current.rows.map((row) => [String(row.id), row]) : []);
-  const cutoff = /* @__PURE__ */ new Date(date4 + "T00:00:00Z");
+  const ranked = new Map(current?.date === date3 ? current.rows.map((row) => [String(row.id), row]) : []);
+  const cutoff = /* @__PURE__ */ new Date(date3 + "T00:00:00Z");
   const cutoffMonth = cutoff.getUTCMonth();
   cutoff.setUTCFullYear(cutoff.getUTCFullYear() - 2);
   if (cutoff.getUTCMonth() !== cutoffMonth) cutoff.setUTCDate(0);
@@ -3952,7 +3982,7 @@ async function readPlayers(db) {
       points: rank.points,
       previous_rank: previousRanks[player2.id] ?? null,
       last_rank: rank.rank,
-      last_rank_date: date4
+      last_rank_date: date3
     } : player2;
   }).filter((player2) => player2.last_rank_date >= today(cutoff.getTime())).map((player2) => {
     const title = summaries.get(String(player2.id));
@@ -3964,7 +3994,7 @@ async function readPlayers(db) {
       latest_title: title?.tour || title?.wta125 || null
     };
   }).sort((a, b) => (a.rank ?? Infinity) - (b.rank ?? Infinity) || a.name.toLowerCase().localeCompare(b.name.toLowerCase()));
-  return { snapshot_date: date4, players, player_names: names ? JSON.parse(names.payload_json) : { by_wta_id: {}, by_name: {} } };
+  return { snapshot_date: date3, players, player_names: names ? JSON.parse(names.payload_json) : { by_wta_id: {}, by_name: {} } };
 }
 async function readChampions(db, state) {
   const [metadata, records, refresh] = await Promise.all([
@@ -4874,10 +4904,10 @@ async function fetchDrawsheet(job, fetcher) {
 }
 async function buildQueue(db, now, includeLiveCalendar) {
   const localDate = dateInMadrid.format(new Date(now));
-  const date4 = Date.parse(localDate + "T00:00:00Z");
-  const weekday = (new Date(date4).getUTCDay() + 6) % 7;
-  const from = iso2(date4 - (weekday <= 1 ? 7 : 0) * DAY6).slice(0, 10);
-  const next = iso2(date4 + 2 * DAY6).slice(0, 10);
+  const date3 = Date.parse(localDate + "T00:00:00Z");
+  const weekday = (new Date(date3).getUTCDay() + 6) % 7;
+  const from = iso2(date3 - (weekday <= 1 ? 7 : 0) * DAY6).slice(0, 10);
+  const next = iso2(date3 + 2 * DAY6).slice(0, 10);
   const { results } = await db.prepare(`SELECT t.name, t.start_date, t.end_date, t.category, t.surface,
         json_extract(t.payload_json,'$.catalog_records[0].indoorOrOutDoor')='Indoor' AS indoor,
         s.source_event_key, s.event_id,
@@ -4888,7 +4918,7 @@ async function buildQueue(db, now, includeLiveCalendar) {
         WHERE t.source='itf' AND s.source='itf' AND s.source_event_key GLOB 'w-itf-*'
         AND s.event_id IS NOT NULL AND t.start_date<=? AND COALESCE(t.end_date,t.start_date)>=?
         AND t.start_date>=? AND instr(lower(t.name),'cancel')=0
-        ORDER BY t.start_date, s.event_id`).bind(next, from, iso2(date4 - 21 * DAY6).slice(0, 10)).all();
+        ORDER BY t.start_date, s.event_id`).bind(next, from, iso2(date3 - 21 * DAY6).slice(0, 10)).all();
   const queue = /* @__PURE__ */ new Map();
   for (const event of results) {
     if (!/^\d{1,15}$/.test(event.event_id)) continue;
@@ -6137,7 +6167,6 @@ var madrid6 = new Intl.DateTimeFormat("en-CA", {
 var iso3 = (now) => new Date(now).toISOString();
 var validKey = (key) => /^w-itf-[a-z]{3}-\d{4}-\d{1,6}$/.test(key);
 var text2 = (value, limit = 100) => String(value ?? "").trim().slice(0, limit);
-var date3 = (value) => /^\d{4}-\d{2}-\d{2}$/.test(value) && Number.isFinite(Date.parse(value)) && iso3(Date.parse(value)).slice(0, 10) === value;
 var itfCalendarEnabled = (env) => env.WTARG_ITF_CALENDAR_ENABLED === "true";
 var itfEntriesEnabled = (env) => env.WTARG_ITF_ENTRIES_ENABLED === "true";
 function madridSlot(now, hours) {
@@ -6158,7 +6187,7 @@ function normalizeItfCalendarPage(page, job) {
     const startDate = text2(item.startDate, 10), endDate = text2(item.endDate, 10);
     const name = text2(item.tournamentName);
     const level = /\bW(?:100|75|60|50|35|25|15)\b/i.exec(`${item.category || ""} ${name}`)?.[0].toUpperCase();
-    if (!validKey(key) || !date3(startDate) || !date3(endDate) || startDate > endDate || !name || !level) {
+    if (!validKey(key) || !validDate(startDate) || !validDate(endDate) || startDate > endDate || !name || !level) {
       throw new Error("Unrecognized ITF calendar event.");
     }
     const status = [
@@ -6244,8 +6273,8 @@ async function entryAlerts(db, previous, current, earlyDates, now) {
   for (const row of prior) {
     const id = row.player_id;
     if (row.country !== "ARG" || !id || listed.has(id) || departures.has(id)) continue;
-    const date4 = earlyDates.get(id);
-    if (date4 || complete) departures.set(id, { ...row, date: date4 });
+    const date3 = earlyDates.get(id);
+    if (date3 || complete) departures.set(id, { ...row, date: date3 });
   }
   const names = await entryPlayerNames(db, "itf", [...departures.keys()]);
   const observed_at = iso3(now);
@@ -6302,7 +6331,7 @@ var wtaRank = /^[1-9]\d*$/;
 var acceptanceRank = /^(?:[1-9]\d*|[A-Z]+ \([1-9]\d*\))$/;
 var entryCountry = (country2) => ({ GRC: "GRE", PRT: "POR" })[country2] || country2;
 function missingEntryRankingWeek(model) {
-  if (model.entry_rank_date || !date3(model.startDate) || !Array.isArray(model.players) || !model.players.some((player2) => player2.player_id) || model.players.some((player2) => acceptanceRank.test(player2.rank))) return "";
+  if (model.entry_rank_date || !validDate(model.startDate) || !Array.isArray(model.players) || !model.players.some((player2) => player2.player_id) || model.players.some((player2) => acceptanceRank.test(player2.rank))) return "";
   return addDays(monday(model.startDate), -21);
 }
 function entryNameKey({ name, country: country2 }) {
@@ -6340,7 +6369,7 @@ async function itfEntryRankingIds(db, players) {
     WHERE w.source_id IS NOT NULL OR i.player_key=''`).bind(JSON.stringify(requested)).all();
   return new Map(results.map(({ id, wta_id, additional_wta_ids }) => [id, wta_id ? [wta_id, ...JSON.parse(additional_wta_ids)] : []]));
 }
-function rankingIndex({ date: date4, rows }) {
+function rankingIndex({ date: date3, rows }) {
   const byId = /* @__PURE__ */ new Map(), byName = /* @__PURE__ */ new Map();
   for (const row of rows) {
     if (!Number.isSafeInteger(row.rank) || row.rank <= 0) continue;
@@ -6348,7 +6377,7 @@ function rankingIndex({ date: date4, rows }) {
     const key = entryNameKey(row);
     if (key) byName.set(key, byName.has(key) ? null : row.rank);
   }
-  return { date: date4, byId, byName };
+  return { date: date3, byId, byName };
 }
 function entryRank(player2) {
   if (!player2.wta_entry_rank) return player2.rank;
@@ -6375,12 +6404,54 @@ function applyDeadlineRanks(model, ranking, ids) {
     player2.wta_entry_rank = (linked ? linked.map((id) => ranking.byId.get(id)).find((rank) => rank !== void 0) : rankByName(player2, names, ranking.byName)) ?? void 0;
   }
 }
+function directEntryRank(player2, type) {
+  if (player2?.type !== type || player2.entry || !player2.player_id) return null;
+  const rank = entryRank(player2);
+  return wtaRank.test(rank) ? Number(rank) : null;
+}
+async function applyItfSpecialRankings(env, models, today2) {
+  const candidates = [];
+  for (const model of models) {
+    if (!validDate(model.startDate) || !Array.isArray(model.players)) continue;
+    const week = monday(model.startDate);
+    for (const [index, player2] of model.players.entries()) {
+      if (!player2.player_id || player2.entry || acceptanceRank.test(player2.rank)) continue;
+      if (model.sections && !model.sections.includes(player2.type)) continue;
+      const next = model.players[index + 1];
+      const below = directEntryRank(next, player2.type);
+      const above = directEntryRank(model.players[index - 1], player2.type);
+      if (!above && player2.pos_num !== 1) continue;
+      if (!below && (!above || next?.type === player2.type || player2.wta_entry_rank || player2.rank !== "-")) continue;
+      if (player2.wta_entry_rank && player2.wta_entry_rank <= below) continue;
+      candidates.push({ player: player2, week, above, below });
+    }
+  }
+  if (!candidates.length) return;
+  const evidence = freshSpecialRankings(await rankingEntrySpecialRankings(env).catch(() => null), today2);
+  if (!evidence) return;
+  const ids = await itfEntryRankingIds(env.ENTRY_LISTS_DB, candidates.map(({ player: player2 }) => player2)).catch(() => null);
+  if (!ids) return;
+  for (const { player: player2, week, above, below } of candidates) {
+    const linked = ids.get(player2.player_id) || [];
+    const ranks = specialRanks(evidence, linked, week);
+    if (!ranks.length) {
+      for (const id of linked) {
+        const rank = evidence.preArchive?.[id];
+        if (Number.isInteger(rank) && rank > 0 && rank <= 750 && !ranks.includes(rank)) ranks.push(rank);
+      }
+    }
+    if (ranks.length !== 1 || ranks[0] < (above ?? 0) || ranks[0] >= (below ?? Infinity)) continue;
+    player2.current_rank = player2.wta_entry_rank ?? null;
+    player2.rank = `${ranks[0]} (SR)`;
+    player2.special_ranking = "inferred";
+  }
+}
 function withdrawalDate(information) {
   const match = /\b(\d{1,2})\s+([A-Za-z]{3})\s+(\d{4})\b/.exec(information || "");
   if (!match) return "";
   const month = months.indexOf(match[2][0].toUpperCase() + match[2].slice(1).toLowerCase()) + 1;
   const value = `${match[3]}-${String(month).padStart(2, "0")}-${match[1].padStart(2, "0")}`;
-  return date3(value) ? value : "";
+  return validDate(value) ? value : "";
 }
 function normalizeItfAcceptance(data, event, previous, day6, earlyDates, duplicates) {
   const groups = Array.isArray(data) && data.filter((group) => /^women['’]s$/i.test(group?.playerTypeDesc || ""));
@@ -6618,7 +6689,7 @@ async function acceptanceQueue(db, slot) {
   const saved = new Map(results.map((event) => [event.key, event]));
   const events2 = (upcoming || results).flatMap((event) => {
     const key = event.key.replace(/^itf:/, "");
-    return validKey(key) && date3(event.startDate) && date3(event.endDate) && !event.cancelled && !saved.get(key)?.closed && slot.day <= event.endDate && addDays(monday(event.startDate), -17) <= slot.day ? [{ ...event, key }] : [];
+    return validKey(key) && validDate(event.startDate) && validDate(event.endDate) && !event.cancelled && !saved.get(key)?.closed && slot.day <= event.endDate && addDays(monday(event.startDate), -17) <= slot.day ? [{ ...event, key }] : [];
   });
   const { results: draws } = await db.prepare("SELECT DISTINCT json_extract(payload_json,'$.key') AS key FROM wta_snapshots WHERE kind='wtarg:itf_draw_index' AND expires_at>?").bind(Date.parse(slot.day)).all();
   const closed = new Set(draws.map((draw) => draw.key));
@@ -6772,9 +6843,10 @@ async function itfCalendarEntriesResponse(request, env, headers) {
     const ids = await itfEntryRankingIds(db, ready.flatMap(([model]) => model.players)).catch(() => null);
     if (ids) for (const [model, week] of ready) applyDeadlineRanks(model, rankings2.get(week), ids);
   }
+  await applyItfSpecialRankings(env, models, iso3(Date.now()).slice(0, 10));
   for (const model of models) {
     for (const player2 of Array.isArray(model.players) ? model.players : []) {
-      if (model.entry_rank_date && player2.wta_entry_rank) player2.rank = entryRank(player2);
+      if (model.entry_rank_date && player2.wta_entry_rank && !player2.special_ranking) player2.rank = entryRank(player2);
       delete player2.wta_entry_rank;
     }
   }
@@ -6923,8 +6995,8 @@ var uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
 var iso5 = (now) => new Date(now).toISOString();
 var text3 = (value, limit = 100) => typeof value === "string" ? value.trim().slice(0, limit) : "";
 var day4 = (value) => {
-  const date4 = text3(value, 10);
-  return /^\d{4}-\d{2}-\d{2}$/.test(date4) && Number.isFinite(Date.parse(date4)) && iso5(Date.parse(date4)).startsWith(date4) ? date4 : "";
+  const date3 = text3(value, 10);
+  return /^\d{4}-\d{2}-\d{2}$/.test(date3) && Number.isFinite(Date.parse(date3)) && iso5(Date.parse(date3)).startsWith(date3) ? date3 : "";
 };
 var arg = (value) => value?.nationISO === "ARG" || value?.nation === "Argentina";
 function argentinaTies(data) {
@@ -6967,8 +7039,8 @@ function parseSide(side) {
 }
 function parseBjkcTie(data, event, year) {
   const tie = data?.data?.tie;
-  const date4 = day4(tie?.endDate || tie?.startDate);
-  if (tie?.id !== event.id || !Array.isArray(tie.matches) || tie.matches.length > 10 || !date4.startsWith(`${year}-`)) {
+  const date3 = day4(tie?.endDate || tie?.startDate);
+  if (tie?.id !== event.id || !Array.isArray(tie.matches) || tie.matches.length > 10 || !date3.startsWith(`${year}-`)) {
     throw new Error("Unrecognized BJK Cup tie details.");
   }
   const key = text3(tie._name);
@@ -7005,7 +7077,7 @@ function parseBjkcTie(data, event, year) {
   return {
     ...event,
     key,
-    date: date4,
+    date: date3,
     surface: text3(tie.surfaceFriendlyName, 30) || "Clay",
     venueCountry: text3(tie.venue?.country?.ISOcode, 3),
     matches: matches.sort((a, b) => a.order - b.order || a.id.localeCompare(b.id))
@@ -9317,7 +9389,7 @@ function courtName(value) {
 function player(source, id, name, country2, tag) {
   return { source, id: playerId3(id), name: compact(name) || "TBA", country: compact(country2), tag: compact(tag) };
 }
-function projectItfDay(date4, eventId, dayId, schedule) {
+function projectItfDay(date3, eventId, dayId, schedule) {
   if (!Array.isArray(schedule) || !playerId3(eventId) || !playerId3(dayId)) throw new Error("Invalid ITF schedule.");
   const courts = /* @__PURE__ */ new Map();
   for (const court of schedule) {
@@ -9349,7 +9421,7 @@ function projectItfDay(date4, eventId, dayId, schedule) {
   const weight = (name) => Number(/^Court (\d+)$/.exec(name)?.[1] || (name === "Court to be announced" ? 999 : 0));
   const query = new URLSearchParams({ tournamentid: eventId, orderOfPlayDayId: dayId });
   return {
-    date: date4,
+    date: date3,
     pdf: "https://www.world.tennis/en/tournament/order-of-play/print/?" + query,
     courts: [...courts].sort(([a], [b]) => weight(a) - weight(b)).map(([name, matches]) => ({ name, matches }))
   };
@@ -9525,7 +9597,7 @@ async function fromItf(browser, attempts, tournament2, from, through) {
   const result = await browser.read({ key: tournament2.key, url: tournament2.source, today: from, tomorrow: through });
   appendItfBrowserAttempts(attempts, result, "order_of_play");
   if (!Array.isArray(result?.days)) throw new Error("Official ITF page did not return valid schedule data.");
-  return result.days.filter(({ date: date4 }) => date4 >= from && date4 <= through && date4 >= tournament2.start && date4 <= tournament2.end).map(({ date: date4, id, courts }) => projectItfDay(date4, tournament2.event_id, id, courts));
+  return result.days.filter(({ date: date3 }) => date3 >= from && date3 <= through && date3 >= tournament2.start && date3 <= tournament2.end).map(({ date: date3, id, courts }) => projectItfDay(date3, tournament2.event_id, id, courts));
 }
 async function fromWta(fetcher, tournament2, id, year, today2) {
   const tomorrow = addDays(today2, 1);
@@ -9625,7 +9697,7 @@ function enrichSchedule(env, now, fetcher) {
   let singles, doubles;
   return async (days) => {
     singles ||= await readRankingWeek(env, week) || await readRankingWeek(env, addDays(week, -7));
-    if (days.some((date4) => date4.courts.some((court) => court.matches.some((match) => match.event === "WD")))) {
+    if (days.some((date3) => date3.courts.some((court) => court.matches.some((match) => match.event === "WD")))) {
       doubles ||= await readDoubles(db, fetcher, week, now).catch(() => {
         console.warn("Order of Play could not retrieve a complete WTA doubles ranking.");
         return [];
@@ -9636,9 +9708,9 @@ function enrichSchedule(env, now, fetcher) {
 }
 function mergeSchedule(event, saved, playable) {
   const { name, flag, source, start, end, timeZone } = event;
-  const merged = new Map((saved?.days || []).map((date4) => [date4.date, date4]));
-  for (const date4 of playable) merged.set(date4.date, date4);
-  return { name, flag, timeZone, source, start, end, days: [...merged.values()].filter((date4) => start <= date4.date && date4.date <= end).sort((a, b) => a.date.localeCompare(b.date)) };
+  const merged = new Map((saved?.days || []).map((date3) => [date3.date, date3]));
+  for (const date3 of playable) merged.set(date3.date, date3);
+  return { name, flag, timeZone, source, start, end, days: [...merged.values()].filter((date3) => start <= date3.date && date3.date <= end).sort((a, b) => a.date.localeCompare(b.date)) };
 }
 async function refreshItfOrderOfPlay(env, { now = Date.now(), clock = Date.now, fetcher = fetch } = {}) {
   const db = env.ENTRY_LISTS_DB;
@@ -9662,7 +9734,7 @@ async function refreshItfOrderOfPlay(env, { now = Date.now(), clock = Date.now, 
   const browser = itfScheduleBrowser(env.ITF_BROWSER), attempts = [];
   try {
     const days = await fromItf(browser, attempts, event, from, through);
-    const playable = days.filter((date4) => date4.courts.length);
+    const playable = days.filter((date3) => date3.courts.length);
     if (playable.length) {
       const { snapshot: snapshot3, version } = await readItfOrderOfPlay(db, key);
       await enrichSchedule(env, now, fetcher)(playable);
@@ -9705,7 +9777,7 @@ async function refreshOrderOfPlay(env, { now = Date.now(), fetcher = fetch } = {
         source: `https://wtafiles.wtatennis.com/pdf/draws/${wta[2]}/${wta[1]}/OP.pdf`
       };
       const days = await fromWta(fetcher, next, wta[1], wta[2], today2);
-      const playable = days.filter((date4) => date4.courts.length);
+      const playable = days.filter((date3) => date3.courts.length);
       if (playable.length) {
         await enrich(playable);
         snapshotNext[event.key] = mergeSchedule(next, saved[event.key], playable);

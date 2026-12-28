@@ -157,6 +157,14 @@ def test_shared_opening_entry_import_uses_exact_worker_ranks_and_ignores_old_dea
     assert entries[1]["rank_num"] == 434
     assert entries[1]["special_ranking"] == "inferred"
 
+    model["main"][1]["entry_rank"] = 20
+    model["main"][0]["name"] = "Zoe Main"
+    model["main"].append({"id": "5", "name": "Other Player", "rank": 30})
+    entries = wta.import_cloudflare_wta_entries(
+        url, week, {("901", "2027", week): model}, [], [], [], observation={}, entry_rank_date=frozen,
+    )
+    assert [row["rank"] for row in entries if row["type"] == "MAIN"] == ["20", "20 (SR)", "30"]
+
 
 def test_draw_groups_use_normalized_parenthetical_slug(monkeypatch):
     monkeypatch.setattr(wta, "madrid_today", lambda: date(2026, 9, 1))

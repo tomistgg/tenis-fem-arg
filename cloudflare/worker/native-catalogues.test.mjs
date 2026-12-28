@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 import { build } from "esbuild";
@@ -719,6 +720,88 @@ test("ITF rosters without reported WTA ranks use the exact deadline week before 
     const official = await get();
     assert.equal(official.entry_rank_date, undefined);
     assert.deepEqual(labels(official).map(([, rank]) => rank), ["125", "WC (-)", "WTN 12.30", "WTN 12.30"]);
+});
+
+test("ITF entry ranks use the singles SR window only when it fits the acceptance order", async t => {
+    const { env, db } = await setup(t);
+    const stamp = "2026-12-28T09:09:53Z";
+    t.mock.method(Date, "now", () => Date.parse(stamp));
+    const key = "w-itf-tun-2027-002";
+    const rows = [
+        ["800565070", "Renata Jamrichova", "332467", null],
+        ["800354216", "Martha Matoula", "1", 221],
+        ["800509472", "Federica Urgesi", "2", 225],
+        ["800639361", "Wakana Sonobe", "331857", null],
+        ["800352735", "Berfu Cengiz", "3", 236],
+        ["800000004", "Another Player", "4", 814],
+        ["800000005", "Next Player", "5", 521],
+        ["800000006", "Wild Card", "6", null, "WC"],
+        ["800000007", "Last Player", "7", 540],
+        ["800000008", "Another Direct Entry", "8", 580],
+        ["800347793", "Jana Bojovic", "324834", 892],
+        ["800000009", "Next Direct Entry", "9", 589],
+        ["800000010", "Qualifying Entrant", "10", 483],
+        ["800361278", "Emilie Lindh Gallagher", "327144", null],
+    ];
+    const players = rows.map(([player_id, name, id, rank, code = ""], index) => ({
+        player_id, name, type: index < 12 ? "MAIN" : "QUAL", pos_num: index + 1, entry: code, rank: code ? "WC (-)" : "-",
+        wta_entry_rank: rank, seed: id === "1" ? 1 : "", seed_rank: rank ?? "",
+    }));
+    for (const [itf, name, wta] of rows) {
+        await db.prepare("INSERT INTO wtarg_players(player_key,display_name,name_key,updated_at) VALUES (?,?,?,?)")
+            .bind(wta, name, name.toLowerCase(), stamp).run();
+        await db.prepare("INSERT INTO wtarg_player_ids(source,source_id,player_key,is_primary) VALUES " +
+            "('itf',?,?,1),('wta',?,?,1)").bind(itf, wta, wta, wta).run();
+    }
+    const model = { key, name: "W50 Monastir", startDate: "2027-01-11", entry_rank_date: "2026-12-21", players };
+    const save = (kind, scope, value) => db.prepare("INSERT OR REPLACE INTO wta_snapshots VALUES(?,?,?,?,?)")
+        .bind(kind, scope, JSON.stringify(value), stamp, Date.parse("2027-01-17")).run();
+    await save("wtarg:itf_entries_live", key, model);
+    await save("wtarg:read_current", "global", { releaseId: "test" });
+    await save("wtarg:read_accepted", "test", {});
+    const hash = value => createHash("sha256").update(value).digest("hex");
+    const window = rank => ({ rank, from: "2026-11-16", until: "2027-11-15" });
+    const evidence = { verifiedThrough: "2026-12-21", preArchive: { 324834: 585, 327144: 486 }, players: {
+        332467: [window(218)], 331857: [{ ...window(226), from: "2026-05-11", until: null }],
+        4: [window(520)], 6: [window(530)],
+    } };
+    const get = async () => {
+        const body = JSON.stringify(evidence);
+        const manifest = JSON.stringify({ points: { "entry-special-rankings.json": {
+            bytes: Buffer.byteLength(body), sha256: hash(body),
+        } } });
+        await save("wtarg:read_manifest", "test", { rankingAssets: {
+            schemaVersion: 1, origin: "https://1234abcd.wtarg-ranking-files.pages.dev", bundleId: hash(manifest),
+        } });
+        env.WTARG_RANKING_ASSET_FETCHER = { fetch: request =>
+            new Response(request.url.endsWith("/manifest.json") ? manifest : body) };
+        return (await read("itf-entries", env)).models[0].players;
+    };
+    const result = await get();
+    assert.deepEqual(result.map(p => p.rank), [
+        "218 (SR)", "221", "225", "226 (SR)", "236", "520 (SR)", "521", "WC (-)", "540",
+        "580", "585 (SR)", "589", "483", "486 (SR)",
+    ]);
+    assert.deepEqual(result.filter(p => p.special_ranking).map(p => [p.special_ranking, p.current_rank]),
+        [["inferred", null], ["inferred", null], ["inferred", 814], ["inferred", 892], ["inferred", null]]);
+    assert.deepEqual(result.map(p => [p.seed, p.seed_rank]), players.map(p => [p.seed, p.seed_rank]));
+    assert.deepEqual(JSON.parse(await db.prepare("SELECT payload_json FROM wta_snapshots WHERE kind='wtarg:itf_entries_live'")
+        .first("payload_json")), model);
+
+    evidence.players[332467] = [window(222)];
+    evidence.players[331857] = [window(226), window(227)];
+    evidence.players[4] = [{ ...window(520), until: "2027-01-04" }];
+    const ordinary = ["-", "221", "225", "-", "236", "814", "521", "WC (-)", "540", "580", "892", "589", "483", "-"];
+    players[12].wta_entry_rank = 486;
+    await save("wtarg:itf_entries_live", key, model);
+    assert.deepEqual((await get()).slice(-2).map(p => p.rank), ["486", "486 (SR)"]);
+    players[12].wta_entry_rank = 483;
+    await save("wtarg:itf_entries_live", key, model);
+    evidence.preArchive = {};
+    assert.deepEqual((await get()).map(p => p.rank), ordinary);
+    evidence.players[332467] = [window(218)];
+    evidence.verifiedThrough = "2026-12-01";
+    assert.deepEqual((await get()).map(p => p.rank), ordinary);
 });
 
 test("repeat ITF entry list requests use the edge cache without reading D1", async t => {

@@ -100,19 +100,37 @@ test("the qualifying list requires a gap greater than ten and an eligible SR win
         qualifying, main: parsed.main, complete: { main: true, qualifying: true } }] };
     const window = rank => [{ rank, from: "2026-10-19", until: "2027-10-18" }];
     const specialRankings = { verifiedThrough: "2026-12-14", players: { 3: window(106), 4: window(130), 5: window(150),
-        6: [{ rank: 160, from: "2025-11-17", until: "2026-11-16" }] } };
+        6: [{ rank: 160, from: "2025-11-17", until: "2026-11-16" }], 8: window(88) } };
 
     const result = await run({ job, specialRankings });
     assert.equal(result.done, true);
-    assert.deepEqual(result.models[0].qualifying.map(player => player.rank), [150, 177, "SR", 200, "SR", 230, 900]);
-    assert.equal(result.models[0].qualifying[2].current_rank, 190);
-    assert.equal(result.models[0].qualifying[2].special_ranking, "inferred");
+    const list = result.models[0].qualifying;
+    assert.deepEqual(list.map(player => player.rank), ["SR", 150, "SR", 177, 200, 230, 900]);
+    assert.equal(list[0].current_rank, 190);
+    assert.equal(list[0].special_ranking, "inferred");
+    assert.equal(list[0].entry_rank, 106);
+    assert.equal(list[2].entry_rank, 150);
     assert.equal(result.models[0].main[0].special_ranking, "official");
     assert.equal(result.models[0].main[0].rank, "SR");
+    assert.equal(result.models[0].main[0].entry_rank, 88);
+    assert.equal(result.models[0].main[0].entry_rank_inferred, true);
 
     const stale = await run({ job, specialRankings: { ...specialRankings, verifiedThrough: "2026-11-30" } });
     assert.deepEqual(stale.models[0].qualifying.map(player => player.rank), qualifying.map(player => player.rank));
     assert.equal(stale.models[0].main[0].rank, "SR");
+    assert.equal(stale.models[0].main[0].entry_rank, undefined);
+});
+
+test("a better deadline rank beats an inferred SR even when the ordinary rank has a gap", async () => {
+    const qualifying = [{ id: "1", rank: 123 }, { id: "329408", rank: 134 }, { id: "2", rank: 153 }];
+    const model = { id: "example", label: "Example", week: "2027-01-04", main: [], qualifying,
+        complete: { qualifying: true } };
+    const job = { ...createEntryJob(Date.parse("2026-12-28T12:00:00Z")), stage: "rankings", models: [model] };
+    const specialRankings = { verifiedThrough: "2026-12-21", players: {
+        329408: [{ rank: 136, from: "2026-03-30", until: "2027-03-29" }],
+    } };
+    const result = await run({ job, specialRankings });
+    assert.deepEqual(result.models[0].qualifying, qualifying);
 });
 
 test("a verified singles archive covers missing players and first returns after a full absence", async () => {
@@ -131,6 +149,7 @@ test("a verified singles archive covers missing players and first returns after 
         return models[0].qualifying.map(player => player.rank);
     };
     assert.deepEqual(await ranks(evidence), [83, "SR", "SR", 205, 210, 447, "SR"]);
+    assert.equal((await run({ job, specialRankings: evidence })).models[0].qualifying[1].entry_rank, undefined);
     for (const change of [{ playedIds: undefined }, { verifiedThrough: "2026-11-30" }, { from: "2026-11-16" }]) {
         assert.deepEqual(await ranks({ ...evidence, ...change }), qualifying.map(player => player.rank));
     }
@@ -178,10 +197,11 @@ test("the Australian Open confirms Begu's SR eligibility for the same opening ra
     const cache = { "2026-11-16": [compact(313169, 447), compact(326160, 83)],
         "2026-12-21": [compact(313169, 455), compact(326160, 82)] };
     const { models } = await run({ job, cache, specialRankings: { verifiedThrough: "2026-12-21", players: {} } });
-    const [wang, begu] = models[0].qualifying;
+    const [begu, wang] = models[0].qualifying;
     assert.equal(wang.rank, 83);
     assert.deepEqual([begu.rank, begu.special_ranking, begu.current_rank, begu.seed_rank],
         ["SR", "inferred", 447, 455]);
+    assert.equal(begu.entry_rank, 82);
     assert.equal(models[1].main.find(player => player.id === "313169").entry_rank, 82);
 
     const differentDate = { ...models[0], dates: { ...models[0].dates, qualifying: "2026-12-07" },
@@ -201,7 +221,7 @@ test("Wang's published Hobart entry rank identifies her SR despite a missing WTA
 
     const hobart = models.find(row => row.id === model.id);
     assert.deepEqual(hobart.main.map(player => player.rank), [71, "SR", null]);
-    assert.deepEqual(hobart.main[1], { ...wang, rank: "SR", current_rank: null, special_ranking: "inferred" });
+    assert.deepEqual(hobart.main[1], { ...wang, rank: "SR", current_rank: null, special_ranking: "inferred", entry_rank: 71 });
     assert.equal(hobart.qualifying[0].rank, null);
     assert.ok(models.filter(row => row.id !== model.id).every(row => row.main[1].rank === null));
 });
