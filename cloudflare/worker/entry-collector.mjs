@@ -29,14 +29,14 @@ export function createEntryJob(nowMs = Date.now()) {
 }
 
 function australianOpenEntries(tournament, path) {
-    // Both PDF transcriptions use the main event's URL as their edition key.
+    // The main and qualifying lists share the main event's edition key.
     const key = "https://www.wtatennis.com" + path;
     const main = manualTournaments.entryLists[key], qualifying = manualTournaments.entryLists[key + "#qual"];
     if (!main && !qualifying) return null;
     const sources = {}, complete = {}, ids = new Set();
     function players(list, side) {
         if (!list?.[side]?.length) return [];
-        sources[side] = list.source;
+        if (side !== "alternates") sources[side] = list.source;
         complete[side] = true;
         return list[side].map(([name, country, label, , id]) => {
             const match = /^([1-9]\d*)(?: \((SR|WC)\))?$/.exec(label);
@@ -47,8 +47,11 @@ function australianOpenEntries(tournament, path) {
             return { id, name, country, rank, ...(match[2] === "WC" ? { entry_type: "other" } : {}) };
         });
     }
-    return { name: (main || qualifying).name, start: tournament.startDate, sources, verified: complete, complete,
+    const model = { name: (main || qualifying).name, start: tournament.startDate, sources, verified: complete, complete,
         main: players(main, "main"), qualifying: players(qualifying, "qualifying") };
+    if (qualifying?.alternates?.length) model.alternates = players(qualifying, "alternates");
+    if (qualifying?.withdrawals?.length) model.withdrawals = qualifying.withdrawals;
+    return model;
 }
 
 export async function parseWorkerEntryList(html, tournament) {
@@ -341,6 +344,8 @@ export async function advanceEntryJob(job, io, previousModels = []) {
                 ...(tournament.countryCode ? { countryCode: tournament.countryCode } : {}),
                 player_list_path: path, verified: parsed.verified, complete: parsed.complete,
                 ...(parsed.sources ? { sources: parsed.sources } : {}),
+                ...(parsed.alternates ? { alternates: parsed.alternates } : {}),
+                ...(parsed.withdrawals ? { withdrawals: parsed.withdrawals } : {}),
                 dates: rankingDates(parsed.start, job.today, openingRank), main: parsed.main, qualifying: parsed.qualifying,
                 ...(openingRank ? { entry_rank_date: openingRank } : {}),
                 ...(previousMain?.length ? { main: previousMain, main_retained: true } : {}) });

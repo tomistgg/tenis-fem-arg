@@ -822,7 +822,7 @@ var manual_tournaments_default = {
       country: "AUS",
       week: "2027-01-11",
       endDate: "2027-01-14",
-      asOf: "2026-12-24",
+      asOf: "2026-12-28",
       source: "https://www.tennis.com.au/content/dam/tennisaustralia/documents/elite-player/ao27/entry-lists/Womens-Qualifying.pdf",
       qualifying: [
         ["Dayana Yastremska", "UKR", "103", 9.28, "324261"],
@@ -908,8 +908,6 @@ var manual_tournaments_default = {
         ["Sofia Kenin", "USA", "189", 10.62, "320942"],
         ["Nadia Podoroska", "ARG", "190", 9.73, "319112"],
         ["Suzan Lamens", "NED", "191", 9.7, "324898"],
-        ["Lucie Havlickova", "CZE", "192", 9.51, "330147"],
-        ["Carson Branstine", "CAN", "192 (SR)", 10.01, "324361"],
         ["Kayla Cross", "CAN", "193", 10.96, "330960"],
         ["Elizabeth Mandlik", "USA", "194", 10.03, "326379"],
         ["Francesca Curmi", "MLT", "196", 10.05, "328160"],
@@ -944,6 +942,8 @@ var manual_tournaments_default = {
         ["Alicia Herrero Linana", "ESP", "225", 10.12, "321880"],
         ["Greet Minnen", "BEL", "226", 8.65, "321454"],
         ["Camilla Rosatello", "ITA", "226 (SR)", 11.34, "318201"],
+        ["Erika Andreeva", "RUS", "227", 10.33, "330151"],
+        ["Kajsa Rinaldo Persson", "SWE", "228", 10.72, "320190"],
         ["Lizette Cabrera", "AUS", "300 (WC)", 12.79, "320013"],
         ["Tahlia Kokkinis", "AUS", "474 (WC)", 11.97, "332661"],
         ["Alana Subasic", "AUS", "491 (WC)", 14.51, "333011"],
@@ -953,6 +953,19 @@ var manual_tournaments_default = {
         ["Belle Thompson", "AUS", "668 (WC)", 14.23, "325430"],
         ["Tina Smith", "AUS", "848 (WC)", 11.26, "326908"],
         ["Renee Alame", "AUS", "1115 (WC)", 13.64, "334185"]
+      ],
+      alternates: [
+        ["Justina Mikulskyte", "LTU", "229", 12.48, "323677"],
+        ["Despina Papamichail", "GRE", "230", 12.35, "316009"],
+        ["Iryna Shymanovich", "BLR", "231", 10.48, "320759"],
+        ["Xinyu Gao", "CHN", "232", 10.83, "322925"],
+        ["Lourdes Carl\xE9", "ARG", "233", 11.57, "322638"],
+        ["Whitney Osuigwe", "USA", "234", 11.4, "326101"],
+        ["Viktoria Hruncakova", "SVK", "236", 10.84, "322277"]
+      ],
+      withdrawals: [
+        { player_id: "324361", name: "Carson Branstine", country: "CAN", rank: "192 (SR)", pos: 85, date: "2026-12-28" },
+        { player_id: "330147", name: "Lucie Havlickova", country: "CZE", rank: "192", pos: 84, date: "2026-12-28" }
       ]
     }
   }
@@ -1006,7 +1019,7 @@ function australianOpenEntries(tournament2, path) {
   const sources = {}, complete = {}, ids = /* @__PURE__ */ new Set();
   function players(list2, side) {
     if (!list2?.[side]?.length) return [];
-    sources[side] = list2.source;
+    if (side !== "alternates") sources[side] = list2.source;
     complete[side] = true;
     return list2[side].map(([name, country2, label, , id]) => {
       const match = /^([1-9]\d*)(?: \((SR|WC)\))?$/.exec(label);
@@ -1017,7 +1030,7 @@ function australianOpenEntries(tournament2, path) {
       return { id, name, country: country2, rank, ...match[2] === "WC" ? { entry_type: "other" } : {} };
     });
   }
-  return {
+  const model = {
     name: (main || qualifying).name,
     start: tournament2.startDate,
     sources,
@@ -1026,6 +1039,9 @@ function australianOpenEntries(tournament2, path) {
     main: players(main, "main"),
     qualifying: players(qualifying, "qualifying")
   };
+  if (qualifying?.alternates?.length) model.alternates = players(qualifying, "alternates");
+  if (qualifying?.withdrawals?.length) model.withdrawals = qualifying.withdrawals;
+  return model;
 }
 async function parseWorkerEntryList(html, tournament2) {
   const lists = { Singles: /* @__PURE__ */ new Map(), Qualifying: /* @__PURE__ */ new Map() };
@@ -1327,6 +1343,8 @@ async function advanceEntryJob(job, io, previousModels = []) {
         verified: parsed2.verified,
         complete: parsed2.complete,
         ...parsed2.sources ? { sources: parsed2.sources } : {},
+        ...parsed2.alternates ? { alternates: parsed2.alternates } : {},
+        ...parsed2.withdrawals ? { withdrawals: parsed2.withdrawals } : {},
         dates: rankingDates(parsed2.start, job.today, openingRank),
         main: parsed2.main,
         qualifying: parsed2.qualifying,
@@ -1482,19 +1500,22 @@ function withEntryHistory(models, previous, detectedAt) {
       if (before.length) {
         const previousIds = new Set(before.map((player2) => player2.id));
         const currentIds = new Set(current.map((player2) => player2.id));
-        const record2 = (player2, action) => changes.push({
-          id: `${at}:${draw}:${action}:${player2.id}`,
-          at,
-          date: date4,
-          draw,
-          action,
-          player_id: player2.id,
-          name: player2.name,
-          country: player2.country,
-          rank: player2.rank,
-          pos: player2.pos,
-          confirmed: model.verified?.[draw] === true
-        });
+        const record2 = (player2, action) => {
+          const withdrawal = draw === "qualifying" && action === "removed" && model.withdrawals?.find((row) => row.player_id === player2.id);
+          changes.push({
+            id: `${at}:${draw}:${action}:${player2.id}`,
+            at,
+            date: withdrawal?.date || date4,
+            draw,
+            action,
+            player_id: player2.id,
+            name: player2.name,
+            country: player2.country,
+            rank: player2.rank,
+            pos: player2.pos,
+            confirmed: model.verified?.[draw] === true
+          });
+        };
         for (const player2 of before) if (!currentIds.has(player2.id)) record2(player2, "removed");
         for (const player2 of current) if (!previousIds.has(player2.id)) record2(player2, "added");
       }
@@ -2694,7 +2715,7 @@ function validateCompleteModels(models, job) {
   }
 }
 async function applyEntryPlayerNames(db, models) {
-  const players = models.filter((model) => !model.retained).flatMap(({ main, qualifying }) => [...main, ...qualifying]);
+  const players = models.filter((model) => !model.retained).flatMap(({ main, qualifying, alternates = [] }) => [...main, ...qualifying, ...alternates]);
   const ids = [...new Set(players.map((player2) => player2.id))];
   const names = await entryPlayerNames(db, "wta", ids);
   for (const player2 of players) player2.name = names.get(player2.id) || player2.name;

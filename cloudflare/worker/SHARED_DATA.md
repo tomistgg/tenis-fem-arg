@@ -44,8 +44,10 @@ for 24 hours. The complete shared calendar source is kept for 36 hours, includin
 
 Entry Lists reuses the shared calendar and singles ranking cache for its four-week window.
 The Australian Open uses the Tennis Australia singles PDFs transcribed in
-[`web/manual-tournaments.json`](../../web/manual-tournaments.json). Each row contains the name, country,
-entry rank, singles WTN and WTA player ID. Rebuild the Worker after updating the transcriptions.
+[`web/manual-tournaments.json`](../../web/manual-tournaments.json). Apply later qualifying changes in
+the same file. Keep alternates in their own list and record each withdrawal with its date and former
+position. Each active row contains the name, country, entry rank, singles WTN and WTA player ID.
+Rebuild the Worker after updating the lists.
 Other tournaments use WTA player pages. If one page fails, the Worker keeps that edition's last saved
 list and history and publishes the successful updates. If every upcoming page fails, the previous
 snapshot stays active. Missing shared tables leave the existing entry-list routes operational during migration.

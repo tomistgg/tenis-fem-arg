@@ -853,9 +853,13 @@ def import_cloudflare_wta_entries(
     if model.get("duplicate_alerted"):
         observation["duplicate_alerted"] = model["duplicate_alerted"]
     entries = []
-    for side, section, rankings in (("main", "MAIN", md_rankings), ("qualifying", "QUAL", qual_rankings)):
+    for side, section, rankings in (
+        ("main", "MAIN", md_rankings),
+        ("qualifying", "QUAL", qual_rankings),
+        ("alternates", "ALT", qual_rankings),
+    ):
         players = model.get(side)
-        from_pdf = bool((model.get("sources") or {}).get(side))
+        manual_order = side == "alternates" or bool((model.get("sources") or {}).get(side))
         if not isinstance(players, list) or not players or not all(
             isinstance(p, dict) and re.fullmatch(r"\d+", str(p.get("id"))) and isinstance(p.get("name"), str)
             and p["name"].strip() for p in players
@@ -876,14 +880,14 @@ def import_cloudflare_wta_entries(
             special_ranking = player.get("special_ranking") if player.get("rank") == "SR" else None
             worker_rank = player.get("current_rank") if special_ranking else player.get("rank")
             rank = ranked.get("Rank")
-            if from_pdf:
+            if manual_order:
                 rank = player.get("entry_rank", player.get("rank"))
             elif not entry_rank_date:
                 rank = rank or worker_rank
             elif ranking_dates.get(side) == entry_rank_date and "rank" in player:
                 rank = worker_rank
             rank = rank if isinstance(rank, int) and 0 < rank < 9999 else 9999
-            ranking_country = None if from_pdf else ranked.get("Country")
+            ranking_country = None if manual_order else ranked.get("Country")
             country = next(
                 (code for value in (ranking_country, player.get("country"), saved_countries.get(player_id))
                  if (code := _normalize_country_code(value)) and code != "-"),
@@ -894,7 +898,7 @@ def import_cloudflare_wta_entries(
             if special_ranking in ("official", "inferred"):
                 row.update(rank="SR", special_ranking=special_ranking)
             rows.append(row)
-        if not from_pdf:
+        if not manual_order:
             rows.sort(key=lambda row: (row["rank_num"], row["name"]))
         for position, row in enumerate(rows, 1):
             entries.append({**row, "pos": str(position), "pos_num": position})
@@ -902,11 +906,15 @@ def import_cloudflare_wta_entries(
 
 
 def _australian_open_entries(url, observation):
-    """Use the same Tennis Australia PDF transcriptions as the website for local refreshes."""
+    """Use the same Australian Open entry lists as the website for local refreshes."""
     data = json.loads((Path(__file__).parent / "web/manual-tournaments.json").read_text(encoding="utf-8"))
     observation.update(complete_sections=[], section_player_ids={})
     entries = []
-    for suffix, side, section in (("", "main", "MAIN"), ("#qual", "qualifying", "QUAL")):
+    for suffix, side, section in (
+        ("", "main", "MAIN"),
+        ("#qual", "qualifying", "QUAL"),
+        ("#qual", "alternates", "ALT"),
+    ):
         players = data["entryLists"].get(url + suffix, {}).get(side, [])
         if not players:
             continue
