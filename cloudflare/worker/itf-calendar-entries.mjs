@@ -1,6 +1,6 @@
 import { addDays, entryPlayerNames, monday } from "./entry-utils.mjs";
 import { ITF_LIVE_CALENDAR as CALENDAR, reserveItf } from "./itf-draw-source.mjs";
-import { auditItfFetch } from "./itf-request-audit.mjs";
+import { auditItfFetch, htmlSample, itfRequestRecord, recordItfResponse } from "./itf-request-audit.mjs";
 import { strengthNameKey } from "./tournament-strength.mjs";
 import {
     calendarAlerts, countryFlagAlerts, entryDuplicateAlert, itfBlockEmail, itfUpdateEmail, previousItfSeedAlerts,
@@ -341,10 +341,10 @@ export function normalizeItfAcceptance(data, event, previous, day, earlyDates, d
         players: unique, withdrawals: [...withdrawals.values()] };
 }
 
-async function providerJson(db, fetcher, now, endpoint, query) {
+function tournamentUrl(endpoint, query) {
     const url = new URL(endpoint, ITF_API);
     url.search = new URLSearchParams(query);
-    return fetchItfData(db, fetcher, now, url);
+    return url;
 }
 
 export async function fetchItfData(db, fetcher, now, url) {
@@ -363,7 +363,7 @@ export async function fetchItfData(db, fetcher, now, url) {
     return JSON.parse(value);
 }
 
-async function pauseItf(db, now) {
+export async function pauseItf(db, now) {
     await db.prepare("UPDATE wtarg_source_state SET backoff_until=max(backoff_until,?) WHERE source='wtarg:pace' AND scope='itf'")
         .bind(now + 60000).run();
 }
@@ -380,37 +380,48 @@ function upsert(db, kind, key, payload, now, expires, token) {
         WHERE wta_snapshots.fetched_at<excluded.fetched_at`).bind(kind, key, JSON.stringify(payload), iso(now), expires, kind, token);
 }
 
-const CALENDAR_BROWSER_SCRIPT = String.raw`async ({ page }, path) => {
-    await page.goto("https://www.world.tennis/en/tournament-calendar/womens-world-tennis-tour-calendar/",
-        { waitUntil: "domcontentloaded", timeout: 12000 });
+const ITF_BROWSER_SCRIPT = String.raw`async ({ page }, start, path) => {
+    const landing = await page.goto(start, { waitUntil: "domcontentloaded", timeout: 12000 });
+    const headers = landing.headers();
+    if (!landing.ok() || headers["cf-mitigated"] === "challenge") {
+        return { landing: true, status: landing.status(), contentType: headers["content-type"],
+            challenge: headers["cf-mitigated"], ray: headers["cf-ray"], retryAfter: headers["retry-after"] };
+    }
     return page.evaluate(async endpoint => {
         if (location.origin !== "https://www.world.tennis") return null;
         const response = await fetch(endpoint, { headers: { "Content-Type": "application/json" } });
-        const contentType = response.headers.get("content-type") || "";
-        const data = response.ok && contentType.includes("json") ? await response.json() : null;
-        return { status: response.status, contentType, data };
+        const contentType = (response.headers.get("content-type") || "").toLowerCase();
+        const challenge = response.headers.get("cf-mitigated");
+        const data = response.ok && challenge !== "challenge" && contentType.includes("json") ? await response.json() : null;
+        const sample = contentType.includes("text/html") && response.status !== 429
+            ? await (${htmlSample})(response).catch(() => "") : "";
+        return { status: response.status, contentType, data, sample, challenge,
+            ray: response.headers.get("cf-ray"), retryAfter: response.headers.get("retry-after") };
     }, path);
 }`;
 
-async function browserTournamentData(browser, operation, parameters, now, attempts) {
-    const path = `/tennis/api/TournamentApi/${operation}`;
-    const request = path + "?" + new URLSearchParams(parameters);
-    const code = `async (context) => (${CALENDAR_BROWSER_SCRIPT})(context, ${JSON.stringify(request)})`;
+export async function browserItfData(browser, url, now, attempts) {
+    const start = url.pathname.startsWith("/tennis/api/PlayerApi/") ? "https://www.world.tennis/en/players/"
+        : "https://www.world.tennis/en/tournament-calendar/womens-world-tennis-tour-calendar/";
+    const request = url.pathname + url.search;
+    const code = `async (context) => (${ITF_BROWSER_SCRIPT})(context, ${JSON.stringify(start)}, ${JSON.stringify(request)})`;
     const response = await browser.script(code, { library: "playwright", timeout: 18000, keepAlive: 10000 });
     const sessionId = response.headers.get("cf-browser-session-id");
     try {
         if (!response.ok) throw new Error(`ITF browser session returned HTTP ${response.status}.`);
         const result = (await response.json()).result;
         if (!result) throw new Error("ITF browser did not reach the official site.");
-        const { status, contentType, data } = result;
-        const outcome = status === 403 || status === 429 ? `http_${status}` : status >= 400 ? "other_http_errors"
-            : contentType.includes("html") ? "html_blocks" : data ? "http_success" : "incomplete";
-        const auditParameters = Object.fromEntries(["circuitCode", "tournamentKey", "skip", "take", "dateFrom", "dateTo"]
-            .filter(key => Object.hasOwn(parameters, key)).map(key => [key, String(parameters[key])]));
-        attempts.push({ timestamp: iso(now), source: "worker", transport: "browser", method: "GET",
-            host: "www.world.tennis", path, operation, http_status: status, outcome, parameters: auditParameters });
-        if (!data) throw Object.assign(new Error(`Official ITF ${operation} did not return JSON (HTTP ${status}).`),
-            { blocked: status === 403 || status === 429 || outcome === "html_blocks", status });
+        const { status, contentType, data, challenge, ray, retryAfter, sample } = result;
+        const attempt = itfRequestRecord(result.landing ? new URL(start) : url, iso(now), "browser");
+        const headers = new Headers({ "content-type": contentType || "", "cf-mitigated": challenge || "",
+            "cf-ray": ray || "", "retry-after": retryAfter || "" });
+        recordItfResponse(attempt, status, headers, sample);
+        if (attempt.outcome === "http_success" && !data) attempt.outcome = "incomplete";
+        attempts.push(attempt);
+        if (attempt.outcome !== "http_success") {
+            throw Object.assign(new Error(`Official ITF ${attempt.operation} did not return JSON (HTTP ${status}).`),
+                { blocked: status === 403 || status === 429 || attempt.outcome === "html_blocks", status });
+        }
         return data;
     } finally {
         if (sessionId) await browser.closeSession(sessionId).catch(() => console.warn("ITF browser did not close."));
@@ -422,8 +433,9 @@ async function advanceCalendar(db, fetcher, job, slot, now, env, attempts) {
     const state = job || { from: addDays(`${year}-01-01`, -45), to: `${year + 1}-12-31`, offset: 0, items: [] };
     const parameters = { circuitCode: "WT", searchString: "", skip: state.offset, take: PAGE_SIZE,
         dateFrom: state.from, dateTo: state.to, isOrderAscending: "true", orderField: "startDate" };
-    const page = env.ITF_BROWSER ? await browserTournamentData(env.ITF_BROWSER, "GetCalendar", parameters, now, attempts)
-        : await providerJson(db, fetcher, now, "GetCalendar", parameters);
+    const url = tournamentUrl("GetCalendar", parameters);
+    const page = env.ITF_BROWSER ? await browserItfData(env.ITF_BROWSER, url, now, attempts)
+        : await fetchItfData(db, fetcher, now, url);
     const next = normalizeItfCalendarPage(page, state);
     if (next.offset !== next.total) return { job: next };
     const previous = await snapshot(db, CALENDAR);
@@ -459,11 +471,11 @@ async function advanceEntries(db, fetcher, job, slot, now, env, attempts) {
     const queue = job || await acceptanceQueue(db, slot);
     if (!queue.length) return {};
     const [{ retryInBrowser, ...event }, ...remaining] = queue;
-    const parameters = { tournamentKey: event.key, circuitCode: "WT" };
+    const url = tournamentUrl("GetAcceptanceList", { tournamentKey: event.key, circuitCode: "WT" });
     try {
         const data = retryInBrowser && env.ITF_BROWSER
-            ? await browserTournamentData(env.ITF_BROWSER, "GetAcceptanceList", parameters, now, attempts)
-            : await providerJson(db, fetcher, now, "GetAcceptanceList", parameters);
+            ? await browserItfData(env.ITF_BROWSER, url, now, attempts)
+            : await fetchItfData(db, fetcher, now, url);
         const previous = await snapshot(db, ITF_LIVE_ENTRIES, event.key);
         const earlyDates = new Map();
         const duplicates = new Map();

@@ -122,8 +122,8 @@ function htmlPageType(sample) {
     if (/\b(?:world tennis|international tennis federation|itf)\b/i.test(title)) return "tennis_site";
 }
 
-async function htmlSample(response) {
-    const reader = response.clone().body?.getReader();
+export async function htmlSample(response) {
+    const reader = response.body?.getReader();
     if (!reader) return "";
     const decoder = new TextDecoder();
     let sample = "", remaining = 8192;
@@ -140,40 +140,49 @@ async function htmlSample(response) {
     }
 }
 
+export function itfRequestRecord(target, timestamp, transport, method = "GET") {
+    return { timestamp, source: "worker", transport, method, host: target.hostname, path: target.pathname,
+        operation: target.pathname.split("/").filter(Boolean).at(-1), http_status: null,
+        parameters: Object.fromEntries([...target.searchParams].filter(([key, value]) =>
+            queryFields.has(key.toLowerCase()) && /^[A-Za-z0-9._:-]{1,120}$/.test(value))) };
+}
+
+const mediaType = headers => (headers.get("content-type") || "").split(";")[0].trim().toLowerCase();
+
+export function recordItfResponse(record, status, headers, sample = "") {
+    record.http_status = status;
+    const contentType = mediaType(headers);
+    const html = contentType === "text/html";
+    record.outcome = [403, 429].includes(status) ? `http_${status}` : status >= 300 && status < 400 ? "redirects" :
+        status < 200 || status >= 300 ? "other_http_errors" : html || headers.get("cf-mitigated") === "challenge"
+            ? "html_blocks" : "http_success";
+    if (record.outcome === "html_blocks" || [403, 429].includes(status) || html && status >= 500) {
+        if (/^[a-z0-9.+-]+\/[a-z0-9.+-]+$/.test(contentType) && contentType.length <= 80) {
+            record.content_type = contentType;
+        }
+        const ray = headers.get("cf-ray") || "";
+        if (/^[a-f0-9]{16,32}(?:-[a-z]{3})?$/i.test(ray)) record.cf_ray = ray;
+        const reason = itfBlockReason(status, headers, sample, record.operation);
+        if (reason !== "unexpected_html" || record.outcome === "html_blocks") record.reason = reason;
+        if (reason === "unexpected_html") {
+            const page = htmlPageType(sample);
+            if (page) record.html_page = page;
+        }
+    }
+    const retryAfter = headers.get("retry-after") || "";
+    if (retryAfterValue.test(retryAfter)) record.retry_after = retryAfter;
+}
+
 export function auditItfFetch(attempts, fetcher = fetch, clock = Date.now) {
     return async (url, options) => {
-        const target = new URL(url);
-        const record = { timestamp: new Date(clock()).toISOString(), source: "worker", transport: "http",
-            method: options?.method || "GET", host: target.hostname, path: target.pathname,
-            operation: target.pathname.split("/").at(-1), http_status: null,
-            parameters: Object.fromEntries([...target.searchParams].filter(([key, value]) =>
-                queryFields.has(key.toLowerCase()) && /^[A-Za-z0-9._:-]{1,120}$/.test(value))) };
+        const record = itfRequestRecord(new URL(url), new Date(clock()).toISOString(), "http", options?.method);
         try {
             const response = await fetcher(url, { ...options, redirect: "manual" });
-            const status = record.http_status = response.status;
-            const redirected = status >= 300 && status < 400;
-            const contentType = (response.headers.get("content-type") || "").split(";")[0].trim().toLowerCase();
-            const html = contentType === "text/html";
-            record.outcome = [403, 429].includes(status) ? `http_${status}` : redirected ? "redirects" :
-                !response.ok ? "other_http_errors" : html || response.headers.get("cf-mitigated") === "challenge"
-                    ? "html_blocks" : "http_success";
-            if (record.outcome === "html_blocks" || [403, 429].includes(status) || html && status >= 500) {
-                if (/^[a-z0-9.+-]+\/[a-z0-9.+-]+$/.test(contentType) && contentType.length <= 80) {
-                    record.content_type = contentType;
-                }
-                const ray = response.headers.get("cf-ray") || "";
-                if (/^[a-f0-9]{16,32}(?:-[a-z]{3})?$/i.test(ray)) record.cf_ray = ray;
-                const sample = html && status !== 429 ? await htmlSample(response).catch(() => "") : "";
-                const reason = itfBlockReason(status, response.headers, sample, record.operation);
-                if (reason !== "unexpected_html" || record.outcome === "html_blocks") record.reason = reason;
-                if (reason === "unexpected_html") {
-                    const page = htmlPageType(sample);
-                    if (page) record.html_page = page;
-                }
-            }
-            const retryAfter = response.headers.get("retry-after") || "";
-            if (retryAfterValue.test(retryAfter)) record.retry_after = retryAfter;
-            if (redirected && options?.redirect === "error") {
+            const status = response.status;
+            const sample = mediaType(response.headers) === "text/html" && (response.ok || status === 403 || status >= 500)
+                ? await htmlSample(response.clone()).catch(() => "") : "";
+            recordItfResponse(record, status, response.headers, sample);
+            if (record.outcome === "redirects" && options?.redirect === "error") {
                 await response.body?.cancel();
                 throw new TypeError("ITF redirected the request.");
             }

@@ -264,11 +264,13 @@ date and start time. Players who debut in the same doubles match receive consecu
 surname order. Existing reviewed rows keep their numbers.
 
 `WTARG_ITF_PROFILES_ENABLED=true` on the Worker enables the **02:00 and 02:30 Madrid** singles profile pilot.
-The Worker uses the existing ITF pacing gate and retains saved profiles if the provider is blocked.
+With `ITF_BROWSER` configured, the Worker opens the public ITF player directory in Browser Run and
+requests `GetHeadToHeadPlayerDetails` from that page. Without the binding it uses direct HTTP.
+Both paths share the ITF pacing gate, verify the returned player ID and retain saved profiles on failure.
 When no profile is due, the pilot can compare one saved singles profile against the official response.
 The comparison is saved separately from the verified profiles imported by GitHub.
-The December 8 official player-details check returned block HTML. The official BJK Cup series and
-tie requests returned valid JSON, including the match's venue-local date.
+From December 18 through 28, 2026, all 11 direct Worker profile requests returned HTML with HTTP 200.
+An isolated Browser Run check on December 28 returned JSON with the requested ID and all three comparison fields.
 
 The collector uses the Worker's advertised BJK Cup setting to stop the native seasonal fetch. For
 ITF profile details, set the GitHub repository variable `WTARG_ITF_PROFILES_ENABLED` to `true` after
