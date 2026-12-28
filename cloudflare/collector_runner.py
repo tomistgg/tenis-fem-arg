@@ -901,7 +901,8 @@ def claim_collection(client: CollectorClient, scheduled_itf_job: str | None, *, 
 def collect(*, client: CollectorClient | None = None, pipeline=run_pipeline, asset_publisher=publish_ranking_assets,
             recovery_status: Path | None = None, seed_data: Path | None = None,
             identity_patch: Path | None = None, repair_keys: list[str] | None = None,
-            scheduled_itf_job: str | None = None, retry_points_coverage: bool = False) -> dict:
+            scheduled_itf_job: str | None = None, retry_points_coverage: bool = False,
+            retry_monday_points: bool = False) -> dict:
     summary = {"schemaVersion": 1, "started_at": timestamp(), "finished_at": None,
                "status": "failed", "claimed": False, "skipped": False, "published": False,
                "notification_needed": True, "pending_wtn_observations": {}}
@@ -911,6 +912,7 @@ def collect(*, client: CollectorClient | None = None, pipeline=run_pipeline, ass
     needs_finish = False
     identity_only = identity_patch is not None
     website_only = identity_only or repair_keys == []
+    retry_points_coverage = retry_points_coverage or retry_monday_points
     if retry_points_coverage:
         summary["retry_points_coverage"] = True
     if scheduled_itf_job:
@@ -923,6 +925,13 @@ def collect(*, client: CollectorClient | None = None, pipeline=run_pipeline, ass
         if os.environ.get("WTARG_COLLECTOR_ENABLED") != "1":
             raise CollectorError("The Cloudflare collector is disabled; publication remains unchanged.")
         client = client or CollectorClient.from_environment()
+        if retry_monday_points:
+            from cloudflare.points_publication import monday_retry_needed
+
+            phase = "check the Monday Points Breakdown audit"
+            if not monday_retry_needed(client, run_madrid_date(summary)):
+                summary.update(status="skipped", skipped=True, notification_needed=False)
+                return summary
         revision = source_revision()
         verify_source_head(revision, client.origin)
         phase = "claim collection and check storage"
@@ -1365,7 +1374,10 @@ def main() -> None:
                         help="Only validates an approved bootstrap seed; never starts an import.")
     parser.add_argument("--identity-patch", type=Path, help="Publish a reviewed identity patch against saved data.")
     parser.add_argument("--repair-itf-entries", help="Space-separated active ITF keys, or website for site fixes only.")
-    parser.add_argument("--retry-points-coverage", action="store_true", help="Retry the pending singles points audit.")
+    points = parser.add_mutually_exclusive_group()
+    points.add_argument("--retry-points-coverage", action="store_true", help="Retry the pending singles points audit.")
+    points.add_argument("--retry-monday-points", action="store_true",
+                        help="Retry the current Monday's singles points audit if it is still missing.")
     parser.add_argument("--scheduled-itf-job", choices=("auto", "full", "draws", "entries06", "entries08", "entries10",
                                                        "calendar", "details", "history", "itf-gaps"))
     args = parser.parse_args()
@@ -1373,7 +1385,7 @@ def main() -> None:
         parser.error("A limited repair cannot be combined with a source seed or identity patch.")
     if args.scheduled_itf_job and (args.repair_itf_entries is not None or args.seed_data or args.identity_patch):
         parser.error("The scheduled ITF jobs require the accepted production checkpoint.")
-    if args.retry_points_coverage and (
+    if (args.retry_points_coverage or args.retry_monday_points) and (
         args.repair_itf_entries is not None or args.seed_data or args.identity_patch or args.scheduled_itf_job
     ):
         parser.error("A Points Breakdown retry cannot be combined with another collector job.")
@@ -1382,7 +1394,7 @@ def main() -> None:
         repair_keys = [] if args.repair_itf_entries == "website" else args.repair_itf_entries.split()
     result = collect(recovery_status=args.recovery_status, seed_data=args.seed_data, identity_patch=args.identity_patch,
                      repair_keys=repair_keys, scheduled_itf_job=args.scheduled_itf_job,
-                     retry_points_coverage=args.retry_points_coverage)
+                     retry_points_coverage=args.retry_points_coverage, retry_monday_points=args.retry_monday_points)
     print(f"Cloudflare collector: {result['status']}; published={result['published']}. Private report: {SUMMARY}")
     if result["status"] in {"failed", "partial"}:
         message = f"Cloudflare collector could not {result['failure_phase']}. {result['failure_reason']}"

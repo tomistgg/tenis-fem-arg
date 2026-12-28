@@ -137,6 +137,25 @@ def published_ranking(client, today):
     return week.isoformat(), rankings
 
 
+def monday_retry_needed(client, today):
+    """Check the accepted audit before starting a second singles verification."""
+    if today.weekday() != 0:
+        return False
+    day = today.isoformat()
+    source = client.call("GET", "/source")["manifest"]
+    reference = source.get("rankingAssets")
+    assets = read_points_assets(reference, ["points-state.json"]) if reference else None
+    if assets:
+        state = json.loads(assets["points-state.json"])
+        if day in state["audited"] or state.get("manualRefreshAttempt") == [day, day]:
+            return False
+        if day in state["pending"]:
+            return True
+    # A failed morning run may have stopped before saving the pending cutoff.
+    week, _ = published_ranking(client, today)
+    return week == day
+
+
 def _calendar(client):
     raw = client.call("GET", "/data/wta-calendar", public=True)["snapshot"]["items"]
     return {f"{event['tournamentGroup']['id']}:{event['year']}": {
