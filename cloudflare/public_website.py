@@ -120,5 +120,5 @@ def render_public_site(site):
     write_frontend_site(site, bootstrap["data"], bootstrap["fragments"])
     points = points_job.result() if points_job else None
     if points:
-        install_points_archive(site, points["points-archive.json"])
+        install_points_archive(site, points["points-archive.json"], ranking_assets=reference)
     print(f"Used Cloudflare release {release[:12]} saved at {manifest.get('sourceFrozenAt', 'an unknown time')}.")
