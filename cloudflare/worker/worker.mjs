@@ -4478,6 +4478,7 @@ var nativeOutcomes = /* @__PURE__ */ new Set([
   "html_blocks",
   "redirects",
   "incomplete",
+  "cache_hits",
   "timeouts",
   "network_errors",
   "other_http_errors"
@@ -4508,7 +4509,7 @@ function attemptStatements(db, attempts, token) {
   });
 }
 function validNativeRecord(record2, now) {
-  if (!record2 || Object.keys(record2).some((key) => !nativeFields.has(key)) || record2.source !== "github" || !["http", "browser"].includes(record2.transport) || !/^[A-Z]{3,12}$/.test(record2.method) || !/^(?:[a-z\d-]+\.)*(?:itftennis\.com|world\.tennis)$/.test(record2.host) && !(record2.purpose === "order_of_play" && record2.host === "wtafiles.wtatennis.com" && wtaScheduleAsset.test(record2.path)) || record2.purpose !== void 0 && record2.purpose !== "order_of_play" || record2.reason !== void 0 && !blockReasons.has(record2.reason) || typeof record2.path !== "string" || !record2.path.startsWith("/") || record2.path.length > 512 || /[?#\u0000-\u001f]/.test(record2.path) || typeof record2.operation !== "string" || record2.operation.length > 120 || !nativeOutcomes.has(record2.outcome) || !record2.parameters || Array.isArray(record2.parameters) || typeof record2.parameters !== "object" || Object.entries(record2.parameters).some(([key, value]) => !queryFields.has(key.toLowerCase()) || typeof value !== "string" || !/^[A-Za-z0-9._:-]{1,120}$/.test(value)) || record2.http_status !== null && (!Number.isInteger(record2.http_status) || record2.http_status < 100 || record2.http_status > 599) || record2.retry_after !== void 0 && !retryAfterValue.test(record2.retry_after)) {
+  if (!record2 || Object.keys(record2).some((key) => !nativeFields.has(key)) || record2.source !== "github" || !["http", "browser"].includes(record2.transport) || !/^[A-Z]{3,12}$/.test(record2.method) || !/^(?:[a-z\d-]+\.)*(?:itftennis\.com|world\.tennis)$/.test(record2.host) && !(record2.purpose === "order_of_play" && record2.host === "wtafiles.wtatennis.com" && wtaScheduleAsset.test(record2.path)) || record2.purpose !== void 0 && record2.purpose !== "order_of_play" || record2.reason !== void 0 && !blockReasons.has(record2.reason) || typeof record2.path !== "string" || !record2.path.startsWith("/") || record2.path.length > 512 || /[?#\u0000-\u001f]/.test(record2.path) || typeof record2.operation !== "string" || record2.operation.length > 120 || !nativeOutcomes.has(record2.outcome) || record2.outcome === "cache_hits" && record2.transport !== "browser" || !record2.parameters || Array.isArray(record2.parameters) || typeof record2.parameters !== "object" || Object.entries(record2.parameters).some(([key, value]) => !queryFields.has(key.toLowerCase()) || typeof value !== "string" || !/^[A-Za-z0-9._:-]{1,120}$/.test(value)) || record2.http_status !== null && (!Number.isInteger(record2.http_status) || record2.http_status < 100 || record2.http_status > 599) || record2.retry_after !== void 0 && !retryAfterValue.test(record2.retry_after)) {
     return false;
   }
   const time = Date.parse(record2.timestamp);
@@ -4584,7 +4585,7 @@ async function htmlSample(response) {
     });
   }
 }
-function itfRequestRecord(target, timestamp2, transport, method = "GET") {
+function itfRequestRecord(target, timestamp2, transport, method = "GET", fields = queryFields) {
   return {
     timestamp: timestamp2,
     source: "worker",
@@ -4594,15 +4595,90 @@ function itfRequestRecord(target, timestamp2, transport, method = "GET") {
     path: target.pathname,
     operation: target.pathname.split("/").filter(Boolean).at(-1),
     http_status: null,
-    parameters: Object.fromEntries([...target.searchParams].filter(([key, value]) => queryFields.has(key.toLowerCase()) && /^[A-Za-z0-9._:-]{1,120}$/.test(value)))
+    parameters: Object.fromEntries([...target.searchParams].filter(([key, value]) => fields.has(key.toLowerCase()) && /^[A-Za-z0-9._:-]{1,120}$/.test(value)))
   };
+}
+var observeItfBrowser = String.raw`async (page, run, makeRecord, fields) => {
+    const attempts = [], pending = new Map();
+    const responseFor = (record, response) => {
+        if (!record) return;
+        const headers = response.headers || {};
+        record.http_status = response.status;
+        record.contentType = response.mimeType;
+        record.challenge = headers["cf-mitigated"];
+        record.ray = headers["cf-ray"];
+        record.retryAfter = headers["retry-after"];
+        if (response.fromDiskCache || response.fromPrefetchCache || response.serviceWorkerResponseSource === "cache-storage" ||
+            response.serviceWorkerResponseSource === "http-cache") record.cached = true;
+    };
+    let session;
+    try {
+        session = await page.context().newCDPSession(page);
+        session.on("Network.requestWillBeSent", ({ requestId, request, wallTime, type, redirectResponse }) => {
+            if (redirectResponse) responseFor(pending.get(requestId), redirectResponse);
+            pending.delete(requestId);
+            const target = new URL(request.url);
+            if (!/^https?:$/.test(target.protocol) || !/(^|\.)(?:world\.tennis|itftennis\.com)$/.test(target.hostname)) return;
+            const record = makeRecord(target, new Date(wallTime * 1000).toISOString(), "browser", request.method, fields);
+            record.resource_type = type;
+            record.path = record.path.slice(0, 512);
+            if (!record.path.startsWith("/tennis/api/")) record.operation = type === "Document" ? "Page" : "Other";
+            record.outcome = "incomplete";
+            attempts.push(record);
+            pending.set(requestId, record);
+        });
+        session.on("Network.requestServedFromCache", ({ requestId }) => {
+            const record = pending.get(requestId);
+            if (record) record.cached = true;
+        });
+        session.on("Network.responseReceived", ({ requestId, response }) => responseFor(pending.get(requestId), response));
+        session.on("Network.loadingFailed", ({ requestId, errorText }) => {
+            const record = pending.get(requestId);
+            if (record) record.outcome = errorText.includes("TIMED_OUT") ? "timeouts" : "network_errors";
+            pending.delete(requestId);
+        });
+        session.on("Network.loadingFinished", ({ requestId }) => pending.delete(requestId));
+        await session.send("Network.enable");
+    } catch {
+        // A missing DevTools session must not prevent the scheduled collection.
+        if (session) await session.detach().catch(() => {});
+        return { ...await run(), auditUnavailable: true };
+    }
+    try {
+        return { ...await run(), attempts };
+    } catch {
+        return { attempts };
+    } finally {
+        await session.detach().catch(() => {});
+    }
+}`;
+function itfBrowserScript(task, ...args) {
+  const call = `(${task})(context, ${args.map((value) => JSON.stringify(value)).join(", ")})`;
+  return `async context => (${observeItfBrowser})(context.page, () => ${call}, ${itfRequestRecord}, new Set(${JSON.stringify([...queryFields])}))`;
+}
+function appendItfBrowserAttempts(attempts, result, purpose) {
+  if (result?.auditUnavailable) console.warn("The ITF browser could not observe the network.");
+  for (const { contentType, challenge, ray, retryAfter, cached, ...record2 } of result?.attempts || []) {
+    if (purpose) record2.purpose = purpose;
+    if (cached) record2.outcome = "cache_hits";
+    else if (record2.http_status !== null && record2.outcome === "incomplete") {
+      recordItfResponse(record2, record2.http_status, new Headers({
+        "content-type": contentType || "",
+        "cf-mitigated": challenge || "",
+        "cf-ray": ray || "",
+        "retry-after": retryAfter || ""
+      }));
+    }
+    attempts.push(record2);
+  }
 }
 var mediaType = (headers) => (headers.get("content-type") || "").split(";")[0].trim().toLowerCase();
 function recordItfResponse(record2, status, headers, sample = "") {
   record2.http_status = status;
   const contentType = mediaType(headers);
   const html = contentType === "text/html";
-  record2.outcome = [403, 429].includes(status) ? `http_${status}` : status >= 300 && status < 400 ? "redirects" : status < 200 || status >= 300 ? "other_http_errors" : html || headers.get("cf-mitigated") === "challenge" ? "html_blocks" : "http_success";
+  const unexpectedHtml = html && (record2.transport !== "browser" || record2.path.startsWith("/tennis/api/"));
+  record2.outcome = [403, 429].includes(status) ? `http_${status}` : status >= 300 && status < 400 ? "redirects" : status < 200 || status >= 300 ? "other_http_errors" : unexpectedHtml || headers.get("cf-mitigated") === "challenge" ? "html_blocks" : "http_success";
   if (record2.outcome === "html_blocks" || [403, 429].includes(status) || html && status >= 500) {
     if (/^[a-z0-9.+-]+\/[a-z0-9.+-]+$/.test(contentType) && contentType.length <= 80) {
       record2.content_type = contentType;
@@ -6468,15 +6544,20 @@ var ITF_BROWSER_SCRIPT = String.raw`async ({ page }, start, path) => {
 async function browserItfData(browser, url, now, attempts) {
   const start = url.pathname.startsWith("/tennis/api/PlayerApi/") ? "https://www.world.tennis/en/players/" : "https://www.world.tennis/en/tournament-calendar/womens-world-tennis-tour-calendar/";
   const request = url.pathname + url.search;
-  const code = `async (context) => (${ITF_BROWSER_SCRIPT})(context, ${JSON.stringify(start)}, ${JSON.stringify(request)})`;
+  const code = itfBrowserScript(ITF_BROWSER_SCRIPT, start, request);
   const response = await browser.script(code, { library: "playwright", timeout: 18e3, keepAlive: 1e4 });
   const sessionId = response.headers.get("cf-browser-session-id");
   try {
     if (!response.ok) throw new Error(`ITF browser session returned HTTP ${response.status}.`);
     const result = (await response.json()).result;
-    if (!result) throw new Error("ITF browser did not reach the official site.");
+    const first = attempts.length;
+    appendItfBrowserAttempts(attempts, result);
+    if (!result?.status) throw new Error("ITF browser did not reach the official site.");
     const { status, contentType, data, challenge, ray, retryAfter, sample } = result;
-    const attempt = itfRequestRecord(result.landing ? new URL(start) : url, iso3(now), "browser");
+    const target = itfRequestRecord(result.landing ? new URL(start) : url, iso3(now), "browser");
+    const index = attempts.findLastIndex((record2, i) => i >= first && record2.host === target.host && record2.path === target.path && record2.method === "GET" && record2.http_status === status && Object.entries(target.parameters).every(([key, value]) => record2.parameters[key] === value));
+    const attempt = index < 0 ? target : attempts.splice(index, 1)[0];
+    const cached = attempt.outcome === "cache_hits";
     const headers = new Headers({
       "content-type": contentType || "",
       "cf-mitigated": challenge || "",
@@ -6492,6 +6573,7 @@ async function browserItfData(browser, url, now, attempts) {
         { blocked: status === 403 || status === 429 || attempt.outcome === "html_blocks", status }
       );
     }
+    if (cached) attempt.outcome = "cache_hits";
     return data;
   } finally {
     if (sessionId) await browser.closeSession(sessionId).catch(() => console.warn("ITF browser did not close."));
@@ -9128,16 +9210,12 @@ async function wtargCollectorResponse(request, env, headers = {}, now = Date.now
 // order-of-play-browser.mjs
 var BROWSER_SCHEDULE = String.raw`async ({ page }, { url, key, today, tomorrow }) => {
     const api = "/tennis/api/TournamentApi/GetOrderOfPlay";
-    const attempts = [], schedules = new Map();
+    const schedules = new Map();
     const onResponse = response => {
         const target = new URL(response.url());
-        if (target.origin !== "https://www.world.tennis" || ![api, api + "Days"].includes(target.pathname)) return;
-        const status = response.status();
-        const contentType = response.headers()["content-type"] || "";
-        const parameters = target.pathname === api ? { orderOfPlayDayId: target.searchParams.get("orderOfPlayDayId") }
-            : { tournamentKey: target.searchParams.get("tournamentKey") };
-        attempts.push({ path: target.pathname, parameters, status, contentType });
-        if (target.pathname === api) schedules.set(target.searchParams.get("orderOfPlayDayId"), response);
+        if (target.origin === "https://www.world.tennis" && target.pathname === api) {
+            schedules.set(target.searchParams.get("orderOfPlayDayId"), response);
+        }
     };
     page.on("response", onResponse);
     try {
@@ -9149,9 +9227,9 @@ var BROWSER_SCHEDULE = String.raw`async ({ page }, { url, key, today, tomorrow }
             }, { timeout: 12000 }),
             page.goto(url, { waitUntil: "domcontentloaded", timeout: 12000 }),
         ]);
-        if (!responses[0].ok() || !responses[0].headers()["content-type"]?.includes("json")) return { attempts };
+        if (!responses[0].ok() || !responses[0].headers()["content-type"]?.includes("json")) return null;
         const list = await responses[0].json();
-        if (!Array.isArray(list)) return { attempts };
+        if (!Array.isArray(list)) return null;
         await page.locator('a[href*="/order-of-play/print/"]').first()
             .waitFor({ state: "attached", timeout: 3500 }).catch(() => {});
         const days = [];
@@ -9165,12 +9243,10 @@ var BROWSER_SCHEDULE = String.raw`async ({ page }, { url, key, today, tomorrow }
                     return response.ok && response.headers.get("content-type")?.includes("json")
                         ? response.json() : null;
                 }, api + "?orderOfPlayDayId=" + id);
-            if (!Array.isArray(courts)) return { attempts };
+            if (!Array.isArray(courts)) return null;
             days.push({ date, id, courts });
         }
-        return { attempts, days };
-    } catch {
-        return { attempts };
+        return { days };
     } finally {
         page.off("response", onResponse);
     }
@@ -9184,7 +9260,7 @@ function itfScheduleBrowser(binding) {
       const remaining = deadline - now;
       if (remaining < 8e3) throw new Error("ITF schedule browser time allowance reached.");
       const options = sessionId ? { sessionId, targetId } : { keepAlive: 3e4 };
-      const code = `async (context) => (${BROWSER_SCHEDULE})(context, ${JSON.stringify(input)})`;
+      const code = itfBrowserScript(BROWSER_SCHEDULE, input);
       const response = await binding.script(code, {
         ...options,
         library: "playwright",
@@ -9445,25 +9521,9 @@ function localWindow(now, timeZone) {
   const parts = Object.fromEntries(format.formatToParts(now).map(({ type, value }) => [type, value]));
   return { day: `${parts.year}-${parts.month}-${parts.day}`, open: Number(parts.hour) >= 7 };
 }
-async function fromItf(browser, attempts, now, tournament2, from, through) {
+async function fromItf(browser, attempts, tournament2, from, through) {
   const result = await browser.read({ key: tournament2.key, url: tournament2.source, today: from, tomorrow: through });
-  for (const request of result?.attempts || []) {
-    const { path, parameters, status, contentType } = request;
-    const outcome = status === 403 || status === 429 ? `http_${status}` : status >= 400 ? "other_http_errors" : status >= 300 ? "redirects" : contentType.includes("html") ? "html_blocks" : "http_success";
-    attempts.push({
-      timestamp: new Date(now).toISOString(),
-      source: "worker",
-      transport: "browser",
-      purpose: "order_of_play",
-      method: "GET",
-      host: "www.world.tennis",
-      path,
-      parameters,
-      operation: path.split("/").at(-1),
-      http_status: status,
-      outcome
-    });
-  }
+  appendItfBrowserAttempts(attempts, result, "order_of_play");
   if (!Array.isArray(result?.days)) throw new Error("Official ITF page did not return valid schedule data.");
   return result.days.filter(({ date: date4 }) => date4 >= from && date4 <= through && date4 >= tournament2.start && date4 <= tournament2.end).map(({ date: date4, id, courts }) => projectItfDay(date4, tournament2.event_id, id, courts));
 }
@@ -9601,7 +9661,7 @@ async function refreshItfOrderOfPlay(env, { now = Date.now(), clock = Date.now, 
         ON CONFLICT(kind,scope) DO UPDATE SET fetched_at=excluded.fetched_at,expires_at=excluded.expires_at`).bind(ITF_CHECK, key, stamp, started + 864e5).run();
   const browser = itfScheduleBrowser(env.ITF_BROWSER), attempts = [];
   try {
-    const days = await fromItf(browser, attempts, started, event, from, through);
+    const days = await fromItf(browser, attempts, event, from, through);
     const playable = days.filter((date4) => date4.courts.length);
     if (playable.length) {
       const { snapshot: snapshot3, version } = await readItfOrderOfPlay(db, key);
@@ -9615,7 +9675,7 @@ async function refreshItfOrderOfPlay(env, { now = Date.now(), clock = Date.now, 
     if (attempts.length) {
       await db.batch(attemptStatements(db, attempts)).catch(() => console.warn("Order of Play requests could not be saved to the ITF audit."));
     }
-    if (attempts.some(({ outcome }) => ["http_403", "http_429", "html_blocks"].includes(outcome))) {
+    if (attempts.some(({ operation, outcome }) => ["GetOrderOfPlay", "GetOrderOfPlayDays"].includes(operation) && ["http_403", "http_429", "html_blocks"].includes(outcome))) {
       await db.prepare("UPDATE wtarg_source_state SET backoff_until=max(backoff_until,?) WHERE source='wtarg:pace' AND scope='itf'").bind(started + 6e4).run();
     }
   }

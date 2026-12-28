@@ -11,7 +11,7 @@ const queryFields = new Set(["circuitcode", "datefrom", "dateto", "days", "event
     "orderofplaydayid", "page", "playerid", "skip", "take", "tournamentid", "tournamentkey", "tourtype", "weeknumber"]);
 const nativeFields = new Set(["timestamp", "source", "transport", "method", "host", "path", "operation", "parameters",
     "http_status", "outcome", "retry_after", "reason", "purpose"]);
-const nativeOutcomes = new Set(["http_success", "http_403", "http_429", "html_blocks", "redirects", "incomplete",
+const nativeOutcomes = new Set(["http_success", "http_403", "http_429", "html_blocks", "redirects", "incomplete", "cache_hits",
     "timeouts", "network_errors", "other_http_errors"]);
 const blockReasons = new Set(["rate_limited", "browser_challenge", "access_denied", "forbidden", "unexpected_html"]);
 const wtaScheduleAsset = /^\/pdf\/(?:draws\/\d{4}\/\d{1,10}\/OP|rankings\/Doubles_Numeric)\.pdf$/;
@@ -51,7 +51,8 @@ function validNativeRecord(record, now) {
         (record.reason !== undefined && !blockReasons.has(record.reason)) ||
         typeof record.path !== "string" || !record.path.startsWith("/") || record.path.length > 512 ||
         /[?#\u0000-\u001f]/.test(record.path) || typeof record.operation !== "string" || record.operation.length > 120 ||
-        !nativeOutcomes.has(record.outcome) || !record.parameters || Array.isArray(record.parameters) ||
+        !nativeOutcomes.has(record.outcome) || (record.outcome === "cache_hits" && record.transport !== "browser") ||
+        !record.parameters || Array.isArray(record.parameters) ||
         typeof record.parameters !== "object" || Object.entries(record.parameters).some(([key, value]) =>
             !queryFields.has(key.toLowerCase()) || typeof value !== "string" || !/^[A-Za-z0-9._:-]{1,120}$/.test(value)) ||
         (record.http_status !== null && (!Number.isInteger(record.http_status) || record.http_status < 100 ||
@@ -140,11 +141,86 @@ export async function htmlSample(response) {
     }
 }
 
-export function itfRequestRecord(target, timestamp, transport, method = "GET") {
+export function itfRequestRecord(target, timestamp, transport, method = "GET", fields = queryFields) {
     return { timestamp, source: "worker", transport, method, host: target.hostname, path: target.pathname,
         operation: target.pathname.split("/").filter(Boolean).at(-1), http_status: null,
         parameters: Object.fromEntries([...target.searchParams].filter(([key, value]) =>
-            queryFields.has(key.toLowerCase()) && /^[A-Za-z0-9._:-]{1,120}$/.test(value))) };
+            fields.has(key.toLowerCase()) && /^[A-Za-z0-9._:-]{1,120}$/.test(value))) };
+}
+
+// Browser Run evaluates this function in its own runtime. Keep only the approved request fields there.
+const observeItfBrowser = String.raw`async (page, run, makeRecord, fields) => {
+    const attempts = [], pending = new Map();
+    const responseFor = (record, response) => {
+        if (!record) return;
+        const headers = response.headers || {};
+        record.http_status = response.status;
+        record.contentType = response.mimeType;
+        record.challenge = headers["cf-mitigated"];
+        record.ray = headers["cf-ray"];
+        record.retryAfter = headers["retry-after"];
+        if (response.fromDiskCache || response.fromPrefetchCache || response.serviceWorkerResponseSource === "cache-storage" ||
+            response.serviceWorkerResponseSource === "http-cache") record.cached = true;
+    };
+    let session;
+    try {
+        session = await page.context().newCDPSession(page);
+        session.on("Network.requestWillBeSent", ({ requestId, request, wallTime, type, redirectResponse }) => {
+            if (redirectResponse) responseFor(pending.get(requestId), redirectResponse);
+            pending.delete(requestId);
+            const target = new URL(request.url);
+            if (!/^https?:$/.test(target.protocol) || !/(^|\.)(?:world\.tennis|itftennis\.com)$/.test(target.hostname)) return;
+            const record = makeRecord(target, new Date(wallTime * 1000).toISOString(), "browser", request.method, fields);
+            record.resource_type = type;
+            record.path = record.path.slice(0, 512);
+            if (!record.path.startsWith("/tennis/api/")) record.operation = type === "Document" ? "Page" : "Other";
+            record.outcome = "incomplete";
+            attempts.push(record);
+            pending.set(requestId, record);
+        });
+        session.on("Network.requestServedFromCache", ({ requestId }) => {
+            const record = pending.get(requestId);
+            if (record) record.cached = true;
+        });
+        session.on("Network.responseReceived", ({ requestId, response }) => responseFor(pending.get(requestId), response));
+        session.on("Network.loadingFailed", ({ requestId, errorText }) => {
+            const record = pending.get(requestId);
+            if (record) record.outcome = errorText.includes("TIMED_OUT") ? "timeouts" : "network_errors";
+            pending.delete(requestId);
+        });
+        session.on("Network.loadingFinished", ({ requestId }) => pending.delete(requestId));
+        await session.send("Network.enable");
+    } catch {
+        // A missing DevTools session must not prevent the scheduled collection.
+        if (session) await session.detach().catch(() => {});
+        return { ...await run(), auditUnavailable: true };
+    }
+    try {
+        return { ...await run(), attempts };
+    } catch {
+        return { attempts };
+    } finally {
+        await session.detach().catch(() => {});
+    }
+}`;
+
+export function itfBrowserScript(task, ...args) {
+    const call = `(${task})(context, ${args.map(value => JSON.stringify(value)).join(", ")})`;
+    return `async context => (${observeItfBrowser})(context.page, () => ${call}, ${itfRequestRecord}, ` +
+        `new Set(${JSON.stringify([...queryFields])}))`;
+}
+
+export function appendItfBrowserAttempts(attempts, result, purpose) {
+    if (result?.auditUnavailable) console.warn("The ITF browser could not observe the network.");
+    for (const { contentType, challenge, ray, retryAfter, cached, ...record } of result?.attempts || []) {
+        if (purpose) record.purpose = purpose;
+        if (cached) record.outcome = "cache_hits";
+        else if (record.http_status !== null && record.outcome === "incomplete") {
+            recordItfResponse(record, record.http_status, new Headers({ "content-type": contentType || "",
+                "cf-mitigated": challenge || "", "cf-ray": ray || "", "retry-after": retryAfter || "" }));
+        }
+        attempts.push(record);
+    }
 }
 
 const mediaType = headers => (headers.get("content-type") || "").split(";")[0].trim().toLowerCase();
@@ -153,8 +229,9 @@ export function recordItfResponse(record, status, headers, sample = "") {
     record.http_status = status;
     const contentType = mediaType(headers);
     const html = contentType === "text/html";
+    const unexpectedHtml = html && (record.transport !== "browser" || record.path.startsWith("/tennis/api/"));
     record.outcome = [403, 429].includes(status) ? `http_${status}` : status >= 300 && status < 400 ? "redirects" :
-        status < 200 || status >= 300 ? "other_http_errors" : html || headers.get("cf-mitigated") === "challenge"
+        status < 200 || status >= 300 ? "other_http_errors" : unexpectedHtml || headers.get("cf-mitigated") === "challenge"
             ? "html_blocks" : "http_success";
     if (record.outcome === "html_blocks" || [403, 429].includes(status) || html && status >= 500) {
         if (/^[a-z0-9.+-]+\/[a-z0-9.+-]+$/.test(contentType) && contentType.length <= 80) {

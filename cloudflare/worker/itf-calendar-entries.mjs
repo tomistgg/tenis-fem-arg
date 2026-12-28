@@ -1,6 +1,8 @@
 import { addDays, entryPlayerNames, monday } from "./entry-utils.mjs";
 import { ITF_LIVE_CALENDAR as CALENDAR, reserveItf } from "./itf-draw-source.mjs";
-import { auditItfFetch, htmlSample, itfRequestRecord, recordItfResponse } from "./itf-request-audit.mjs";
+import {
+    appendItfBrowserAttempts, auditItfFetch, htmlSample, itfBrowserScript, itfRequestRecord, recordItfResponse,
+} from "./itf-request-audit.mjs";
 import { strengthNameKey } from "./tournament-strength.mjs";
 import {
     calendarAlerts, countryFlagAlerts, entryDuplicateAlert, itfBlockEmail, itfUpdateEmail, previousItfSeedAlerts,
@@ -404,15 +406,23 @@ export async function browserItfData(browser, url, now, attempts) {
     const start = url.pathname.startsWith("/tennis/api/PlayerApi/") ? "https://www.world.tennis/en/players/"
         : "https://www.world.tennis/en/tournament-calendar/womens-world-tennis-tour-calendar/";
     const request = url.pathname + url.search;
-    const code = `async (context) => (${ITF_BROWSER_SCRIPT})(context, ${JSON.stringify(start)}, ${JSON.stringify(request)})`;
+    const code = itfBrowserScript(ITF_BROWSER_SCRIPT, start, request);
     const response = await browser.script(code, { library: "playwright", timeout: 18000, keepAlive: 10000 });
     const sessionId = response.headers.get("cf-browser-session-id");
     try {
         if (!response.ok) throw new Error(`ITF browser session returned HTTP ${response.status}.`);
         const result = (await response.json()).result;
-        if (!result) throw new Error("ITF browser did not reach the official site.");
+        const first = attempts.length;
+        appendItfBrowserAttempts(attempts, result);
+        if (!result?.status) throw new Error("ITF browser did not reach the official site.");
         const { status, contentType, data, challenge, ray, retryAfter, sample } = result;
-        const attempt = itfRequestRecord(result.landing ? new URL(start) : url, iso(now), "browser");
+        const target = itfRequestRecord(result.landing ? new URL(start) : url, iso(now), "browser");
+        const index = attempts.findLastIndex((record, i) => i >= first && record.host === target.host &&
+            record.path === target.path && record.method === "GET" && record.http_status === status &&
+            Object.entries(target.parameters).every(([key, value]) => record.parameters[key] === value));
+        // Enrich the observed request with the sampled response used for alerts, without counting it twice.
+        const attempt = index < 0 ? target : attempts.splice(index, 1)[0];
+        const cached = attempt.outcome === "cache_hits";
         const headers = new Headers({ "content-type": contentType || "", "cf-mitigated": challenge || "",
             "cf-ray": ray || "", "retry-after": retryAfter || "" });
         recordItfResponse(attempt, status, headers, sample);
@@ -422,6 +432,7 @@ export async function browserItfData(browser, url, now, attempts) {
             throw Object.assign(new Error(`Official ITF ${attempt.operation} did not return JSON (HTTP ${status}).`),
                 { blocked: status === 403 || status === 429 || attempt.outcome === "html_blocks", status });
         }
+        if (cached) attempt.outcome = "cache_hits";
         return data;
     } finally {
         if (sessionId) await browser.closeSession(sessionId).catch(() => console.warn("ITF browser did not close."));

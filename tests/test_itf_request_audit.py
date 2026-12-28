@@ -64,7 +64,7 @@ def test_order_of_play_audit_distinguishes_rate_limits_challenges_and_empty_data
     assert (record["outcome"], record["reason"]) == ("http_403", "browser_challenge")
 
 
-def test_browser_audit_records_redirect_and_wtn_challenge_but_excludes_cached_assets(tmp_path, monkeypatch):
+def test_browser_audit_records_redirect_wtn_challenge_and_separate_cache_hits(tmp_path, monkeypatch):
     path = tmp_path / "itf-requests.jsonl"
     monkeypatch.setenv(LOG_PATH, str(path))
 
@@ -90,6 +90,7 @@ def test_browser_audit_records_redirect_and_wtn_challenge_but_excludes_cached_as
     assert [(row["host"], row["operation"], row["transport"], row["outcome"]) for row in _read(path)] == [
         ("www.itftennis.com", "WTN profile", "browser", "redirects"),
         ("www.world.tennis", "WTN profile", "browser", "html_blocks"),
+        ("www.world.tennis", "Other", "browser", "cache_hits"),
     ]
 
 

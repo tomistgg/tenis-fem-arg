@@ -294,8 +294,13 @@ The Worker retains attempts for 35 days in the hourly `wtarg:itf_drawsheet_attem
 draw queue's `job_json.attempts`. These include drawsheet fetches, event filters, calendar pages, acceptance
 lists and player details when the corresponding job runs. GitHub records native HTTP and Chrome requests to ITF
 hosts, including singles WTN and Points Breakdown, and uploads batches to `wtarg:itf_native_request_attempts`
-in the private database after the collection step. Those records also expire after 35 days. Browser cache hits
-are excluded. A browser request still pending when the collector closes is marked `incomplete`.
+in the private database after the collection step. Those records also expire after 35 days.
+
+Browser Run observes ITF requests from page navigation through the end of the script. It records each request's
+start time, including page loads, API calls, assets, redirect hops and failures before a response. Both browser
+collectors label cached responses `cache_hits`. Exclude those rows when counting outbound traffic. A request
+still awaiting a response when observation ends is marked `incomplete`. A browser session that ends before it
+returns its records can leave a gap.
 
 Use this query to export the current window as individual JSON records.
 

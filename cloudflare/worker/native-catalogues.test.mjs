@@ -114,8 +114,10 @@ test("Order of Play rotates through ITF editions before draws publish and preser
             if (failed) return new Response(null, { status: 403 });
             return Response.json({ success: true, result: {
                 days: [{ date: "2026-11-09", id: 190, courts: [{ courtName: "Quadra 2", matches: [itfMatch] }] }],
-                attempts: [{ path: "/tennis/api/TournamentApi/GetOrderOfPlay",
-                    parameters: { orderOfPlayDayId: "190" }, status: 200, contentType: "application/json" }],
+                attempts: [{ timestamp: new Date(now).toISOString(), source: "worker", transport: "browser",
+                    method: "GET", host: "www.world.tennis", path: "/tennis/api/TournamentApi/GetOrderOfPlay",
+                    operation: "GetOrderOfPlay", parameters: { orderOfPlayDayId: "190" }, http_status: 200,
+                    outcome: "incomplete", contentType: "application/json" }],
             } }, { headers: { "cf-browser-session-id": "session", "cf-browser-target-id": "target" } });
         },
         async closeSession(id) {

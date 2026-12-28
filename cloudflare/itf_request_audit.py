@@ -155,11 +155,13 @@ class BrowserAudit:
 
     def _finish(self, request_id, error=None):
         item = self.pending.pop(request_id, None)
-        if not item or item.get("cached"):
+        if not item:
             return
         record = item["record"]
         response = item.get("response")
-        if response:
+        if item.get("cached"):
+            record.update(http_status=int(response["status"]) if response else None, outcome="cache_hits")
+        elif response:
             body = b""
             mime = response.get("mimeType", "")
             if item.get("inspect_html"):
@@ -195,8 +197,10 @@ class BrowserAudit:
             elif method == "Network.responseReceived":
                 response = params["response"]
                 item["response"] = response
-                item["cached"] = item.get("cached") or any(
-                    response.get(field) for field in ("fromDiskCache", "fromServiceWorker", "fromPrefetchCache"))
+                item["cached"] = (
+                    item.get("cached") or response.get("fromDiskCache") or response.get("fromPrefetchCache")
+                    or response.get("serviceWorkerResponseSource") in {"cache-storage", "http-cache"}
+                )
             elif method == "Network.loadingFinished":
                 mime = (item.get("response") or {}).get("mimeType", "")
                 api = item["record"]["path"].lower().startswith("/tennis/api/")
