@@ -26,6 +26,15 @@ RECOVERY_FILES = ("points-matches.bin", "points-state.json", ENTRY_SPECIAL_HISTO
 # https://www.itftennis.com/es/noticias-en-espa%C3%B1ol/noticias/podoroska-arrasa-en-madrid/
 VERIFIED_SR_RETURNS = {"319112": (106, date(2026, 3, 30))}
 
+# For breaks that began before the archive, use the first ranking that processed the last W35.
+# The ITF order must support the estimate because the return date or any freeze is uncertain.
+PRE_ARCHIVE_RANKING_WEEKS = {
+    # Jana Bojovic, Brasov, 1 September 2024. https://tennisraptor.com/en/players/jana-bojovic
+    "324834": "2024-09-09",
+    # Emilie Lindh Gallagher, Solarino, 10 March 2024. https://www.tennisabstract.com/cgi-bin/wplayer.cgi?p=EmilieLindhGallagher
+    "327144": "2024-03-18",
+}
+
 
 def _encoded(value):
     return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
@@ -93,8 +102,15 @@ def entry_special_rankings(payload, weeks):
                 end = start + timedelta(weeks=52)
                 if start <= through <= end:
                     windows[player_id].append({"rank": rank, "from": start.isoformat(), "until": end.isoformat()})
+    pre_archive = {}
+    for player_id, week in PRE_ARCHIVE_RANKING_WEEKS.items():
+        if week >= first.isoformat() or (player_id in played_ids and player_id not in first_returns):
+            continue
+        rank = weeks.get(week, {}).get(player_id, (None,))[0]
+        if rank and 1 <= rank <= 750:
+            pre_archive[player_id] = rank
     return {"from": first.isoformat(), "verifiedThrough": through.isoformat(), "players": dict(windows),
-            "playedIds": sorted(played_ids), "firstReturns": first_returns}
+            "playedIds": sorted(played_ids), "firstReturns": first_returns, "preArchive": pre_archive}
 
 
 def _lookups(data, earliest):
@@ -298,7 +314,8 @@ def prepare_points(work: Path, client, reference, today, *, restored=None,
     reports = {"points_audits": audits, "points_commitment_notices": notices, "points_warnings": warnings}
     # Keep older matches and rankings out of every scoring and commitment calculation.
     history, history_bytes = special_ranking_history(work, payload)
-    history_weeks = ranking_weeks(data / "wta_rankings_20_29.csv", history["coverage"]["from"])
+    earliest = min(history["coverage"]["from"], *PRE_ARCHIVE_RANKING_WEEKS.values())
+    history_weeks = ranking_weeks(data / "wta_rankings_20_29.csv", earliest)
     history_weeks.update(weeks)
     files = {
         "points-matches.bin": packed, "points-state.json": _encoded(state), "points-archive.json": _encoded(payload),

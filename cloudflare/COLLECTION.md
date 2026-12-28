@@ -631,10 +631,22 @@ editions with the latest verified results and removes matches outside the two-ye
 collector saves this history as `entry-special-history.bin` and publishes the compact eligibility
 summary as `entry-special-rankings.json`. Both files follow the ranking bundle's checksum checks.
 
-The Worker checks for a gap of more than ten places or an unranked player below ranked entries.
-It can infer an SR from a qualifying absence, a player missing from the verified singles history,
+For WTA lists the Worker checks for a gap of more than ten places or an unranked player below ranked
+entries. It can infer an SR from a qualifying absence, a player missing from the verified singles history,
 or an official Australian Open SR for an earlier event using the same season and ranking date.
-Explicit entry types take priority. Points Breakdown uses its existing scoring periods and ledger.
+An ordinary deadline rank at least as good as the estimated SR takes precedence for inferred entries.
+The Worker orders each section by entry rank, with ordinary rankings first on a tie. The official
+Australian Open PDFs supply their own order. When only the SR marker is available, the entry column
+shows `SR`.
+
+For ITF singles lists the Worker checks the published order when serving the saved roster. A blank
+rank or a deadline rank worse than the next direct acceptance can display a number such as `218 (SR)`.
+The estimate must fit the surrounding ranks in the same section. The first position only needs a
+ranked successor. A blank rank at the end of a section can follow a ranked player. A reviewed WTA
+publication from before the match archive can supply the estimate if no active window is available.
+The Worker uses the tournament week and a verified singles history at most 14 days old. Published
+ranks and explicit entry types take priority. The estimated entry rank has its own tooltip and the
+seeding calculation uses the ordinary ranking.
 
 The Points Breakdown email compares all WTA singles totals at the publication cutoff and includes
 newly effective deductions and zeros. Provider gaps leave the last verified cutoff in place and

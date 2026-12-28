@@ -1,4 +1,4 @@
-import { addDays, entryPlayerNames, monday } from "./entry-utils.mjs";
+import { addDays, entryPlayerNames, freshSpecialRankings, monday, specialRanks, validDate } from "./entry-utils.mjs";
 import { ITF_LIVE_CALENDAR as CALENDAR, reserveItf } from "./itf-draw-source.mjs";
 import {
     appendItfBrowserAttempts, auditItfFetch, htmlSample, itfBrowserScript, itfRequestRecord, recordItfResponse,
@@ -9,6 +9,7 @@ import {
 } from "./update-email.mjs";
 import { payloadBytes, requireWtargStorage, storageCharge } from "./wtarg-storage.mjs";
 import { activePlayerAlias, projectSeeds, readRankingWeek, readSeedingWeek, wtaIdsForItfPlayers } from "./wta-ranking-weeks.mjs";
+import { rankingEntrySpecialRankings } from "./wtarg-ranking-assets.mjs";
 
 const DAY = 86400000;
 const HOUR = 3600000;
@@ -21,7 +22,6 @@ const madrid = new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Madrid",
 const iso = now => new Date(now).toISOString();
 const validKey = key => /^w-itf-[a-z]{3}-\d{4}-\d{1,6}$/.test(key);
 const text = (value, limit = 100) => String(value ?? "").trim().slice(0, limit);
-const date = value => /^\d{4}-\d{2}-\d{2}$/.test(value) && Number.isFinite(Date.parse(value)) && iso(Date.parse(value)).slice(0, 10) === value;
 
 export const itfCalendarEnabled = env => env.WTARG_ITF_CALENDAR_ENABLED === "true";
 export const itfEntriesEnabled = env => env.WTARG_ITF_ENTRIES_ENABLED === "true";
@@ -47,7 +47,7 @@ export function normalizeItfCalendarPage(page, job) {
         const startDate = text(item.startDate, 10), endDate = text(item.endDate, 10);
         const name = text(item.tournamentName);
         const level = /\bW(?:100|75|60|50|35|25|15)\b/i.exec(`${item.category || ""} ${name}`)?.[0].toUpperCase();
-        if (!validKey(key) || !date(startDate) || !date(endDate) || startDate > endDate || !name || !level) {
+        if (!validKey(key) || !validDate(startDate) || !validDate(endDate) || startDate > endDate || !name || !level) {
             throw new Error("Unrecognized ITF calendar event.");
         }
         const status = [item.status, item.tournamentStatus, item.statusDesc, item.tournamentStatusDesc,
@@ -178,7 +178,7 @@ const acceptanceRank = /^(?:[1-9]\d*|[A-Z]+ \([1-9]\d*\))$/;
 const entryCountry = country => ({ GRC: "GRE", PRT: "POR" })[country] || country;
 
 function missingEntryRankingWeek(model) {
-    if (model.entry_rank_date || !date(model.startDate) || !Array.isArray(model.players) ||
+    if (model.entry_rank_date || !validDate(model.startDate) || !Array.isArray(model.players) ||
         !model.players.some(player => player.player_id) || model.players.some(player => acceptanceRank.test(player.rank))) return "";
     return addDays(monday(model.startDate), -21);
 }
@@ -258,12 +258,58 @@ function applyDeadlineRanks(model, ranking, ids) {
     }
 }
 
+function directEntryRank(player, type) {
+    if (player?.type !== type || player.entry || !player.player_id) return null;
+    const rank = entryRank(player);
+    return wtaRank.test(rank) ? Number(rank) : null;
+}
+
+async function applyItfSpecialRankings(env, models, today) {
+    const candidates = [];
+    for (const model of models) {
+        if (!validDate(model.startDate) || !Array.isArray(model.players)) continue;
+        const week = monday(model.startDate);
+        for (const [index, player] of model.players.entries()) {
+            if (!player.player_id || player.entry || acceptanceRank.test(player.rank)) continue;
+            if (model.sections && !model.sections.includes(player.type)) continue;
+            const next = model.players[index + 1];
+            const below = directEntryRank(next, player.type);
+            const above = directEntryRank(model.players[index - 1], player.type);
+            if (!above && player.pos_num !== 1) continue;
+            // A blank at the end of a section can still follow ranked direct acceptances.
+            if (!below && (!above || next?.type === player.type || player.wta_entry_rank || player.rank !== "-")) continue;
+            if (player.wta_entry_rank && player.wta_entry_rank <= below) continue;
+            candidates.push({ player, week, above, below });
+        }
+    }
+    if (!candidates.length) return;
+    const evidence = freshSpecialRankings(await rankingEntrySpecialRankings(env).catch(() => null), today);
+    if (!evidence) return;
+    const ids = await itfEntryRankingIds(env.ENTRY_LISTS_DB, candidates.map(({ player }) => player)).catch(() => null);
+    if (!ids) return;
+    for (const { player, week, above, below } of candidates) {
+        const linked = ids.get(player.player_id) || [];
+        const ranks = specialRanks(evidence, linked, week);
+        if (!ranks.length) {
+            for (const id of linked) {
+                const rank = evidence.preArchive?.[id];
+                if (Number.isInteger(rank) && rank > 0 && rank <= 750 && !ranks.includes(rank)) ranks.push(rank);
+            }
+        }
+        // A regular WTA rank takes precedence over an equal SR.
+        if (ranks.length !== 1 || ranks[0] < (above ?? 0) || ranks[0] >= (below ?? Infinity)) continue;
+        player.current_rank = player.wta_entry_rank ?? null;
+        player.rank = `${ranks[0]} (SR)`;
+        player.special_ranking = "inferred";
+    }
+}
+
 function withdrawalDate(information) {
     const match = /\b(\d{1,2})\s+([A-Za-z]{3})\s+(\d{4})\b/.exec(information || "");
     if (!match) return "";
     const month = months.indexOf(match[2][0].toUpperCase() + match[2].slice(1).toLowerCase()) + 1;
     const value = `${match[3]}-${String(month).padStart(2, "0")}-${match[1].padStart(2, "0")}`;
-    return date(value) ? value : "";
+    return validDate(value) ? value : "";
 }
 
 export function normalizeItfAcceptance(data, event, previous, day, earlyDates, duplicates) {
@@ -469,7 +515,7 @@ async function acceptanceQueue(db, slot) {
     const saved = new Map(results.map(event => [event.key, event]));
     const events = (upcoming || results).flatMap(event => {
         const key = event.key.replace(/^itf:/, "");
-        return validKey(key) && date(event.startDate) && date(event.endDate) && !event.cancelled && !saved.get(key)?.closed &&
+        return validKey(key) && validDate(event.startDate) && validDate(event.endDate) && !event.cancelled && !saved.get(key)?.closed &&
             slot.day <= event.endDate && addDays(monday(event.startDate), -17) <= slot.day ? [{ ...event, key }] : [];
     });
     const { results: draws } = await db.prepare("SELECT DISTINCT json_extract(payload_json,'$.key') AS key FROM wta_snapshots " +
@@ -614,9 +660,10 @@ export async function itfCalendarEntriesResponse(request, env, headers) {
         const ids = await itfEntryRankingIds(db, ready.flatMap(([model]) => model.players)).catch(() => null);
         if (ids) for (const [model, week] of ready) applyDeadlineRanks(model, rankings.get(week), ids);
     }
+    await applyItfSpecialRankings(env, models, iso(Date.now()).slice(0, 10));
     for (const model of models) {
         for (const player of Array.isArray(model.players) ? model.players : []) {
-            if (model.entry_rank_date && player.wta_entry_rank) player.rank = entryRank(player);
+            if (model.entry_rank_date && player.wta_entry_rank && !player.special_ranking) player.rank = entryRank(player);
             delete player.wta_entry_rank;
         }
     }

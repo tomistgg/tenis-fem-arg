@@ -2,6 +2,30 @@
 
 export const dateString = date => new Date(date).toISOString().slice(0, 10);
 export const addDays = (date, days) => dateString(Date.parse(date) + days * DAY);
+export const validDate = date => /^\d{4}-\d{2}-\d{2}$/.test(date) && Number.isFinite(Date.parse(date)) &&
+    dateString(date) === date;
+
+export function freshSpecialRankings(evidence, today) {
+    const through = evidence?.verifiedThrough;
+    return validDate(through) && through <= today && through >= addDays(today, -14) ? evidence : null;
+}
+
+export function specialRanks(evidence, ids, week) {
+    const ranks = new Set();
+    for (const id of ids) {
+        const windows = evidence?.players?.[id];
+        if (!Array.isArray(windows)) continue;
+        for (const window of windows) {
+            if (Number.isInteger(window?.rank) && window.rank >= 1 && window.rank <= 750 &&
+                validDate(window.from) && window.from <= week &&
+                (window.until === null || validDate(window.until) && week <= window.until)) {
+                ranks.add(window.rank);
+            }
+        }
+    }
+    return [...ranks];
+}
+
 export function monday(date) {
     return addDays(date, -((new Date(date).getUTCDay() + 6) % 7));
 }

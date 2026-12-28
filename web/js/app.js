@@ -2353,6 +2353,9 @@
 
             function entryRankDisplay(player) {
                 const rank = String(player?.rank ?? '').trim();
+                if (rank === 'SR' && Number.isInteger(player.entry_rank) && player.entry_rank > 0) {
+                    return `${player.entry_rank} (SR)`;
+                }
                 return rank && rank !== '-' ? rank : '-';
             }
 
@@ -2843,7 +2846,8 @@
                                 player_id: player.id, name: getDisplayNameForIdentity('wta', player.id, player.name),
                                 country: String(player.country || '-'), rank: Object.hasOwn(player, 'rank')
                                     ? player.rank ?? '-' : previousPlayer?.rank ?? '-', type,
-                                special_ranking: player.special_ranking,
+                                special_ranking: player.special_ranking, entry_rank: player.entry_rank,
+                                entry_rank_inferred: player.entry_rank_inferred,
                                 wtn: singlesWtn[player.id] ?? previousPlayer?.wtn,
                                 ...(Object.hasOwn(player, 'seed_rank') ? {seed_rank: player.seed_rank, seed: player.seed} : {}),
                                 pos: String(index + 1), pos_num: index + 1};
@@ -2887,7 +2891,9 @@
             function applySharedItfEntries(snapshot) {
                 if (snapshot.schema_version !== 1 || !Array.isArray(snapshot.models)) return false;
                 const rankWeeks = snapshot.models.map(model => model?.entry_rank_date || '').join(',');
-                const version = `${snapshot.saved_at}|${snapshot.models.length}|${rankWeeks}`;
+                const specialRanks = snapshot.models.filter(model => Array.isArray(model?.players)).flatMap(model => model.players
+                    .filter(player => player.special_ranking).map(player => [model.key, player.player_id, player.rank]));
+                const version = `${snapshot.saved_at}|${snapshot.models.length}|${rankWeeks}|${specialRanks}`;
                 if (version === _itfEntriesVersion) return false;
                 const menu = document.querySelector('#view-entrylists .entry-menu');
                 if (!menu) return false;
@@ -3051,7 +3057,7 @@
                         ? (isITF && itfEntryPlaceholder(p.name)) || p.name
                         : getDisplayName(p.name.toUpperCase());
                     const wtnCell = showWtn ? `<td class="entry-wtn-col">${escapeHtml(entryWtnDisplay(p))}</td>` : '';
-                    const srTitle = p.special_ranking === 'inferred' ? ' title="Inferred Special Ranking"' :
+                    const srTitle = p.entry_rank_inferred || p.special_ranking === 'inferred' ? ' title="Inferred Special Ranking"' :
                         p.special_ranking === 'official' ? ' title="Special Ranking"' : '';
                     html += `<tr><td class="entry-pos-col">${escapeHtml(displayPos)}</td><td class="entry-player-col" style="text-align:left;${bold}">${flag}${escapeHtml(nameDisplay)}</td>${seedCell(p)}${wtnCell}<td class="entry-rank-col"${srTitle}>${escapeHtml(entryRankDisplay(p))}</td>${prioCell(p)}</tr>`;
                 });
@@ -3142,7 +3148,7 @@
                 }
                 let html = '';
                 const rankScore = p => {
-                    const r = String(p.rank || '');
+                    const r = String((p.special_ranking ? p.current_rank : p.rank) || '');
                     const m = r.match(/\d+(\.\d+)?/);
                     const n = m ? parseFloat(m[0]) : 9999;
                     if (r.startsWith('WTN')) return [2, n];

@@ -350,3 +350,25 @@ def test_special_ranking_windows_use_played_matches_and_the_points_processing_we
         "4": [{"rank": 50, "from": "2026-07-06", "until": None}],
         "319112": [{"rank": 106, "from": "2026-03-30", "until": "2027-03-29"}],
     }
+
+
+def test_pre_archive_special_rankings_require_the_reviewed_publication_and_an_observed_absence():
+    from cloudflare.points_publication import entry_special_rankings
+
+    payload = {
+        "coverage": {"from": "2024-12-21", "verifiedThrough": "2026-12-21"},
+        "players": [{"wtaIds": ["324834"]}, {"wtaIds": ["1"]}],
+        "events": [{"type": "ITF", "category": "W35", "end": "2025-08-10"}],
+        "matches": [[0, "Q", "2025-08-10", "Q1", 1, 0, False]],
+    }
+    weeks = {
+        "2024-03-18": {"327144": (486, 112)},
+        "2024-04-01": {"327144": (493, 112)},
+        "2024-09-09": {"324834": (585, 75)},
+    }
+    summary = entry_special_rankings(payload, weeks)
+    assert summary["preArchive"] == {"324834": 585, "327144": 486}
+    assert summary["players"] == {}
+    payload["matches"][0][2] = "2025-01-05"
+    del weeks["2024-03-18"]
+    assert entry_special_rankings(payload, weeks)["preArchive"] == {}

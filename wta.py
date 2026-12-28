@@ -897,9 +897,12 @@ def import_cloudflare_wta_entries(
                    "rank": str(rank) if rank < 9999 else "-", "rank_num": rank, "type": section}
             if special_ranking in ("official", "inferred"):
                 row.update(rank="SR", special_ranking=special_ranking)
+                entry_rank = player.get("entry_rank")
+                if isinstance(entry_rank, int) and 1 <= entry_rank <= 750:
+                    row.update(rank=f"{entry_rank} (SR)", rank_num=entry_rank)
             rows.append(row)
         if not manual_order:
-            rows.sort(key=lambda row: (row["rank_num"], row["name"]))
+            rows.sort(key=lambda row: (row["rank_num"], bool(row.get("special_ranking")), row["name"]))
         for position, row in enumerate(rows, 1):
             entries.append({**row, "pos": str(position), "pos_num": position})
     return entries
@@ -925,7 +928,7 @@ def _australian_open_entries(url, observation):
             row = {"player_id": player_id, "name": format_player_name(name), "country": country,
                    "rank": str(rank), "rank_num": rank, "type": section, "pos": str(position), "pos_num": position}
             if label.endswith(" (SR)"):
-                row.update(rank="SR", special_ranking="official")
+                row.update(rank=label, special_ranking="official")
             entries.append(row)
     return entries
 
