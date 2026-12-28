@@ -652,6 +652,11 @@ The Points Breakdown email compares all WTA singles totals at the publication cu
 newly effective deductions and zeros. Provider gaps leave the last verified cutoff in place and
 trigger a coverage alert. Collection retries those results before reporting an audit as complete.
 
+Every Monday at 13:00 Madrid time, the collector checks the accepted audit for that day's ranking.
+If the comparison is missing and the ranking is available, it uses the same once-daily retry as
+the manual Points Breakdown job. An accepted comparison or an earlier retry skips the run before
+the collector requests a publication lease. GitHub may delay the scheduled start.
+
 New verified WTA entry lists are checked against deadline rankings and the estimated direct-acceptance
 cutoff. The email marks potential penalties for review. Scoring uses completed draw results and the
 first effective ranking cutoff. A new zero must uniquely explain the change in the official ranking gap.

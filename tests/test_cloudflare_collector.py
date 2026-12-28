@@ -653,11 +653,50 @@ def test_scheduled_run_catches_up_on_an_overdue_full_refresh_and_uses_draws_betw
     clock.sleep.assert_not_called()
 
 
+@pytest.mark.parametrize("state,ranking_week,should_retry", [
+    ({"audited": {"2026-12-28": "checksum"}}, None, False),
+    ({"manualRefreshAttempt": ["2026-12-28", "2026-12-28"]}, None, False),
+    ({}, "2026-12-21", False),
+    ({}, "2026-12-28", True),
+])
+def test_monday_retry_checks_the_audit_before_claiming(tmp_path, monkeypatch, state, ranking_week, should_retry):
+    from cloudflare import points_publication
+
+    monkeypatch.setattr(runner, "utc_now", lambda: datetime.fromisoformat("2026-12-28T12:00:00+00:00"))
+    monkeypatch.setenv("WTARG_COLLECTOR_ENABLED", "1")
+    monkeypatch.setattr(runner, "PENDING", tmp_path / "pending.json")
+    monkeypatch.setattr(runner, "SUMMARY", tmp_path / "summary.json")
+    monkeypatch.setattr(runner, "EMAIL", tmp_path / "email.md")
+    monkeypatch.setattr(runner, "source_revision", lambda: REVISION)
+    monkeypatch.setattr(runner, "cleanup", lambda *args, **kwargs: {})
+    client = Mock(origin="http://localhost:8766")
+    client.call.return_value = {"manifest": {"rankingAssets": {"accepted": True}}}
+    client.claim.return_value = {"jobId": None}
+    saved = {"pending": [], "audited": {}, **state}
+    monkeypatch.setattr(points_publication, "read_points_assets",
+                        lambda reference, names: {"points-state.json": json.dumps(saved).encode()})
+    ranking = Mock(return_value=(ranking_week, []))
+    monkeypatch.setattr(points_publication, "published_ranking", ranking)
+
+    result = runner.collect(client=client, retry_monday_points=True)
+
+    assert result["status"] == "skipped" and not result["notification_needed"]
+    client.call.assert_called_once_with("GET", "/source")
+    if ranking_week:
+        ranking.assert_called_once_with(client, date(2026, 12, 28))
+    else:
+        ranking.assert_not_called()
+    if should_retry:
+        client.claim.assert_called_once_with(itf_only=True)
+    else:
+        client.claim.assert_not_called()
+
+
 @pytest.mark.parametrize("repair_keys,publication_failure,cleanup_fails,scheduled_job,identity_only", [
     (None, None, False, None, False), (None, "preflight", False, None, False), (None, None, True, None, False),
     (None, "ranking", False, None, False), (None, "planning", False, None, False), ([], None, False, None, False),
     (None, None, False, "draws", False), (None, None, False, "history", False), (None, None, False, None, True),
-    (None, None, False, "retry-points", False),
+    (None, None, False, "retry-points", False), (None, None, False, "monday-points", False),
 ])
 @pytest.mark.parametrize("outcome", ["success", "degraded"])
 def test_runner_publishes_only_after_bounded_deltas_checkpoint_and_parts(
@@ -667,14 +706,22 @@ def test_runner_publishes_only_after_bounded_deltas_checkpoint_and_parts(
     _, source, blobs = small_sources
     source["gitIdentityHash"] = "f" * 64
     catching_up = scheduled_job in {"draws", "history"}
-    retrying_points = scheduled_job == "retry-points"
+    monday_retry = scheduled_job == "monday-points"
+    retrying_points = scheduled_job == "retry-points" or monday_retry
     unchanged_sources = catching_up or retrying_points
     source["matchHistorySince"] = "2026-11-07T01:22:42+00:00" if catching_up else "2026-11-14T01:22:42+00:00"
     retry_event = {"startDate": "2026-10-19", "endDate": "2026-10-25", "title": "Saved Event",
                    "country": "ARG", "level": "WTA 125", "surface": "Clay", "inOutdoor": "Outdoor"}
     if scheduled_job == "history":
         source[runner.RETRIES_CHECKPOINT_KEY] = {"wta": {"1166/2026": retry_event}}
-    monkeypatch.setattr(runner, "utc_now", lambda: datetime.fromisoformat("2026-11-14T03:22:42+00:00"))
+    started = "2026-11-16T12:00:00+00:00" if monday_retry else "2026-11-14T03:22:42+00:00"
+    monkeypatch.setattr(runner, "utc_now", lambda: datetime.fromisoformat(started))
+    if monday_retry:
+        source["rankingAssets"] = {"schemaVersion": 1, "bundleId": "e" * 64,
+                                   "origin": "https://12345678.wtarg-ranking-files.pages.dev"}
+        saved = {"pending": ["2026-11-16"], "audited": {}, "refreshAttempt": ["2026-11-16", "2026-11-16"]}
+        monkeypatch.setattr("cloudflare.points_publication.read_points_assets",
+                            lambda reference, names: {"points-state.json": json.dumps(saved).encode()})
     monkeypatch.setenv("WTARG_COLLECTOR_ENABLED", "1")
     monkeypatch.setattr(runner, "WORK_ROOT", tmp_path / "runs")
     monkeypatch.setattr(runner, "PENDING", tmp_path / "pending.json")
@@ -872,10 +919,11 @@ def test_runner_publishes_only_after_bounded_deltas_checkpoint_and_parts(
     result = runner.collect(
         client=client, pipeline=collect_fixture, asset_publisher=publish_fixture, repair_keys=repair_keys,
         scheduled_itf_job=None if retrying_points else scheduled_job, identity_patch=patch_path,
-        retry_points_coverage=retrying_points,
+        retry_points_coverage=scheduled_job == "retry-points", retry_monday_points=monday_retry,
     )
     paths = [path for method, path, body in client.calls]
-    assert paths[:3] == ["/gc", "/gc", "/storage"]
+    initial_calls = (["/source"] if monday_retry else []) + ["/gc", "/gc", "/storage"]
+    assert paths[:len(initial_calls)] == initial_calls
     full_job = repair_keys is None and not unchanged_sources and not identity_only
     assert len(metric_calls) == (1 if full_job or repair_keys == [] else 0)
     assert len(draw_alias_calls) == (1 if full_job or scheduled_job == "draws" else 0)
