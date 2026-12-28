@@ -195,6 +195,10 @@ def _audit(rankings, bootstrap, payload, cutoff, weeks, state, candidates, birth
     day = cutoff.isoformat()
     accepted = state["audited"].get(day)
     if (accepted.get("checksum") if isinstance(accepted, dict) else accepted) == checksum:
+        # Backfill display notes for an accepted ranking without reopening its audit or sending another email.
+        if isinstance(accepted, dict) and "rankingNotes" not in accepted:
+            result = compare_points(payload, bootstrap, cutoff, cutoff, rankings)
+            accepted["rankingNotes"] = result.get("rankingNotes", {})
         return None
     prior = date.fromisoformat(max((week for week in weeks if week < day),
                                    default=(cutoff - timedelta(days=7)).isoformat()))
@@ -222,6 +226,7 @@ def _audit(rankings, bootstrap, payload, cutoff, weeks, state, candidates, birth
         "checksum": checksum,
         "differences": {row["id"]: row["difference"] for row in audit["differences"]},
         "unlinked": [row["id"] for row in audit["unlinked"]],
+        "rankingNotes": audit.pop("rankingNotes", {}),
     }
     return audit
 
@@ -324,6 +329,14 @@ def prepare_points(work: Path, client, reference, today, *, restored=None,
                 audits.append(audit)
                 _attach_zeros(payload, state["confirmed"])
     state["pending"] = [week for week in state["pending"] if week not in ready]
+    latest = state["audited"].get(payload.get("rankingDate"))
+    if isinstance(latest, dict):
+        notes = latest.get("rankingNotes", {})
+        for player in payload["players"]:
+            if player["key"] in notes:
+                player["rankingNote"] = notes[player["key"]]
+            elif "rankingNotes" in latest and player.get("rankingNote", {}).get("difference"):
+                player.pop("rankingNote")
     state["audited"] = {week: checksum for week, checksum in state["audited"].items() if week >= floor}
     cutoff_recent = (today - timedelta(weeks=8)).isoformat()
     state["providerRankings"] = {week: rows for week, rows in provider_rankings.items()

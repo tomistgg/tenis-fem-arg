@@ -80,7 +80,7 @@ for (const ranking of rankings) {
             breakdown = context._rtgsComputeBreakdown(player.key, cutoff);
         }
     }
-    breakdowns.set(player.key, breakdown);
+    breakdowns.set(player, breakdown);
     const points = breakdown.totalPoints;
     if (points !== ranking.points) {
         const prior = previousRankings[ranking.id];
@@ -91,8 +91,69 @@ for (const ranking of rankings) {
         });
     }
 }
+
+function reviewedNote(note, breakdown, official) {
+    if (note?.events?.length !== 1 || note.projectionPoints?.length !== 1) return null;
+    const [event] = note.events;
+    const [award] = note.projectionPoints;
+    const rows = [...breakdown.countable, ...breakdown.nonCountable];
+    const result = rows.find(row => row.archiveEvent?.key === event);
+    if (!result || result.points === award) return null;
+    const revised = context._rtgsSelectCountable(rows.map(row => row === result ? { ...row, points: award } : row));
+    if (revised.totalPoints !== official) return null;
+    const output = { ...note, difference: official - breakdown.totalPoints };
+    const replacement = revised.countable.find(row =>
+        row.archiveEvent?.key !== event && !breakdown.countable.includes(row));
+    if (award === 0 && replacement?.points) {
+        const name = (replacement.displayName || replacement.tournament).trim();
+        const points = replacement.points;
+        output.text += ` That would bring in ${name} for ${points} ${points === 1 ? 'point' : 'points'}.`;
+        output.textEs += ` En ese caso, contaría ${name} con ${points} ${points === 1 ? 'punto' : 'puntos'}.`;
+    }
+    return output;
+}
+
+function rankingNotes() {
+    const notes = {};
+    const qualifiers = new Map();
+    const official = new Map(rankings.map(row => [byWtaId.get(row.id), row.points]));
+    for (const [player, breakdown] of breakdowns) {
+        for (const row of breakdown.countable) {
+            if (row.category !== 'W50' || !row.itfQualifier) continue;
+            const key = row.archiveEvent.key;
+            if (!qualifiers.has(key)) qualifiers.set(key, []);
+            const eligible = row.playedQualWins === 2 && row.bestQualResult === 'W' && row.points >= 2;
+            const note = eligible && reviewedNote({ events: [key], projectionPoints: [row.points - 1] },
+                breakdown, official.get(player));
+            qualifiers.get(key).push({ player, row, note });
+        }
+    }
+    for (const [event, group] of qualifiers) {
+        // A single discrepancy can have several causes. Require the same gap across the counted qualifiers.
+        if (group.length < 3 || !group.every(({ note }) => note?.difference === -1)) continue;
+        for (const { player, row } of group) {
+            if (player.rankingNote || notes[player.key]) continue;
+            const name = row.tournament;
+            notes[player.key] = {
+                difference: -1, events: [event], projectionPoints: [row.points - 1],
+                text: `She won both qualifying matches at ${name}. The rules award 2 points for qualifying. `
+                    + 'The WTA totals suggest a 1-point award for each qualifier whose result counted.',
+                textEs: `Ganó los dos partidos de clasificación en ${name}. El reglamento otorga 2 puntos por `
+                    + 'superar la clasificación. El ranking sugiere que la WTA asignó 1 punto a cada clasificada '
+                    + 'cuyo resultado contó.',
+            };
+        }
+    }
+    for (const ranking of differences) {
+        const player = byWtaId.get(ranking.id);
+        const note = reviewedNote(player.rankingNote, breakdowns.get(player), ranking.points);
+        if (note) notes[player.key] = note;
+    }
+    return notes;
+}
+
 for (const player of archive.players) {
-    const current = breakdowns.get(player.key) ?? context._rtgsComputeBreakdown(player.key, cutoff);
+    const current = breakdowns.get(player) ?? context._rtgsComputeBreakdown(player.key, cutoff);
     const candidate = deductions(current);
     if (!candidate.length) continue;
     const seen = new Map();
@@ -111,4 +172,4 @@ for (const player of archive.players) {
     }
 }
 process.stdout.write(JSON.stringify({ cutoff, compared: rankings.length - unlinked.length,
-    differences, unlinked, deductions: newlyDeducted, confirmed }));
+    differences, unlinked, deductions: newlyDeducted, confirmed, rankingNotes: rankingNotes() }));
