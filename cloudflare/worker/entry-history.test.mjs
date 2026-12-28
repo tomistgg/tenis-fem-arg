@@ -70,6 +70,17 @@ test("qualifying promotions record both the main-draw addition and qualifying re
         [change.player_id, change.draw, change.action]), [["2", "main", "added"], ["2", "qualifying", "removed"]]);
 });
 
+test("a manual qualifying withdrawal keeps the supplied date when the refresh runs later", () => {
+    const old = model();
+    const current = { ...model([player(1)], [player(3)]), verified: { qualifying: true },
+        withdrawals: [{ player_id: "2", date: "2026-11-09" }] };
+    const first = withEntryHistory([current], snapshot([old]), time)[0];
+    assert.deepEqual(first.changes.map(change => [change.player_id, change.action, change.date]),
+        [["2", "removed", "2026-11-09"], ["3", "added", "2026-11-11"]]);
+    const repeated = withEntryHistory([current], snapshot([first]), time + 1000)[0];
+    assert.deepEqual(repeated.changes, first.changes);
+});
+
 test("retained main draws and disappeared lists never create mass withdrawals", () => {
     const first = withEntryHistory([model()], null, time);
     const retained = { ...model(), main_retained: true };

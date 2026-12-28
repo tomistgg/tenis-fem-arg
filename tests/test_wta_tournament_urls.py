@@ -122,12 +122,15 @@ def test_local_australian_open_entries_use_the_pdf_lists_without_requesting_wta(
     observation = {}
     entries = wta.scrape_tournament_players(url, [], [], observation=observation)
 
-    assert observation["complete_sections"] == ["MAIN", "QUAL"]
+    assert observation["complete_sections"] == ["MAIN", "QUAL", "ALT"]
     assert len(observation["section_player_ids"]["MAIN"]) == 111
     assert len(observation["section_player_ids"]["QUAL"]) == 128
     assert entries[113]["name"] == "Solana Sierra"
     assert entries[113]["rank"] == "105"
     assert entries[113]["pos_num"] == 3
+    assert [(row["pos_num"], row["rank_num"]) for row in entries if row["type"] == "ALT"] == [
+        (1, 229), (2, 230), (3, 231), (4, 232), (5, 233), (6, 234), (7, 236),
+    ]
     assert wta.scrape_tournament_players(url.replace("2027", "2028"), [], []) == []
 
 
@@ -135,19 +138,22 @@ def test_shared_opening_entry_import_uses_exact_worker_ranks_and_ignores_old_dea
     url = "https://www.wtatennis.com/tournaments/901/australian-open/2027/player-list"
     week, frozen = "2027-01-18", "2026-11-16"
     model = {
-        "complete": {"main": True, "qualifying": True},
+        "complete": {"main": True, "qualifying": True, "alternates": True},
         "dates": {"main": frozen, "qualifying": "2026-12-28"},
         "main": [{"id": "1", "name": "Main Player", "rank": 20},
                  {"id": "3", "name": "Returning Player", "rank": "SR", "current_rank": 434,
                   "special_ranking": "inferred"}],
         "qualifying": [{"id": "2", "name": "Qualifying Player", "rank": 100}],
+        "alternates": [{"id": "4", "name": "Alternate Player", "rank": 229}],
     }
 
     entries = wta.import_cloudflare_wta_entries(
         url, week, {("901", "2027", week): model}, [], [], [], observation={}, entry_rank_date=frozen,
     )
 
-    assert [(row["type"], row["rank"]) for row in entries] == [("MAIN", "20"), ("MAIN", "SR"), ("QUAL", "-")]
+    assert [(row["type"], row["rank"]) for row in entries] == [
+        ("MAIN", "20"), ("MAIN", "SR"), ("QUAL", "-"), ("ALT", "229"),
+    ]
     assert entries[1]["rank_num"] == 434
     assert entries[1]["special_ranking"] == "inferred"
 

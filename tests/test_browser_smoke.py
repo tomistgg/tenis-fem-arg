@@ -282,6 +282,12 @@ def test_generated_site_loads_rankings_bundle_offline(offline_generated_site):
                     week: '2081-01-20', name: 'Australian Open', level: 'Grand Slam',
                     main: [{id: '90128', name: 'Protected Entry', rank: 81}],
                     qualifying: [{id: '90129', name: 'Qualifying Entry', rank: 110}],
+                    changes: [
+                        {action: 'removed', confirmed: true, player_id: '90130', name: 'Former Qualifier',
+                            draw: 'qualifying', country: 'ARG', rank: 108, pos: 1, date: '2081-01-03'},
+                        {action: 'removed', confirmed: true, player_id: '90131', name: 'Former Main',
+                            draw: 'main', country: 'ARG', rank: 60, pos: 1, date: '2081-01-04'},
+                    ],
                 });
                 applySharedWtaEntries(snapshot);
                 const combined = entryPlayers(key).map(player => [player.type, player.rank]);
@@ -289,6 +295,8 @@ def test_generated_site_loads_rankings_bundle_offline(offline_generated_site):
                 const list = {key: qualifyingKey, week: '2081-01-13', endDate: '2081-01-16', name: 'Australian Open',
                     label: 'Australian Open Qualifying', level: 'Grand Slam', country: 'AUS', surface: 'Hard',
                     qualifying: [['Qualifying Entry', 'ARG', '110']],
+                    withdrawals: [{player_id: '90130', name: 'Former Qualifier', country: 'ARG',
+                        rank: '108', pos: 1, date: '2081-01-02'}],
                     players: [{name: 'Qualifying Entry', type: 'QUAL', rank: '110', pos: '1', pos_num: 1}]};
                 manualQualifyingLists.set('901:2081', list);
                 manualEntryLists.set(qualifyingKey, list);
@@ -300,6 +308,12 @@ def test_generated_site_loads_rankings_bundle_offline(offline_generated_site):
                     standalone: entryPlayers(qualifyingKey).map(player => player.type),
                     qualifyingWeek: week?.dataset.entryWeek,
                     qualifyingSlug: entryTournamentStateSlugFromKey(qualifyingKey)};
+                const withdrawals = entryKey => {
+                    const body = document.createElement('tbody');
+                    renderEntryWithdrawals(entryKey, body);
+                    return [...body.rows].map(row => [row.cells[0].textContent, row.cells[3].textContent]);
+                };
+                result.withdrawals = [withdrawals(key), withdrawals(qualifyingKey)];
 
                 main.players.push({name: 'Main Two', type: 'MAIN', rank: '40', pos: '2', pos_num: 2});
                 list.players.push({name: 'Qual Two', type: 'QUAL', rank: '120', pos: '2', pos_num: 2});
@@ -344,6 +358,7 @@ def test_generated_site_loads_rankings_bundle_offline(offline_generated_site):
             "combined": [["MAIN", "*38"], ["QUAL", 110]],
             "main": ["MAIN"], "standalone": ["QUAL"], "qualifyingWeek": "2081-01-13",
             "qualifyingSlug": "901-australian-open-2081-qualifying",
+            "withdrawals": [[["1-MD", "2081-01-04"]], [["1-Q", "2081-01-02"]]],
             "projectedSeeds": [[2, 1], [2, 1]], "protectedEntry": ["2", "*38"],
             "qualifyingWeekSeeds": [[2, 1], [1, 2]],
             "mainWeekSeeds": [[1, 2], [1, 2]], "retainedSeeds": [[1, 2], [1, 2]],

@@ -161,7 +161,7 @@
         }
 
         for (const [edition, list] of manualQualifyingLists) {
-            const sameDraw = row => row.type === 'QUAL' && wtaId(row.key) === edition;
+            const sameDraw = row => ['QUAL', 'ALT'].includes(row.type) && wtaId(row.key) === edition;
             const confirmed = rows.filter(row => row.confirmed && sameDraw(row));
             rows = rows.filter(row => !sameDraw(row));
             if (dateNumber(list.week) < first) continue;
@@ -171,11 +171,13 @@
             const complete = wtaRosters?.some(draw => draw.type === 'QS' && draw.complete && wtaId(draw.key) === edition);
             if (complete) continue;
             const confirmedNames = new Set(confirmed.map(row => row.player));
-            list.qualifying.forEach(([name, country], index) => {
-                if (country === 'ARG' && !confirmedNames.has(nameKey(name))) {
-                    rows.push(rowFor(list, list.key, 'QUAL', getDisplayName(name.toUpperCase()), index + 1));
-                }
-            });
+            for (const [type, roster] of [['QUAL', list.qualifying], ['ALT', list.alternates || []]]) {
+                roster.forEach(([name, country], index) => {
+                    if (country === 'ARG' && !confirmedNames.has(nameKey(name))) {
+                        rows.push(rowFor(list, list.key, type, getDisplayName(name.toUpperCase()), index + 1));
+                    }
+                });
+            }
         }
 
         for (const tournament of window.WTARG_DATA.manualTournaments?.schedule || []) {

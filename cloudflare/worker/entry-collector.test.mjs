@@ -146,15 +146,21 @@ test("the Australian Open uses the two official PDFs without fetching the WTA pa
     const [model] = result.models;
     assert.match(model.sources.main, /Womens-Singles\.pdf$/);
     assert.match(model.sources.qualifying, /Womens-Qualifying\.pdf$/);
-    assert.deepEqual(model.complete, { main: true, qualifying: true });
-    assert.deepEqual([model.main.length, model.qualifying.length], [111, 128]);
+    assert.deepEqual(model.complete, { main: true, qualifying: true, alternates: true });
+    assert.deepEqual([model.main.length, model.qualifying.length, model.alternates.length], [111, 128, 7]);
     assert.deepEqual(model.main.filter(player => player.special_ranking === "official").map(player => player.entry_rank),
         [38, 38, 71, 82, 89]);
-    assert.equal(model.qualifying.filter(player => player.rank === "SR").length, 9);
+    assert.equal(model.qualifying.filter(player => player.rank === "SR").length, 8);
     assert.equal(model.qualifying[2].name, "Solana Sierra");
     assert.equal(model.qualifying[2].rank, 105);
     assert.equal(model.qualifying.at(-1).name, "Renee Alame");
-    assert.equal(new Set([...model.main, ...model.qualifying].map(player => player.id)).size, 239);
+    assert.deepEqual(model.qualifying.slice(117, 120).map(player => [player.id, player.rank]),
+        [["330151", 227], ["320190", 228], ["320013", 300]]);
+    assert.deepEqual(model.alternates.map(player => player.rank), [229, 230, 231, 232, 233, 234, 236]);
+    const active = new Set([...model.main, ...model.qualifying, ...model.alternates].map(player => player.id));
+    assert.equal(active.size, 246);
+    assert.deepEqual(model.withdrawals.map(player => player.player_id), ["324361", "330147"]);
+    assert.ok(model.withdrawals.every(player => !active.has(player.player_id)));
 });
 
 test("the Australian Open confirms Begu's SR eligibility for the same opening ranking date", async () => {

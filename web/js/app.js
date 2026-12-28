@@ -2599,9 +2599,9 @@
             const manualEntryLists = new Map(manualEntryListData
                 .filter(([, list]) => list.endDate >= madridToday.format(new Date()))
                 .map(([key, list]) => [key, { ...list,
-                    players: [['MAIN', list.main], ['QUAL', list.qualifying]].flatMap(([type, players]) =>
-                        (players || []).map(([name, country, rank, wtn], index) => ({
-                            name, country, rank, wtn, type, pos: String(index + 1), pos_num: index + 1,
+                    players: [['MAIN', list.main], ['QUAL', list.qualifying], ['ALT', list.alternates]].flatMap(([type, players]) =>
+                        (players || []).map(([name, country, rank, wtn, player_id], index) => ({
+                            name, country, rank, wtn, player_id, type, pos: String(index + 1), pos_num: index + 1,
                         }))),
                 }]));
 
@@ -2861,7 +2861,8 @@
                         if (change.action !== 'removed' || change.confirmed !== true || current.has(change.player_id) ||
                             !/^\d{4}-\d{2}-\d{2}$/.test(change.date) || change.date >= cutoff || typeof change.name !== 'string') continue;
                         const draw = change.draw === 'main' ? 'MD' : 'Q';
-                        removals.push({date: change.date, name: getDisplayNameForIdentity('wta', change.player_id, change.name),
+                        removals.push({date: change.date, player_id: change.player_id,
+                            name: getDisplayNameForIdentity('wta', change.player_id, change.name),
                             country: String(change.country || '-'), rank: change.rank ?? '-',
                             position: Number.isInteger(change.pos) ? `${change.pos}-${draw}` : '—'});
                     }
@@ -2987,9 +2988,17 @@
             }
 
             function renderEntryWithdrawals(key, body) {
-                const rows = [...(window.WTARG_DATA?.entryWithdrawals?.[key]?.rows || [])];
-                for (const row of _sharedWithdrawals.get(key) || []) {
-                    if (!rows.some(saved => saved.name === row.name && saved.date === row.date)) rows.push(row);
+                // The shared WTA edition has one history, but manual qualifying has its own page.
+                const qualifying = key.endsWith('#qual');
+                const edition = qualifying ? key.slice(0, -5) : key;
+                const split = manualEntryLists.has(edition + '#qual');
+                const manual = manualEntryLists.get(key)?.withdrawals || [];
+                const rows = manual.map(row => ({ ...row, position: `${row.pos}-Q` }));
+                const saved = window.WTARG_DATA?.entryWithdrawals?.[edition]?.rows || [];
+                for (const row of [...saved, ...(_sharedWithdrawals.get(edition) || [])]) {
+                    if (split && row.position.endsWith('-Q') !== qualifying) continue;
+                    if (manual.some(player => player.player_id === row.player_id || player.name === row.name)) continue;
+                    if (!rows.some(player => player.name === row.name && player.date === row.date)) rows.push(row);
                 }
                 for (const row of _liveItfEntries.get(key)?.withdrawals || []) {
                     const name = getDisplayNameForIdentity('itf', row.player_id, row.name);

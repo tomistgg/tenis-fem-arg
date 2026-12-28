@@ -154,7 +154,8 @@ function validateCompleteModels(models, job) {
 }
 
 async function applyEntryPlayerNames(db, models) {
-    const players = models.filter(model => !model.retained).flatMap(({ main, qualifying }) => [...main, ...qualifying]);
+    const players = models.filter(model => !model.retained)
+        .flatMap(({ main, qualifying, alternates = [] }) => [...main, ...qualifying, ...alternates]);
     const ids = [...new Set(players.map(player => player.id))];
     const names = await entryPlayerNames(db, "wta", ids);
     for (const player of players) player.name = names.get(player.id) || player.name;
