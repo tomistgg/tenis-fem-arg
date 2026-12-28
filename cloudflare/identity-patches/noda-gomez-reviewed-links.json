@@ -1,0 +1,51 @@
+{
+  "schemaVersion": 2,
+  "gitRegistrySha256": "bb689fba70f467304cf7b5b845187e8a1e482b59ffe900bada041fbb36761852",
+  "registrySha256": "416a17bb0c8d73410748437183728204ae5575389621bdc4a1cc848a22796fe1",
+  "updates": [
+    {
+      "canonicalName": "Chizuru Noda",
+      "beforeSha256": "503ea09b772a450586ecd16fc6522d125b13871fa7d3040e349873c9f6b7af88",
+      "record": {
+        "player_key": "itf:800801386",
+        "display_name": "Chizuru Noda",
+        "country": "JPN",
+        "dob": "",
+        "wta_id": "338220",
+        "wta_name": "Chizuru Noda",
+        "itf_id": "800801386",
+        "itf_name": "Chizuru Noda",
+        "bjkc_id": "",
+        "bjkc_name": "",
+        "aliases": [],
+        "additional_wta_ids": [],
+        "additional_itf_ids": [],
+        "additional_bjkc_ids": []
+      }
+    },
+    {
+      "canonicalName": "Victoria Gomez",
+      "beforeSha256": "2ef55fef8486767fab7956312381d48973e6928adfac0b37081443a35a9586fe",
+      "record": {
+        "player_key": "wta:330393",
+        "display_name": "Victoria Gomez",
+        "country": "ESP",
+        "dob": "2003-11-13",
+        "wta_id": "330393",
+        "wta_name": "Victoria Gomez",
+        "itf_id": "800590294",
+        "itf_name": "Victoria Gomez O'Hayon",
+        "bjkc_id": "",
+        "bjkc_name": "",
+        "aliases": [],
+        "additional_wta_ids": [],
+        "additional_itf_ids": [],
+        "additional_bjkc_ids": []
+      },
+      "mergeFrom": {
+        "canonicalName": "Victoria Gomez O'Hayon",
+        "beforeSha256": "a845d605f2baa935762ffce9844e6bb154ea67827de41ac21feadbd64d534102"
+      }
+    }
+  ]
+}
