@@ -10,6 +10,7 @@ from html_generator import (
     _script_hash_sources,
     country_flag_html,
 )
+from points_archive import install_points_archive
 from site_renderer import _entry_inputs
 
 
@@ -68,6 +69,25 @@ def test_generated_page_csp_covers_only_template_inline_code(offline_generated_s
 
     assert allowed_hashes == set(_script_hash_sources(template))
     assert set(_script_hash_sources(rendered)) == allowed_hashes
+
+
+def test_points_archive_allows_only_the_verified_ranking_files(offline_generated_site, tmp_path):
+    (tmp_path / "data").mkdir()
+    page = tmp_path / "app.html"
+    template = (offline_generated_site / "app.html").read_text(encoding="utf-8-sig")
+    page.write_text(template.replace('name="wtarg-api" content=""',
+                                     'name="wtarg-api" content="https://example.com"'), encoding="utf-8")
+    reference = {"schemaVersion": 1, "bundleId": "a" * 64, "origin": "https://12345678.wtarg-ranking-files.pages.dev"}
+    install_points_archive(tmp_path, b'{}', ranking_assets=reference)
+    html = unescape(page.read_text(encoding="utf-8-sig"))
+    policy = re.search(r'<meta http-equiv="Content-Security-Policy" content="([^"]+)">', html).group(1)
+    connect = next(part for part in policy.split(";") if part.strip().startswith("connect-src "))
+    assert {source for source in connect.split() if "pages.dev" in source} == {
+        "https://*.wtarg-ranking-files.pages.dev/manifest.json",
+        "https://*.wtarg-ranking-files.pages.dev/points-archive.json",
+    }
+    assert policy.count("pages.dev") == 2
+    assert _script_hash_sources(html) == _script_hash_sources(template)
 
 
 def test_unknown_country_code_is_rendered_as_text():

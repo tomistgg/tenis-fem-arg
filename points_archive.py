@@ -448,9 +448,21 @@ def write_points_archive(archive, site, verified_through=None, *, ranking_update
     print(f"Points Breakdown archive: {len(payload['players']):,} players, {len(payload['matches']):,} matches.")
 
 
-def install_points_archive(site, raw):
+def install_points_archive(site, raw, *, ranking_assets=None):
     (site / "data/points-archive.json").write_bytes(raw)
     page = site / "app.html"
     html = page.read_text(encoding="utf-8-sig")
+    if ranking_assets and '<meta name="wtarg-api" content="https://' in html:
+        from cloudflare.ranking_assets import DEFAULT_PROJECT
+        from cloudflare.source_checkpoint import validate_ranking_reference
+
+        # Each immutable deployment has its own subdomain. Permit just the two files the reader verifies.
+        validate_ranking_reference(ranking_assets, DEFAULT_PROJECT)
+        origin = f"https://*.{DEFAULT_PROJECT}.pages.dev"
+        sources = f"{origin}/manifest.json {origin}/points-archive.json"
+        directive = "connect-src &#x27;self&#x27;"
+        if html.count(directive) != 1:
+            raise ValueError("The Points Breakdown page requires a single connect-src policy.")
+        html = html.replace(directive, f"{directive} {sources}", 1)
     marker = '<meta name="wtarg-points-archive" content="data/points-archive.json">'
     page.write_text(html.replace("</head>", f"    {marker}\n    </head>", 1), encoding="utf-8-sig")

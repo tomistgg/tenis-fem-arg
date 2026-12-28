@@ -198,7 +198,7 @@ def prepare(output: Path | None = None, client=None, *, renderer=None) -> dict:
         assets = read_points_assets(reference, ["points-archive.json"]) if reference else None
         if not assets:
             raise ValueError("Accept a verified Points Breakdown archive before publishing the website.")
-        install_points_archive(staged, assets["points-archive.json"])
+        install_points_archive(staged, assets["points-archive.json"], ranking_assets=reference)
     destination = _output_path(destination)
     destination.parent.mkdir(parents=True, exist_ok=True)
     os.replace(staged, destination)
