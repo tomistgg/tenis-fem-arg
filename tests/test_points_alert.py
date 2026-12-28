@@ -105,6 +105,77 @@ def test_accepted_rankings_report_all_differences_and_new_rule_adjustments(tmp_p
     assert "error" in accepted_points_alert(before, after, bootstrap)
 
 
+def test_reviewed_exclusion_recalculates_the_replacement_and_gap_without_resending(monkeypatch):
+    from cloudflare import points_publication
+
+    def event(key, category="W50", start="2026-06-15"):
+        return {"key": key, "id": key, "name": f"{category} {key}", "type": "ITF", "category": category,
+                "start": start, "end": start, "main": 32, "qual": 32}
+
+    events = [event(f"regular-{i}") for i in range(17)]
+    events.extend([event("Bolszewo", "W35"), event("Lima", "W15", "2025-12-15"), event("Buenos Aires", "W35")])
+    archive = {
+        "coverage": {"from": "2025-11-24", "verifiedThrough": "2026-12-28"},
+        "players": [
+            {"key": "wta:1", "wtaIds": ["1"], "rankingNote": {
+                "events": ["Bolszewo"], "projectionPoints": [0], "difference": -8,
+                "text": "Possible omission.", "textEs": "Posible omisión.",
+            }},
+            {"key": "itf:2", "wtaIds": []},
+        ],
+        "events": events,
+        "matches": [[i, "M", e["end"], "1st Round", 0, 1, False] for i, e in enumerate(events)]
+        + [[i, "M", e["end"], "Quarter-finals", 1, 0, False] for i, e in enumerate(events[:17])]
+        + [[17, "M", "2026-06-15", "Semi-finals", 1, 0, False],
+           [18, "M", "2025-12-15", "Semi-finals", 1, 0, False],
+           [19, "M", "2026-06-15", "2nd Round", 1, 0, False]],
+    }
+    data = {"pointsDistribution": [
+        {"Description": "W50 (32M, 32Q)", "QF": 11},
+        {"Description": "W35 (32M, 64/48/32/24Q)", "SF": 14, "R16": 4},
+        {"Description": "W15 (32M, 64/48/32/24Q)", "SF": 6},
+    ], "itfDrawSizes": [], "wtaDrawSizes": []}
+    state = {"audited": {}, "confirmed": {}, "lists": {}}
+    monkeypatch.setattr(points_publication, "season_500_proposals", lambda *args: {})
+    for day, replacement, points in [("2026-12-21", "Lima", 6), ("2026-12-28", "Buenos Aires", 4)]:
+        rows = [{"id": "1", "name": "Player", "rank": 1, "points": 17 * 11 + points}]
+        args = (rows, data, archive, date.fromisoformat(day), {}, state, {}, {}, {})
+        audit = points_publication._audit(*args)
+        assert audit["differences"][0]["difference"] == 14 - points
+        note = state["audited"][day]["rankingNotes"]["wta:1"]
+        assert note["difference"] == points - 14
+        assert f"{replacement} for {points} points" in note["text"]
+        assert f"{replacement} con {points} puntos" in note["textEs"]
+        del state["audited"][day]["rankingNotes"]
+        assert points_publication._audit(*args) is None
+        assert state["audited"][day]["rankingNotes"]["wta:1"] == note
+
+
+def test_shared_w50_qualifier_note_requires_a_consistent_gap_across_the_draw():
+    day = date(2026, 12, 28)
+    archive = {
+        "coverage": {"from": "2025-11-24", "verifiedThrough": day.isoformat()},
+        "players": [{"key": "opponent", "wtaIds": []}] + [
+            {"key": f"wta:{i}", "wtaIds": [str(i)], "itfQualifiers": [0]} for i in range(1, 4)
+        ],
+        "events": [{"key": "itf:example", "id": "1", "name": "W50 Example", "category": "W50",
+                    "type": "ITF", "start": "2026-03-23", "end": "2026-03-29", "main": 32, "qual": 32}],
+        "matches": [[0, draw, "2026-03-29", rnd, winner, loser, False] for i in range(1, 4)
+                    for draw, rnd, winner, loser in [("Q", "QR1", i, 0), ("Q", "QR2", i, 0),
+                                                     ("M", "1st Round", 0, i)]],
+    }
+    data = {"pointsDistribution": [{"Description": "W50 (32M, 32Q)", "QLFR": 2, "QR2": 1, "R32": 1}],
+            "itfDrawSizes": [], "wtaDrawSizes": []}
+    rankings = [{"id": str(i), "name": str(i), "rank": i, "points": 1} for i in range(1, 4)]
+    result = compare_points(archive, data, day, day, rankings)
+    assert len(result["rankingNotes"]) == 3
+    note = result["rankingNotes"]["wta:1"]
+    assert note["events"] == ["itf:example"] and note["difference"] == -1
+    assert "W50 Example" in note["text"] and "W50 Example" in note["textEs"]
+    rankings[2]["points"] = 2
+    assert compare_points(archive, data, day, day, rankings)["rankingNotes"] == {}
+
+
 def test_ranking_audit_only_adds_a_zero_after_the_effective_date_and_when_evidence_is_unique():
     prior = date(2026, 11, 30)
     cutoff = date(2026, 12, 7)

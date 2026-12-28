@@ -307,13 +307,22 @@
       "textEs": "El ranking de la WTA del 9 de febrero sugiere que recibió 2 puntos por W50 Porto. El reglamento de la ITF le da 1 punto por la derrota en la primera ronda del cuadro principal y excluye a las lucky losers del punto por llegar a la última ronda de clasificación. Al parecer, el ranking contó los dos puntos."
     },
     "wta:318480": {
-      "difference": -8,
+      "difference": -10,
       "projectionPoints": [0],
       "events": [
         "itf:w-itf-pol-2026-002"
       ],
-      "text": "We think the WTA excluded her 14-point semifinal at W35 Bolszewo. The June 29 ranking supports that explanation. Moving up her next-best result adds 6 points and explains the current 8-point gap.",
-      "textEs": "Creemos que la WTA excluyó los 14 puntos que obtuvo al llegar a semifinales en W35 Bolszewo. El ranking del 29 de junio respalda esa explicación. Al contar su siguiente mejor resultado, se suman 6 puntos. Eso explica la diferencia actual de 8 puntos."
+      "text": "We think the WTA excluded her 14-point semifinal at W35 Bolszewo. The June 29 ranking supports that explanation.",
+      "textEs": "Creemos que la WTA excluyó los 14 puntos que obtuvo al llegar a semifinales en W35 Bolszewo. El ranking del 29 de junio respalda esa explicación."
+    },
+    "wta:324465": {
+      "difference": -1,
+      "projectionPoints": [1],
+      "events": [
+        "itf:w-itf-chn-2026-005"
+      ],
+      "text": "She won both qualifying matches at W50 Maanshan and lost in the first round of the main draw. The rules award 2 points for qualifying. The WTA appears to have credited only 1 point, as it did for the other qualifiers whose results counted.",
+      "textEs": "Ganó los dos partidos de clasificación en W50 Maanshan y perdió en la primera ronda del cuadro principal. El reglamento otorga 2 puntos por superar la clasificación. Al parecer, la WTA le asignó solo 1 punto, igual que a las demás jugadoras de la fase previa cuyo resultado contó para el ranking."
     },
     "wta:334622": {
       "difference": -1,
@@ -348,8 +357,8 @@
       "events": [
         "itf:w-itf-usa-2026-038"
       ],
-      "text": "We think the WTA excluded her 4-point result at W35 Santa Fe. The August 3 ranking supports that explanation. Moving up her next-best result adds 1 point and explains the current 3-point gap.",
-      "textEs": "Creemos que la WTA excluyó los 4 puntos que obtuvo en W35 Santa Fe. El ranking del 3 de agosto respalda esa explicación. Al contar su siguiente mejor resultado, se suma 1 punto. Eso explica la diferencia actual de 3 puntos."
+      "text": "We think the WTA excluded her 4-point result at W35 Santa Fe. The August 3 ranking supports that explanation.",
+      "textEs": "Creemos que la WTA excluyó los 4 puntos que obtuvo en W35 Santa Fe. El ranking del 3 de agosto respalda esa explicación."
     },
     "wta:335375": {
       "difference": 2,
