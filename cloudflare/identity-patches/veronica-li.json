@@ -1,0 +1,31 @@
+{
+  "schemaVersion": 2,
+  "gitRegistrySha256": "1e3106507b918319204c92161fe03197662037c27a68f08b6a83c310a85665e6",
+  "registrySha256": "a7203c21a02f8df8fbe096073722f906ca7a043bec415cf09563bba1af5db507",
+  "updates": [
+    {
+      "canonicalName": "Veronica Li",
+      "beforeSha256": "c8a9adca656ceed2d9bff09a78e72c039b4b0a21eea77941eff93296cd46fa0e",
+      "record": {
+        "player_key": "wta:313603",
+        "display_name": "Veronica Li",
+        "country": "USA",
+        "dob": "1989-11-10",
+        "wta_id": "313603",
+        "wta_name": "Veronica Li",
+        "itf_id": "800254157",
+        "itf_name": "Ruo-Qi Li",
+        "bjkc_id": "",
+        "bjkc_name": "",
+        "aliases": [],
+        "additional_wta_ids": [],
+        "additional_itf_ids": [],
+        "additional_bjkc_ids": []
+      },
+      "mergeFrom": {
+        "canonicalName": "Ruo-Qi Li",
+        "beforeSha256": "76d78f49768766f5c99777ba26f3b617fda08038f278a5bea901b1fae5cabff4"
+      }
+    }
+  ]
+}
