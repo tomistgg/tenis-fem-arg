@@ -1,0 +1,602 @@
+{
+  "schemaVersion": 2,
+  "gitRegistrySha256": "68a680ab7d5f3b8dc22397f91593d07d55b4ef416d15951466f7250fb8fb4012",
+  "registrySha256": "de8641003699c2957941294707661820f4eb5796642dbcaa38d85812058d27bb",
+  "updates": [
+    {
+      "canonicalName": "Francesca Romano",
+      "beforeSha256": "b0701405c7e7e2c5653fc4255d035adfb621b03b0eb0f118be855cc1dab3f7a8",
+      "record": {
+        "player_key": "wta:180052",
+        "display_name": "Francesca Romano",
+        "country": "ITA",
+        "dob": "1971-02-07",
+        "wta_id": "180052",
+        "wta_name": "Francesca Romano",
+        "itf_id": "800180377",
+        "itf_name": "Francesca Romano",
+        "bjkc_id": "",
+        "bjkc_name": "",
+        "aliases": [
+          "Francesca Romano (ITF 800279440)"
+        ],
+        "additional_wta_ids": [],
+        "additional_itf_ids": [
+          "800279440"
+        ],
+        "additional_bjkc_ids": []
+      },
+      "mergeFrom": {
+        "canonicalName": "Francesca Romano (ITF 800279440)",
+        "beforeSha256": "774c3f0428bfabeec0c3b88eb57e55ef21c4ff680350ed67e4a40e3e5810e643"
+      }
+    },
+    {
+      "canonicalName": "Angela HO",
+      "beforeSha256": "4cf8a3aed71cfc87426ede02bad43f5eeeec1e48290182a34eae0070f9c1fa94",
+      "record": {
+        "player_key": "itf:800688434",
+        "display_name": "Angela HO",
+        "country": "USA",
+        "dob": "",
+        "wta_id": "336134",
+        "wta_name": "Angela Ho",
+        "itf_id": "800688434",
+        "itf_name": "Angela HO",
+        "bjkc_id": "",
+        "bjkc_name": "",
+        "aliases": [],
+        "additional_wta_ids": [],
+        "additional_itf_ids": [],
+        "additional_bjkc_ids": [],
+        "presentation_name": "Angela Ho"
+      }
+    },
+    {
+      "canonicalName": "Capucine DOURNES",
+      "beforeSha256": "e3524bf4b5118c9ba61b154dee6d601304566928fc4f39284f646830a5d6b950",
+      "record": {
+        "player_key": "itf:800700087",
+        "display_name": "Capucine DOURNES",
+        "country": "FRA",
+        "dob": "",
+        "wta_id": "337696",
+        "wta_name": "Capucine Dournes",
+        "itf_id": "800700087",
+        "itf_name": "Capucine DOURNES",
+        "bjkc_id": "",
+        "bjkc_name": "",
+        "aliases": [],
+        "additional_wta_ids": [],
+        "additional_itf_ids": [],
+        "additional_bjkc_ids": [],
+        "presentation_name": "Capucine Dournes"
+      }
+    },
+    {
+      "canonicalName": "Charlotte CORA--BRUNETON",
+      "beforeSha256": "05edaf5f361ca5f531ecff104b5b5ec9a210338d04e6c570d983bba4dca69849",
+      "record": {
+        "player_key": "itf:800690436",
+        "display_name": "Charlotte CORA--BRUNETON",
+        "country": "FRA",
+        "dob": "",
+        "wta_id": "",
+        "wta_name": "",
+        "itf_id": "800690436",
+        "itf_name": "Charlotte CORA--BRUNETON",
+        "bjkc_id": "",
+        "bjkc_name": "",
+        "aliases": [],
+        "additional_wta_ids": [],
+        "additional_itf_ids": [],
+        "additional_bjkc_ids": [],
+        "presentation_name": "Charlotte Cora--Bruneton"
+      }
+    },
+    {
+      "canonicalName": "Enno Nyona Pamela ADJIWANOU",
+      "beforeSha256": "ba61e14affb0b71f38291be68638bd6d0f37f078814acc14ec866a586d618b86",
+      "record": {
+        "player_key": "itf:800682513",
+        "display_name": "Enno Nyona Pamela ADJIWANOU",
+        "country": "TOG",
+        "dob": "",
+        "wta_id": "",
+        "wta_name": "",
+        "itf_id": "800682513",
+        "itf_name": "Enno Nyona Pamela ADJIWANOU",
+        "bjkc_id": "",
+        "bjkc_name": "",
+        "aliases": [],
+        "additional_wta_ids": [],
+        "additional_itf_ids": [],
+        "additional_bjkc_ids": [],
+        "presentation_name": "Enno Nyona Pamela Adjiwanou"
+      }
+    },
+    {
+      "canonicalName": "Kelly Yi Xian CHEN",
+      "beforeSha256": "8b2bf5ce569d8a1cf17864886adde3d7f8aedc9dc972684590352dd50c8128c7",
+      "record": {
+        "player_key": "itf:800727687",
+        "display_name": "Kelly Yi Xian CHEN",
+        "country": "SGP",
+        "dob": "",
+        "wta_id": "338003",
+        "wta_name": "Kelly Yi Xian Chen",
+        "itf_id": "800727687",
+        "itf_name": "Kelly Yi Xian CHEN",
+        "bjkc_id": "",
+        "bjkc_name": "",
+        "aliases": [],
+        "additional_wta_ids": [],
+        "additional_itf_ids": [],
+        "additional_bjkc_ids": [],
+        "presentation_name": "Kelly Yi Xian Chen"
+      }
+    },
+    {
+      "canonicalName": "Natalie CHEN",
+      "beforeSha256": "30e15fbc903779a588ee3adfdde8d8eff1532991fc58f363b8846ab45b239984",
+      "record": {
+        "player_key": "itf:800727693",
+        "display_name": "Natalie CHEN",
+        "country": "SGP",
+        "dob": "",
+        "wta_id": "338004",
+        "wta_name": "Natalie Chen",
+        "itf_id": "800727693",
+        "itf_name": "Natalie CHEN",
+        "bjkc_id": "",
+        "bjkc_name": "",
+        "aliases": [],
+        "additional_wta_ids": [],
+        "additional_itf_ids": [],
+        "additional_bjkc_ids": [],
+        "presentation_name": "Natalie Chen"
+      }
+    },
+    {
+      "canonicalName": "Phattarawadee CHANAWONG",
+      "beforeSha256": "f8997a939ea0c4549bd647386a75669f82f193c7e04c724aa1ee1839a7323af0",
+      "record": {
+        "player_key": "itf:800755781",
+        "display_name": "Phattarawadee CHANAWONG",
+        "country": "THA",
+        "dob": "",
+        "wta_id": "336866",
+        "wta_name": "Phattarawadee Chanawong",
+        "itf_id": "800755781",
+        "itf_name": "Phattarawadee CHANAWONG",
+        "bjkc_id": "",
+        "bjkc_name": "",
+        "aliases": [],
+        "additional_wta_ids": [],
+        "additional_itf_ids": [],
+        "additional_bjkc_ids": [],
+        "presentation_name": "Phattarawadee Chanawong"
+      }
+    },
+    {
+      "canonicalName": "Safia ALLANI",
+      "beforeSha256": "9dc02842f64764e592599c6705b2c2d1324be38b34694008098ce8497b71fbf8",
+      "record": {
+        "player_key": "itf:800696205",
+        "display_name": "Safia ALLANI",
+        "country": "TUN",
+        "dob": "",
+        "wta_id": "337881",
+        "wta_name": "Safia Allani",
+        "itf_id": "800696205",
+        "itf_name": "Safia ALLANI",
+        "bjkc_id": "",
+        "bjkc_name": "",
+        "aliases": [],
+        "additional_wta_ids": [],
+        "additional_itf_ids": [],
+        "additional_bjkc_ids": [],
+        "presentation_name": "Safia Allani"
+      }
+    },
+    {
+      "canonicalName": "Samantha ONG",
+      "beforeSha256": "83cf6bd9c3e3593094b8061c101bfccba982afabbd549f70cd19cf6161e94988",
+      "record": {
+        "player_key": "itf:800727739",
+        "display_name": "Samantha ONG",
+        "country": "SGP",
+        "dob": "",
+        "wta_id": "338197",
+        "wta_name": "Samantha Ong",
+        "itf_id": "800727739",
+        "itf_name": "Samantha ONG",
+        "bjkc_id": "",
+        "bjkc_name": "",
+        "aliases": [],
+        "additional_wta_ids": [],
+        "additional_itf_ids": [],
+        "additional_bjkc_ids": [],
+        "presentation_name": "Samantha Ong"
+      }
+    },
+    {
+      "canonicalName": "VAISHNAVI Singh",
+      "beforeSha256": "3b1fe19c37289f65bbf7d3ea96237821749498ff9558c7ddb30df06e3ba70ad2",
+      "record": {
+        "player_key": "itf:800679825",
+        "display_name": "VAISHNAVI Singh",
+        "country": "IND",
+        "dob": "",
+        "wta_id": "336571",
+        "wta_name": "Vaishnavi Singh",
+        "itf_id": "800679825",
+        "itf_name": "VAISHNAVI Singh",
+        "bjkc_id": "",
+        "bjkc_name": "",
+        "aliases": [],
+        "additional_wta_ids": [],
+        "additional_itf_ids": [],
+        "additional_bjkc_ids": [],
+        "presentation_name": "Vaishnavi Singh"
+      }
+    },
+    {
+      "canonicalName": "AKANSHA GHOSH",
+      "beforeSha256": "0472f32057394afdb597747f2a6c8bdef8da5ae67521c26c4cf5eb7ded1b2097",
+      "record": {
+        "player_key": "itf:800706622",
+        "display_name": "AKANSHA GHOSH",
+        "country": "IND",
+        "dob": "",
+        "wta_id": "337290",
+        "wta_name": "Akansha Ghosh",
+        "itf_id": "800706622",
+        "itf_name": "AKANSHA GHOSH",
+        "bjkc_id": "",
+        "bjkc_name": "",
+        "aliases": [],
+        "additional_wta_ids": [],
+        "additional_itf_ids": [],
+        "additional_bjkc_ids": [],
+        "presentation_name": "Akansha Ghosh"
+      }
+    },
+    {
+      "canonicalName": "ALISA SKAMAROKH",
+      "beforeSha256": "f7be0109ee52b63a54aa2d9b1fab7804309c04cbee5818e26c14dc19cccfb9ca",
+      "record": {
+        "player_key": "itf:800655948",
+        "display_name": "ALISA SKAMAROKH",
+        "country": "POL",
+        "dob": "",
+        "wta_id": "338171",
+        "wta_name": "Alisa Skamarokh",
+        "itf_id": "800655948",
+        "itf_name": "ALISA SKAMAROKH",
+        "bjkc_id": "",
+        "bjkc_name": "",
+        "aliases": [],
+        "additional_wta_ids": [],
+        "additional_itf_ids": [],
+        "additional_bjkc_ids": [],
+        "presentation_name": "Alisa Skamarokh"
+      }
+    },
+    {
+      "canonicalName": "ARINA YAKUSHEVA",
+      "beforeSha256": "d5cb81a83f30dc25317966876d5ccf9f702b73c5fe0d1a21b0ae8ca70102e7bb",
+      "record": {
+        "player_key": "itf:800646596",
+        "display_name": "ARINA YAKUSHEVA",
+        "country": "UKR",
+        "dob": "",
+        "wta_id": "335885",
+        "wta_name": "Arina Yakusheva",
+        "itf_id": "800646596",
+        "itf_name": "ARINA YAKUSHEVA",
+        "bjkc_id": "",
+        "bjkc_name": "",
+        "aliases": [],
+        "additional_wta_ids": [],
+        "additional_itf_ids": [],
+        "additional_bjkc_ids": [],
+        "presentation_name": "Arina Yakusheva"
+      }
+    },
+    {
+      "canonicalName": "CHEVIKA REDDY SAMA",
+      "beforeSha256": "da3288bc6b7df7524d96528fd60926c59505dda541c8b9988ee1f35bb3f8b8ec",
+      "record": {
+        "player_key": "itf:800691095",
+        "display_name": "CHEVIKA REDDY SAMA",
+        "country": "IND",
+        "dob": "",
+        "wta_id": "334326",
+        "wta_name": "Chevika Reddy Sama",
+        "itf_id": "800691095",
+        "itf_name": "CHEVIKA REDDY SAMA",
+        "bjkc_id": "",
+        "bjkc_name": "",
+        "aliases": [],
+        "additional_wta_ids": [],
+        "additional_itf_ids": [],
+        "additional_bjkc_ids": [],
+        "presentation_name": "Chevika Reddy Sama"
+      }
+    },
+    {
+      "canonicalName": "COSTANZA MUSETTI",
+      "beforeSha256": "821535b9bddff488f6c5bd791590307deb2126264cc5b6dd2409b097fc67b424",
+      "record": {
+        "player_key": "itf:800704611",
+        "display_name": "COSTANZA MUSETTI",
+        "country": "ITA",
+        "dob": "",
+        "wta_id": "337942",
+        "wta_name": "Costanza Musetti",
+        "itf_id": "800704611",
+        "itf_name": "COSTANZA MUSETTI",
+        "bjkc_id": "",
+        "bjkc_name": "",
+        "aliases": [],
+        "additional_wta_ids": [],
+        "additional_itf_ids": [],
+        "additional_bjkc_ids": [],
+        "presentation_name": "Costanza Musetti"
+      }
+    },
+    {
+      "canonicalName": "EYLUL ASYA YILMAZ",
+      "beforeSha256": "a874bef60aec29837654ece88098968b766dfba5300faf2a697fc06d364a07ec",
+      "record": {
+        "player_key": "itf:800661220",
+        "display_name": "EYLUL ASYA YILMAZ",
+        "country": "TUR",
+        "dob": "",
+        "wta_id": "334590",
+        "wta_name": "Eylul Asya Yilmaz",
+        "itf_id": "800661220",
+        "itf_name": "EYLUL ASYA YILMAZ",
+        "bjkc_id": "",
+        "bjkc_name": "",
+        "aliases": [],
+        "additional_wta_ids": [],
+        "additional_itf_ids": [],
+        "additional_bjkc_ids": [],
+        "presentation_name": "Eylul Asya Yilmaz"
+      }
+    },
+    {
+      "canonicalName": "KIKA LIMA",
+      "beforeSha256": "fa9c43dd100af7165f242129936c64814e486bf7bb666cf1253da1e7db14db94",
+      "record": {
+        "player_key": "wta:337066",
+        "display_name": "KIKA LIMA",
+        "country": "POR",
+        "dob": "",
+        "wta_id": "337066",
+        "wta_name": "Kika Lima",
+        "itf_id": "800683053",
+        "itf_name": "KIKA LIMA",
+        "bjkc_id": "",
+        "bjkc_name": "",
+        "aliases": [],
+        "additional_wta_ids": [],
+        "additional_itf_ids": [],
+        "additional_bjkc_ids": [],
+        "presentation_name": "Kika Lima"
+      }
+    },
+    {
+      "canonicalName": "KSENIIA VODOLAZHENKO",
+      "beforeSha256": "b02def1e1065e282b68ecf6591036562e321d75c161a7b2ee2198dbf6b397448",
+      "record": {
+        "player_key": "itf:800631946",
+        "display_name": "KSENIIA VODOLAZHENKO",
+        "country": "RUS",
+        "dob": "",
+        "wta_id": "338199",
+        "wta_name": "Kseniia Vodolazhenko",
+        "itf_id": "800631946",
+        "itf_name": "KSENIIA VODOLAZHENKO",
+        "bjkc_id": "",
+        "bjkc_name": "",
+        "aliases": [],
+        "additional_wta_ids": [],
+        "additional_itf_ids": [],
+        "additional_bjkc_ids": [],
+        "presentation_name": "Kseniia Vodolazhenko"
+      }
+    },
+    {
+      "canonicalName": "MERIEM MAKHLOUF",
+      "beforeSha256": "95beaf37b202da36e076464f1f5ba29a24889e4cd3192739eaa83a25b686248c",
+      "record": {
+        "player_key": "itf:800631707",
+        "display_name": "MERIEM MAKHLOUF",
+        "country": "TUN",
+        "dob": "",
+        "wta_id": "",
+        "wta_name": "",
+        "itf_id": "800631707",
+        "itf_name": "MERIEM MAKHLOUF",
+        "bjkc_id": "",
+        "bjkc_name": "",
+        "aliases": [],
+        "additional_wta_ids": [],
+        "additional_itf_ids": [],
+        "additional_bjkc_ids": [],
+        "presentation_name": "Meriem Makhlouf"
+      }
+    },
+    {
+      "canonicalName": "RIDDHI SHINDE",
+      "beforeSha256": "32f78b61a887b8ddd1c92e8dba65e7354f586f4c27e743cd883ad847f5198b0b",
+      "record": {
+        "player_key": "itf:800656861",
+        "display_name": "RIDDHI SHINDE",
+        "country": "IND",
+        "dob": "",
+        "wta_id": "336988",
+        "wta_name": "Riddhi Shinde",
+        "itf_id": "800656861",
+        "itf_name": "RIDDHI SHINDE",
+        "bjkc_id": "",
+        "bjkc_name": "",
+        "aliases": [],
+        "additional_wta_ids": [],
+        "additional_itf_ids": [],
+        "additional_bjkc_ids": [],
+        "presentation_name": "Riddhi Shinde"
+      }
+    },
+    {
+      "canonicalName": "SAANVI REDDY ERVA",
+      "beforeSha256": "abe5685ab1d4ffed517edefa6410ead33726ee80b10e1c088c5fe76cbb6941e7",
+      "record": {
+        "player_key": "itf:800659991",
+        "display_name": "SAANVI REDDY ERVA",
+        "country": "IND",
+        "dob": "",
+        "wta_id": "338154",
+        "wta_name": "Saanvi Reddy Erva",
+        "itf_id": "800659991",
+        "itf_name": "SAANVI REDDY ERVA",
+        "bjkc_id": "",
+        "bjkc_name": "",
+        "aliases": [],
+        "additional_wta_ids": [],
+        "additional_itf_ids": [],
+        "additional_bjkc_ids": [],
+        "presentation_name": "Saanvi Reddy Erva"
+      }
+    },
+    {
+      "canonicalName": "SAI ANANYA VARANASI",
+      "beforeSha256": "454c54552533434b24682dc596eaf148ef25b12615bb065dded38ab591df627e",
+      "record": {
+        "player_key": "itf:800677588",
+        "display_name": "SAI ANANYA VARANASI",
+        "country": "IND",
+        "dob": "",
+        "wta_id": "338155",
+        "wta_name": "Sai Ananya Varanasi",
+        "itf_id": "800677588",
+        "itf_name": "SAI ANANYA VARANASI",
+        "bjkc_id": "",
+        "bjkc_name": "",
+        "aliases": [],
+        "additional_wta_ids": [],
+        "additional_itf_ids": [],
+        "additional_bjkc_ids": [],
+        "presentation_name": "Sai Ananya Varanasi"
+      }
+    },
+    {
+      "canonicalName": "SARA NICOLE SITAR",
+      "beforeSha256": "00098d95308c0358e49aebee042f166e1062c1bd0532bbfe4919a52cd3d5b134",
+      "record": {
+        "player_key": "itf:800694765",
+        "display_name": "SARA NICOLE SITAR",
+        "country": "ROU",
+        "dob": "",
+        "wta_id": "338167",
+        "wta_name": "Sara Nicole Sitar",
+        "itf_id": "800694765",
+        "itf_name": "SARA NICOLE SITAR",
+        "bjkc_id": "",
+        "bjkc_name": "",
+        "aliases": [],
+        "additional_wta_ids": [],
+        "additional_itf_ids": [],
+        "additional_bjkc_ids": [],
+        "presentation_name": "Sara Nicole Sitar"
+      }
+    },
+    {
+      "canonicalName": "SOFIA ALBIAC BADIA",
+      "beforeSha256": "746d1548a8c1553fd7413ff2cc7e156aac54466ec97f002cced7f167c8ed7b76",
+      "record": {
+        "player_key": "itf:800674985",
+        "display_name": "SOFIA ALBIAC BADIA",
+        "country": "ESP",
+        "dob": "",
+        "wta_id": "337326",
+        "wta_name": "Sofia Albiac Badia",
+        "itf_id": "800674985",
+        "itf_name": "SOFIA ALBIAC BADIA",
+        "bjkc_id": "",
+        "bjkc_name": "",
+        "aliases": [],
+        "additional_wta_ids": [],
+        "additional_itf_ids": [],
+        "additional_bjkc_ids": [],
+        "presentation_name": "Sofia Albiac Badia"
+      }
+    },
+    {
+      "canonicalName": "YA-CHUN CHEN",
+      "beforeSha256": "bc850c71f6a8e9ea949cdc419057ce52da7011ad7fa2bb3722923e880081db1c",
+      "record": {
+        "player_key": "itf:800707593",
+        "display_name": "YA-CHUN CHEN",
+        "country": "TPE",
+        "dob": "",
+        "wta_id": "337600",
+        "wta_name": "Ya-Chun Chen",
+        "itf_id": "800707593",
+        "itf_name": "YA-CHUN CHEN",
+        "bjkc_id": "",
+        "bjkc_name": "",
+        "aliases": [],
+        "additional_wta_ids": [],
+        "additional_itf_ids": [],
+        "additional_bjkc_ids": [],
+        "presentation_name": "Ya-Chun Chen"
+      }
+    },
+    {
+      "canonicalName": "YI ZHUO DONG",
+      "beforeSha256": "1f1a98d4c6ae5de2181358e41831c53edaefdc8d8d6f7c064844c6b9ed88021a",
+      "record": {
+        "player_key": "itf:800632405",
+        "display_name": "YI ZHUO DONG",
+        "country": "SGP",
+        "dob": "",
+        "wta_id": "337270",
+        "wta_name": "Yi Zhuo Dong",
+        "itf_id": "800632405",
+        "itf_name": "YI ZHUO DONG",
+        "bjkc_id": "",
+        "bjkc_name": "",
+        "aliases": [],
+        "additional_wta_ids": [],
+        "additional_itf_ids": [],
+        "additional_bjkc_ids": [],
+        "presentation_name": "Yi Zhuo Dong"
+      }
+    },
+    {
+      "canonicalName": "YU-CHING WANG",
+      "beforeSha256": "827dfa63f6c32eca8db4354322c3973470a29d03f6c6b72a90f83acf9ec205e8",
+      "record": {
+        "player_key": "itf:800707535",
+        "display_name": "YU-CHING WANG",
+        "country": "TPE",
+        "dob": "",
+        "wta_id": "336176",
+        "wta_name": "Yu-Ching Wang",
+        "itf_id": "800707535",
+        "itf_name": "YU-CHING WANG",
+        "bjkc_id": "",
+        "bjkc_name": "",
+        "aliases": [],
+        "additional_wta_ids": [],
+        "additional_itf_ids": [],
+        "additional_bjkc_ids": [],
+        "presentation_name": "Yu-Ching Wang"
+      }
+    }
+  ]
+}

@@ -808,7 +808,8 @@ def write_private_report(summary: dict, client: CollectorClient | None = None,
                         summary["notification_needed"] = True
             alerts["run_status"] = state
             if queued:
-                for key in ("new_draw_players", "player_identity_review_candidates", "match_identity_issues"):
+                for key in ("new_draw_players", "player_identity_review_candidates", "match_identity_issues",
+                            "player_names_for_review"):
                     alerts.pop(key, None)
             else:
                 alerts["new_draw_players"] = new_draw_players
@@ -816,6 +817,7 @@ def write_private_report(summary: dict, client: CollectorClient | None = None,
             report = render_email_markdown(alerts, update_result=update_result)
             full_report = True
             needs_report = (changed or "unreported_issues" in alerts or summary.get("wtn_email_needed")
+                            or alerts.get("player_names_for_review")
                             or any(player.get("candidate_ids") for player in new_draw_players))
             if needs_report and not report.rstrip().endswith("None detected."):
                 summary["notification_needed"] = True

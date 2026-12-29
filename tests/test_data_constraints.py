@@ -52,8 +52,8 @@ class ProjectDataConstraintTests(unittest.TestCase):
         self.assertEqual(self.index.by_wta_id["190019"].itf_id, "800178321")
         self.assertEqual(self.index.by_wta_id["319280"].itf_id, "800331402")
         self.assertEqual(self.index.by_wta_id["180052"].itf_id, "800180377")
-        self.assertNotEqual(
-            self.index.by_itf_id["800180377"].player_key,
+        self.assertEqual(
+            self.index.by_wta_id["180052"].player_key,
             self.index.by_itf_id["800279440"].player_key,
         )
         self.assertEqual(

@@ -215,12 +215,6 @@ PRIMARY_ITF_BY_WTA_ID = {
     "180393": "800205007",
 }
 
-# Source IDs known to belong to a different same-name player despite having
-# been linked in the legacy alias file.
-SEPARATE_ITF_FROM_WTA = {
-    ("180052", "800279440"),  # Francesca Romano (2007 ITF match profile)
-}
-
 # Verified WTA/ITF crosswalks that were absent from the legacy aliases.  These
 # use exact source names plus compatible nation/career evidence; keeping the
 # crosswalk explicit avoids broad, unsafe name-based merging.
@@ -229,6 +223,7 @@ WTA_BY_ITF_ID = {
     "800221348": "130734",  # Andreea Matei
     "800178944": "10001",   # Anne Aallonen
     "800180377": "180052",  # Francesca Romano (correct primary ITF profile)
+    "800279440": "180052",  # Francesca Romano (second ITF profile)
     "800513464": "331945",  # Barbora Michalkova
     "800182267": "180081",  # Belkis Rodriguez
     "800177048": "80039",   # Chiu-Mei Ho
@@ -424,27 +419,6 @@ def _merge_legacy_players(data_dir: Path) -> tuple[list[dict], dict[str, int]]:
         ):
             dropped_placeholders += 1
             continue
-        row_wta_ids = set(_source_ids(row, "wta"))
-        row_itf_ids = set(_source_ids(row, "itf"))
-        for wta_id, itf_id in SEPARATE_ITF_FROM_WTA:
-            if wta_id not in row_wta_ids or itf_id not in row_itf_ids:
-                continue
-            if wta_id == "180052":
-                row["display_name"] = "Francesca Romano"
-                raw_aliases = row.get("aliases")
-                if isinstance(raw_aliases, list):
-                    row["aliases"] = [
-                        value for value in raw_aliases
-                        if compact_text(value) != "Francesca Romano (1971)"
-                    ]
-            if normalized_identifier(row.get("itf_id")) == itf_id:
-                row["itf_id"] = ""
-                row["itf_name"] = ""
-            additional = row.get("additional_itf_ids")
-            if isinstance(additional, list):
-                row["additional_itf_ids"] = [
-                    value for value in additional if normalized_identifier(value) != itf_id
-                ]
         itf_ids = _source_ids(row, "itf")
         mapped_wta_ids = {WTA_BY_ITF_ID[value] for value in itf_ids if value in WTA_BY_ITF_ID}
         if len(mapped_wta_ids) > 1:

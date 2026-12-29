@@ -1597,6 +1597,44 @@ def test_only_draw_players_with_possible_matches_trigger_an_email(tmp_path, monk
     assert '"wta_matches": {"123458": "Ana Green"}' in review
 
 
+def test_new_uppercase_names_are_emailed_once_and_respect_presentation_names(tmp_path, monkeypatch):
+    before, after = tmp_path / "before", tmp_path / "data"
+    before.mkdir()
+    after.mkdir()
+    monkeypatch.setattr(runner, "EMAIL", tmp_path / "email.md")
+    monkeypatch.setattr(runner, "SUMMARY", tmp_path / "summary.json")
+    filename = "player_aliases_wta_itf.json"
+    existing = {"player_key": "itf:800000001", "itf_id": "800000001", "display_name": "ELLA GREEN"}
+    rows = [
+        {**existing, "player_key": "wta:1", "wta_id": "1"},
+        {"player_key": "itf:800000002", "itf_id": "800000002", "display_name": "Anna LÓPEZ--VILA", "country": "ESP"},
+        {"player_key": "wta:2", "wta_id": "2", "display_name": "MIA LEE", "wta_name": "Mia Lee", "country": "USA"},
+        {"player_key": "itf:800000003", "itf_id": "800000003", "display_name": "Eva BROWN",
+         "presentation_name": "Eva Brown"},
+        {"player_key": "itf:800000004", "itf_id": "800000004", "display_name": "A. White (ITF 800000004)"},
+    ]
+    (before / filename).write_text(json.dumps([existing]), encoding="utf-8")
+    (after / filename).write_text(json.dumps(rows), encoding="utf-8")
+    summary = {"status": "success", "published": True, "finished_at": STAMP, "work_dir": str(tmp_path),
+               "notification_needed": False, "run_status": {"status": "success", "finished_at": STAMP}}
+    request = {}
+    prepared = runner.prepare_publication_emails(summary, None, request, {"identityEmailSupported": True})
+    assert request["identityEmail"].splitlines() == [
+        "## New player names to review", "",
+        "- Anna LÓPEZ--VILA · ESP · ITF 800000002 → Anna López--Vila",
+        "- MIA LEE · USA · WTA 2 → Mia Lee",
+    ]
+    summary["identity_email_queued"] = True
+    runner.write_private_report(summary, prepared=prepared)
+    assert not summary["notification_needed"]
+    assert "New player names to review" not in runner.EMAIL.read_text(encoding="utf-8")
+
+    (before / filename).write_bytes((after / filename).read_bytes())
+    request = {}
+    runner.prepare_publication_emails(summary, None, request, {"identityEmailSupported": True})
+    assert "identityEmail" not in request
+
+
 def test_identity_email_keeps_match_issues_and_leaves_other_results_in_collector_report(tmp_path, monkeypatch):
     before, after = tmp_path / "before", tmp_path / "data"
     before.mkdir()
