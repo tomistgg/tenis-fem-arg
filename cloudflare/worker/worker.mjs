@@ -9,13 +9,13 @@ function freshSpecialRankings(evidence, today2) {
   const through = evidence?.verifiedThrough;
   return validDate(through) && through <= today2 && through >= addDays(today2, -14) ? evidence : null;
 }
-function specialRanks(evidence, ids, week) {
+function specialRanks(windowsByPlayer, ids, week) {
   const ranks = /* @__PURE__ */ new Set();
   for (const id of ids) {
-    const windows = evidence?.players?.[id];
+    const windows = windowsByPlayer?.[id];
     if (!Array.isArray(windows)) continue;
     for (const window of windows) {
-      if (Number.isInteger(window?.rank) && window.rank >= 1 && window.rank <= 750 && validDate(window.from) && window.from <= week && (window.until === null || validDate(window.until) && week <= window.until)) {
+      if (Number.isInteger(window?.rank) && window.rank >= 1 && window.rank <= 750 && validDate(window.from) && window.from <= week && validDate(window.until) && week <= window.until) {
         ranks.add(window.rank);
       }
     }
@@ -1235,7 +1235,6 @@ function compareEntryRanks(a, b) {
 }
 function applySpecialRankings(job, evidence) {
   const fresh = freshSpecialRankings(evidence, job.today);
-  const played = fresh && validDate(evidence.from) && addDays(evidence.from, 26 * 7) <= evidence.verifiedThrough && Array.isArray(evidence.playedIds) && evidence.playedIds.length ? new Set(evidence.playedIds) : null;
   const open = job.models.find((model) => model.wta_id === "901" && model.sources && model.entry_rank_date);
   const openingSR = new Map(open ? [...open.main, ...open.qualifying].filter((player2) => player2.special_ranking === "official").map((player2) => [player2.id, player2.entry_rank]) : []);
   const currentRank = (player2) => player2.current_rank ?? player2.rank;
@@ -1258,12 +1257,9 @@ function applySpecialRankings(job, evidence) {
           if (!canInfer || player2.entry_type || !Number.isInteger(above)) return player2;
           if (rank !== null && (!Number.isInteger(rank) || rank - above <= 10)) return player2;
         }
-        const returned = played && evidence.firstReturns?.[player2.id];
-        const absent = played && (!played.has(player2.id) || validDate(returned) && returned <= model.week && model.week <= addDays(returned, 52 * 7));
-        const ranks = specialRanks(fresh, [player2.id], model.week);
-        if (!official && !absent && !confirmed && !ranks.length) return player2;
+        const ranks = specialRanks(fresh?.players, [player2.id], model.week);
         const entryRank2 = confirmed || (ranks.length === 1 ? ranks[0] : null);
-        if (!official && entryRank2 && Number.isInteger(rank) && rank <= entryRank2) return player2;
+        if (!official && (!entryRank2 || Number.isInteger(rank) && rank <= entryRank2)) return player2;
         return {
           ...player2,
           current_rank: rank ?? null,
@@ -6433,13 +6429,8 @@ async function applyItfSpecialRankings(env, models, today2) {
   if (!ids) return;
   for (const { player: player2, week, above, below } of candidates) {
     const linked = ids.get(player2.player_id) || [];
-    const ranks = specialRanks(evidence, linked, week);
-    if (!ranks.length) {
-      for (const id of linked) {
-        const rank = evidence.preArchive?.[id];
-        if (Number.isInteger(rank) && rank > 0 && rank <= 750 && !ranks.includes(rank)) ranks.push(rank);
-      }
-    }
+    const active = specialRanks(evidence.players, linked, week);
+    const ranks = active.length ? active : specialRanks(evidence.possibleFreezes, linked, week);
     if (ranks.length !== 1 || ranks[0] < (above ?? 0) || ranks[0] >= (below ?? Infinity)) continue;
     player2.current_rank = player2.wta_entry_rank ?? null;
     player2.rank = `${ranks[0]} (SR)`;

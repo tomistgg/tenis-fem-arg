@@ -10,15 +10,15 @@ export function freshSpecialRankings(evidence, today) {
     return validDate(through) && through <= today && through >= addDays(today, -14) ? evidence : null;
 }
 
-export function specialRanks(evidence, ids, week) {
+export function specialRanks(windowsByPlayer, ids, week) {
     const ranks = new Set();
     for (const id of ids) {
-        const windows = evidence?.players?.[id];
+        const windows = windowsByPlayer?.[id];
         if (!Array.isArray(windows)) continue;
         for (const window of windows) {
             if (Number.isInteger(window?.rank) && window.rank >= 1 && window.rank <= 750 &&
                 validDate(window.from) && window.from <= week &&
-                (window.until === null || validDate(window.until) && week <= window.until)) {
+                validDate(window.until) && week <= window.until) {
                 ranks.add(window.rank);
             }
         }

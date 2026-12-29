@@ -26,91 +26,106 @@ RECOVERY_FILES = ("points-matches.bin", "points-state.json", ENTRY_SPECIAL_HISTO
 # https://www.itftennis.com/es/noticias-en-espa%C3%B1ol/noticias/podoroska-arrasa-en-madrid/
 VERIFIED_SR_RETURNS = {"319112": (106, date(2026, 3, 30))}
 
-# For breaks that began before the archive, use the first ranking that processed the last W35.
-# The ITF order must support the estimate because the return date or any freeze is uncertain.
-PRE_ARCHIVE_RANKING_WEEKS = {
-    # Jana Bojovic, Brasov, 1 September 2024. https://tennisraptor.com/en/players/jana-bojovic
-    "324834": "2024-09-09",
-    # Emilie Lindh Gallagher, Solarino, 10 March 2024. https://www.tennisabstract.com/cgi-bin/wplayer.cgi?p=EmilieLindhGallagher
-    "327144": "2024-03-18",
-}
+# WTA Rulebook VIII.C.1.h and VIII.C.5.b-c. The medical clock runs from the last event.
+MIN_ABSENCE = timedelta(weeks=26)
+RETURN_LIMIT = timedelta(weeks=104)
+USAGE_PERIOD = timedelta(weeks=52)
+MIN_FREEZE = timedelta(weeks=13)
 
 
 def _encoded(value):
     return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
 
 
+def _week(day):
+    return day - timedelta(days=day.weekday())
+
+
+def _possible_freeze_end(events, return_index, expiry, limit, through):
+    """Only ITF acceptance order can corroborate an otherwise unverified medical freeze."""
+    freezes = 0
+    for index in range(return_index, len(events)):
+        last_end = events[index][1]
+        if _week(last_end) > expiry or freezes == 2 or expiry >= limit:
+            break
+        resumed = events[index + 1][0] if index + 1 < len(events) else through
+        if resumed - last_end >= MIN_FREEZE:
+            expiry = min(limit, expiry + (_week(resumed) - _week(last_end)))
+            freezes += 1
+    return expiry
+
+
 def entry_special_rankings(payload, weeks):
-    """Publish possible singles SR windows from observed absences, without asserting WTA approval."""
+    """Estimate medical SR windows from singles appearances, including the last pre-cutoff event."""
     coverage = payload["coverage"]
-    first, through = (date.fromisoformat(coverage[field]) for field in ("from", "verifiedThrough"))
+    through = date.fromisoformat(coverage["verifiedThrough"])
     published = sorted(weeks)
     played = defaultdict(dict)
+    for event_no, player_no in payload.get("prior", ()):
+        played[player_no][event_no] = date.fromisoformat(payload["events"][event_no]["end"])
     for event_no, _, played_on, _, winner, loser, walkover in payload["matches"]:
-        played_day = date.fromisoformat(played_on)
-        if walkover or not first <= played_day <= through:
+        if walkover or played_on > coverage["verifiedThrough"]:
             continue
-        event = payload["events"][event_no]
-        end = date.fromisoformat(event["end"])
-        delayed = event["type"] == "ITF" and event["category"] in {"W15", "W35"}
-        points_after = end + timedelta(weeks=int(delayed))
-        timing = (end, points_after)
+        day = date.fromisoformat(played_on)
         for player_no in (winner, loser):
-            player_days = played[player_no]
-            player_days[played_day] = max(timing, player_days.get(played_day, timing))
+            events = played[player_no]
+            events[event_no] = min(day, events.get(event_no, day))
 
     windows = defaultdict(list)
-    played_ids = set()
-    first_returns = {}
-    for player_no, days in played.items():
+    freezes = defaultdict(list)
+    for player_no, appearances in played.items():
         ids = payload["players"][player_no]["wtaIds"]
         if not ids:
             continue
-        played_ids.update(ids)
-        dates = sorted(days)
-        # A player can return after a full observed absence without a pre-break match in the archive.
-        if dates[0] >= first + timedelta(weeks=26):
-            start = dates[0] - timedelta(days=dates[0].weekday())
-            for player_id in ids:
-                first_returns[player_id] = start.isoformat()
-        for last, returned in zip(dates, [*dates[1:], None], strict=True):
-            last_end, points_after = days[last]
-            last_week = last_end - timedelta(days=last_end.weekday())
-            eligible = last_week + timedelta(weeks=26)
+        events = sorted(
+            (day, date.fromisoformat(payload["events"][event_no]["end"]), event_no)
+            for event_no, day in appearances.items()
+        )
+        for index, (_, last_end, event_no) in enumerate(events):
+            returned = events[index + 1][0] if index + 1 < len(events) else None
+            eligible = _week(last_end + MIN_ABSENCE)
             if (returned or through) < eligible:
                 continue
-            start = returned - timedelta(days=returned.weekday()) if returned else eligible
-            end = start + timedelta(weeks=52) if returned else None
-            if end and end < through - timedelta(weeks=1):
+            # Even without a match, the WTA starts the return clock at week 104.
+            latest_return = last_end + RETURN_LIMIT
+            limit = _week(latest_return + USAGE_PERIOD)
+            if limit < _week(through):
                 continue
+            start = _week(returned) if returned else eligible
+            expiry = _week(min(returned, latest_return) + USAGE_PERIOD) if returned else limit
+            if start > expiry:
+                continue
+            extended = _possible_freeze_end(events, index + 1, expiry, limit, through) if returned else expiry
+            if extended < _week(through):
+                continue
+            event = payload["events"][event_no]
+            delayed = event["type"] == "ITF" and event["category"] in {"W15", "W25", "W35"}
+            points_after = last_end + timedelta(weeks=int(delayed))
             publication = bisect_right(published, points_after.isoformat())
-            if publication == len(published) or date.fromisoformat(published[publication]) > through:
+            if publication == len(published) or published[publication] > coverage["verifiedThrough"]:
                 continue
-            # Use the first published ranking after the last tournament, as an estimate of the SR.
+            if date.fromisoformat(published[publication]) - points_after > timedelta(weeks=1):
+                continue
             rankings = weeks[published[publication]]
             ranks = {rankings[player_id][0] for player_id in ids if player_id in rankings}
             if len(ranks) != 1 or not 1 <= (rank := next(iter(ranks)) or 0) <= 750:
                 continue
             for player_id in ids:
-                windows[player_id].append({"rank": rank, "from": start.isoformat(),
-                                           "until": end.isoformat() if end else None})
+                if expiry >= _week(through):
+                    windows[player_id].append({"rank": rank, "from": start.isoformat(), "until": expiry.isoformat()})
+                if extended > expiry:
+                    freezes[player_id].append({
+                        "rank": rank, "from": (expiry + timedelta(weeks=1)).isoformat(), "until": extended.isoformat(),
+                    })
     # A verified absence can start before the rolling match archive.
     for player in payload["players"]:
         for player_id in player["wtaIds"]:
             if player_id in VERIFIED_SR_RETURNS:
                 rank, start = VERIFIED_SR_RETURNS[player_id]
                 end = start + timedelta(weeks=52)
-                if start <= through <= end:
+                if start <= through <= end and not any(window["rank"] == rank for window in windows[player_id]):
                     windows[player_id].append({"rank": rank, "from": start.isoformat(), "until": end.isoformat()})
-    pre_archive = {}
-    for player_id, week in PRE_ARCHIVE_RANKING_WEEKS.items():
-        if week >= first.isoformat() or (player_id in played_ids and player_id not in first_returns):
-            continue
-        rank = weeks.get(week, {}).get(player_id, (None,))[0]
-        if rank and 1 <= rank <= 750:
-            pre_archive[player_id] = rank
-    return {"from": first.isoformat(), "verifiedThrough": through.isoformat(), "players": dict(windows),
-            "playedIds": sorted(played_ids), "firstReturns": first_returns, "preArchive": pre_archive}
+    return {**coverage, "players": dict(windows), "possibleFreezes": dict(freezes)}
 
 
 def _lookups(data, earliest):
@@ -346,7 +361,7 @@ def prepare_points(work: Path, client, reference, today, *, restored=None,
     reports = {"points_audits": audits, "points_commitment_notices": notices, "points_warnings": warnings}
     # Keep older matches and rankings out of every scoring and commitment calculation.
     history, history_bytes = special_ranking_history(work, payload)
-    earliest = min(history["coverage"]["from"], *PRE_ARCHIVE_RANKING_WEEKS.values())
+    earliest = (verified - RETURN_LIMIT - USAGE_PERIOD - timedelta(weeks=2)).isoformat()
     history_weeks = ranking_weeks(data / "wta_rankings_20_29.csv", earliest)
     history_weeks.update(weeks)
     files = {

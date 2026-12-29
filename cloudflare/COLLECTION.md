@@ -624,16 +624,25 @@ The collector verifies a rolling 55-week WTA and ITF singles archive. Its public
 recovery copy follow the accepted release in the existing immutable ranking-file bundle. The website
 ships an accepted copy and reads the latest accepted archive when Points Breakdown opens.
 
-Special Ranking checks use a separate two-calendar-year singles history ending on the last verified
-match date. The initial seed covers 21 December 2024 through 21 December 2026. It combines the saved
-2024 and 2025 singles results with the accepted match archive. Each release replaces the overlapping
-editions with the latest verified results and removes matches outside the two-year window. The
-collector saves this history as `entry-special-history.bin` and publishes the compact eligibility
-summary as `entry-special-rankings.json`. Both files follow the ranking bundle's checksum checks.
+Special Ranking checks use a separate three-calendar-year singles history ending on the last verified
+match date. The seed covers 21 December 2023 through 21 December 2026. The collector uses the seed
+to extend older two-year snapshots and replaces overlapping editions with the latest verified results.
+As matches age out, it retains each player's most recent earlier event to date a break crossing the
+cutoff. The collector saves this history as `entry-special-history.bin` and publishes the estimated
+windows as `entry-special-rankings.json`. Both files follow the ranking bundle's checksum checks.
+
+The estimate follows sections VIII.A.3 and VIII.C of the WTA Rulebook. It uses the last event's end,
+the first published ranking after its points were processed and the week containing the first return
+match. An absence must reach 26 weeks. For a medical absence or compulsory military service, the
+52-week usage period starts at the earlier of the return and week 104. The expiry week is inclusive.
+The history can show a second absence of at least 13 weeks. Only an ITF acceptance position can
+corroborate an estimate that depends on a possible medical freeze. The 156-week limit still applies.
+Official entry lists take priority. Singles results alone cannot establish the reason for an absence,
+the WTA's approval of a freeze, prize money withdrawals or remaining uses.
 
 For WTA lists the Worker checks for a gap of more than ten places or an unranked player below ranked
-entries. It can infer an SR from a qualifying absence, a player missing from the verified singles history,
-or an official Australian Open SR for an earlier event using the same season and ranking date.
+entries. It can infer an SR from a dated window or an official Australian Open SR for an earlier
+event using the same season and ranking date.
 An ordinary deadline rank at least as good as the estimated SR takes precedence for inferred entries.
 The Worker orders each section by entry rank, with ordinary rankings first on a tie. The official
 Australian Open PDFs supply their own order. When only the SR marker is available, the entry column
@@ -642,8 +651,7 @@ shows `SR`.
 For ITF singles lists the Worker checks the published order when serving the saved roster. A blank
 rank or a deadline rank worse than the next direct acceptance can display a number such as `218 (SR)`.
 The estimate must fit the surrounding ranks in the same section. The first position only needs a
-ranked successor. A blank rank at the end of a section can follow a ranked player. A reviewed WTA
-publication from before the match archive can supply the estimate if no active window is available.
+ranked successor. A blank rank at the end of a section can follow a ranked player.
 The Worker uses the tournament week and a verified singles history at most 14 days old. Published
 ranks and explicit entry types take priority. The estimated entry rank has its own tooltip and the
 seeding calculation uses the ordinary ranking.
