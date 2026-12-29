@@ -2,6 +2,8 @@ import { addDays, freshSpecialRankings, monday, rankingDates, slug, specialRanks
 import { projectSeeds } from "./wta-ranking-weeks.mjs";
 import { decodeHTML } from "entities";
 import manualTournaments from "../../web/manual-tournaments.json" with { type: "json" };
+import qualifyingSnapshot from "../../web/ao27-qualifying.json" with { type: "json" };
+import { readQualifyingPdf } from "./ao-qualifying.mjs";
 
 const LEVELS = new Set(["WTA 125", "WTA 250", "WTA 500", "WTA 1000", "Finals", "WTA Finals", "Grand Slam"]);
 const titleCase = value => String(value).toLowerCase().replace(/(^|[\s'-])\p{L}/gu, letter => letter.toUpperCase());
@@ -26,11 +28,22 @@ export function createEntryJob(nowMs = Date.now()) {
         ranking_page: 0, ranking_rows: [], ranking_total: null };
 }
 
-function australianOpenEntries(tournament, path) {
+async function australianOpenEntries(tournament, path, io, old) {
     // The main and qualifying lists share the main event's edition key.
     const key = "https://www.wtatennis.com" + path;
-    const main = manualTournaments.entryLists[key], qualifying = manualTournaments.entryLists[key + "#qual"];
+    const main = manualTournaments.entryLists[key], config = manualTournaments.entryLists[key + "#qual"];
+    let qualifying = config && { ...config, ...qualifyingSnapshot };
     if (!main && !qualifying) return null;
+    if (qualifying && io.fetchQualifyingPdf) {
+        try {
+            const bytes = await io.fetchQualifyingPdf(qualifying.source);
+            const latest = await readQualifyingPdf(bytes, qualifying, old, () => io.loadRankings(main.entryRankDate));
+            qualifying = { ...config, ...latest };
+        } catch (error) {
+            // A broken or older PDF must never roll back a newer accepted roster.
+            if (old?.qualifyingAsOf >= qualifying.asOf) throw error;
+        }
+    }
     const sources = {}, complete = {}, ids = new Set();
     function players(list, side) {
         if (!list?.[side]?.length) return [];
@@ -49,6 +62,7 @@ function australianOpenEntries(tournament, path) {
         main: players(main, "main"), qualifying: players(qualifying, "qualifying") };
     if (qualifying?.alternates?.length) model.alternates = players(qualifying, "alternates");
     if (qualifying?.withdrawals?.length) model.withdrawals = qualifying.withdrawals;
+    if (qualifying) model.qualifyingAsOf = qualifying.asOf;
     return model;
 }
 
@@ -326,7 +340,8 @@ export async function advanceEntryJob(job, io, previousModels = []) {
             const australianOpen = String(group.id) === "901";
             let parsed;
             try {
-                parsed = australianOpen ? australianOpenEntries(tournament, path)
+                if (australianOpen && io.fetchQualifyingPdf) requests++;
+                parsed = australianOpen ? await australianOpenEntries(tournament, path, io, old)
                     : await parseWorkerEntryList(await io.fetchHTML("/site" + path), tournament);
             } catch {
                 // A failed page cannot establish withdrawals or replace the last good edition.
@@ -347,6 +362,7 @@ export async function advanceEntryJob(job, io, previousModels = []) {
                 ...(parsed.sources ? { sources: parsed.sources } : {}),
                 ...(parsed.alternates ? { alternates: parsed.alternates } : {}),
                 ...(parsed.withdrawals ? { withdrawals: parsed.withdrawals } : {}),
+                ...(parsed.qualifyingAsOf ? { qualifyingAsOf: parsed.qualifyingAsOf } : {}),
                 dates: rankingDates(parsed.start, job.today, openingRank), main: parsed.main, qualifying: parsed.qualifying,
                 ...(openingRank ? { entry_rank_date: openingRank } : {}),
                 ...(previousMain?.length ? { main: previousMain, main_retained: true } : {}) });

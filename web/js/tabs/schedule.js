@@ -160,7 +160,9 @@
             events.set(key, event);
         }
 
-        for (const [edition, list] of manualQualifyingLists) {
+        for (const [edition, fallback] of manualQualifyingLists) {
+            const model = wta?.models?.find(item => wtaId('https://www.wtatennis.com' + item.player_list_path) === edition);
+            const list = qualifyingListForModel(fallback, model);
             const sameDraw = row => ['QUAL', 'ALT'].includes(row.type) && wtaId(row.key) === edition;
             const confirmed = rows.filter(row => row.confirmed && sameDraw(row));
             rows = rows.filter(row => !sameDraw(row));

@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { deflateSync } from "node:zlib";
 import { build } from "esbuild";
 import { Miniflare } from "miniflare";
 import { createEntryJob } from "./entry-collector.mjs";
 import { monday, rankingDates, slug } from "./entry-utils.mjs";
+import qualifyingSnapshot from "../../web/ao27-qualifying.json" with { type: "json" };
 
 const tournament = { tournamentGroup: { id: 1, name: "EXAMPLE" }, year: 2026, level: "WTA 125",
     startDate: "2026-11-09", endDate: "2026-11-15", city: "EXAMPLE" };
@@ -34,6 +36,10 @@ test.before(async () => {
                             return pages[params.page];
                         },
                         async fetchHTML(path) { calls.push({path}); return input.html; },
+                        fetchQualifyingPdf: input.pdf && (async path => {
+                            calls.push({path});
+                            return Uint8Array.from(atob(input.pdf), value => value.charCodeAt(0));
+                        }),
                         async loadRankings(date) { return input.cache?.[date] || null; },
                         async loadSpecialRankings() { return input.specialRankings || null; },
                         async saveRankings(date, rows) { saved[date] = rows; },
@@ -182,6 +188,52 @@ test("the Australian Open uses the two official PDFs without fetching the WTA pa
     assert.equal(active.size, 246);
     assert.deepEqual(model.withdrawals.map(player => player.player_id), ["324361", "330147"]);
     assert.ok(model.withdrawals.every(player => !active.has(player.player_id)));
+});
+
+function qualifyingPdf(rows, date) {
+    const text = (x, y, value) => "BT /F1 9 Tf 1 0 0 1 " + x + " " + y + " Tm [(" + value + ")] TJ ET";
+    const cells = [text(85, 800, "Women's Qualifying Entry List"), text(36, 760, "As of " + date)];
+    for (const [index, [name, country, rank, withdrawn]] of rows.entries()) {
+        const x = index < 65 ? 0 : 285, y = 730 - index % 65 * 10;
+        const label = rank.replace(" (SR)", "").replace(" (WC)", "");
+        cells.push(text(x + 39, y, rank.endsWith("(SR)") ? "*" + label : label),
+            text(x + 85, y, rank.endsWith("(WC)") ? "WC - " + name : name));
+        if (country) cells.push(text(x + 251, y, country));
+        if (withdrawn) cells.push((x + 85) + " " + (y + 1.5) + " 75 0.75 re f*");
+    }
+    const stream = deflateSync(cells.join("\n"));
+    return Buffer.concat([
+        Buffer.from("%PDF-1.7\n1 0 obj\n<</Count 1/Contents 2 0 R/Font<</F1 3 0 R>>>>\nendobj\n" +
+            "2 0 obj\n<</Filter/FlateDecode/Length " + stream.length + ">>stream\n"),
+        stream, Buffer.from("\nendstream\nendobj\n%%EOF"),
+    ]).toString("base64");
+}
+
+test("the qualifying PDF drives withdrawals, promotions and order, and a partial PDF keeps the last field", async () => {
+    const ao = { ...tournament, tournamentGroup: { id: 901, name: "AUSTRALIAN OPEN" }, year: 2027,
+        startDate: "2027-01-17", level: "Grand Slam", city: "MELBOURNE" };
+    const input = { job: createEntryJob(Date.parse("2026-12-30T12:00:00Z")), calendarPages: [page([ao])] };
+    const rows = qualifyingSnapshot.qualifying.map(row => row.slice(0, 3));
+    rows[0].push(true);
+    rows.splice(119, 0, ["Justina Mikulskyte", "LTU", "229"]);
+    const result = await run({ ...input, pdf: qualifyingPdf(rows, "Wednesday 30 December 2026") });
+    assert.equal(result.done, true);
+    const [model] = result.models;
+    assert.equal(result.calls[1].path, model.sources.qualifying);
+    assert.equal(model.qualifyingAsOf, "2026-12-30");
+    assert.equal(model.qualifying.length, 128);
+    assert.equal(model.qualifying[0].id, "328139");
+    assert.equal(model.qualifying[118].id, "323677");
+    assert.equal(model.alternates.length, 6);
+    assert.deepEqual(model.withdrawals.at(-1), { player_id: "324261", name: "Dayana Yastremska",
+        country: "UKR", rank: "103", pos: 1, date: "2026-12-30" });
+    assert.equal(model.withdrawals[0].date, "2026-12-28");
+    for (const pdf of [qualifyingPdf(rows.slice(1, -1), "Thursday 31 December 2026"),
+        qualifyingPdf(rows, "Tuesday 29 December 2026")]) {
+        const failed = await run({ ...input, pdf, previousModels: [model] });
+        assert.equal(failed.job.models[0].retained, true);
+        assert.deepEqual(failed.job.models[0].qualifying, model.qualifying);
+    }
 });
 
 test("the Australian Open confirms Begu's SR eligibility for the same opening ranking date", async () => {

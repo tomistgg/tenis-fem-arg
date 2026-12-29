@@ -347,6 +347,24 @@ def test_generated_site_loads_rankings_bundle_offline(offline_generated_site):
                 } finally {
                     window.readSharedWtaSnapshot = read;
                 }
+                const model = snapshot.models.find(row => row.player_list_path.includes('/901/melbourne/2081/'));
+                list.source = 'Womens-Qualifying.pdf';
+                list.asOf = '2081-01-02';
+                model.sources = {qualifying: list.source};
+                model.verified = {qualifying: true};
+                model.qualifyingAsOf = '2081-01-03';
+                model.qualifying = Array.from({length: 128}, (_, index) => ({
+                    id: String(10000 + index), name: 'Qualifier ' + index, country: 'AUS', rank: index + 100,
+                }));
+                model.qualifying[0].entry_type = 'other';
+                model.alternates = [{id: '90132', name: 'Alternate', country: 'ARG', rank: 229}];
+                model.withdrawals = [{player_id: '90130', name: 'Former Qualifier', country: 'ARG',
+                    rank: '108', pos: 1, date: '2081-01-02'}];
+                snapshot.saved_at = new Date(Date.now() - 1000).toISOString();
+                applySharedWtaEntries(snapshot);
+                const updated = entryPlayers(qualifyingKey);
+                result.pdf = [updated.length, updated[0].rank, updated.at(-1).type, entryPlayers(key).length,
+                    withdrawals(qualifyingKey)];
                 item?.remove();
                 if (!week?.nextElementSibling?.classList.contains('entry-menu-item')) week?.remove();
                 manualQualifyingLists.delete('901:2081');
@@ -358,6 +376,7 @@ def test_generated_site_loads_rankings_bundle_offline(offline_generated_site):
             "combined": [["MAIN", "*38"], ["QUAL", 110]],
             "main": ["MAIN"], "standalone": ["QUAL"], "qualifyingWeek": "2081-01-13",
             "qualifyingSlug": "901-australian-open-2081-qualifying",
+            "pdf": [129, "100 (WC)", "ALT", 2, [["1-Q", "2081-01-02"]]],
             "withdrawals": [[["1-MD", "2081-01-04"]], [["1-Q", "2081-01-02"]]],
             "projectedSeeds": [[2, 1], [2, 1]], "protectedEntry": ["2", "*38"],
             "qualifyingWeekSeeds": [[2, 1], [1, 2]],

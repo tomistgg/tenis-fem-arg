@@ -671,7 +671,9 @@ New verified WTA entry lists are checked against deadline rankings and the estim
 cutoff. The email marks potential penalties for review. Scoring uses completed draw results and the
 first effective ranking cutoff. A new zero must uniquely explain the change in the official ranking gap.
 WTA 500 screening also accounts for the season commitment.
-Grand Slam screening reads the official PDF transcriptions in [web/manual-tournaments.json](../web/manual-tournaments.json).
+Grand Slam screening uses the official main-draw list in [web/manual-tournaments.json](../web/manual-tournaments.json).
+For Australian Open qualifying it uses the latest verified Worker PDF field or the
+[offline qualifying snapshot](../web/ao27-qualifying.json).
 The main-draw record supplies the start date, ranking week (`entryRankDate`) and last direct acceptance.
 The collector checks both rosters using the same edition key and its `#qual` counterpart. The published WTA
 entry feed is optional for this check. Wild cards, special rankings and qualifying entries cannot raise

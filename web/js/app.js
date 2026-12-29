@@ -2599,14 +2599,18 @@
                 const edition = key.endsWith('#qual') && wtaTournamentEdition(key.slice(0, -5));
                 return edition ? [[edition, { ...list, key }]] : [];
             }));
+            function manualListPlayers(list, previous = []) {
+                const byId = new Map(previous.map(player => [player.player_id, player]));
+                return [['MAIN', list.main], ['QUAL', list.qualifying], ['ALT', list.alternates]].flatMap(([type, players]) =>
+                    (players || []).map(([name, country, rank, wtn, player_id], index) => ({
+                        ...byId.get(player_id), name, country, rank, wtn, player_id, type,
+                        pos: String(index + 1), pos_num: index + 1,
+                    })));
+            }
+
             const manualEntryLists = new Map(manualEntryListData
                 .filter(([, list]) => list.endDate >= madridToday.format(new Date()))
-                .map(([key, list]) => [key, { ...list,
-                    players: [['MAIN', list.main], ['QUAL', list.qualifying], ['ALT', list.alternates]].flatMap(([type, players]) =>
-                        (players || []).map(([name, country, rank, wtn, player_id], index) => ({
-                            name, country, rank, wtn, player_id, type, pos: String(index + 1), pos_num: index + 1,
-                        }))),
-                }]));
+                .map(([key, list]) => [key, { ...list, players: manualListPlayers(list) }]));
 
             function applyManualEntrySeeds(list, rankings) {
                 const nameKey = name => normalizeSearchText(getDisplayName(name)).replace(/[^\p{L}\p{N}]/gu, '');
@@ -2680,11 +2684,23 @@
                 return changed.some(Boolean);
             }
 
+            function qualifyingListForModel(list, model) {
+                if (!(model?.verified?.qualifying || model?.retained) || model.sources?.qualifying !== list.source ||
+                    !model.qualifyingAsOf || model.qualifyingAsOf < list.asOf || model.qualifying?.length !== 128) return list;
+                const saved = new Map([...list.qualifying, ...(list.alternates || [])].map(row => [row[4], row[3]]));
+                const rows = players => players.map(player => [
+                    player.name, player.country, player.entry_type === 'other' ? player.rank + ' (WC)' : entryRankDisplay(player),
+                    window.WTARG_DATA.wtaSinglesWtn?.[player.id] ?? saved.get(player.id), player.id,
+                ]);
+                return { ...list, asOf: model.qualifyingAsOf, qualifying: rows(model.qualifying),
+                    alternates: rows(model.alternates || []), withdrawals: model.withdrawals || [] };
+            }
+
             function entryPlayers(key) {
                 const players = _liveItfEntries.get(key)?.players || _sharedEntryPlayers.get(key) ||
                     window.WTARG_DATA.tournaments?.[key] || tournamentData[key];
                 const saved = manualQualifyingLists.has(wtaTournamentEdition(key))
-                    ? players?.filter(player => player.type !== 'QUAL') : players;
+                    ? players?.filter(player => !['QUAL', 'ALT'].includes(player.type)) : players;
                 const manual = manualEntryLists.get(key)?.players;
                 if (!manual?.length) return saved;
                 const manualDraws = new Set(manual.map(player => player.type));
@@ -2834,6 +2850,13 @@
                         typeof model.name !== 'string' || typeof model.level !== 'string' ||
                         !Array.isArray(model.main) || !Array.isArray(model.qualifying)) continue;
                     const key = keys.get(id) || sourceKey;
+                    const qualifying = manualEntryLists.get(key + '#qual');
+                    if (qualifying) {
+                        const list = qualifyingListForModel(qualifying, model);
+                        if (list !== qualifying) {
+                            Object.assign(qualifying, list, { players: manualListPlayers(list, qualifying.players) });
+                        }
+                    }
                     const previous = saved[key] || [];
                     const previousById = new Map(previous.map(player => [String(player.player_id || ''), player]));
                     const players = [['MAIN', model.main], ['QUAL', model.qualifying]].flatMap(([type, list]) => {
