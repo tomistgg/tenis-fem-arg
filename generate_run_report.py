@@ -116,6 +116,34 @@ def _player_alert_name(row):
     return _SOURCE_ID_PLAYER_SUFFIX_RE.sub("", name).strip()
 
 
+def find_new_player_names_for_review(before_rows, after_rows):
+    """Flag new public names containing an uppercase word, including hyphenated surnames."""
+    previous = [row for row in before_rows if isinstance(row, dict)]
+    known_keys = {row.get("player_key") for row in previous}
+    candidates = []
+    for row in after_rows:
+        if not isinstance(row, dict) or row.get("player_key") in known_keys:
+            continue
+        name = _player_alert_name(row)
+        if any(word.isupper() for word in re.findall(r"[^\W\d_]{2,}", name)):
+            candidates.append((row, name))
+    if not candidates:
+        return []
+
+    # A new canonical key can still belong to an existing player after a provider link.
+    known_ids = {source_id for row in previous for source_id in _player_source_ids(row)}
+    alerts = []
+    for row, name in candidates:
+        ids = _player_source_ids(row)
+        if ids & known_ids:
+            continue
+        wta_name = row.get("wta_name") or ""
+        suggestion = wta_name if wta_name.casefold() == name.casefold() and not wta_name.isupper() else name.title()
+        alerts.append({"name": name, "country": row.get("country"), "source_ids": sorted(ids),
+                       "suggestion": suggestion})
+    return sorted(alerts, key=lambda item: (item["name"].casefold(), item["source_ids"]))
+
+
 def _name_similarity(left, right):
     left_key = normalized_name(left)
     right_key = normalized_name(right)
@@ -537,6 +565,7 @@ def compute_report(before_dir, after_dir, *, sync_identities=True, today=None, w
         "wta_ranking_status": {},
         "player_identity_links": [],
         "player_identity_review_candidates": [],
+        "player_names_for_review": [],
     }
 
     aliases_path = os.path.join(after_dir, ALIASES_JSON_FILE)
@@ -826,6 +855,7 @@ def compute_report(before_dir, after_dir, *, sync_identities=True, today=None, w
     before_players = load_json(os.path.join(before_dir, ALIASES_JSON_FILE)) or []
     after_players = load_json(aliases_path) or []
     report["player_identity_links"] = find_player_identity_links(before_players, after_players)
+    report["player_names_for_review"] = find_new_player_names_for_review(before_players, after_players)
     report["player_identity_review_candidates"] = find_player_identity_review_candidates(
         before_players,
         after_players,
@@ -1165,6 +1195,12 @@ def new_draw_player_lines(players, review_url):
 
 def identity_alert_lines(report):
     lines = new_draw_player_lines(report.get("new_draw_players"), report.get("draw_review_url"))
+    if report.get("player_names_for_review"):
+        lines.extend(["## New player names to review", ""])
+        for item in report["player_names_for_review"]:
+            details = [item["name"], item["country"], *item["source_ids"]]
+            lines.append("- " + " · ".join(filter(None, details)) + f" → {item['suggestion']}")
+        lines.append("")
     if report.get("player_identity_review_candidates"):
         lines.append("## Player Identity Candidates for Manual Review")
         for item in report["player_identity_review_candidates"]:

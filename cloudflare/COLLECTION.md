@@ -192,7 +192,9 @@ The collector checks new draw IDs against the accepted registry, reviewed links 
 results. The Worker queues a private `WTARG player identities` email for possible matches, missing
 aliases, incomplete alias checks and match identity issues. A completed draw check can report
 missing aliases even when the release stays current. Automatic additions and links are recorded
-in the collector report. The run artifact `draw-player-review.html` lists all unlinked players.
+in the collector report. The same email flags newly registered players whose public name contains an
+uppercase word of two or more letters. It includes their country, provider IDs and suggested casing.
+The run artifact `draw-player-review.html` lists all unlinked players.
 The collector searches the WTA player directory for ITF players without a WTA ID starting
 14 days after their first recorded singles match in qualifying or the main draw. It counts
 both players and excludes byes, walkovers and unplayed matches. When ITF omits the match date,
