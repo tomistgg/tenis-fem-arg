@@ -228,7 +228,7 @@ test("public draws include tournaments with no ARG singles players and rankings 
         ["901", "Final", "2026-11-16", "7-6(4)"], ["900", "QR1", "2026-11-16", "7-6(4)"],
     ]);
     assert.ok(history.rows.every(row => row._eventEndDate === "2026-11-15" && row._mainDrawSize === undefined &&
-        row._loserRank === 235 && row._winnerRank === ""));
+        row.TOURNAMENT_COUNTRY === "ARG" && row._loserRank === 235 && row._winnerRank === ""));
     assert.equal(history.next, null);
     assert.equal((await worker.fetch(new Request(historyUrl + "?since=2026-11-31"), env)).status, 400);
     assert.equal((await worker.fetch(new Request(historyUrl, { method: "POST" }), env)).status, 405);

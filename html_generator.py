@@ -735,46 +735,110 @@ IOC_TO_ISO2 = {
     "ZIM": "zw",
 }
 
-# ``national_team_order.csv`` stores the opposing nation as a display name in
-# its legacy Tie column. Keep that source value available for the flag even
-# though the column itself is no longer rendered in Player Debuts.
-_BJKC_TIE_COUNTRY_CODES = {
+# Historical tournament hosts and national team opponents can be names or IOC codes.
+_COUNTRY_CODES = {
     name.casefold(): code
     for name, code in {
+        "Algeria": "ALG",
+        "Argentina": "ARG",
+        "Armenia": "ARM",
         "Australia": "AUS",
         "Austria": "AUT",
         "Belgium": "BEL",
         "Bolivia": "BOL",
+        "Bosnia and Herzegovina": "BIH",
+        "Brazil": "BRA",
         "Bulgaria": "BUL",
+        "Canada": "CAN",
         "Chile": "CHI",
+        "China": "CHN",
+        "China, P.R.": "CHN",
         "Colombia": "COL",
         "Croatia": "CRO",
         "Cuba": "CUB",
+        "Cyprus": "CYP",
+        "Czech Republic": "CZE",
+        "Czechia": "CZE",
         "Denmark": "DEN",
         "Dominican Republic": "DOM",
         "Ecuador": "ECU",
+        "Egypt": "EGY",
+        "El Salvador": "ESA",
         "Estonia": "EST",
         "Finland": "FIN",
         "France": "FRA",
+        "Georgia": "GEO",
+        "Germany": "GER",
         "Germany F.R.": "FRG",
+        "West Germany": "FRG",
+        "East Germany": "GER",
+        "Great Britain": "GBR",
         "Greece": "GRE",
+        "Guadeloupe": "GLP",
         "Guatemala": "GUA",
+        "Hong-Kong, China": "HKG",
         "Hungary": "HUN",
+        "India": "IND",
+        "Indonesia": "INA",
+        "Ireland": "IRL",
+        "Israel": "ISR",
+        "Italy": "ITA",
+        "Jamaica": "JAM",
         "Japan": "JPN",
+        "Korea": "KOR",
         "Korea, Rep.": "KOR",
+        "Latvia": "LAT",
+        "Lebanon": "LBN",
+        "Liechtenstein": "LIE",
+        "Luxembourg": "LUX",
+        "Malaysia": "MAS",
+        "Madrid": "ESP",
+        "Malta": "MLT",
+        "Mexico": "MEX",
+        "Moldova": "MDA",
+        "Montenegro": "MNE",
+        "Morocco": "MAR",
+        "Moscow": "RUS",
         "Netherlands": "NED",
         "New Zealand": "NZL",
+        "Nicaragua": "NCA",
+        "Nigeria": "NGR",
+        "North Macedonia": "MKD",
+        "Norway": "NOR",
         "Paraguay": "PAR",
         "Peru": "PER",
         "Philippines": "PHI",
         "Poland": "POL",
+        "Portugal": "POR",
+        "Puerto Rico": "PUR",
+        "Qatar": "QAT",
+        "Romania": "ROU",
         "Russia": "RUS",
+        "San Marino": "SMR",
+        "Serbia": "SRB",
+        "Singapore": "SGP",
+        "Slovakia": "SVK",
         "Slovenia": "SLO",
+        "South Africa": "RSA",
+        "Soviet Union": "URS",
+        "Spain": "ESP",
         "Sweden": "SWE",
         "Switzerland": "SUI",
+        "Syria": "SYR",
+        "Taiwan": "TPE",
+        "Thailand": "THA",
+        "Tunisia": "TUN",
+        "Turkey": "TUR",
+        "Turkiye": "TUR",
         "Ukraine": "UKR",
+        "United Arab Emirates": "UAE",
+        "United States": "USA",
+        "Uruguay": "URU",
         "USA": "USA",
+        "Uzbekistan": "UZB",
         "Venezuela": "VEN",
+        "Vietnam": "VIE",
+        "Yugoslavia": "YUG",
     }.items()
 }
 
@@ -851,14 +915,16 @@ def _render_calendar_changes(change_history):
     return "".join(sections) or '<p class="calendar-change-empty">No calendar changes in the last 3 days.</p>'
 
 
-def _bjkc_tie_country_code(value):
+def _country_code(value):
     raw = str(value or "").strip()
     if not raw:
         return ""
     upper = raw.upper()
-    if upper in IOC_TO_ISO2:
+    if upper in IOC_TO_ISO2 or upper in LOCAL_FLAGS:
         return upper
-    return _BJKC_TIE_COUNTRY_CODES.get(raw.casefold(), "")
+    if "UNITED STATES" in upper or upper.startswith("USA,"):
+        return "USA"
+    return _COUNTRY_CODES.get(raw.casefold(), "")
 
 
 def _player_display_name(raw_name):
@@ -1200,6 +1266,8 @@ def generate_html(
         if not isinstance(row, dict):
             return row
         normalized = dict(row)
+        if "TOURNAMENT_COUNTRY" in normalized:
+            normalized["TOURNAMENT_COUNTRY"] = _country_code(normalized["TOURNAMENT_COUNTRY"])
         for field in ("TOURNAMENT", "tournamentName", "tournament_name", "TournamentName"):
             if field in normalized:
                 normalized[field] = display_tournament_name(normalized.get(field))
@@ -1980,7 +2048,7 @@ def generate_html(
     national_rows = ""
     for row in national_team_data or []:
         national_rows += "<tr>"
-        opponent_country = _bjkc_tie_country_code(row.get("Tie", ""))
+        opponent_country = _country_code(row.get("Tie", ""))
         opponent_flag = country_flag_html(opponent_country, show_code=False)
         for col in national_columns:
             value = str(row.get(col, "") or "")

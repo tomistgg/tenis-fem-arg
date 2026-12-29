@@ -438,12 +438,27 @@
                 ['round', 'filter-round'],
                 ['result', 'filter-result'],
                 ['year', 'filter-year'],
-                ['category', 'filter-category'],
                 ['oppcountry', 'filter-opponent-country'],
                 ['entry', 'filter-player-entry'],
-                ['seed', 'filter-seed'],
-                ['type', 'filter-match-type']
+                ['seed', 'filter-seed']
             ];
+
+            const historyTourLabels = {
+                GS: 'Grand Slams', 'Fed/BJK Cup': 'Fed/BJK Cup', WTA: 'WTA TOUR', ITF: 'ITF / WTT', OG: 'Olympic Games'
+            };
+            const historyCategoryOrder = [
+                'Grand Slams', 'Fed/BJK Cup', 'WTA TOUR', 'WTA 1000', 'WTA 500', 'WTA 250', 'WTA 125',
+                'ITF / WTT', 'W100', 'W80', 'W75', 'W60', 'W50', 'W40', 'W35', 'W25', 'W15', 'W10', 'Olympic Games'
+            ];
+
+            function historyCategorySlugs(params) {
+                // Older links used a separate type filter. A specific category already identifies its tour.
+                const categories = splitUrlStateList(params.get('category'));
+                const values = categories.length ? categories : splitUrlStateList(params.get('type'));
+                const aliases = { gs: 'grand-slams', og: 'olympic-games', wta: 'wta-tour', itf: 'itf-wtt',
+                    '125k': 'wta-125', '125k-series': 'wta-125' };
+                return values.map(value => aliases[value] || value);
+            }
 
             function applyFilterOptionSlugs(filterId, slugs) {
                 const container = document.getElementById(filterId);
@@ -476,7 +491,6 @@
                 if (filters.opponentCountries.length) state.oppcountry = filters.opponentCountries;
                 if (filters.playerEntries.length) state.entry = filters.playerEntries;
                 if (filters.seeds.length) state.seed = filters.seeds;
-                if (filters.matchTypes.length) state.type = filters.matchTypes;
                 if (filters.asRankVal !== null) {
                     state.asrank = String(filters.asRankVal);
                     if (filters.asRankMode !== 'higher') state.asmode = filters.asRankMode;
@@ -506,6 +520,7 @@
                 HISTORY_URL_MULTI_FILTERS.forEach(([paramName, filterId]) => {
                     applyFilterOptionSlugs(filterId, splitUrlStateList(params.get(paramName)));
                 });
+                applyFilterOptionSlugs('filter-category', historyCategorySlugs(params));
 
                 const tournSelect = document.getElementById('filter-tournament-select');
                 const tournSlug = params.get('t') || params.get('tournament');
@@ -822,11 +837,6 @@
                 if (!iso) return safeCode;
                 const img = `<img src="https://purecatamphetamine.github.io/country-flag-icons/3x2/${iso.toUpperCase()}.svg" alt="${safeCode}" title="${safeCode}" style="display:inline-block;box-sizing:border-box;vertical-align:middle;margin-right:3px;width:18px;height:13px;border:0.5px solid #000;transform:translateY(-1px)">`;
                 return showCode === false ? img : img + safeCode;
-            }
-            function countryFlagHistory(code, showCode) {
-                const html = countryFlag(code, showCode);
-                if (window.innerWidth > 768) return html;
-                return String(html).replace('width:18px;height:13px', 'width:12px;height:8px');
             }
             // Icon swapping is CSS-driven via [data-theme="dark"]; JS only
             // manages the data-theme attribute, localStorage, and the label.
@@ -1453,7 +1463,7 @@
                 const state = filterState || getHistoryFilterSelectionState();
                 const multiValueKeys = [
                     'surfaces', 'rounds', 'results', 'years', 'categories',
-                    'opponentCountries', 'playerEntries', 'seeds', 'matchTypes'
+                    'opponentCountries', 'playerEntries', 'seeds'
                 ];
                 let count = multiValueKeys.reduce((total, key) => total + state[key].length, 0);
                 if (state.tournament) count += 1;
@@ -1520,15 +1530,6 @@
                 }
             });
 
-            function reverseScore(score) {
-                if (!score) return '';
-                return score.split(' ').map(set => {
-                    const m = set.match(/^(\d+)-(\d+)(.*)$/);
-                    if (!m) return set;
-                    return m[2] + '-' + m[1] + m[3];
-                }).join(' ');
-            }
-
             function formatSeed(seed) {
                 if (seed === null || seed === undefined) return '';
                 const text = String(seed).trim();
@@ -1540,23 +1541,21 @@
                 return text;
             }
 
-            function buildPrefix(seed, entry) {
-                const parts = [];
-                const formattedSeed = formatSeed(seed);
-                if (formattedSeed) parts.push(formattedSeed);
-                if (entry) parts.push(entry);
-                if (parts.length === 0) return '';
-                return '(' + parts.join('/') + ') ';
-            }
-
-            function buildHistoryPlayerCell(rank, country, seed, entry, name) {
-                const rankText = String(rank || '').trim();
-                const rankHtml = rankText && rankText !== '-' ? `#${escapeHtml(rankText)}` : '';
-                const countryText = String(country || '').trim();
-                const flagHtml = countryText && countryText !== '-' ? countryFlagHistory(countryText, false) : '';
-                return `<span class="history-player-cell"><span class="history-player-rank">${rankHtml}</span>${
-                    flagHtml ? `<span class="history-player-flag">${flagHtml}</span>` : ''
-                }<span class="history-player-name">${escapeHtml(buildPrefix(seed, entry) + name)}</span></span>`;
+            function buildHistoryPlayerCell(row, side) {
+                const name = getDisplayName(row[side + 'Name']);
+                const rankText = String(row[side + 'Rank'] || '').trim();
+                const rankHtml = rankText && rankText !== '-' ? `#${escapeHtml(rankText)}` : (name === 'Bye' ? '' : '-');
+                const country = String(row[side + 'Country'] || '').trim();
+                const flagHtml = country && country !== '-' ? countryFlag(country, false) : '';
+                const seed = formatSeed(row[side + 'Seed']);
+                const entry = row[side + 'Entry'];
+                const details = [entry, seed].filter(value => value && value !== '0').join('/');
+                const label = details ? ` <span class="history-entry">(${escapeHtml(details)})</span>` : '';
+                return `<span class="history-player-cell">
+                    <span class="history-player-rank">${rankHtml}</span>
+                    <span class="history-player-flag">${flagHtml}</span>
+                    <span class="history-player-name">${escapeHtml(name)}${label}</span>
+                </span>`;
             }
 
             const _drItfDrawLookup = {};
@@ -1844,7 +1843,6 @@
                     filterHistoryByPlayer();
                 });
 
-                renderHistoryTable();
                 applyMobileHistoryLayout();
                 updateHistoryMobileFilterButton();
 
@@ -3262,26 +3260,7 @@
             }
 
 
-            function renderHistoryTable() {
-                const thead = document.getElementById('history-head');
-                const tbody = document.getElementById('history-body');
-                if (!thead || !tbody || _historyTableInitialized) return;
-
-                // Define column headers (excluding hidden _ columns)
-                const displayColumns = ['DATE', 'TOURNAMENT', 'SURFACE', 'RND', 'PLAYER', 'SCORE', 'OPPONENT'];
-                let headHtml = '<tr>';
-                displayColumns.forEach(col => {
-                    const headerText = col.replace('_', ' ');
-                    headHtml += `<th>${headerText}</th>`;
-                });
-                headHtml += '</tr>';
-                thead.innerHTML = headHtml;
-
-                _historyTableInitialized = true;
-            }
-
             let currentPlayerData = [];
-            let _historyTableInitialized = false;
 
             function syncFilterGroupState(group) {
                 if (!group) return;
@@ -3298,32 +3277,24 @@
                 syncFilterGroupState(group);
             }
 
-            function toggleRankFilterGroup(element) {
-                const group = element.closest('.filter-group');
-                if (!group) return;
-                const row = group.closest('.rank-filter-last-row');
-                if (row) {
-                    row.querySelectorAll('.filter-group').forEach(g => {
-                        if (g !== group) {
-                            g.classList.add('collapsed');
-                            syncFilterGroupState(g);
-                        }
-                    });
-                }
-                group.classList.toggle('collapsed');
-                syncFilterGroupState(group);
-            }
-
             function getRowMatchType(row) {
                 const explicit = (row['MATCH_TYPE'] || row['matchType'] || '').toString().trim();
                 if (explicit) return explicit;
 
                 // Backward-compatible fallback for older rows without matchType.
-                const tournament = (row['TOURNAMENT'] || '').toString();
-                const isITF = tournament.includes('ITF') || tournament.includes('W15') || tournament.includes('W25') ||
-                              tournament.includes('W35') || tournament.includes('W50') || tournament.includes('W60') ||
-                              tournament.includes('W75') || tournament.includes('W100');
-                return isITF ? 'ITF' : 'WTA';
+                const category = row.CATEGORY || '';
+                if (category === 'GS' || category === 'OG' || category === 'Fed/BJK Cup') return category;
+                return /\b(?:ITF|W\d+)\b/i.test(category + ' ' + (row.TOURNAMENT || '')) ? 'ITF' : 'WTA';
+            }
+
+            function historyCategoryLabels(row) {
+                const type = getRowMatchType(row);
+                const tour = historyTourLabels[type];
+                const category = row.CATEGORY || '';
+                if (type !== 'WTA' && type !== 'ITF') return [tour || category || type];
+                if (!category) return [tour];
+                const level = ['125K', '125K Series'].includes(category) ? 'WTA 125' : category;
+                return [tour, level];
             }
 
             function getRowYear(row) {
@@ -3425,6 +3396,7 @@
 
                 return {
                     isWinner: true,
+                    isAllArgentine: selectedPlayer === '__ALL__' && winnerCountry === 'ARG' && loserCountry === 'ARG',
                     winnerNameRaw,
                     loserNameRaw,
                     winnerNameNormalized,
@@ -3499,7 +3471,6 @@
                     opponentCountries: getSelectedFilterValues('filter-opponent-country'),
                     playerEntries: getSelectedFilterValues('filter-player-entry'),
                     seeds: getSelectedFilterValues('filter-seed'),
-                    matchTypes: getSelectedFilterValues('filter-match-type'),
                     asRankVal: asRankInput && asRankInput.value ? parseInt(asRankInput.value, 10) : null,
                     asRankMode: asRankModeEl ? asRankModeEl.value : 'higher',
                     vsRankVal: vsRankInput && vsRankInput.value ? parseInt(vsRankInput.value, 10) : null,
@@ -3517,14 +3488,12 @@
                 const resultLabel = getResultLabel(row, isWinner);
                 const rowYear = getRowYear(row);
                 const tournamentDisplay = _formatTournName(row['TOURNAMENT'] || '', row['CATEGORY'] || '', getRowMatchType(row));
-                const rowCategory = row['CATEGORY'] || '';
                 const opponentName = isWinner ? (row['_loserName'] || '') : (row['_winnerName'] || '');
                 const opponentDisplay = opponentName ? getDisplayName(opponentName.toUpperCase()) : '';
                 const opponentCountry = isWinner ? (row['_loserCountry'] || '') : (row['_winnerCountry'] || '');
                 const playerEntry = isWinner ? (row['_winnerEntry'] || '') : (row['_loserEntry'] || '');
                 const playerSeed = isWinner ? (row['_winnerSeed'] || '') : (row['_loserSeed'] || '');
                 const hasSeed = playerSeed ? 'Yes' : 'No';
-                const matchType = getRowMatchType(row);
 
                 if (excludedFilterKey !== 'surface' && filterState.surfaces.length > 0 && !filterState.surfaces.includes(surface)) return false;
                 if (excludedFilterKey !== 'round' && filterState.rounds.length > 0 && !filterState.rounds.includes(roundFilterLabel)) return false;
@@ -3548,14 +3517,14 @@
                     if (!pass) return false;
                 }
                 if (excludedFilterKey !== 'tournament' && filterState.tournament && tournamentDisplay !== filterState.tournament) return false;
-                if (excludedFilterKey !== 'category' && filterState.categories.length > 0 && !filterState.categories.includes(rowCategory)) return false;
+                if (excludedFilterKey !== 'category' && filterState.categories.length &&
+                    !historyCategoryLabels(row).some(label => filterState.categories.includes(label))) return false;
                 if (excludedFilterKey !== 'opponent' && filterState.opponent) {
                     if (opponentDisplay !== filterState.opponent) return false;
                 }
                 if (excludedFilterKey !== 'opponentCountry' && filterState.opponentCountries.length > 0 && !filterState.opponentCountries.includes(opponentCountry)) return false;
                 if (excludedFilterKey !== 'playerEntry' && filterState.playerEntries.length > 0 && !filterState.playerEntries.includes(playerEntry)) return false;
                 if (excludedFilterKey !== 'seed' && filterState.seeds.length > 0 && !filterState.seeds.includes(hasSeed)) return false;
-                if (excludedFilterKey !== 'matchType' && filterState.matchTypes.length > 0 && !filterState.matchTypes.includes(matchType)) return false;
                 if (excludedFilterKey !== 'asRank' && filterState.asRankVal !== null) {
                     const pr = parseInt(isWinner ? (row['_winnerRank'] || '') : (row['_loserRank'] || ''), 10);
                     if (isNaN(pr)) return false;
@@ -3576,8 +3545,7 @@
                 const values = new Set();
                 (Array.isArray(sourceRows) ? sourceRows : []).forEach(row => {
                     if (!rowMatchesHistoryFilters(row, filterState, selectedPlayer, excludedFilterKey)) return;
-                    const value = valueGetter(row);
-                    if (value) values.add(value);
+                    for (const value of normalizeHistoryFilterValues(valueGetter(row))) values.add(value);
                 });
                 return Array.from(values);
             }
@@ -3591,7 +3559,7 @@
                 const resultsSet = new Set(collectHistoryFilterValues(playerMatches, selectionState, selectedPlayer, 'result', row => getResultLabel(row, getHistoryPerspective(row, selectedPlayer).isWinner)));
                 const years = collectHistoryFilterValues(playerMatches, selectionState, selectedPlayer, 'year', row => getRowYear(row));
                 const tournaments = collectHistoryFilterValues(playerMatches, selectionState, selectedPlayer, 'tournament', row => _formatTournName(row['TOURNAMENT'] || '', row['CATEGORY'] || '', getRowMatchType(row)));
-                const categories = collectHistoryFilterValues(playerMatches, selectionState, selectedPlayer, 'category', row => row['CATEGORY'] || '');
+                const categories = collectHistoryFilterValues(playerMatches, selectionState, selectedPlayer, 'category', historyCategoryLabels);
                 const opponents = collectHistoryFilterValues(playerMatches, selectionState, selectedPlayer, 'opponent', row => {
                     const perspective = getHistoryPerspective(row, selectedPlayer);
                     const opponentName = perspective.isWinner ? (row['_loserName'] || '') : (row['_winnerName'] || '');
@@ -3610,7 +3578,6 @@
                     const playerSeed = perspective.isWinner ? (row['_winnerSeed'] || '') : (row['_loserSeed'] || '');
                     return playerSeed ? 'Yes' : 'No';
                 });
-                const matchTypes = collectHistoryFilterValues(playerMatches, selectionState, selectedPlayer, 'matchType', row => getRowMatchType(row));
 
                 // Populate filter options
                 const orderedResults = [
@@ -3642,12 +3609,16 @@
                 populateFilterOptions('filter-result', orderedResults, selectionState.results);
                 populateFilterOptions('filter-year', orderedYears, selectionState.years);
                 populateTournamentSelect(Array.from(new Set(tournaments)).sort((a, b) => a.localeCompare(b)), selectionState.tournament);
-                populateFilterOptions('filter-category', Array.from(new Set(categories)).sort((a, b) => a.localeCompare(b)), selectionState.categories);
+                const categoryRank = label => {
+                    const index = historyCategoryOrder.indexOf(label);
+                    return index === -1 ? historyCategoryOrder.length : index;
+                };
+                categories.sort((a, b) => categoryRank(a) - categoryRank(b) || a.localeCompare(b));
+                populateFilterOptions('filter-category', categories, selectionState.categories);
                 populateOpponentSelect(Array.from(new Set(opponents)).sort((a, b) => a.localeCompare(b)), selectionState.opponent);
                 populateFilterOptions('filter-opponent-country', Array.from(new Set(opponentCountries)).sort((a, b) => a.localeCompare(b)), selectionState.opponentCountries);
                 populateFilterOptions('filter-player-entry', Array.from(new Set(playerEntries)).sort((a, b) => a.localeCompare(b)), selectionState.playerEntries);
                 populateFilterOptions('filter-seed', Array.from(new Set(seeds)), selectionState.seeds);
-                populateFilterOptions('filter-match-type', Array.from(new Set(matchTypes)).sort((a, b) => a.localeCompare(b)), selectionState.matchTypes);
             }
 
             function populateFilterOptions(filterId, values, selectedValues = []) {
@@ -3865,12 +3836,12 @@
 
             function renderFilteredMatches(matches, selectedPlayer) {
                 const tbody = document.getElementById('history-body');
-                const displayColumns = ['DATE', 'TOURNAMENT', 'SURFACE', 'RND', 'PLAYER', 'SCORE', 'OPPONENT'];
                 matches = (matches || []).filter(row => !isDoublesHistoryRow(row));
                 updateHistoryCounter(matches, selectedPlayer);
 
                 if (matches.length === 0) {
-                    tbody.innerHTML = `<tr><td colspan="${displayColumns.length}" class="cell-state-error">No matches found with the selected filters.</td></tr>`;
+                    _historyPagedMatches = [];
+                    tbody.innerHTML = '<tr><td class="cell-state-error">No matches found with the selected filters.</td></tr>';
                     _updateHistoryPagination(0, 1, 1);
                     return;
                 }
@@ -3900,6 +3871,78 @@
                 _renderHistoryPage(1);
             }
 
+            // Older saved history lacks the host country. Use the same edition in the site's tournament data.
+            const historyHosts = new Map();
+            for (const event of window.WTARG_DATA.planner?.events || []) {
+                if (event.country) historyHosts.set(`${event.source}:${event.tournamentId}:${event.season}`, event.country);
+            }
+            for (const event of window.WTARG_DATA.tstrength || []) {
+                if (event.country) historyHosts.set(`WTA:${event.id}:${event.year}`, event.country);
+            }
+
+            function historyTournamentName(row, type) {
+                const name = row.TOURNAMENT || '';
+                const category = row.CATEGORY || '';
+                if (/^(?:United Cup|WTA Finals)$/i.test(name)) return name;
+                const displayName = _formatTournName(name, category, type);
+                if (type !== 'ITF' || /^W\d+(?:\+H)?\s/i.test(displayName)) return displayName;
+                const city = displayName.replace(/^\$[\d,]+(?:\+H)?\s*/i, '');
+                return [category, city].filter(Boolean).join(' ');
+            }
+
+            function historyTournamentHeader(row, type, country) {
+                const name = historyTournamentName(row, type);
+                const surface = (row.SURFACE || '').trim();
+                const surfaceClass = /\b(hard|clay|grass|carpet)\b/i.exec(surface)?.[0].toLowerCase() || '';
+                const setting = /^(?:I|Ind)\.|\bindoor\b/i.test(surface) ? 'Indoor' : 'Outdoor';
+                return `<tr class="history-tournament"><td>
+                    <div class="history-tournament-header">
+                        <span class="history-surface" data-surface="${surfaceClass}" title="${escapeHtml(surface)}">${setting}</span>
+                        <strong class="history-tournament-name" translate="no">${countryFlag(country, false)}${escapeHtml(name)}</strong>
+                    </div>
+                </td></tr>`;
+            }
+
+            function historyMatch(row, date, selectedPlayer) {
+                const { isWinner, isAllArgentine } = getHistoryPerspective(row, selectedPlayer);
+                const roundClass = isAllArgentine ? 'argentina' : isWinner ? 'won' : 'lost';
+                const player = buildHistoryPlayerCell(row, isWinner ? '_winner' : '_loser');
+                const opponent = buildHistoryPlayerCell(row, isWinner ? '_loser' : '_winner');
+                const round = displayRound(row.ROUND, row.TOURNAMENT_ID, row.DATE, row.TOURNAMENT,
+                    row.CATEGORY, row.MATCH_TYPE, row.DRAW);
+                const score = row._resultStatusDesc === 'Bye' ? '' : (row.SCORE || '').trim();
+                const dateLabel = escapeHtml(date).replace(/^(\d{4})-(\d{2})-(\d{2})$/, '$3/$2<small>$1</small>');
+                const sets = parseScore(score.toUpperCase().replace(/\b(RET|DEF)\.$/, '$1')).sets;
+                const status = score.match(/\b(ret|def)\.?$/i)?.[1].toLowerCase();
+                const setScores = (side, other) => {
+                    const winner = side === 'w';
+                    const cells = sets.map((set, index) => {
+                        const games = set[side];
+                        const opponentGames = set[other];
+                        // A retirement or default can leave the last set unfinished.
+                        const interrupted = status && index === sets.length - 1;
+                        const wonSet = games > opponentGames && (!interrupted ||
+                            (games >= 6 && (games - opponentGames >= 2 || games === 7)));
+                        const tiebreak = set.tb && games < opponentGames ? `<sup>${set.tb}</sup>` : '';
+                        return `<span class="${wonSet ? 'set-won' : ''}">${games}${tiebreak}</span>`;
+                    });
+                    const content = sets.length ? cells.join('') : (winner && !status ? escapeHtml(score) : '');
+                    return `<span class="history-sets" role="group" aria-label="${winner ? 'Win' : 'Loss'}">${content}</span>`;
+                };
+                const winnerScores = setScores('w', 'l');
+                const loserScores = setScores('l', 'w');
+                return `<tr class="history-match"><td>
+                    <div class="history-match-details">
+                        <time datetime="${escapeHtml(date)}">${dateLabel}</time>
+                        <span class="history-round ${roundClass}">${escapeHtml(round)}${status ? `<small class="history-status">(${status}.)</small>` : ''}</span>
+                        ${player}
+                        ${isWinner ? winnerScores : loserScores}
+                        ${opponent}
+                        ${isWinner ? loserScores : winnerScores}
+                    </div>
+                </td></tr>`;
+            }
+
             function _renderHistoryPage(page) {
                 const total = _historyPagedMatches.length;
                 const totalPages = Math.ceil(total / HISTORY_PAGE_SIZE);
@@ -3908,42 +3951,18 @@
                 const pageMatches = _historyPagedMatches.slice(start, start + HISTORY_PAGE_SIZE);
                 const selectedPlayer = _historyPagedPlayer;
 
-                const parts = [];
-                for (let i = 0; i < pageMatches.length; i++) {
-                    const row = pageMatches[i];
-                    const perspective = getHistoryPerspective(row, selectedPlayer);
-                    const isWinner = perspective.isWinner;
-                    const playerNameRaw = isWinner ? perspective.winnerNameRaw : perspective.loserNameRaw;
-                    const playerDisplayName = getDisplayName(playerNameRaw);
-
-                    const rivalName = isWinner ? (row['_loserName'] || '') : (row['_winnerName'] || '');
-                    const rivalDisplayName = rivalName ? getDisplayName(rivalName.toUpperCase()) : '';
-
-                    const pSeed = isWinner ? (row['_winnerSeed'] || '') : (row['_loserSeed'] || '');
-                    const pEntry = isWinner ? (row['_winnerEntry'] || '') : (row['_loserEntry'] || '');
-                    const rSeed = isWinner ? (row['_loserSeed'] || '') : (row['_winnerSeed'] || '');
-                    const rEntry = isWinner ? (row['_loserEntry'] || '') : (row['_winnerEntry'] || '');
-
-                    const playerRank = (isWinner ? (row['_winnerRank'] || '') : (row['_loserRank'] || '')).toString();
-                    const oppRank = (isWinner ? (row['_loserRank'] || '') : (row['_winnerRank'] || '')).toString();
-                    const rivalCountry = isWinner ? (row['_loserCountry'] || '') : (row['_winnerCountry'] || '');
-                    const playerCell = buildHistoryPlayerCell(playerRank, 'ARG', pSeed, pEntry, playerDisplayName);
-                    const opponentCell = buildHistoryPlayerCell(oppRank, rivalCountry, rSeed, rEntry, rivalDisplayName);
-                    const scoreText = isWinner ? (row['SCORE'] || '') : reverseScore(row['SCORE'] || '');
-                    const scoreClass = isWinner ? 'score-win' : 'score-loss';
-
-                    const displayTournament = _formatTournName(row['TOURNAMENT'] || '', row['CATEGORY'] || '', getRowMatchType(row));
-
-                    parts.push('<tr><td>', escapeHtml(formatDate(row['DATE'] || '')),
-                        '</td><td>', escapeHtml(displayTournament),
-                        '</td><td>', escapeHtml(row['SURFACE'] || ''),
-                        '</td><td>', escapeHtml(displayRound(row['ROUND'] || '', row['TOURNAMENT_ID'] || '', row['DATE'] || '', row['TOURNAMENT'] || '', row['CATEGORY'] || '', row['MATCH_TYPE'] || '', row['DRAW'] || '')),
-                        '</td><td>', playerCell,
-                        '</td><td class="', scoreClass, '">', `<span class="score-badge">${escapeHtml(scoreText)}</span>`,
-                        '</td><td>', opponentCell,
-                        '</td></tr>');
+                const groups = new Map();
+                for (const row of pageMatches) {
+                    const date = formatDate(row.DATE || '');
+                    const type = getRowMatchType(row);
+                    const key = `${type}:${row.TOURNAMENT_ID || row.TOURNAMENT}:${date.slice(0, 4)}`;
+                    if (!groups.has(key)) {
+                        const country = row.TOURNAMENT_COUNTRY || historyHosts.get(key);
+                        groups.set(key, [historyTournamentHeader(row, type, country)]);
+                    }
+                    groups.get(key).push(historyMatch(row, date, selectedPlayer));
                 }
-                document.getElementById('history-body').innerHTML = parts.join('');
+                document.getElementById('history-body').innerHTML = Array.from(groups.values(), group => group.join('')).join('');
                 _updateHistoryPagination(total, _historyCurrentPage, totalPages);
             }
 
@@ -3973,11 +3992,10 @@
                 const requestSeq = ++_historyFilterRequestSeq;
                 const selectedPlayer = getNormalizedPlayerSelection('playerHistorySelect');
                 const tbody = document.getElementById('history-body');
-                const displayColumns = ['DATE', 'TOURNAMENT', 'SURFACE', 'RND', 'PLAYER', 'SCORE', 'OPPONENT'];
 
                 if (!selectedPlayer) {
                     currentPlayerData = [];
-                    ['filter-surface', 'filter-round', 'filter-result', 'filter-year', 'filter-category', 'filter-opponent-country', 'filter-player-entry', 'filter-seed', 'filter-match-type']
+                    ['filter-surface', 'filter-round', 'filter-result', 'filter-year', 'filter-category', 'filter-opponent-country', 'filter-player-entry', 'filter-seed']
                         .forEach(id => {
                             const el = document.getElementById(id);
                             if (el) el.innerHTML = '';
@@ -4013,14 +4031,14 @@
                     return;
                 }
 
-                if (!quiet) tbody.innerHTML = `<tr><td colspan="${displayColumns.length}" class="cell-state-info">Loading match history...</td></tr>`;
+                if (!quiet) tbody.innerHTML = '<tr><td class="cell-state-info">Loading match history...</td></tr>';
                 let rows;
                 try {
                     rows = await loadMatchHistory();
                 } catch (err) {
                     if (quiet || requestSeq !== _historyFilterRequestSeq) return;
                     console.error('Failed to load match history:', err);
-                    tbody.innerHTML = `<tr><td colspan="${displayColumns.length}" class="cell-state-error">Failed to load match history. Please refresh and try again.</td></tr>`;
+                    tbody.innerHTML = '<tr><td class="cell-state-error">Failed to load match history. Please refresh and try again.</td></tr>';
                     updateHistoryCounter([], selectedPlayer);
                     return;
                 }
@@ -4041,7 +4059,7 @@
 
                 if (filtered.length === 0) {
                     const message = selectedPlayer === '__ALL__' ? 'No matches found.' : 'No matches found for this player.';
-                    tbody.innerHTML = `<tr><td colspan="${displayColumns.length}" class="cell-state-error">${message}</td></tr>`;
+                    tbody.innerHTML = `<tr><td class="cell-state-error">${message}</td></tr>`;
                     updateHistoryCounter([], selectedPlayer);
                     return;
                 }
