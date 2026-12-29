@@ -241,6 +241,13 @@
 
                 <div id="view-history" class="single-layout" style="display: none;">
                     <div class="history-layout">
+                        <div class="player-select-container history-player-select">
+                            <select id="playerHistorySelect" data-wtarg-fragment="HISTORY_PLAYER_OPTIONS" data-wtarg-preserve-selection>
+                                <option data-wtarg-static value="" selected>Select Player</option>
+                                <option data-wtarg-static value="__ALL__">ALL PLAYERS</option>
+                                @@WTARG_HISTORY_PLAYER_OPTIONS@@
+                            </select>
+                        </div>
                         <button type="button" class="history-filter-backdrop" aria-label="Close filters" tabindex="-1" onclick="closeHistoryFilters()"></button>
                         <div class="filter-panel" id="history-filter-panel">
                             <div class="history-filter-sheet-header">
@@ -276,6 +283,13 @@
                                 <div class="filter-options" id="filter-year"></div>
                             </div>
 
+                            <div class="filter-group history-filter-category collapsed">
+                                <button type="button" class="filter-group-title" aria-expanded="false" aria-controls="filter-category" onclick="toggleFilterGroup(this)">
+                                    Category <span class="collapse-icon" aria-hidden="true"></span>
+                                </button>
+                                <div class="filter-options scrollable" id="filter-category"></div>
+                            </div>
+
                             <div class="filter-group history-filter-tournament collapsed">
                                 <button type="button" class="filter-group-title" aria-expanded="false" aria-controls="filter-tournament-container" onclick="toggleFilterGroup(this)">
                                     Tournament <span class="collapse-icon" aria-hidden="true"></span>
@@ -285,13 +299,6 @@
                                         <option value="">All Tournaments</option>
                                     </select>
                                 </div>
-                            </div>
-
-                            <div class="filter-group history-filter-category collapsed">
-                                <button type="button" class="filter-group-title" aria-expanded="false" aria-controls="filter-category" onclick="toggleFilterGroup(this)">
-                                    Category <span class="collapse-icon" aria-hidden="true"></span>
-                                </button>
-                                <div class="filter-options scrollable" id="filter-category"></div>
                             </div>
 
                             <div class="filter-group history-filter-opponent collapsed">
@@ -307,9 +314,9 @@
 
                             <div class="filter-group history-filter-opponent-country collapsed">
                                 <button type="button" class="filter-group-title" aria-expanded="false" aria-controls="filter-opponent-country" onclick="toggleFilterGroup(this)">
-                                    Opp. Country <span class="collapse-icon" aria-hidden="true"></span>
+                                    Opponent Country <span class="collapse-icon" aria-hidden="true"></span>
                                 </button>
-                                <div class="filter-options" id="filter-opponent-country"></div>
+                                <div class="filter-options scrollable" id="filter-opponent-country"></div>
                             </div>
 
                             <div class="filter-group history-filter-player-entry collapsed">
@@ -326,41 +333,32 @@
                                 <div class="filter-options" id="filter-seed"></div>
                             </div>
 
-                            <div class="filter-group history-filter-match-type collapsed">
-                                <button type="button" class="filter-group-title" aria-expanded="false" aria-controls="filter-match-type" onclick="toggleFilterGroup(this)">
-                                    Match Type <span class="collapse-icon" aria-hidden="true"></span>
+                            <div class="filter-group collapsed">
+                                <button type="button" class="filter-group-title" aria-expanded="false" aria-controls="filter-as-rank-panel" onclick="toggleFilterGroup(this)">
+                                    As Rank <span class="collapse-icon" aria-hidden="true"></span>
                                 </button>
-                                <div class="filter-options" id="filter-match-type"></div>
-                            </div>
-
-                                <div class="rank-filter-last-row">
-                                    <div class="filter-group collapsed">
-                                    <button type="button" class="filter-group-title" aria-expanded="false" aria-controls="filter-as-rank-panel" onclick="toggleRankFilterGroup(this)">
-                                        As Rank <span class="collapse-icon" aria-hidden="true"></span>
-                                    </button>
-                                    <div class="filter-options" id="filter-as-rank-panel" style="padding: 8px;">
-                                        <div class="rank-filter-row">
-                                            <input id="filter-as-rank" class="rank-filter-input" inputmode="numeric" placeholder="#" value="" oninput="this.value=this.value.replace(/\D/g,''); applyHistoryFilters();">
-                                            <select id="filter-as-rank-mode" class="rank-filter-mode" onchange="applyHistoryFilters();">
-                                                <option value="higher">or Higher</option>
-                                                <option value="lower">or Lower</option>
-                                            </select>
-                                        </div>
+                                <div class="filter-options" id="filter-as-rank-panel">
+                                    <div class="rank-filter-row">
+                                        <input id="filter-as-rank" class="rank-filter-input" inputmode="numeric" placeholder="#" value="" oninput="this.value=this.value.replace(/\D/g,''); applyHistoryFilters();">
+                                        <select id="filter-as-rank-mode" class="rank-filter-mode" onchange="applyHistoryFilters();">
+                                            <option value="higher">or Higher</option>
+                                            <option value="lower">or Lower</option>
+                                        </select>
                                     </div>
                                 </div>
+                            </div>
 
-                                <div class="filter-group collapsed">
-                                    <button type="button" class="filter-group-title" aria-expanded="false" aria-controls="filter-vs-rank-panel" onclick="toggleRankFilterGroup(this)">
-                                        VS Rank <span class="collapse-icon" aria-hidden="true"></span>
-                                    </button>
-                                    <div class="filter-options" id="filter-vs-rank-panel" style="padding: 8px;">
-                                        <div class="rank-filter-row">
-                                            <input id="filter-vs-rank" class="rank-filter-input" inputmode="numeric" placeholder="#" value="" oninput="this.value=this.value.replace(/\D/g,''); applyHistoryFilters();">
-                                            <select id="filter-vs-rank-mode" class="rank-filter-mode" onchange="applyHistoryFilters();">
-                                                <option value="higher">or Higher</option>
-                                                <option value="lower">or Lower</option>
-                                            </select>
-                                        </div>
+                            <div class="filter-group collapsed">
+                                <button type="button" class="filter-group-title" aria-expanded="false" aria-controls="filter-vs-rank-panel" onclick="toggleFilterGroup(this)">
+                                    VS Rank <span class="collapse-icon" aria-hidden="true"></span>
+                                </button>
+                                <div class="filter-options" id="filter-vs-rank-panel">
+                                    <div class="rank-filter-row">
+                                        <input id="filter-vs-rank" class="rank-filter-input" inputmode="numeric" placeholder="#" value="" oninput="this.value=this.value.replace(/\D/g,''); applyHistoryFilters();">
+                                        <select id="filter-vs-rank-mode" class="rank-filter-mode" onchange="applyHistoryFilters();">
+                                            <option value="higher">or Higher</option>
+                                            <option value="lower">or Lower</option>
+                                        </select>
                                     </div>
                                 </div>
                             </div>
@@ -380,16 +378,7 @@
                                     <div class="history-summary-container">
                                         <span id="history-wl-counter" class="history-wl-counter">Matches: 0 (0-0)</span>
                                     </div>
-                                    <h1 class="table-title">Match History</h1>
-                                    <div class="history-header-actions history-header-actions-player">
-                                        <div class="player-select-container">
-                                            <select id="playerHistorySelect" data-wtarg-fragment="HISTORY_PLAYER_OPTIONS" data-wtarg-preserve-selection>
-                                                <option data-wtarg-static value="" selected>Select Player</option>
-                                                <option data-wtarg-static value="__ALL__">ALL PLAYERS</option>
-                                                @@WTARG_HISTORY_PLAYER_OPTIONS@@
-                                            </select>
-                                        </div>
-                                    </div>
+                                    <h1 class="table-title desktop-only" id="history-title">Match History</h1>
                                 </div>
 
                                 <div class="history-mobile-filter-bar">
@@ -400,8 +389,7 @@
 
                                 <div class="content-card">
                                     <div class="table-wrapper">
-                                        <table id="history-table">
-                                            <thead id="history-head"></thead>
+                                        <table id="history-table" aria-labelledby="history-title">
                                             <tbody id="history-body"></tbody>
                                         </table>
                                     </div>

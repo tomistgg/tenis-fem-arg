@@ -1901,6 +1901,7 @@ def load_match_history(data_dir=None):
                 "DATE": fecha,
                 "TOURNAMENT": display_tournament_name(fix_encoding(tournament_name_value)),
                 "TOURNAMENT_ID": tournament_id_value,
+                "TOURNAMENT_COUNTRY": (m.get("tournamentCountry") or m.get("tournament_country") or "").strip(),
                 "CATEGORY": fix_encoding(tournament_category_value),
                 "SURFACE": formatted_surface,
                 "MATCH_TYPE": match_type_value,

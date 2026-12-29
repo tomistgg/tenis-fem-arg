@@ -25,7 +25,7 @@
         '.calendar-tournament:not(.op-tournament)', '.calendar-change-item strong', 'td.col-name', '#schedule-table tbody b',
         '.entry-menu-item', '#entry-title', '.entry-player-col:not(th)', '.history-player-name',
         '#rankings-body tr:not(.rankings-system-row) td:nth-child(2)',
-        '#history-body tr td:nth-child(2):not([colspan])', '.ts-name', '.draw-player .name:not([data-ui-label])',
+        '.ts-name', '.draw-player .name:not([data-ui-label])',
         '.draws-tournament-option', '.draws-tournament-name', '.national-opponent-name',
         '.national-opponent-player', '.milestones-achiever', '#milestones-table tbody td:first-child:not([colspan])',
         '#milestones-historical-body td',

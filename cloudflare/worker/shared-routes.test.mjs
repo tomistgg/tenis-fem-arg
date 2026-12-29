@@ -19,7 +19,7 @@ async function setup(t, shared = true) {
     currentMonday.setUTCDate(currentMonday.getUTCDate() - (currentMonday.getUTCDay() + 6) % 7);
     const current = { tournamentGroup: { id: 100, name: "Current Open" }, year: Number(isoDate(now).slice(0, 4)),
         level: "WTA 250", title: "Current Open", city: "Current", startDate: isoDate(currentMonday), endDate: isoDate(now + DAY),
-        singlesDrawSize: 32 };
+        countryCode: "ECU", singlesDrawSize: 32 };
     const future = { ...current, tournamentGroup: { id: 101, name: "Next Open" }, title: "Next Open", city: "Next",
         year: Number(next.slice(0, 4)), startDate: next, endDate: isoDate(Date.parse(next) + 6 * DAY) };
     const requests = [];
@@ -116,7 +116,7 @@ test("one shared match fetch publishes results, draws, titles and the singles ar
     const history = await call("/wtarg/v1/match-history", "GET", { Origin: "https://wtarg.com" });
     assert.equal(history.headers.get("Access-Control-Allow-Origin"), "https://wtarg.com");
     const { rows } = await history.json();
-    assert.ok(rows.some(row => row._matchId === "LS001" && row._winnerEntry === "Q" &&
+    assert.ok(rows.some(row => row._matchId === "LS001" && row.TOURNAMENT_COUNTRY === "ECU" && row._winnerEntry === "Q" &&
         row._loserSeed === "4" && row.SCORE === "6-2 6-3" && row._mainDrawSize === 32 &&
         row._winnerRank === 75 && row._loserRank === 100));
     assert.equal(requests.length, before, "history reads require zero upstream requests");

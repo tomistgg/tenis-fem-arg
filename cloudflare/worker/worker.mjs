@@ -3386,10 +3386,12 @@ function wtaHistoryEvents(events2) {
     const title = text(tournament2.title || tournament2.tournamentGroup.name);
     const suffix = ", " + text(tournament2.country);
     const surface = text(tournament2.surface, 32);
+    const host = tournament2.countryCode || /,\s*([A-Z]{3})$/.exec(title)?.[1] || tournament2.country;
     const event = {
       MATCH_TYPE: "WTA",
       TOURNAMENT_ID: id,
       TOURNAMENT: title.endsWith(suffix) ? title.slice(0, -suffix.length) : title,
+      TOURNAMENT_COUNTRY: /^[A-Z]{3}$/.test(host) ? host : "",
       CATEGORY: text(tournament2.level, 32),
       SURFACE: tournament2.inOutdoor === "I" && surface ? "Ind. " + surface : surface,
       ...Number.isInteger(mainDrawSize) && mainDrawSize >= 8 && mainDrawSize <= 128 ? { _mainDrawSize: mainDrawSize } : {},
@@ -3431,6 +3433,7 @@ function itfHistoryEvents(job, data, now) {
     TOURNAMENT_ID: job.id,
     TOURNAMENT: text(tournament2.name),
     DRAW: job.code,
+    TOURNAMENT_COUNTRY: /^w-itf-([a-z]{3})-/.exec(tournament2.key)?.[1].toUpperCase() || "",
     CATEGORY: text(tournament2.category, 32),
     SURFACE: tournament2.indoor && surface ? "Ind. " + surface : surface,
     ...validDate2(tournament2.end_date) ? { _eventEndDate: tournament2.end_date } : {}

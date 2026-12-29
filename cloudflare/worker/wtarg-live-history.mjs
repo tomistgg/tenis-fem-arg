@@ -55,7 +55,9 @@ export function wtaHistoryEvents(events) {
         const title = text(tournament.title || tournament.tournamentGroup.name);
         const suffix = ", " + text(tournament.country);
         const surface = text(tournament.surface, 32);
+        const host = tournament.countryCode || /,\s*([A-Z]{3})$/.exec(title)?.[1] || tournament.country;
         const event = { MATCH_TYPE: "WTA", TOURNAMENT_ID: id, TOURNAMENT: title.endsWith(suffix) ? title.slice(0, -suffix.length) : title,
+            TOURNAMENT_COUNTRY: /^[A-Z]{3}$/.test(host) ? host : "",
             CATEGORY: text(tournament.level, 32), SURFACE: tournament.inOutdoor === "I" && surface ? "Ind. " + surface : surface,
             ...(Number.isInteger(mainDrawSize) && mainDrawSize >= 8 && mainDrawSize <= 128 ? { _mainDrawSize: mainDrawSize } : {}),
             ...(qualifyingSize > 8 && qualifyingSize <= 64 ? { _qualifyingDrawSize: qualifyingSize } : {}) };
@@ -91,6 +93,7 @@ export function itfHistoryEvents(job, data, now) {
     if (!scopePattern.test(scope) || !tournament?.name) return [];
     const surface = text(tournament.surface, 32);
     const event = { MATCH_TYPE: "ITF", TOURNAMENT_ID: job.id, TOURNAMENT: text(tournament.name), DRAW: job.code,
+        TOURNAMENT_COUNTRY: /^w-itf-([a-z]{3})-/.exec(tournament.key)?.[1].toUpperCase() || "",
         CATEGORY: text(tournament.category, 32), SURFACE: tournament.indoor && surface ? "Ind. " + surface : surface,
         ...(validDate(tournament.end_date) ? { _eventEndDate: tournament.end_date } : {}) };
     const groups = data.koGroups;

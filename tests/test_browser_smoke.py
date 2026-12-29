@@ -504,14 +504,14 @@ def test_generated_site_loads_rankings_bundle_offline(offline_generated_site):
             const filters = document.querySelector('#view-tstrength .ts-row2');
             const strengthHeaders = [...document.querySelectorAll('#tstrength-table th')]
                 .map(head => head.textContent.trim());
-            const historySurfaceHead = document.querySelector('#history-table th:nth-child(3)');
+            const historyTable = document.getElementById('history-table');
             return getComputedStyle(filters).display === 'grid'
                 && strengthHeaders.length === 6
                 && strengthHeaders[1] === 'WTN GM'
                 && !strengthHeaders.includes('SUPERFICIE')
                 && !document.getElementById('ts-mode-wta')
                 && !document.getElementById('ts-mode-wtn')
-                && getComputedStyle(historySurfaceHead, '::after').content === '"SPF"';
+                && !historyTable.tHead;
         """)
         mobile_language = wait.until(expected_conditions.visibility_of_element_located(
             (By.CSS_SELECTOR, '.mobile-app-header .language-toggle')
@@ -720,8 +720,24 @@ def test_generated_site_loads_rankings_bundle_offline(offline_generated_site):
                     recentHistoryCheck = null;
                     window.readLiveMatchHistory = async () => null;
                     await filterHistoryByPlayer();
-                    return {hasPlayer: Boolean(livePlayer), all, individual,
-                        retainedAfterFailure: currentPlayerData.length};
+                    const retainedAfterFailure = currentPlayerData.length;
+                    recentHistoryRows = [];
+                    recentHistoryCheck = null;
+                    historyData = [
+                        match,
+                        {...match, _matchId: '83', TOURNAMENT_ID: '124', CATEGORY: 'W80', TOURNAMENT: 'W80 Test'},
+                        {...match, _matchId: '84', TOURNAMENT_ID: '125', MATCH_TYPE: 'WTA',
+                            CATEGORY: 'WTA 125', TOURNAMENT: 'Quito'},
+                        {...match, _matchId: '85', TOURNAMENT_ID: '126', MATCH_TYPE: 'GS',
+                            CATEGORY: 'GS', TOURNAMENT: 'Wimbledon'},
+                    ];
+                    const filtered = [];
+                    const queries = ['category=itf-wtt', 'type=ITF&category=w80', 'category=wta-tour,grand-slams'];
+                    for (const query of queries) {
+                        await restoreHistoryUrlState(new URLSearchParams('player=all&' + query));
+                        filtered.push(_historyPagedMatches.map(row => row._matchId).sort());
+                    }
+                    return {hasPlayer: Boolean(livePlayer), all, individual, retainedAfterFailure, filtered};
                 } finally {
                     select.value = '';
                     await filterHistoryByPlayer();
@@ -737,6 +753,7 @@ def test_generated_site_loads_rankings_bundle_offline(offline_generated_site):
             "all": [["81", "2026-12-03"], ["82", "2026-12-07"]],
             "individual": ["82"],
             "retainedAfterFailure": 1,
+            "filtered": [["81", "83"], ["83"], ["84", "85"]],
         }
 
         live_points = driver.execute_async_script('''
