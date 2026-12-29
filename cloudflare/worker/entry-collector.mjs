@@ -208,9 +208,6 @@ function compareEntryRanks(a, b) {
 
 function applySpecialRankings(job, evidence) {
     const fresh = freshSpecialRankings(evidence, job.today);
-    // Missing IDs only demonstrate absence when we have a verified, complete singles index.
-    const played = fresh && validDate(evidence.from) && addDays(evidence.from, 26 * 7) <= evidence.verifiedThrough &&
-        Array.isArray(evidence.playedIds) && evidence.playedIds.length ? new Set(evidence.playedIds) : null;
     // The Australian Open PDFs can confirm an SR even when the player's absence
     // began before the rolling match archive. They do not confirm its use elsewhere.
     const open = job.models.find(model => model.wta_id === "901" && model.sources && model.entry_rank_date);
@@ -240,14 +237,10 @@ function applySpecialRankings(job, evidence) {
                     // A verified, unranked player below ranked entries also has a gap.
                     if (rank !== null && (!Number.isInteger(rank) || rank - above <= 10)) return player;
                 }
-                const returned = played && evidence.firstReturns?.[player.id];
-                const absent = played && (!played.has(player.id) ||
-                    (validDate(returned) && returned <= model.week && model.week <= addDays(returned, 52 * 7)));
-                const ranks = specialRanks(fresh, [player.id], model.week);
-                if (!official && !absent && !confirmed && !ranks.length) return player;
+                const ranks = specialRanks(fresh?.players, [player.id], model.week);
                 // A published SR marker can still lack a number. Keep the provenance of the estimate separate.
                 const entryRank = confirmed || (ranks.length === 1 ? ranks[0] : null);
-                if (!official && entryRank && Number.isInteger(rank) && rank <= entryRank) return player;
+                if (!official && (!entryRank || Number.isInteger(rank) && rank <= entryRank)) return player;
                 return { ...player, current_rank: rank ?? null, rank: "SR", special_ranking: official ? "official" : "inferred",
                     ...(entryRank ? { entry_rank: entryRank } : {}),
                     ...(official && !confirmed && entryRank ? { entry_rank_inferred: true } : {}) };

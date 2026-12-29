@@ -357,10 +357,10 @@ def test_special_ranking_history_rolls_independently_of_the_scoring_ledger(tmp_p
         return {"key": key, "end": end, "type": "WTA", "category": "WTA 250"}
 
     old = {
-        "coverage": {"from": "2024-12-01", "verifiedThrough": "2025-11-16"},
+        "coverage": {"from": "2023-12-01", "verifiedThrough": "2025-11-16"},
         "players": [{"itfIds": ["8001"], "wtaIds": []}, {"wtaIds": ["2"]}],
-        "events": [event("old", "2024-12-28"), event("last", "2025-07-20")],
-        "matches": [[0, "M", "2024-12-28", "F", 0, 1, False], [1, "M", "2025-07-20", "F", 0, 1, False]],
+        "events": [event("old", "2023-12-28"), event("last", "2025-07-20")],
+        "matches": [[0, "M", "2023-12-28", "F", 0, 1, False], [1, "M", "2025-07-20", "F", 0, 1, False]],
     }
     current = {
         "coverage": {"from": "2025-11-17", "verifiedThrough": "2026-12-21"},
@@ -374,17 +374,34 @@ def test_special_ranking_history_rolls_independently_of_the_scoring_ledger(tmp_p
     original = json.dumps(current)
     merged, packed = history.special_ranking_history(tmp_path, current)
     assert json.dumps(current) == original
-    assert merged["coverage"] == {"from": "2024-12-21", "verifiedThrough": "2026-12-21"}
+    assert merged["coverage"] == {"from": "2023-12-21", "verifiedThrough": "2026-12-21"}
     assert len(merged["matches"]) == 3
     summary = entry_special_rankings(merged, {"2025-07-21": {"1": (82, 833)}})
     assert summary["players"]["1"] == [{"rank": 82, "from": "2026-04-20", "until": "2027-04-19"}]
-    (tmp_path / ENTRY_SPECIAL_HISTORY).write_bytes(packed)
+    saved = tmp_path / ENTRY_SPECIAL_HISTORY
+    two_years = {**old, "coverage": {**old["coverage"], "from": "2024-12-21"}, "matches": old["matches"][1:]}
+    saved.write_bytes(gzip.compress(json.dumps(two_years).encode()))
+    upgraded, _ = history.special_ranking_history(tmp_path, current)
+    assert upgraded["coverage"] == merged["coverage"]
+    assert {row["key"] for row in upgraded["events"]} == {"old", "last", "return"}
+    assert len(upgraded["matches"]) == 3
+    assert entry_special_rankings(upgraded, {"2025-07-21": {"1": (82, 833)}}) == summary
+    saved.write_bytes(packed)
     assert history.special_ranking_history(tmp_path, current)[1] == packed
     current["coverage"]["verifiedThrough"] = "2026-12-29"
     rolled, _ = history.special_ranking_history(tmp_path, current)
-    assert [row["key"] for row in rolled["events"]] == ["return", "last"]
+    assert [row["key"] for row in rolled["events"]] == ["return", "last", "old"]
+    assert rolled["prior"] == [[2, 0], [2, 1]]
     assert len(rolled["matches"]) == 2
-    assert history.history_start(date(2028, 2, 29)) == date(2026, 2, 28)
+    saved.write_bytes(history.special_ranking_history(tmp_path, current)[1])
+    assert history.special_ranking_history(tmp_path, current)[0] == rolled
+    linked = {**old, "players": current["players"]}
+    split = {**current, "players": [old["players"][0], old["players"][1], {"wtaIds": ["1"]}],
+             "matches": [[0, "M", "2026-04-21", "R1", 1, 2, False]]}
+    repaired = history.merge_history(linked, split)
+    assert len(repaired["players"]) == 2
+    assert repaired["matches"][0][5] == repaired["matches"][1][4]
+    assert history.history_start(date(2028, 2, 29)) == date(2025, 2, 28)
     with pytest.raises(ValueError, match="coverage gap"):
         history.merge_history(old, {**current, "coverage": {**current["coverage"], "from": "2025-12-01"}})
 
@@ -414,32 +431,40 @@ def test_special_ranking_windows_use_played_matches_and_the_points_processing_we
 
     summary = entry_special_rankings(payload, weeks)
     assert summary["from"] == "2025-11-17"
-    assert summary["playedIds"] == ["1", "2", "3", "4", "6", "7"]
-    assert summary["firstReturns"] == {"6": "2026-07-13", "7": "2026-07-13"}
     assert summary["players"] == {
         "1": [{"rank": 125, "from": "2026-07-13", "until": "2027-07-12"}],
-        "4": [{"rank": 50, "from": "2026-07-06", "until": None}],
+        "4": [{"rank": 50, "from": "2026-07-06", "until": "2029-01-01"}],
         "319112": [{"rank": 106, "from": "2026-03-30", "until": "2027-03-29"}],
     }
 
 
-def test_pre_archive_special_rankings_require_the_reviewed_publication_and_an_observed_absence():
+def test_special_rankings_limit_absences_and_require_evidence_for_a_possible_freeze():
     from cloudflare.points_publication import entry_special_rankings
 
     payload = {
-        "coverage": {"from": "2024-12-21", "verifiedThrough": "2026-12-21"},
-        "players": [{"wtaIds": ["324834"]}, {"wtaIds": ["1"]}],
-        "events": [{"type": "ITF", "category": "W35", "end": "2025-08-10"}],
-        "matches": [[0, "Q", "2025-08-10", "Q1", 1, 0, False]],
+        "coverage": {"from": "2023-12-21", "verifiedThrough": "2026-12-21"},
+        "players": [{"wtaIds": [str(i)]} for i in (324834, 327144, 1, 2)],
+        "events": [{"type": "ITF", "category": "W35", "end": day}
+                   for day in ("2024-03-10", "2024-09-01", "2025-08-10", "2026-06-28", "2023-12-24")],
+        "matches": [
+            [0, "M", "2024-03-10", "F", 1, 2, False],
+            [1, "Q", "2024-09-01", "Q1", 2, 0, False],
+            [2, "Q", "2025-08-10", "Q1", 2, 0, False],
+            [3, "M", "2026-06-28", "F", 2, 0, False],
+        ],
+        "prior": [[4, 3]],
     }
     weeks = {
+        "2024-01-01": {"2": (15, 123)},
         "2024-03-18": {"327144": (486, 112)},
         "2024-04-01": {"327144": (493, 112)},
         "2024-09-09": {"324834": (585, 75)},
     }
     summary = entry_special_rankings(payload, weeks)
-    assert summary["preArchive"] == {"324834": 585, "327144": 486}
-    assert summary["players"] == {}
-    payload["matches"][0][2] = "2025-01-05"
+    assert summary["players"] == {"327144": [{"rank": 486, "from": "2024-09-02", "until": "2027-03-01"}]}
+    assert summary["possibleFreezes"] == {"324834": [{"rank": 585, "from": "2026-08-10", "until": "2027-08-23"}]}
     del weeks["2024-03-18"]
-    assert entry_special_rankings(payload, weeks)["preArchive"] == {}
+    assert entry_special_rankings(payload, weeks)["players"] == {}
+    payload["coverage"]["verifiedThrough"] = "2026-08-10"
+    payload["events"][2]["end"] = payload["matches"][2][2] = "2026-04-05"
+    assert entry_special_rankings(payload, weeks)["possibleFreezes"] == {}

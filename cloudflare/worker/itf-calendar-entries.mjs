@@ -289,13 +289,9 @@ async function applyItfSpecialRankings(env, models, today) {
     if (!ids) return;
     for (const { player, week, above, below } of candidates) {
         const linked = ids.get(player.player_id) || [];
-        const ranks = specialRanks(evidence, linked, week);
-        if (!ranks.length) {
-            for (const id of linked) {
-                const rank = evidence.preArchive?.[id];
-                if (Number.isInteger(rank) && rank > 0 && rank <= 750 && !ranks.includes(rank)) ranks.push(rank);
-            }
-        }
+        const active = specialRanks(evidence.players, linked, week);
+        // A possible freeze requires corroboration from the official acceptance position.
+        const ranks = active.length ? active : specialRanks(evidence.possibleFreezes, linked, week);
         // A regular WTA rank takes precedence over an equal SR.
         if (ranks.length !== 1 || ranks[0] < (above ?? 0) || ranks[0] >= (below ?? Infinity)) continue;
         player.current_rank = player.wta_entry_rank ?? null;

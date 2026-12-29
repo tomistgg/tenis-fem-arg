@@ -133,7 +133,7 @@ test("a better deadline rank beats an inferred SR even when the ordinary rank ha
     assert.deepEqual(result.models[0].qualifying, qualifying);
 });
 
-test("a verified singles archive covers missing players and first returns after a full absence", async () => {
+test("a missing player or an expired, unbounded or unconfirmed SR cannot reorder the WTA list", async () => {
     const qualifying = [
         { id: "1", rank: 83 }, { id: "2", rank: 170 }, { id: "3", rank: 190 },
         { id: "4", rank: 205 }, { id: "5", rank: 210 }, { id: "6", rank: 447, entry_type: "other" },
@@ -142,15 +142,17 @@ test("a verified singles archive covers missing players and first returns after 
     const model = { id: "example", label: "Example", week: "2027-01-11", main: [], qualifying,
         complete: { qualifying: true } };
     const job = { ...createEntryJob(Date.parse("2026-12-26T12:00:00Z")), stage: "rankings", models: [model] };
-    const evidence = { from: "2025-11-17", verifiedThrough: "2026-12-21", playedIds: ["1", "3", "4"],
-        firstReturns: { 3: "2026-07-13" }, players: {} };
+    const active = { rank: 120, from: "2026-07-13", until: "2027-01-11" };
+    const evidence = { from: "2023-12-21", verifiedThrough: "2026-12-21", players: {
+        3: [active], 4: [{ ...active, until: "2027-01-04" }], 7: [{ ...active, until: null }],
+    }, possibleFreezes: { 2: [active] } };
     const ranks = async specialRankings => {
         const { models } = await run({ job, specialRankings });
         return models[0].qualifying.map(player => player.rank);
     };
-    assert.deepEqual(await ranks(evidence), [83, "SR", "SR", 205, 210, 447, "SR"]);
-    assert.equal((await run({ job, specialRankings: evidence })).models[0].qualifying[1].entry_rank, undefined);
-    for (const change of [{ playedIds: undefined }, { verifiedThrough: "2026-11-30" }, { from: "2026-11-16" }]) {
+    assert.deepEqual(await ranks(evidence), [83, "SR", 170, 205, 210, 447, null]);
+    assert.equal((await run({ job, specialRankings: evidence })).models[0].qualifying[1].entry_rank, 120);
+    for (const change of [{ players: undefined }, { verifiedThrough: "2026-11-30" }]) {
         assert.deepEqual(await ranks({ ...evidence, ...change }), qualifying.map(player => player.rank));
     }
 });

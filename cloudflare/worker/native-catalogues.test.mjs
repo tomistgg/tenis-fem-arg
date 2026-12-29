@@ -761,8 +761,11 @@ test("ITF entry ranks use the singles SR window only when it fits the acceptance
     await save("wtarg:read_accepted", "test", {});
     const hash = value => createHash("sha256").update(value).digest("hex");
     const window = rank => ({ rank, from: "2026-11-16", until: "2027-11-15" });
-    const evidence = { verifiedThrough: "2026-12-21", preArchive: { 324834: 585, 327144: 486 }, players: {
-        332467: [window(218)], 331857: [{ ...window(226), from: "2026-05-11", until: null }],
+    const evidence = { verifiedThrough: "2026-12-21", possibleFreezes: {
+        324834: [{ rank: 585, from: "2026-08-10", until: "2027-08-23" }],
+    }, players: {
+        327144: [{ rank: 486, from: "2024-09-02", until: "2027-03-01" }],
+        332467: [window(218)], 331857: [{ ...window(226), from: "2026-05-11", until: "2028-11-06" }],
         4: [window(520)], 6: [window(530)],
     } };
     const get = async () => {
@@ -797,7 +800,8 @@ test("ITF entry ranks use the singles SR window only when it fits the acceptance
     assert.deepEqual((await get()).slice(-2).map(p => p.rank), ["486", "486 (SR)"]);
     players[12].wta_entry_rank = 483;
     await save("wtarg:itf_entries_live", key, model);
-    evidence.preArchive = {};
+    evidence.possibleFreezes[324834][0].until = "2027-01-04";
+    evidence.players[327144][0].until = "2027-01-04";
     assert.deepEqual((await get()).map(p => p.rank), ordinary);
     evidence.players[332467] = [window(218)];
     evidence.verifiedThrough = "2026-12-01";
