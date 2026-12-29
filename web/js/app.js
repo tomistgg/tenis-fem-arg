@@ -1544,7 +1544,7 @@
             function buildHistoryPlayerCell(row, side) {
                 const name = getDisplayName(row[side + 'Name']);
                 const rankText = String(row[side + 'Rank'] || '').trim();
-                const rankHtml = rankText && rankText !== '-' ? `#${escapeHtml(rankText)}` : (name === 'Bye' ? '' : '-');
+                const rankHtml = rankText && rankText !== '-' ? `#${escapeHtml(rankText)}` : (name === 'Bye' ? '' : '# -');
                 const country = String(row[side + 'Country'] || '').trim();
                 const flagHtml = country && country !== '-' ? countryFlag(country, false) : '';
                 const seed = formatSeed(row[side + 'Seed']);
