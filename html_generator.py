@@ -55,6 +55,7 @@ from utils import (
     get_calendar_column,
     get_surface_class,
     get_tournament_sort_order,
+    load_tournament_lists,
     normalize_player_name,
     write_text_if_changed,
 )
@@ -2458,7 +2459,7 @@ def write_frontend_site(site_root, frontend_data, frontend_context):
     """Render the browser assets and templates from the public site data."""
     output_data_dir = os.path.join(site_root, "data")
     application_version = frontend_application_version()
-    frontend_data["manualTournaments"] = json.loads(_read_frontend_source("manual-tournaments.json"))
+    frontend_data["manualTournaments"] = load_tournament_lists()
     frontend_data["baselineBundles"] = _bundle_integrities(output_data_dir)
     baseline_version = hashlib.sha256(json.dumps(
         [application_version, frontend_data, frontend_context], ensure_ascii=False, separators=(",", ":"),

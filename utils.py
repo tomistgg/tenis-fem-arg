@@ -5,6 +5,7 @@ import os
 import re
 import tempfile
 import unicodedata
+from pathlib import Path
 from urllib.parse import urlsplit
 
 from config import (
@@ -49,6 +50,16 @@ def format_player_name(text):
     if not text:
         return ""
     return text.title()
+
+
+def load_tournament_lists():
+    """Include the last verified PDF entries in offline builds and local imports."""
+    web = Path(_BASE_DIR) / "web"
+    data = json.loads((web / "manual-tournaments.json").read_bytes())
+    for entry in data["entryLists"].values():
+        if snapshot := entry.pop("snapshot", None):
+            entry.update(json.loads((web / snapshot).read_bytes()))
+    return data
 
 
 COMPACT_TOURNAMENT_NAME_REPLACEMENTS = CALENDAR_NAMES["compactNames"]

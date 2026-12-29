@@ -1,5 +1,4 @@
 import csv as _csv
-import json
 import os as _os
 import re
 import time
@@ -44,6 +43,7 @@ from utils import (
     fix_display_name,
     fix_encoding,
     format_player_name,
+    load_tournament_lists,
     make_data_status,
     utc_now_iso,
 )
@@ -900,6 +900,8 @@ def import_cloudflare_wta_entries(
                 entry_rank = player.get("entry_rank")
                 if isinstance(entry_rank, int) and 1 <= entry_rank <= 750:
                     row.update(rank=f"{entry_rank} (SR)", rank_num=entry_rank)
+            elif side == "qualifying" and model.get("qualifyingAsOf") and player.get("entry_type") == "other":
+                row["rank"] = f"{rank} (WC)"
             rows.append(row)
         if not manual_order:
             rows.sort(key=lambda row: (row["rank_num"], bool(row.get("special_ranking")), row["name"]))
@@ -910,7 +912,7 @@ def import_cloudflare_wta_entries(
 
 def _australian_open_entries(url, observation):
     """Use the same Australian Open entry lists as the website for local refreshes."""
-    data = json.loads((Path(__file__).parent / "web/manual-tournaments.json").read_text(encoding="utf-8"))
+    data = load_tournament_lists()
     observation.update(complete_sections=[], section_player_ids={})
     entries = []
     for suffix, side, section in (
@@ -927,7 +929,9 @@ def _australian_open_entries(url, observation):
             rank = int(label.split()[0])
             row = {"player_id": player_id, "name": format_player_name(name), "country": country,
                    "rank": str(rank), "rank_num": rank, "type": section, "pos": str(position), "pos_num": position}
-            if label.endswith(" (SR)"):
+            if label.endswith(" (WC)"):
+                row["rank"] = label
+            elif label.endswith(" (SR)"):
                 row.update(rank=label, special_ranking="official")
             entries.append(row)
     return entries
@@ -980,7 +984,7 @@ def scrape_tournament_players(url, md_rankings, qual_rankings, cached_entries=No
                 continue
             try:
                 data = _json.loads(raw)
-            except (json.JSONDecodeError, TypeError, ValueError):
+            except (TypeError, ValueError):
                 continue
 
             if not isinstance(data, dict):

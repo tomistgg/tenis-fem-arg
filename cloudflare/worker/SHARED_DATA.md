@@ -43,11 +43,17 @@ so the next allowed manual refresh can fetch new match data. Historical ranking 
 for 24 hours. The complete shared calendar source is kept for 36 hours, including the gap between Madrid refreshes.
 
 Entry Lists reuses the shared calendar and singles ranking cache for its four-week window.
-The Australian Open uses the Tennis Australia singles PDFs transcribed in
-[`web/manual-tournaments.json`](../../web/manual-tournaments.json). Apply later qualifying changes in
-the same file. Keep alternates in their own list and record each withdrawal with its date and former
-position. Each active row contains the name, country, entry rank, singles WTN and WTA player ID.
-Rebuild the Worker after updating the lists.
+The Worker reads the Australian Open women's qualifying PDF from Tennis Australia on each entry-list
+refresh. It checks the two columns, crossed-out names, special rankings, wild cards and 128 active
+entries before accepting the field. The PDF supplies names, order and ranks. Saved player records
+provide IDs, singles WTNs and missing country codes. The Worker keeps the previous withdrawal date
+and position when available. It uses the PDF date for newly observed withdrawals.
+
+The PDF omits the alternate list. [`web/manual-tournaments.json`](../../web/manual-tournaments.json)
+holds the saved alternates, main draw and PDF links. Promoted players leave the alternate list.
+Offline builds use the [verified qualifying snapshot](../../web/ao27-qualifying.json). Refresh it
+from the repository root with `node cloudflare/worker/refresh-ao-qualifying.mjs` and rebuild the Worker.
+A downloaded PDF path can be supplied as the first argument.
 Other tournaments use WTA player pages. If one page fails, the Worker keeps that edition's last saved
 list and history and publishes the successful updates. If every upcoming page fails, the previous
 snapshot stays active. Missing shared tables leave the existing entry-list routes operational during migration.

@@ -1,12 +1,11 @@
 """Screen WTA tour and official Grand Slam lists and retain evidence through the ranking cutoff."""
 
-import json
 import re
 from collections import Counter, defaultdict
 from datetime import date, timedelta
 
 from points_archive import player_age, tournament_monday
-from runtime_paths import PROJECT_ROOT
+from utils import load_tournament_lists
 
 MANDATORY = {"WTA 1000", "Grand Slam"}
 WTA_500_TARGETS = {2026: 6, 2027: 4}
@@ -17,10 +16,9 @@ def _usable_cutoff(entry):
     return entry["level"] != "Grand Slam" or entry.get("cutoff_source") == "main_draw"
 
 
-def _manual_slam_lists(today, ranking_weeks, updates):
-    """Use the site's PDF transcriptions even when the shared entry feed is unavailable."""
-    data = json.loads((PROJECT_ROOT / "web/manual-tournaments.json").read_text(encoding="utf-8"))
-    entries = data["entryLists"]
+def _manual_slam_lists(today, ranking_weeks, updates, models):
+    """Use the latest verified qualifying field with the official main-draw cutoff."""
+    entries = load_tournament_lists()["entryLists"]
     for url, entry in entries.items():
         if entry.get("level") != "Grand Slam" or not entry.get("main"):
             continue
@@ -38,8 +36,20 @@ def _manual_slam_lists(today, ranking_weeks, updates):
             continue
         original = updates.get(key, {})
         cutoff = original["cutoff"] if original.get("deadline") == deadline else max(direct)
-        qualifying = entries.get(url + "#qual", {}).get("qualifying", [])
-        roster = {row[4] for row in entry["main"] + qualifying}
+        qualifying = entries.get(url + "#qual", {})
+        roster = {row[4] for row in entry["main"]}
+        live = next((
+            model for model in models
+            if f"{model.get('wta_id')}:{model.get('year')}" == key
+            and model.get("sources", {}).get("qualifying") == qualifying.get("source")
+            and model.get("qualifyingAsOf", "") >= qualifying.get("asOf", "")
+            and (model.get("verified", {}).get("qualifying") or model.get("retained"))
+            and len(model.get("qualifying", ())) == 128
+        ), None)
+        if live:
+            roster.update(row["id"] for row in live["qualifying"])
+        else:
+            roster.update(row[4] for row in qualifying.get("qualifying", []))
         updates[key] = {"name": entry["name"], "level": entry["level"], "start": start, "end": entry["endDate"],
                         "deadline": deadline, "cutoff": cutoff, "cutoff_source": "main_draw",
                         "source": entry["source"], "roster": sorted(roster)}
@@ -48,7 +58,7 @@ def _manual_slam_lists(today, ranking_weeks, updates):
 def new_commitment_lists(models, ranking_weeks, today, calendar, previous):
     """Keep the original cutoff evidence while accepting subsequent roster withdrawals."""
     updates = {key: entry for key, entry in previous.items() if _usable_cutoff(entry)}
-    _manual_slam_lists(today, ranking_weeks, updates)
+    _manual_slam_lists(today, ranking_weeks, updates, models)
     for model in models:
         level = model.get("level")
         if level not in {"WTA 1000", "WTA 500"} or not model.get("verified", {}).get("main"):

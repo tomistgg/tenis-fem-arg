@@ -79,3 +79,17 @@ def test_slam_cutoff_uses_the_manual_pdfs_without_a_shared_entry_list():
              "dates": {"main": deadline}, "main": [{"id": str(i)} for i in range(1, 120)]}
     assert new_commitment_lists([stale], rankings, today, calendar, old) == lists
     assert new_commitment_lists([], rankings, date(2027, 1, 18), {}, lists) == lists
+
+    updated = {
+        **stale, "sources": {"qualifying": (
+            "https://www.tennis.com.au/content/dam/tennisaustralia/documents/elite-player/"
+            "ao27/entry-lists/Womens-Qualifying.pdf"
+        )},
+        "verified": {"qualifying": True}, "qualifyingAsOf": "2026-12-30",
+        "qualifying": [{"id": str(i)} for i in range(1, 129)],
+    }
+    roster = new_commitment_lists([updated], rankings, date(2026, 12, 30), calendar, old)[key]["roster"]
+    assert "1" in roster and "329081" not in roster
+    assert "313169" in roster and len(roster) == 239
+    updated["qualifying"].pop()
+    assert new_commitment_lists([updated], rankings, date(2026, 12, 30), calendar, old) == lists
