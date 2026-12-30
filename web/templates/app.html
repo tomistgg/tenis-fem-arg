@@ -266,7 +266,13 @@
                                 <button type="button" class="filter-group-title" aria-expanded="false" aria-controls="filter-round" onclick="toggleFilterGroup(this)">
                                     Round <span class="collapse-icon" aria-hidden="true"></span>
                                 </button>
-                                <div class="filter-options" id="filter-round"></div>
+                                <details class="history-filter-dropdown">
+                                    <summary data-placeholder="All Rounds">All Rounds</summary>
+                                    <div class="history-filter-menu">
+                                        <input type="search" class="filter-search" aria-label="Search rounds" placeholder="Search" aria-controls="filter-round" hidden>
+                                        <div class="filter-options scrollable" id="filter-round"></div>
+                                    </div>
+                                </details>
                             </div>
 
                             <div class="filter-group history-filter-result collapsed">
@@ -280,21 +286,33 @@
                                 <button type="button" class="filter-group-title" aria-expanded="false" aria-controls="filter-year" onclick="toggleFilterGroup(this)">
                                     Year <span class="collapse-icon" aria-hidden="true"></span>
                                 </button>
-                                <div class="filter-options" id="filter-year"></div>
+                                <details class="history-filter-dropdown">
+                                    <summary data-placeholder="All Years">All Years</summary>
+                                    <div class="history-filter-menu">
+                                        <input type="search" class="filter-search" aria-label="Search years" placeholder="Search" aria-controls="filter-year" hidden>
+                                        <div class="filter-options scrollable" id="filter-year"></div>
+                                    </div>
+                                </details>
                             </div>
 
                             <div class="filter-group history-filter-category collapsed">
                                 <button type="button" class="filter-group-title" aria-expanded="false" aria-controls="filter-category" onclick="toggleFilterGroup(this)">
                                     Category <span class="collapse-icon" aria-hidden="true"></span>
                                 </button>
-                                <div class="filter-options scrollable" id="filter-category"></div>
+                                <details class="history-filter-dropdown">
+                                    <summary data-placeholder="All Categories">All Categories</summary>
+                                    <div class="history-filter-menu">
+                                        <input type="search" class="filter-search" aria-label="Search categories" placeholder="Search" aria-controls="filter-category" hidden>
+                                        <div class="filter-options scrollable" id="filter-category"></div>
+                                    </div>
+                                </details>
                             </div>
 
                             <div class="filter-group history-filter-tournament collapsed">
                                 <button type="button" class="filter-group-title" aria-expanded="false" aria-controls="filter-tournament-container" onclick="toggleFilterGroup(this)">
                                     Tournament <span class="collapse-icon" aria-hidden="true"></span>
                                 </button>
-                                <div class="opponent-select-container" id="filter-tournament-container" style="padding: 8px; overflow: visible;">
+                                <div class="opponent-select-container" id="filter-tournament-container">
                                     <select id="filter-tournament-select" style="width: 100%;">
                                         <option value="">All Tournaments</option>
                                     </select>
@@ -305,7 +323,7 @@
                                 <button type="button" class="filter-group-title" aria-expanded="false" aria-controls="filter-opponent-container" onclick="toggleFilterGroup(this)">
                                     Opponent <span class="collapse-icon" aria-hidden="true"></span>
                                 </button>
-                                <div class="opponent-select-container" id="filter-opponent-container" style="padding: 8px; overflow: visible;">
+                                <div class="opponent-select-container" id="filter-opponent-container">
                                     <select id="filter-opponent-select" style="width: 100%;">
                                         <option value="">All Opponents</option>
                                     </select>
@@ -316,7 +334,13 @@
                                 <button type="button" class="filter-group-title" aria-expanded="false" aria-controls="filter-opponent-country" onclick="toggleFilterGroup(this)">
                                     Opponent Country <span class="collapse-icon" aria-hidden="true"></span>
                                 </button>
-                                <div class="filter-options scrollable" id="filter-opponent-country"></div>
+                                <details class="history-filter-dropdown">
+                                    <summary data-placeholder="All Countries">All Countries</summary>
+                                    <div class="history-filter-menu">
+                                        <input type="search" class="filter-search" aria-label="Search countries" placeholder="Search" aria-controls="filter-opponent-country" hidden>
+                                        <div class="filter-options scrollable" id="filter-opponent-country"></div>
+                                    </div>
+                                </details>
                             </div>
 
                             <div class="filter-group history-filter-player-entry collapsed">
