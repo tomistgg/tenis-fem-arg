@@ -1458,6 +1458,7 @@
             }
 
             let _historyFilterReturnFocus = null;
+            let historyFiltersMobile = null;
 
             function getHistoryActiveFilterCount(filterState) {
                 const state = filterState || getHistoryFilterSelectionState();
@@ -1488,6 +1489,16 @@
                 const button = document.getElementById('history-mobile-filter-btn');
                 if (!panel || !button) return;
                 const mobile = window.innerWidth <= 768;
+                if (mobile !== historyFiltersMobile) {
+                    historyFiltersMobile = mobile;
+                    panel.querySelectorAll('.history-filter-dropdown').forEach(dropdown => {
+                        dropdown.open = false;
+                    });
+                    panel.querySelectorAll('.filter-group').forEach(group => {
+                        group.classList.remove('collapsed');
+                        syncFilterGroupState(group);
+                    });
+                }
                 const available = mobile;
                 if (!available) document.body.classList.remove('history-filters-open');
                 const isOpen = available && document.body.classList.contains('history-filters-open');
@@ -1517,6 +1528,9 @@
             function closeHistoryFilters(restoreFocus = true) {
                 const wasOpen = document.body.classList.contains('history-filters-open');
                 document.body.classList.remove('history-filters-open');
+                if (wasOpen) historyFilterPanel.querySelectorAll('.history-filter-dropdown[open]').forEach(dropdown => {
+                    dropdown.open = false;
+                });
                 syncHistoryFilterSheetMode();
                 if (restoreFocus && wasOpen && _historyFilterReturnFocus && document.contains(_historyFilterReturnFocus)) {
                     _historyFilterReturnFocus.focus({ preventScroll: true });
@@ -1525,7 +1539,7 @@
             }
 
             document.addEventListener('keydown', function(event) {
-                if (event.key === 'Escape' && document.body.classList.contains('history-filters-open')) {
+                if (!event.defaultPrevented && event.key === 'Escape' && document.body.classList.contains('history-filters-open')) {
                     closeHistoryFilters();
                 }
             });
@@ -3266,13 +3280,20 @@
                 if (!group) return;
                 const title = group.querySelector('.filter-group-title');
                 if (title) {
-                    title.setAttribute('aria-expanded', group.classList.contains('collapsed') ? 'false' : 'true');
+                    const dropdown = group.querySelector('.history-filter-dropdown');
+                    const expanded = dropdown ? dropdown.open : !group.classList.contains('collapsed');
+                    title.setAttribute('aria-expanded', String(expanded));
                 }
             }
 
             function toggleFilterGroup(element) {
                 const group = element.closest('.filter-group');
                 if (!group) return;
+                const dropdown = group.querySelector('.history-filter-dropdown');
+                if (dropdown) {
+                    dropdown.querySelector('summary').click();
+                    return;
+                }
                 group.classList.toggle('collapsed');
                 syncFilterGroupState(group);
             }
@@ -3626,15 +3647,61 @@
                 if (!container) return;
                 const selectedList = normalizeHistoryFilterValues(selectedValues);
                 const selectedSet = new Set(selectedList);
+                const options = mergeUniqueHistoryFilterValues(values, selectedList);
+                const search = container.parentElement.querySelector('.filter-search');
+                const scrollTop = container.scrollTop;
+                const focusedValue = container.contains(document.activeElement) ? document.activeElement.dataset.value : null;
                 let html = '';
-                mergeUniqueHistoryFilterValues(values, selectedList).forEach(value => {
-                    if (value) {
-                        const selectedClass = selectedSet.has(value) ? ' selected' : '';
-                        const pressed = selectedSet.has(value) ? 'true' : 'false';
-                        html += `<button type="button" class="filter-option${selectedClass}" data-value="${escapeHtml(value)}" aria-pressed="${pressed}">${escapeHtml(value)}</button>`;
-                    }
-                });
-                container.innerHTML = html || '<div style="padding: 5px; color: #94a3b8; font-size: 11px;">No options</div>';
+                for (const value of options) {
+                    const selectedClass = selectedSet.has(value) ? ' selected' : '';
+                    const pressed = selectedSet.has(value) ? 'true' : 'false';
+                    const label = filterId === 'filter-result'
+                        ? value.replace('Wins by ', 'W by ').replace('Losses by ', 'L by ')
+                        : value;
+                    html += `<button type="button" class="filter-option${selectedClass}" data-value="${escapeHtml(value)}" aria-pressed="${pressed}">${escapeHtml(label)}</button>`;
+                }
+                container.innerHTML = html || '<span class="filter-empty">No options</span>';
+                if (focusedValue) {
+                    const button = Array.from(container.children).find(child => child.dataset.value === focusedValue);
+                    button?.focus({ preventScroll: true });
+                }
+                if (!search) return;
+                const summary = container.closest('.history-filter-dropdown').querySelector('summary');
+                summary.textContent = selectedList.length > 1
+                    ? `${selectedList.length} selected`
+                    : selectedList[0] || summary.dataset.placeholder;
+                summary.title = selectedList.join(', ');
+                summary.classList.toggle('has-selection', selectedList.length > 0);
+                search.hidden = options.length <= 12;
+                if (search.hidden) {
+                    search.value = '';
+                } else {
+                    container.insertAdjacentHTML('beforeend', '<span class="filter-empty" hidden>No results found</span>');
+                    filterHistoryOptions(search);
+                }
+                container.scrollTop = scrollTop;
+            }
+
+            function filterHistoryOptions(search) {
+                const container = document.getElementById(search.getAttribute('aria-controls'));
+                const query = normalizeSearchText(search.value).trim();
+                let found = false;
+                for (const option of container.querySelectorAll('.filter-option')) {
+                    const value = option.dataset.value;
+                    const label = window.WTARG_I18N?.translate(value) || value;
+                    option.hidden = !normalizeSearchText(label).includes(query) && !normalizeSearchText(value).includes(query);
+                    if (!option.hidden) found = true;
+                }
+                container.querySelector('.filter-empty').hidden = found;
+                container.scrollTop = 0;
+            }
+
+            function resetHistoryOptionSearches() {
+                for (const search of historyFilterPanel.querySelectorAll('.filter-search')) {
+                    if (!search.value) continue;
+                    search.value = '';
+                    filterHistoryOptions(search);
+                }
             }
 
             function populateTournamentSelect(tournaments, selectedTournament = '') {
@@ -3729,6 +3796,11 @@
                             sib.setAttribute('aria-pressed', 'false');
                         }
                     });
+                    const dropdown = element.closest('.history-filter-dropdown');
+                    if (dropdown) {
+                        dropdown.open = false;
+                        dropdown.querySelector('summary').focus({ preventScroll: true });
+                    }
                 }
 
                 // Toggle this option
@@ -3741,6 +3813,49 @@
 
             const historyFilterPanel = document.getElementById('history-filter-panel');
             if (historyFilterPanel) {
+                historyFilterPanel.addEventListener('toggle', event => {
+                    const dropdown = event.target;
+                    if (!dropdown.matches('.history-filter-dropdown')) return;
+                    syncFilterGroupState(dropdown.closest('.filter-group'));
+                    if (!dropdown.open) {
+                        const search = dropdown.querySelector('.filter-search');
+                        if (search.value) {
+                            search.value = '';
+                            filterHistoryOptions(search);
+                        }
+                        return;
+                    }
+                    const list = dropdown.querySelector('.filter-options');
+                    const selected = list.querySelector('.filter-option.selected');
+                    if (selected) list.scrollTop += selected.getBoundingClientRect().top - list.getBoundingClientRect().top;
+                    if (historyFiltersMobile) {
+                        const menu = dropdown.querySelector('.history-filter-menu');
+                        const trigger = dropdown.querySelector('summary').getBoundingClientRect();
+                        const top = historyFilterPanel.querySelector('.history-filter-sheet-header').getBoundingClientRect().bottom;
+                        const bottom = historyFilterPanel.getBoundingClientRect().bottom;
+                        const needed = menu.offsetHeight + 4;
+                        const opensUp = bottom - trigger.bottom < needed && trigger.top - top >= needed;
+                        dropdown.classList.toggle('opens-up', opensUp);
+                        const overflow = menu.getBoundingClientRect().bottom - bottom;
+                        if (overflow > 0) historyFilterPanel.scrollTop += overflow;
+                    }
+                }, true);
+                document.addEventListener('click', event => {
+                    const open = historyFilterPanel.querySelector('.history-filter-dropdown[open]');
+                    if (open && !event.composedPath().includes(open.closest('.filter-group'))) open.open = false;
+                });
+                historyFilterPanel.addEventListener('keydown', event => {
+                    if (event.key !== 'Escape') return;
+                    const open = historyFilterPanel.querySelector('.history-filter-dropdown[open]');
+                    if (open) {
+                        event.preventDefault();
+                        open.open = false;
+                        open.querySelector('summary').focus();
+                    }
+                });
+                historyFilterPanel.addEventListener('input', event => {
+                    if (event.target.matches('.filter-search')) filterHistoryOptions(event.target);
+                });
                 historyFilterPanel.addEventListener('click', function(event) {
                     const element = event.target.closest ? event.target.closest('.filter-option') : null;
                     if (!element || !historyFilterPanel.contains(element)) return;
@@ -3808,14 +3923,13 @@
             }
 
             function clearHistoryFilters() {
+                resetHistoryOptionSearches();
                 // Remove selected class from all filter options
                 document.querySelectorAll('.filter-option.selected').forEach(option => {
                     option.classList.remove('selected');
                     option.setAttribute('aria-pressed', 'false');
                 });
-                $('#filter-tournament-select').val('').trigger('change');
-                // Reset opponent select dropdown
-                $('#filter-opponent-select').val('').trigger('change');
+                $('#filter-tournament-select, #filter-opponent-select').val('').trigger('change.select2');
                 // Reset rank filters
                 const asRankInput = document.getElementById('filter-as-rank');
                 const vsRankInput = document.getElementById('filter-vs-rank');
@@ -3992,9 +4106,16 @@
                 const requestSeq = ++_historyFilterRequestSeq;
                 const selectedPlayer = getNormalizedPlayerSelection('playerHistorySelect');
                 const tbody = document.getElementById('history-body');
+                if (!quiet) resetHistoryOptionSearches();
 
                 if (!selectedPlayer) {
                     currentPlayerData = [];
+                    historyFilterPanel.querySelectorAll('.filter-search').forEach(search => { search.hidden = true; });
+                    historyFilterPanel.querySelectorAll('.history-filter-dropdown summary').forEach(summary => {
+                        summary.textContent = summary.dataset.placeholder;
+                        summary.title = '';
+                        summary.classList.remove('has-selection');
+                    });
                     ['filter-surface', 'filter-round', 'filter-result', 'filter-year', 'filter-category', 'filter-opponent-country', 'filter-player-entry', 'filter-seed']
                         .forEach(id => {
                             const el = document.getElementById(id);
