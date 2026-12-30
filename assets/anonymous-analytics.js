@@ -9,7 +9,7 @@
     ]);
     var ANALYTICS_FILTER_PARAMS = {
         home: [],
-        player: [],
+        player: ['player', 'id', 'view'],
         planner: ['player', 'starting', 'ending', 'compare', 'schedule', 'target', 'results'],
         upcoming: ['q'],
         entrylists: ['t', 'prio', 'view', 'wtn'],
@@ -50,12 +50,37 @@
         return option ? analyticsSlug(option.text || option.value) : '';
     }
 
+    function profileAnalyticsParams(params) {
+        var result = new URLSearchParams();
+        var key = params.get('id') || '';
+        var view = params.get('view');
+        if (key === 'all') {
+            result.set('player', 'all-argentine-players');
+            result.set('id', 'all');
+            if (view === 'firsts') result.set('view', view);
+            return result;
+        }
+
+        // Only use a public directory name. A shared URL can contain arbitrary text.
+        var player = typeof playerDirectory !== 'undefined'
+            ? playerDirectory.resolve(params.get('name') || '', {key: key}) : null;
+        if (player) {
+            var name = player.presentation_name || player.display_name || player.wta_name || player.itf_name;
+            result.set('player', analyticsSlug(name));
+            key = player.wta_id ? 'wta:' + player.wta_id : player.player_key;
+        }
+        if (/^(wta|itf|bjkc):[0-9]{1,15}$/.test(key)) result.set('id', key);
+        if (result.has('id') && view === 'points') result.set('view', view);
+        return result;
+    }
+
     function canonicalFilterContentId(url, pageType) {
         var allowedKeys = ANALYTICS_FILTER_PARAMS[pageType] || [];
+        var params = pageType === 'player' ? profileAnalyticsParams(url.searchParams) : url.searchParams;
         var parts = [];
         allowedKeys.forEach(function (key) {
-            var value = (url.searchParams.get(key) || '').trim().toLowerCase();
-            if (key === 'wtn' && url.searchParams.has(key)) value = '1';
+            var value = (params.get(key) || '').trim().toLowerCase();
+            if (key === 'wtn' && params.has(key)) value = '1';
             if (!value || value.length > MAX_FILTER_VALUE_LENGTH || !SAFE_FILTER_VALUE_RE.test(value)) return;
             parts.push(key + '=' + value);
         });

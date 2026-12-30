@@ -65,7 +65,7 @@ const ALLOWED_ANALYTICS_PAGES_ = new Set([
 
 const ANALYTICS_FILTER_PARAMS_ = {
   home: [],
-  player: [],
+  player: ['player', 'id', 'view'],
   information: [],
   planner: ['player', 'starting', 'ending', 'compare', 'schedule', 'target', 'results'],
   upcoming: ['q'],
