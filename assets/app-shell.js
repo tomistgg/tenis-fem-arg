@@ -3,33 +3,29 @@
 (function () {
     'use strict';
 
-    var PRIMARY_TABS = ['entrylists', 'roadtogs', 'calendar', 'upcoming'];
-    var SECONDARY_TABS = ['history', 'draws', 'rankings', 'tstrength', 'fedbcup', 'information'];
+    var PRIMARY_TABS = ['entrylists', 'player', 'calendar', 'upcoming'];
+    var SECONDARY_TABS = ['draws', 'rankings', 'tstrength', 'fedbcup'];
     var TAB_LABELS = {
         home: 'Home',
         planner: 'Tour Planner',
         entrylists: 'Entry Lists',
-        roadtogs: 'Points Breakdown',
+        player: 'Player Profile',
         calendar: 'Calendar',
         upcoming: 'Schedule',
-        history: 'Match History',
         draws: 'Draws',
         rankings: 'WTA Rankings',
         tstrength: 'Tournament Strength',
         fedbcup: 'Fed / BJK Cup',
-        information: 'Firsts & Points',
     };
     var TAB_ICONS = {
         entrylists: 'assets/files.png',
-        roadtogs: 'assets/data.png',
+        player: 'assets/player.png',
         calendar: 'assets/calendar.png',
         upcoming: 'assets/trophy.png',
-        history: 'assets/tennis-player.png',
         draws: 'assets/tournament.png',
         rankings: 'assets/list.png',
         tstrength: 'assets/score-board.png',
         fedbcup: 'assets/argentina.png',
-        information: 'assets/podium.png',
     };
 
     function tabButton(tab) {
@@ -40,11 +36,7 @@
         if (!button || button.querySelector('.nav-icon')) return;
         var label = document.createElement('span');
         label.className = 'nav-label';
-        if (tab === 'roadtogs') {
-            label.innerHTML = '<span class="desktop-only">Points Breakdown</span><span class="mobile-only">Points</span>';
-        } else {
-            label.textContent = TAB_LABELS[tab] || button.textContent.trim();
-        }
+        label.textContent = TAB_LABELS[tab] || button.textContent.trim();
         while (button.firstChild) button.removeChild(button.firstChild);
 
         var icon = document.createElement('img');
@@ -147,17 +139,8 @@
 
     }
 
-    function repositionPointsHeading() {
-        var view = document.getElementById('view-roadtogs');
-        var controls = view && view.querySelector('.roadtogs-controls');
-        var header = view && view.querySelector(':scope > .header-row');
-        var points = controls && document.getElementById('roadtogs-points-total');
-        if (!controls || !header || !points) return;
-        header.classList.add('roadtogs-title-row');
-        controls.insertBefore(header, points);
-    }
-
     function currentTab() {
+        if (document.getElementById('view-player')?.style.display === 'flex') return 'player';
         var planner = document.getElementById('view-planner');
         if (planner && planner.style.display !== 'none') return 'planner';
         var active = document.querySelector('.menu-item.active');
@@ -227,7 +210,6 @@
         buildNavigation();
         buildMobileHeader();
         reorderHome();
-        repositionPointsHeading();
         wrapTabSwitch();
         updateShell(currentTab());
 
@@ -242,7 +224,7 @@
             var link = event.target.closest('a[data-tab]');
             if (!link || (link.target && link.target !== '_self') || link.hasAttribute('download')) return;
             event.preventDefault();
-            if (link.dataset.tab === 'rankings' && location.search) {
+            if (['rankings', 'player'].includes(link.dataset.tab) && location.search) {
                 var url = new URL(location.href);
                 url.search = '';
                 history.replaceState(history.state, '', url);

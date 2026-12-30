@@ -4,7 +4,14 @@ from contextlib import closing
 from datetime import date
 from unittest.mock import Mock
 
-from points_archive import annotate_points_rules, annotate_published_points, archive_players, preview_payload
+from cloudflare.points_matches import itf_match_dates, itf_singles, wta_singles
+from points_archive import (
+    annotate_points_rules,
+    annotate_profile_events,
+    annotate_published_points,
+    archive_players,
+    preview_payload,
+)
 
 
 def test_singles_export_links_provider_ids_and_recovers_slam_qualifying_rounds():
@@ -88,6 +95,93 @@ def test_supplement_restores_missing_qualifying_match_and_corrects_round_without
             (row[3], payload["players"][row[4]]["wtaIds"][0], payload["players"][row[5]]["wtaIds"][0])
             for row in payload["matches"] if row[1] == "Q"
         ) == [("QR1", "1", "2"), ("QR2", "4", "1")]
+
+
+def test_profile_details_preserve_winner_order_and_keep_scoring_dates_separate():
+    identities = [{"player_key": "wta:301000", "display_name": "Winner", "country": "CAN",
+                   "wta_id": "301000", "itf_id": "800301000"}]
+    row = singles_row("itf", "MDS", "Final", ["800301001", "Loser", "ITA", "DA", "1"],
+                      ["800301000", "Winner", "CAN", "Q", ""])
+    row.update(played_on=None, winner_side=2, match_id="0:1", surface="Hard")
+    db = Mock()
+    db.execute.return_value = [row]
+    result = preview_payload(db, identities, match_details={
+        "itf:edition": {"0:1": {"date": "2026-06-20", "score": "7-6(3) 6-4"}},
+    })
+    annotate_profile_events(result, {"2026-06-15": {"301000": (180, 400)}},
+                            {"itf:edition": {"country": "FRA", "indoor": True}})
+    match, = result["matches"]
+    assert len(match) == 7
+    assert match[2] == "2026-06-21"
+    assert result["matchDetails"] == [["2026-06-20", "7-6(3) 6-4", "Q", "", "", "1"]]
+    event, = result["events"]
+    assert event["country"] == "FRA"
+    assert event["surface"] == "Ind. Hard"
+    assert event["ranks"] == {match[4]: 180}
+
+
+def test_itf_daily_results_only_date_confirmed_singles_and_preserve_the_scoring_ledger():
+    winner, loser = (["800301000", "Winner", "CAN"], ["800301001", "Loser", "ITA"])
+    row = singles_row("itf", "QS", "1st Round", winner, loser)
+    row.update(start_date="2026-12-28", end_date="2027-01-03", played_on=None, match_id="0:101", score="6-3 7-6(5)")
+    teams = [
+        {"players": [{"playerId": int(loser[0])}, None], "scores": [{"score": 3}, {"score": 6, "losingScore": 5}]},
+        {"players": [{"playerId": int(winner[0])}, None], "scores": [{"score": 6}, {"score": 7}], "isWinner": True},
+    ]
+    result = {"matchId": 101, "matchDescription": "WSQ", "playStatusCode": "PC", "teams": teams}
+    days = [{"playDate": "2026-12-29T00:00:00", "orderOfPlayDayId": 0},
+            {"playDate": "2026-12-30T00:00:00", "orderOfPlayDayId": 1},
+            {"playDate": "2026-12-31T00:00:00", "orderOfPlayDayId": 2}]
+    schedule = {1: [{**result, "playStatusCode": "NP"}], 2: [result]}
+
+    def read(endpoint, params):
+        if endpoint == "GetOrderOfPlayDays":
+            assert params == {"tournamentKey": "edition"}
+            return days
+        assert endpoint == "GetOrderOfPlay"
+        return [{"matches": schedule[params["orderOfPlayDayId"]]}]
+
+    dates = itf_match_dates([row], read)
+    assert dates == {"0:101": "2026-12-31"}
+    db = Mock()
+    db.execute.return_value = [row]
+    before = preview_payload(db, [])
+    row["played_on"] = dates["0:101"]
+    archive = preview_payload(db, [])
+    assert archive["matches"] == before["matches"]
+    assert archive["matchDetails"][0][:2] == ["2026-12-31", "6-3 7-6(5)"]
+    for changed in (
+        {"matchDescription": "WD"}, {"matchId": 102}, {"resultStatusCode": "WO"},
+        {"teams": [{**teams[0], "isWinner": True}, teams[1]]},
+        {"teams": [{**teams[0], "players": [{"playerId": 800301002}]}, teams[1]]},
+        {"teams": [{**teams[0], "scores": [{"score": 2}, {"score": 6, "losingScore": 5}]}, teams[1]]},
+    ):
+        schedule[2] = [{**result, **changed}]
+        assert not itf_match_dates([row], read)
+    schedule[1] = schedule[2] = [result]
+    assert not itf_match_dates([row], read)
+
+
+def test_archive_collector_keeps_official_scores_for_new_singles_matches():
+    event = {"startDate": "2026-06-15", "endDate": "2026-06-21", "year": 2026, "level": "WTA 250",
+             "tournamentGroup": {"id": 123, "name": "Test Open"}}
+    wta, = wta_singles(event, {"matches": [{
+        "DrawMatchType": "S", "DrawLevelType": "M", "MatchID": "1", "MatchState": "F",
+        "PlayerIDA": 301000, "PlayerIDB": 301001, "RoundID": "F", "Winner": "3", "ScoreString": "6-4,6-2",
+    }]})
+    assert wta[14] == "6-4,6-2"
+
+    teams = [
+        {"players": [{"playerId": 800301000}], "scores": [{"score": 6, "losingScore": 4}, {"score": 1}]},
+        {"players": [{"playerId": 800301001}], "scores": [{"score": 7}, {"score": 2}], "isWinner": True},
+    ]
+    sheet = {"koGroups": [{"rounds": [{"roundDesc": "Final", "matches": [
+        {"matchId": 1, "teams": teams, "playStatusCode": "PC", "resultStatusCode": "RET"},
+    ]}]}]}
+    details = {"tournamentId": 123, "filters": [{"valueCode": "S", "subFilter": [{"valueCode": "M"}]}]}
+    itf, = itf_singles({**event, "key": "itf:edition", "name": "W35 Test", "category": "W35"},
+                       details, lambda *_: sheet)
+    assert itf[14] == "7-6(4) 2-1 ret."
 
 
 def test_supplement_restores_a_missing_itf_edition_without_duplicating_archived_matches():

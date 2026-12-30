@@ -1194,7 +1194,8 @@ test("the ITF profile pilot reads singles in its Madrid slots and keeps failed a
         .bind("wtarg:itf_profile", "800000004").first("payload_json");
     assert.deepEqual(JSON.parse(comparison), { comparison: { birthYear: true, playHand: true, backHandStyle: true } });
     assert.deepEqual((await read("itf-profiles", env)).profiles,
-        { "800000002": { year: 2005, name: "Player Two" }, "800000004": { year: 2001, name: "Saved Four" } });
+        { "800000002": { year: 2005, name: "Player Two", playHand: "R", backHandStyle: "2H" },
+            "800000004": { year: 2001, name: "Saved Four", playHand: "L", backHandStyle: "2H" } });
     const url = "https://relay.example/wtarg/internal/v1/itf-player-details";
     assert.equal((await worker.fetch(new Request(url), env)).status, 401);
     const headers = { Authorization: `Bearer ${env.WTARG_COLLECTOR_TOKEN}` };

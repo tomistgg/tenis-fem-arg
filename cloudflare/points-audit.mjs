@@ -14,7 +14,8 @@ const context = vm.createContext({
     wtaDrawSizes: data.wtaDrawSizes,
 });
 vm.runInContext(readFileSync(new URL('../web/js/tabs/roadtogs.js', import.meta.url), 'utf8'), context);
-context._rtgsPrepareArchive(archive);
+// Compare the rule-based calculation with the WTA totals before validating the reviewed awards.
+context._rtgsPrepareArchive(archive, {applyRankingNotes: false});
 
 const byWtaId = new Map();
 for (const player of archive.players) {

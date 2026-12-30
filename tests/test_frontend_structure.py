@@ -166,13 +166,13 @@ def test_entry_rank_uses_acceptance_list_rank_even_with_profile_wtn():
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="Node.js unavailable")
 def test_draw_advances_the_correct_player_when_two_players_share_a_surname():
-    source = (PROJECT_ROOT / "web/js/tabs/draws.js").read_text(encoding="utf-8")
+    source = _draw_scripts()
     script = r"""
         const assert = require('node:assert/strict');
         const vm = require('node:vm');
         const source = require('node:fs').readFileSync(0, 'utf8');
         const context = vm.createContext({document: {getElementById: () => null}, setInterval() {},
-            countryFlag: String, findDisplayNameForIdentity: () => '', escapeHtml: String,
+            countryFlag: String, findDisplayNameForIdentity: () => '', escapeHtml: String, URLSearchParams,
             entryWtnToNumber: () => null, _drawWtnVisible: false});
         vm.runInContext(source, context);
         const [beforeSecondRound, afterSecondRound, issueCount] = vm.runInContext(`
@@ -196,7 +196,7 @@ def test_draw_advances_the_correct_player_when_two_players_share_a_surname():
         assert.equal(issueCount, 0);
         const row = /class="draw-player( winner)?"><span class="country">([A-Z]+)<\/span>(.*?)<\/div>/g;
         const players = html => [...html.matchAll(row)].map(([, winner, country, html]) => [
-            Boolean(winner), country, html.match(/<span class="name">([^<]+)<\/span>/)[1],
+            Boolean(winner), country, html.match(/<span class="name"><a [^>]+>([^<]+)<\/a><\/span>/)[1],
         ]);
         const rounds = html => html.split('<div class="draw-round" ').slice(1).map(players);
         const [first, second] = rounds(beforeSecondRound);
@@ -217,16 +217,102 @@ def test_draw_advances_the_correct_player_when_two_players_share_a_surname():
     assert result.returncode == 0, result.stderr
 
 
+def _draw_scripts():
+    scripts = PROJECT_ROOT / "web/js"
+    return "\n".join((
+        "const playerMapping = [], location = {protocol: 'https:'};",
+        "const normalizeSearchText = value => String(value).toLowerCase();",
+        (scripts / "player-links.js").read_text(encoding="utf-8"),
+        (scripts / "tabs/draws.js").read_text(encoding="utf-8"),
+    ))
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="Node.js unavailable")
+def test_player_profile_resolves_ids_and_merges_overlapping_singles_results():
+    scripts = PROJECT_ROOT / "web/js"
+    source = (scripts / "player-links.js").read_text(encoding="utf-8")
+    source += (scripts / "tabs/player.js").read_text(encoding="utf-8")
+    script = r"""
+        const assert = require('node:assert/strict');
+        const playerMapping = [
+            {player_key: 'wta:1', wta_id: '1', itf_id: '800000001', display_name: 'Eva Ruiz',
+                country: 'ARG', aliases: ['Eva R.']},
+            {player_key: 'wta:2', wta_id: '2', display_name: 'Eva Ruiz', country: 'ESP'},
+            {player_key: 'itf:800000003', itf_id: '800000003', display_name: 'Anna Lee', country: 'PAR'},
+            {player_key: 'wta:3', wta_id: '3', display_name: 'Anna Lee', country: 'PRY'},
+        ];
+        const document = {querySelectorAll: () => [], getElementById: () => null};
+        const location = {protocol: 'https:'};
+        const normalizeSearchText = value => String(value).toLowerCase();
+        const historyPlayerSource = () => 'itf';
+        const getRowMatchType = row => row.MATCH_TYPE;
+        const displayRound = round => round;
+        const isDoublesHistoryRow = row => row._winnerName.includes('/');
+        const archive = {key: 'wta:1', name: 'Eva Ruiz', wtaIds: ['1'], itfIds: ['800000001'],
+            matches: [[0, 'M', '2026-07-01', 'R64', 1, 0, false],
+                [1, 'M', '2026-07-10', 'QF', 0, 1, false, ['', '6-1 6-4', 'WC', '', '', '3']]]};
+        const opponent = {key: 'wta:3', name: 'Anna Lee', country: 'PRY', wtaIds: ['3'], itfIds: ['800000003'],
+            matches: [archive.matches[0]]};
+        const _rtgsArchivePlayers = new Map([[archive.key, archive], [opponent.key, opponent]]);
+        const roadToGSArchiveSelection = key => key === 'itf:800000003' ? 'wta:3' : '';
+        const _rtgsArchive = {players: [archive, opponent],
+            events: [{type: 'GS', id: '904', name: 'Wimbledon'},
+                {type: 'ITF', id: '777', name: 'Test', start: '2026-07-06', end: '2026-07-10',
+                    country: 'PER', surface: 'Clay', ranks: {0: 337, 1: 1455}}]};
+        eval(require('node:fs').readFileSync(0, 'utf8') + '\n' + String.raw`
+            assert.equal(playerHref('Eva R.', {source: 'itf', id: '800000001'}), 'player/?id=wta%3A1');
+            assert.equal(playerHref('Eva Ruiz', {country: 'ESP'}), 'player/?id=wta%3A2');
+            assert.equal(playerHref('Qualifier'), '');
+            assert.equal(playerDirectory.resolve('Eva Ruiz'), null);
+            const player = profileIdentity(new URLSearchParams('id=wta:1'));
+            const oldTeamLink = profileIdentity(new URLSearchParams('id=itf:1&name=Eva+Ruiz&country=ARG'));
+            assert.equal(oldTeamLink.key, player.key);
+            assert.equal(oldTeamLink.itfId, '800000001');
+            assert.equal(oldTeamLink.archive, player.archive);
+            const mismatched = profileIdentity(new URLSearchParams('id=itf:1&name=Eva+R.&country=ESP'));
+            assert.equal(mismatched.key, 'itf:1');
+            const result = {MATCH_TYPE: 'GS', TOURNAMENT_ID: '1100204629', TOURNAMENT: 'Wimbledon',
+                DATE: '2026-06-30', ROUND: 'R64', _winnerName: 'Anna Lee', _loserName: 'Eva R.',
+                _winnerId: '800000003', _winnerCountry: 'PAR', _loserId: '800000001', SCORE: '6-4 6-1'};
+            const rows = profileMatches(player, [result, {...result, _winnerName: 'Anna Lee / Mei'},
+                {...result, _loserName: 'Eva Ruiz', _loserId: '', _loserCountry: 'ESP'}]);
+            assert.equal(rows.length, 2);
+            assert.equal(rows[0]._profileWon, false);
+            assert.equal(rows[0].SCORE, '6-4 6-1');
+            assert.equal(rows[1]._profileWon, true);
+            assert.equal(rows[1]._winnerName, 'Eva Ruiz');
+            assert.equal(rows[1]._loserName, 'Anna Lee');
+            assert.equal(rows[1].SCORE, '6-1 6-4');
+            assert.equal(rows[1]._winnerEntry, 'WC');
+            assert.equal(rows[1]._loserSeed, '3');
+            assert.equal(rows[1]._loserRank, 1455);
+            assert.equal(rows[1].TOURNAMENT_COUNTRY, 'PER');
+            assert.equal(rows[1].SURFACE, 'Clay');
+            assert.equal(rows[1]._tournamentWeek, '2026-07-06');
+
+            // The archive uses the tournament end date and links the ITF and WTA profiles.
+            const other = profileIdentity(new URLSearchParams('id=wta:3'));
+            const otherRows = profileMatches(other, [result]);
+            assert.equal(otherRows.length, 1);
+            assert.equal(otherRows[0].DATE, '2026-06-30');
+            assert.equal(otherRows[0].SCORE, '6-4 6-1');
+            assert.equal(otherRows[0]._profileWon, true);
+        `);
+    """
+    result = subprocess.run([shutil.which("node"), "-e", script], input=source, text=True, capture_output=True)
+    assert result.returncode == 0, result.stderr
+
+
 @pytest.mark.skipif(shutil.which("node") is None, reason="Node.js unavailable")
 def test_draw_rejects_duplicate_players_and_contradictory_advancement():
-    source = (PROJECT_ROOT / "web/js/tabs/draws.js").read_text(encoding="utf-8")
+    source = _draw_scripts()
     script = r"""
         const assert = require('node:assert/strict');
         const vm = require('node:vm');
         const source = require('node:fs').readFileSync(0, 'utf8');
         const context = vm.createContext({document: {getElementById: () => null}, setInterval() {},
             countryFlag: String, escapeHtml: String, entryWtnToNumber: () => null, _drawWtnVisible: false,
-            findDisplayNameForIdentity: () => ''});
+            findDisplayNameForIdentity: () => '', URLSearchParams});
         vm.runInContext(source + "\ndrawConnectors = () => {}; currentDrawTKey = 'w-itf-arg-2026-001';", context);
         const players = ['ALFA, Ava', 'BETA, Bea', 'GAMMA, Gia', 'DELTA, Dina'].map((name, index) => ({
             name, pos: index + 1, itf_id: String(index + 1),
@@ -314,7 +400,7 @@ def test_itf_order_of_play_links_use_the_selected_edition(tmp_path):
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="Node.js unavailable")
 def test_draws_use_canonical_player_names_without_changing_provider_results():
-    source = (PROJECT_ROOT / "web/js/tabs/draws.js").read_text(encoding="utf-8")
+    source = _draw_scripts()
     script = r"""
         const assert = require('node:assert/strict');
         const vm = require('node:vm');
@@ -327,7 +413,7 @@ def test_draws_use_canonical_player_names_without_changing_provider_results():
         const window = {WTARG_DATA: {schedule: {events: {[key]: {name: 'WTA 125 Limoges'}}}}};
         const context = vm.createContext({document: {getElementById: () => null}, window, setInterval() {},
             countryFlag: String, escapeHtml: String, entryWtnToNumber: () => null, _drawWtnVisible: false,
-            findDisplayNameForIdentity: lookup, key});
+            findDisplayNameForIdentity: lookup, key, URLSearchParams});
         vm.runInContext(source + "\ndrawConnectors = () => {}; currentDrawTKey = key;", context);
         const label = vm.runInContext("wtaDrawTournamentName({key, name:'WTA 125 LIMOGES'})", context);
         assert.equal(label, 'WTA 125 Limoges');
@@ -359,12 +445,14 @@ def test_draws_use_canonical_player_names_without_changing_provider_results():
             {name: 'Jacquemot', id: '103'}, {name: 'Nguyen Tan, L.', id: '101'},
         ]}, false, false, false, true)`, context);
         assert.match(wtaTeam, /Elsa Jacquemot.*Lucie Nguyen Tan/);
+        assert.match(wtaTeam, /player\/\?id=wta%3A103.*player\/\?id=wta%3A101/);
         const itfTeam = vm.runInContext(`
             currentDrawTKey = 'w-itf-per-2026-003';
             renderPlayer({members: [
                 {name: 'RODRIGUEZ, Ava', itf_id: '800101'}, {name: 'GARCIA ROJAS, Valentina', id: '800102'},
             ]}, false, false, false, true);`, context);
         assert.match(itfTeam, /Ava Rodriguez.*Valentina García Rojas/);
+        assert.match(itfTeam, /player\/\?id=itf%3A800101.*player\/\?id=itf%3A800102/);
         assert.equal(vm.runInContext("formatDrawName({name: 'WEST, Avalon'})", context), 'Ava West');
         const legacyTeam = vm.runInContext("formatDrawName({name: 'WEST, Avalon / OTHER, Bea'})", context);
         assert.equal(legacyTeam, 'Ava West / OTHER, Bea');

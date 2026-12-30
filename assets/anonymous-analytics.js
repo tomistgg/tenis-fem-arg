@@ -5,11 +5,11 @@
     var COUNTRY_ENDPOINT = 'https://api.country.is/';
     var ANALYTICS_PAGES = new Set([
         'home', 'upcoming', 'entrylists', 'draws', 'calendar', 'rankings',
-        'roadtogs', 'history', 'fedbcup', 'tstrength', 'information', 'planner'
+        'roadtogs', 'history', 'player', 'fedbcup', 'tstrength', 'planner'
     ]);
     var ANALYTICS_FILTER_PARAMS = {
         home: [],
-        information: [],
+        player: [],
         planner: ['player', 'starting', 'ending', 'compare', 'schedule', 'target', 'results'],
         upcoming: ['q'],
         entrylists: ['t', 'prio', 'view', 'wtn'],

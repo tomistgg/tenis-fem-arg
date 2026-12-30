@@ -42,14 +42,11 @@
                 return _rtgsArchiveSearch.get(country ? `${country}:${term}` : term) || '';
             }
 
-            function roadToGSPlayerSelection() {
-                const value = document.getElementById('roadtogsPlayerSelect')?.value;
-                return _rtgsArchivePlayers.has(value) ? value : getNormalizedPlayerSelection('roadtogsPlayerSelect');
-            }
-
-            function _rtgsPrepareArchive(archive) {
+            function _rtgsPrepareArchive(archive, {applyRankingNotes = true} = {}) {
                 const byPlayer = archive.players.map(() => []);
-                for (const match of archive.matches) {
+                for (const [index, row] of archive.matches.entries()) {
+                    // The profile details are optional and separate from the seven scoring fields.
+                    const match = archive.matchDetails ? [...row, archive.matchDetails[index]] : row;
                     byPlayer[match[4]].push(match);
                     byPlayer[match[5]].push(match);
                 }
@@ -64,19 +61,24 @@
                 }
                 const freezeWeeks = new Set(archive.events.filter(event => event.twoWeek)
                     .flatMap(event => [event.week, _rtgsShiftDays(event.week, 7)]));
+                const rankingAwards = new Map();
                 archive.players.forEach((player, index) => {
                     player.matches = byPlayer[index];
                     _rtgsArchivePlayers.set(player.key, player);
+                    // The reviewed awards are keyed by tournament edition and can include zero.
+                    const note = player.rankingNote;
+                    if (applyRankingNotes && note?.events?.length && note.events.length === note.projectionPoints?.length) {
+                        rankingAwards.set(player.key, new Map(note.events.map((key, i) => [key, note.projectionPoints[i]])));
+                    }
                 });
                 _rtgsArchive = { events: archive.events, players: archive.players, freezeWeeks,
-                    rankingDate: archive.rankingDate };
+                    rankingDate: archive.rankingDate, rankingAwards };
             }
 
             function loadRoadToGSArchive() {
                 const path = document.querySelector('meta[name="wtarg-points-archive"]')?.content;
                 if (!path) return;
                 if (_rtgsArchivePending) return _rtgsArchivePending;
-                const select = document.getElementById('roadtogsPlayerSelect');
                 const loadBundled = () => fetch(path, { cache: 'no-cache' }).then(response => {
                     if (!response.ok) throw new Error(`Singles archive returned HTTP ${response.status}`);
                     return response.json();
@@ -84,37 +86,17 @@
                 const remote = window.WTARG_READ_API?.loadPointsArchive;
                 _rtgsArchivePending = (remote ? remote().catch(loadBundled) : loadBundled()).then(archive => {
                     _rtgsPrepareArchive(archive);
-                    const nameCounts = new Map();
-                    for (const { name } of archive.players) {
-                        const nameKey = slugStateValue(name);
-                        nameCounts.set(nameKey, (nameCounts.get(nameKey) || 0) + 1);
-                    }
-                    const labelCounts = new Map();
                     archive.players.forEach(player => {
                         const countryLabel = player.country ? `${player.name} (${player.country})` : player.name;
-                        player.label = nameCounts.get(slugStateValue(player.name)) > 1 ? countryLabel : player.name;
-                        const labelKey = slugStateValue(player.label);
-                        labelCounts.set(labelKey, (labelCounts.get(labelKey) || 0) + 1);
                         const terms = [player.key, player.name, countryLabel, ...player.aliases,
                             ...player.wtaIds.flatMap(id => [id, `wta:${id}`]),
                             ...player.itfIds.flatMap(id => [id, `itf:${id}`])];
-                        player.search = terms.map(slugStateValue).filter(Boolean);
-                        for (const term of [...player.search, ...player.search.map(term => `${player.country}:${term}`)]) {
+                        const slugs = terms.map(slugStateValue).filter(Boolean);
+                        for (const term of [...slugs, ...slugs.map(term => `${player.country}:${term}`)]) {
                             const existing = _rtgsArchiveSearch.get(term);
                             _rtgsArchiveSearch.set(term, existing === undefined || existing === player.key ? player.key : '');
                         }
                     });
-                    const current = select.value;
-                    for (const option of Array.from(select.options)) {
-                        if (option.value && roadToGSArchiveSelection(option.value, 'ARG')) option.remove();
-                    }
-                    const options = document.createDocumentFragment();
-                    for (const player of [...archive.players].sort((a, b) => a.label.localeCompare(b.label))) {
-                        const suffix = labelCounts.get(slugStateValue(player.label)) > 1 ? ` · ${player.key}` : '';
-                        options.append(new Option(player.label + suffix, player.key));
-                    }
-                    select.append(options);
-                    if (current) $(select).val(roadToGSArchiveSelection(current, 'ARG') || current).trigger('change.select2');
                 }).catch(error => {
                     _rtgsArchivePending = null;
                     console.error('Failed to load the Points Breakdown archive:', error);
@@ -450,7 +432,7 @@
                 const reconciled = player.reconciledCommitments = [];
                 if (baseline.totalPoints <= points) return reconciled;
                 const ledger = baseline.countable.concat(baseline.nonCountable);
-                const named = events.map(index => ({ index, roundDisplay: 'Projected zero' }));
+                const named = events.map(index => ({ index, roundDisplay: 'PEN' }));
                 const unnamed = { index: last500, roundDisplay: 'Estimated shortfall', shortfall: true };
 
                 function* choose(start, count, selected) {
@@ -490,9 +472,10 @@
                 return entries.filter(row => !missedEditions.has(row.archiveEvent)).concat(rows);
             }
 
-            function _rtgsComputeBreakdown(selectedPlayer, windowEndStr, reconciledCommitments, projection) {
+            function _rtgsComputeBreakdown(selectedPlayer, windowEndStr, reconciledCommitments, projection, savedMatches) {
                 _rtgs_initLookups();
                 const archivePlayer = _rtgsArchivePlayers.get(selectedPlayer);
+                const awards = _rtgsArchive?.rankingAwards?.get(selectedPlayer);
                 const history = archivePlayer ? archivePlayer.matches.map(match => {
                     const [index, draw, date, round, winner, loser, walkover] = match;
                     const event = _rtgsArchive.events[index];
@@ -500,7 +483,7 @@
                         DATE: date, CATEGORY: event.category, DRAW: draw, ROUND: round,
                         _archiveEvent: event, _walkover: walkover,
                         _winnerKey: _rtgsArchive.players[winner].key, _loserKey: _rtgsArchive.players[loser].key };
-                }) : projection ? [] : _rtgsHistoryRows();
+                }) : projection ? [] : savedMatches ?? _rtgsHistoryRows();
                 if (!Array.isArray(history)) return _rtgsEmptyBreakdown();
                 const windowEnd = new Date(windowEndStr);
                 const windowStart = new Date(windowEnd);
@@ -536,6 +519,7 @@
                         : (isGS||isUC) ? mt+'|'+yr+'|'+tName : mon+'|'+tName);
                     if (!tMap.has(key)) tMap.set(key, {date:mon,tournament:tName,tournamentId:tid,category:cat,matchType:mt,isGS:isGS,isUnitedCup:isUC,bestMainRound:'',bestMainOrder:0,bestMainResult:'',bestQualRound:'',bestQualOrder:0,bestQualResult:'',qualMonday:'',mainMonday:'',ucWins:0,ucTotal:0,ucHasKnockout:false});
                     const e=tMap.get(key);
+                    e.country ||= archiveEvent?.country || row.TOURNAMENT_COUNTRY;
                     if (archiveEvent) {
                         e.archiveEvent = archiveEvent;
                         e.drawSizes = archiveEvent;
@@ -663,9 +647,11 @@
                     if (t.pointsExclusion) {
                         t.excludedPoints = t.points;
                         t.points = 0;
+                    } else {
+                        const key = t.archiveEvent?.key;
+                        const official = awards?.get(key) ?? projection?.adjustments?.[key];
+                        if (Number.isInteger(official) && official >= 0) t.points = official;
                     }
-                    const official = projection?.adjustments?.[t.archiveEvent?.key];
-                    if (Number.isInteger(official)) t.points = official;
                 });
 
                 if (archivePlayer) {
@@ -706,11 +692,11 @@
                 };
             }
 
-            function computeBest18(selectedPlayer, windowEndStr) {
-                return _rtgsComputeBreakdown(selectedPlayer, windowEndStr).totalPoints;
+            function computeBest18(selectedPlayer, windowEndStr, savedMatches) {
+                return _rtgsComputeBreakdown(selectedPlayer, windowEndStr, undefined, undefined, savedMatches).totalPoints;
             }
 
-            function updateGSCutoffTables(selectedPlayer) {
+            function updateGSCutoffTables(selectedPlayer, savedMatches) {
                 gsCutoffs.forEach(gs => {
                     ['q','md'].forEach(type => {
                         const cutoff = type==='q' ? gs.qCutoff : gs.mdCutoff;
@@ -718,7 +704,7 @@
                         const estEl = document.getElementById('gs-est-'+type+'-'+gs.id);
                         if (!accEl||!estEl) return;
                         if (!selectedPlayer||cutoff==='N/A') { accEl.textContent='-'; estEl.textContent='-'; estEl.style.color=''; estEl.style.fontWeight=''; return; }
-                        const pts = computeBest18(selectedPlayer, cutoff);
+                        const pts = computeBest18(selectedPlayer, cutoff, savedMatches);
                         accEl.textContent = pts;
                         const est = pts - (type==='q' ? _RTGS_GS_THRESHOLD_Q : _RTGS_GS_THRESHOLD_MD);
                         estEl.textContent = est;
@@ -795,8 +781,12 @@
                 return (t.isGS && hasMainDraw) || (t.category === 'WTA 1000' && hasMainDraw);
             }
 
+            function _rtgsTournamentName(t) {
+                return t.displayName || _formatTournName(t.tournament, t.category, t.matchType);
+            }
+
             function _rtgsTournamentLabel(t, flaggedEvents) {
-                const name = t.displayName || _formatTournName(t.tournament, t.category, t.matchType);
+                const name = _rtgsTournamentName(t);
                 if (!name) return '';
                 let flag = '';
                 if (flaggedEvents?.includes(t.archiveEvent?.key)) {
@@ -851,12 +841,13 @@
 
                 const comparable = cutoff === rankingDate ? breakdown : _rtgsComputeBreakdown(player.key, rankingDate);
                 const difference = player.rankingPoints - comparable.totalPoints;
-                const note = player.rankingNote?.difference === difference ? player.rankingNote : null;
+                const note = !difference || player.rankingNote?.difference === difference ? player.rankingNote : null;
                 const events = note?.events ?? [];
                 const i18n = window.WTARG_I18N;
                 const detail = (i18n?.language === 'es' ? note?.textEs : null) ?? note?.text;
                 if (!difference) {
-                    const hasReviewedResult = comparable.nonCountable.some(t => events.includes(t.archiveEvent?.key));
+                    const hasReviewedResult = [...comparable.countable, ...comparable.nonCountable]
+                        .some(t => events.includes(t.archiveEvent?.key));
                     return hasReviewedResult ? { text: detail, events } : null;
                 }
 
@@ -870,34 +861,23 @@
             }
 
             function initRoadToGS() {
-                const select = document.getElementById('roadtogsPlayerSelect');
-                if (!select) return;
-                if (select.dataset.rtgsInit === '1') return;
-                select.dataset.rtgsInit = '1';
-                const localArchive = document.querySelector('meta[name="wtarg-points-archive"]');
-                const search = { placeholder: localArchive ? 'Search singles players' : 'Select Player',
-                    allowClear: true, width: '100%', dropdownCssClass: 'roadtogs-player-dropdown' };
-                if (localArchive) {
-                    search.minimumInputLength = 2;
-                    search.matcher = (params, option) => {
-                        const player = _rtgsArchivePlayers.get(option.id);
-                        if (_rtgsArchive?.rankingDate && !(player?.rankingPoints > 0)) return null;
-                        const query = slugStateValue(params.term);
-                        const terms = [slugStateValue(option.text), ...(player?.search || [])];
-                        return terms.some(term => term.includes(query)) ? option : null;
-                    };
-                }
-                $(select).select2(search);
-                $(select).on('change', renderRoadToGS);
                 window.addEventListener('wtarg-language-change', () => {
                     if (!document.getElementById('roadtogs-ranking-note').hidden) renderRoadToGS(true);
                 });
                 const cutoffSelect = document.getElementById('roadtogs-cutoff-select');
                 if (cutoffSelect) {
                     $(cutoffSelect).select2({ minimumResultsForSearch: Infinity, width: '100%' });
-                    $(cutoffSelect).on('change', renderRoadToGS);
+                    $(cutoffSelect).on('change', () => {
+                        if (profilePointsSelection) {
+                            const url = new URL(location.href);
+                            if (cutoffSelect.value === 'live') url.searchParams.delete('cutoff');
+                            else url.searchParams.set('cutoff', cutoffSelect.value);
+                            history.replaceState(history.state, '', url);
+                        }
+                        void renderRoadToGS();
+                    });
                 }
-                const infoButton = document.querySelector('#view-roadtogs .roadtogs-info-summary');
+                const infoButton = document.querySelector('#profile-points .roadtogs-info-summary');
                 const infoPanel = document.getElementById('roadtogs-info-panel');
                 if (infoButton && infoPanel) {
                     infoButton.addEventListener('click', () => {
@@ -911,7 +891,8 @@
             let _rtgsRenderRequestSeq = 0;
             async function renderRoadToGS(quiet = false) {
                 const requestSeq = ++_rtgsRenderRequestSeq;
-                const selectedPlayer = roadToGSPlayerSelection();
+                const selectedPlayer = profilePointsSelection?.key;
+                const savedMatches = profilePointsSelection?.matches;
                 const archivePlayer = _rtgsArchivePlayers.get(selectedPlayer);
                 const tbody = document.getElementById('roadtogs-body');
                 const rankingNote = document.getElementById('roadtogs-ranking-note');
@@ -923,27 +904,29 @@
                     tbody.replaceChildren();
                     document.getElementById('roadtogs-points-total').textContent = 'Points: 0';
                     updateGSCutoffTables('');
-                    syncUrlStateForTab('roadtogs');
                     return;
                 }
 
                 if (quiet !== true) tbody.innerHTML = '<tr><td colspan="5" class="cell-state-info">Loading match history...</td></tr>';
                 try {
-                    if (!archivePlayer) await loadMatchHistory();
+                    if (!archivePlayer && !savedMatches) await loadMatchHistory();
                 } catch (err) {
                     if (quiet === true || requestSeq !== _rtgsRenderRequestSeq) return;
                     console.error('Failed to load match history:', err);
                     tbody.innerHTML = '<tr><td colspan="5" class="cell-state-error">Failed to load match history. Please refresh and try again.</td></tr>';
                     document.getElementById('roadtogs-points-total').textContent = 'Points: 0';
                     updateGSCutoffTables('');
-                    syncUrlStateForTab('roadtogs');
                     return;
                 }
                 if (requestSeq !== _rtgsRenderRequestSeq) return;
-                const breakdown = _rtgsComputeBreakdown(selectedPlayer, cutoff);
+                const breakdown = _rtgsComputeBreakdown(selectedPlayer, cutoff, undefined, undefined, savedMatches);
                 document.getElementById('roadtogs-points-total').textContent = 'Points: ' + breakdown.totalPoints;
-                updateGSCutoffTables(selectedPlayer);
-                const note = _rtgsRankingGapNote(archivePlayer, breakdown, cutoff, !selectedCutoff);
+                updateGSCutoffTables(selectedPlayer, savedMatches);
+                renderPointsRows(tbody, rankingNote, archivePlayer, breakdown, cutoff, !selectedCutoff);
+            }
+
+            function renderPointsRows(tbody, rankingNote, archivePlayer, breakdown, cutoff, isLive) {
+                const note = _rtgsRankingGapNote(archivePlayer, breakdown, cutoff, isLive);
                 _rtgsRenderBreakdown(tbody, breakdown, true, t => _rtgsTournamentLabel(t, note?.events));
                 const caption = rankingNote.firstElementChild;
                 caption.textContent = note?.text ?? '';
@@ -957,7 +940,6 @@
                     caption.replaceChildren(note.text.slice(0, end), flag, note.text.slice(end));
                 }
                 rankingNote.hidden = !note;
-                syncUrlStateForTab('roadtogs');
             }
 
             if (['interactive', 'complete'].includes(document.readyState)) initRoadToGS();

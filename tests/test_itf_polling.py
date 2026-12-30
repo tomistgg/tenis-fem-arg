@@ -1235,6 +1235,25 @@ def test_invalid_itf_browser_session_fast_fails_to_http_fallback(monkeypatch):
     assert itf._itf_browser_unavailable is True
 
 
+def test_itf_schedule_day_list_survives_browser_navigation(monkeypatch):
+    days = [{"orderOfPlayDayId": 123, "playDate": "2026-12-04T00:00:00"}]
+
+    class Driver:
+        def get(self, url):
+            assert url.endswith("GetOrderOfPlayDays")
+
+        def find_element(self, *_):
+            return SimpleNamespace(text=json.dumps(days))
+
+    monkeypatch.setattr(itf, "_itf_session_warmed", True)
+    monkeypatch.setattr(itf, "_itf_browser_unavailable", False)
+    monkeypatch.setattr(itf, "_fetch_itf_text", lambda *args, **kwargs: "")
+    monkeypatch.setattr(itf, "_itf_wait_for_rate_limit", lambda: None)
+    monkeypatch.setattr(itf.time, "sleep", lambda _: None)
+    monkeypatch.setattr(itf, "_fetch_itf_json_via_requests", lambda *args, **kwargs: pytest.fail("Extra request"))
+    assert itf._fetch_itf_json(Driver(), "https://example.test/GetOrderOfPlayDays", retries=1) == days
+
+
 def test_itf_navigation_transport_timeout_falls_back_to_http(monkeypatch):
     calls = {"navigation": 0, "http": 0}
     endpoint = "https://example.test/TournamentApi/GetCalendar"

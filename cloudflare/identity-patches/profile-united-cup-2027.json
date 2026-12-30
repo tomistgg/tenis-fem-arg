@@ -1,0 +1,47 @@
+{
+  "schemaVersion": 2,
+  "gitRegistrySha256": "7fcfbdb4bf988fd923cba682d9b82177a15292490906f0b4ef9a16c17be2a7c4",
+  "registrySha256": "4c331649f66486f5b1795063c8501cdf06f18d5d2c17c54702396021ccb15870",
+  "updates": [
+    {
+      "canonicalName": "Naima Karamoko",
+      "beforeSha256": "5a28303e972573a24164f0e254fe7f7b83dc83aadbcac1712815de31317655d3",
+      "record": {
+        "player_key": "wta:320986",
+        "display_name": "Naima Karamoko",
+        "country": "SUI",
+        "dob": "1997-09-30",
+        "wta_id": "320986",
+        "wta_name": "Naima Karamoko",
+        "itf_id": "800391050",
+        "itf_name": "Naima Karamoko",
+        "bjkc_id": "",
+        "bjkc_name": "",
+        "aliases": [],
+        "additional_wta_ids": [],
+        "additional_itf_ids": [],
+        "additional_bjkc_ids": []
+      }
+    },
+    {
+      "canonicalName": "Victoria Mboko",
+      "beforeSha256": "c65584934082afac7e1ef275088458aa1f8466b706c51dae1c22755afac22228",
+      "record": {
+        "player_key": "wta:331006",
+        "display_name": "Victoria Mboko",
+        "country": "CAN",
+        "dob": "2006-08-26",
+        "wta_id": "331006",
+        "wta_name": "Victoria Mboko",
+        "itf_id": "800510159",
+        "itf_name": "Victoria Mboko",
+        "bjkc_id": "",
+        "bjkc_name": "",
+        "aliases": [],
+        "additional_wta_ids": [],
+        "additional_itf_ids": [],
+        "additional_bjkc_ids": []
+      }
+    }
+  ]
+}

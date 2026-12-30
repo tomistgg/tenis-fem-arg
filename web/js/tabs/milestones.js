@@ -43,15 +43,13 @@
         return { table, size: size >= 96 ? 128 : size > 32 ? 64 : 32 };
     }
 
-    function projectMilestones(history, basis, inputs, today) {
-        const results = new Map(), events = new Map(), active = new Set(), names = new Map();
-        const remember = (name, facts = {}) => {
+    function collectMilestones(history, basis, inputs) {
+        const results = new Map(), events = new Map();
+        const remember = name => {
             const key = nameKey(name);
             if (!key) return null;
             const player = results.get(key) || { name, rows: [] };
-            Object.assign(player, facts);
             results.set(key, player);
-            names.set(key, name);
             return player;
         };
         const knownArg = new Set();
@@ -72,7 +70,6 @@
             if (date(row.last) && row.last > (player.lastRankedWeek || '')) player.lastRankedWeek = row.last;
             if (date(row.dob)) player.dob = row.dob;
         }
-        const lastYear = addDays(today, -364);
         for (const row of history) {
             const day = row.DATE, type = String(row.MATCH_TYPE || '').trim();
             if (!date(day) || type === 'Fed/BJK Cup' || /\//.test(row._winnerName || '') || /\//.test(row._loserName || '')) continue;
@@ -92,9 +89,6 @@
                 const playerKey = nameKey(person), country = row[side + 'Country'];
                 if (!rawName || !playerKey || country !== 'ARG' && !knownArg.has(playerKey)) continue;
                 const player = remember(person);
-                if (day >= lastYear && day <= today && !['', '-', 'BYE', 'W/O', 'WO'].includes(String(row.SCORE || '').toUpperCase().trim())) {
-                    active.add(playerKey);
-                }
                 const profile = source === 'itf' && inputs.profiles?.[sourceId];
                 if (Number.isInteger(profile?.year)) player.dob = String(profile.year);
                 if (result === 'W') {
@@ -144,7 +138,18 @@
                 }
             }
         }
-        for (const name of inputs.activeNames || []) { remember(name); active.add(nameKey(name)); }
+        return results;
+    }
+
+    function careerPoints({ name, rows, lastRankedWeek = '' }, today) {
+        const sum = rows => rows.reduce((total, row) => total + row.points, 0);
+        rows.sort((a, b) => b.date.localeCompare(a.date) || b.tournament.localeCompare(a.tournament));
+        const liveRows = rows.filter(row => row.dropDate > today);
+        const expiredRows = rows.filter(row => row.dropDate <= today && row.points > 0).map(row => ({ ...row, dropDate: '-' }));
+        return { name, lastRankedWeek, totalEverPoints: sum(rows), livePoints: sum(liveRows), liveRows, expiredRows };
+    }
+
+    function historicalFirsts(results, today) {
         const historical = [];
         for (let year = 2000; year < Number(today.slice(0, 4)) - 13; year++) {
             const cohort = [...results.values()].filter(player => String(player.dob || '').startsWith(String(year)));
@@ -154,55 +159,48 @@
             }
             historical.push(row);
         }
-        const sum = rows => rows.reduce((total, row) => total + row.points, 0);
-        return { historical, active: [...active].filter(key => results.has(key)).sort().map(key => {
-            const { name, rows, lastRankedWeek = '' } = results.get(key);
-            rows.sort((a, b) => b.date.localeCompare(a.date) || b.tournament.localeCompare(a.tournament));
-            const liveRows = rows.filter(row => row.dropDate > today);
-            const expiredRows = rows.filter(row => row.dropDate <= today && row.points > 0).map(row => ({ ...row, dropDate: '-' }));
-            return { name: names.get(key) || name, lastRankedWeek, totalEverPoints: sum(rows), livePoints: sum(liveRows), liveRows, expiredRows };
-        }) };
+        return historical;
     }
 
+    window.getProfileCareer = async function (player, history) {
+        const milestones = window.WTARG_DATA.milestones;
+        const keys = [player.name, ...player.aliases].map(nameKey).filter(Boolean);
+        const saved = milestones?.active?.find(item => keys.includes(nameKey(item.name)));
+        if (!history || !milestones?.liveInputs) return saved;
+
+        const weeks = await window.readSharedWtaSnapshot('argRankingWeeks');
+        if (saved && !recentHistoryRows.length && !weeks?.players?.length) return saved;
+        // The saved career summaries cover active players. Older profiles use the same event scoring.
+        const today = madridToday.format(new Date());
+        const results = collectMilestones(history, milestones.liveInputs, { ranks: weeks?.players });
+        const result = keys.map(key => results.get(key)).find(Boolean);
+        return careerPoints(result || { name: player.name, rows: [] }, today);
+    };
+
     let version = '', pending = null, lastRead = 0;
+    function viewingFirsts() {
+        return _currentTabName === 'player' && !document.getElementById('profile-firsts').hidden;
+    }
+
     window.refreshMilestones = async function refreshMilestones() {
         const basis = window.WTARG_DATA.milestones?.liveInputs;
-        if (!basis || _currentTabName !== 'information' || document.visibilityState === 'hidden') return;
+        if (!basis || !viewingFirsts() || document.visibilityState === 'hidden') return;
         if (!pending || Date.now() - lastRead >= 120000) {
             lastRead = Date.now();
-            pending = Promise.all([loadMatchHistory(), ...['rankings', 'argRankingWeeks', 'itfProfiles', 'entries', 'itfEntries']
-                .map(resource => window.readSharedWtaSnapshot?.(resource)), window.readLiveItfSchedule?.(),
-                window.readLiveScheduleRosters?.('wta')]).catch(() => null);
+            pending = Promise.all([loadMatchHistory(), ...['rankings', 'argRankingWeeks', 'itfProfiles']
+                .map(resource => window.readSharedWtaSnapshot?.(resource))]).catch(() => null);
         }
         const snapshot = await pending;
-        if (!snapshot || _currentTabName !== 'information') return;
-        const [history, rankings, rankingWeeks, details, wta, itf, itfDraws, wtaDraws] = snapshot;
-        const today = new Intl.DateTimeFormat('en-CA', {timeZone: 'Europe/Madrid', year: 'numeric', month: '2-digit', day: '2-digit'}).format(new Date());
+        if (!snapshot || !viewingFirsts()) return;
+        const [history, rankings, rankingWeeks, details] = snapshot;
+        const today = madridToday.format(new Date());
         const ranks = [...(rankingWeeks?.players || []), ...(rankings?.rows || []).filter(row => row.country === 'ARG')
             .map(row => ({ ...row, first: rankings.date, last: rankings.date }))];
-        const arg = (players, source) => (players || []).filter(player => player.country === 'ARG')
-            .map(player => getDisplayNameForIdentity(source, player.player_id || player.id, player.name));
-        const activeNames = [
-            ...(window.WTARG_DATA.schedule?.rows || []).filter(row => date(row.week) && addDays(row.week, 6) >= today).map(row => row.player),
-            ...(wta?.models || []).filter(model => date(model.week) && addDays(model.week, 6) >= today)
-                .flatMap(model => arg([...(model.main || []), ...(model.qualifying || [])], 'wta')),
-            ...(itf?.models || []).filter(model => model.endDate >= today).flatMap(model => arg(model.players, 'itf')),
-            ...[...(itfDraws || []), ...(wtaDraws || [])].filter(draw => !draw.end_date || draw.end_date >= today)
-                .flatMap(draw => draw.players.map(player => {
-                    const [last, given] = player.name.split(/,\s*/, 2);
-                    return getDisplayNameForIdentity(draw.key.startsWith('http') ? 'wta' : 'itf', player.id, given ? `${given} ${last}` : last);
-                })),
-        ];
-        const next = JSON.stringify([today, recentHistoryRows, ranks, details?.profiles, activeNames]);
+        const next = JSON.stringify([today, recentHistoryRows, ranks, details?.profiles]);
         if (next === version) return;
-        const result = projectMilestones(history, basis, { ranks, profiles: details?.profiles, activeNames }, today);
-        Object.assign(window.WTARG_DATA.milestones, result);
-        const select = document.getElementById('milestones-player-select');
-        const selected = select.value;
-        select.replaceChildren(new Option('', ''), ...result.active.map(player => new Option(player.name, player.name)));
-        if (result.active.some(player => player.name === selected)) select.value = selected;
+        const results = collectMilestones(history, basis, { ranks, profiles: details?.profiles });
+        window.WTARG_DATA.milestones.historical = historicalFirsts(results, today);
         _milestonesRenderHistorical();
-        renderMilestonesPlayer();
         version = next;
     };
 })();

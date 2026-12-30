@@ -36,7 +36,7 @@
 
             const URL_STATE_TABS = new Set([
                 'home', 'upcoming', 'entrylists', 'draws', 'calendar', 'rankings',
-                'roadtogs', 'history', 'fedbcup', 'tstrength', 'information', 'planner'
+                'player', 'fedbcup', 'tstrength', 'planner'
             ]);
             let _currentTabName = 'home';
             let _urlStateApplying = false;
@@ -140,7 +140,7 @@
 
             function writeUrlStateForTab(tabName, state, options = {}) {
                 const tab = (tabName || _currentTabName || 'home').toString().trim().toLowerCase();
-                if (!URL_STATE_TABS.has(tab)) return;
+                if (!URL_STATE_TABS.has(tab) || (tab === 'player' && state?.id !== 'all')) return;
                 const params = new URLSearchParams();
                 Object.keys(state || {}).forEach(key => {
                     const value = state[key];
@@ -255,10 +255,16 @@
 
             function collectUpcomingUrlState() {
                 const input = document.getElementById('s');
-                return input && input.value.trim() ? { q: slugStateValue(input.value) } : {};
+                const state = input && input.value.trim() ? { q: slugStateValue(input.value) } : {};
+                const page = window.schedulePage();
+                if (page) state.scope = 'all';
+                if (page > 1) state.page = page;
+                return state;
             }
 
             function restoreUpcomingUrlState(params) {
+                const page = Number(params.get('page'));
+                window.setSchedulePage(params.get('scope') === 'all' ? (Number.isSafeInteger(page) && page > 0 ? page : 1) : 0);
                 if (!params.has('q')) return;
                 const input = document.getElementById('s');
                 if (!input) return;
@@ -387,34 +393,6 @@
                 return showRankingMode(params.get('mode') || (date && date !== latestRankingDate() ? 'old' : 'current'), date);
             }
 
-            function collectRoadToGSUrlState() {
-                const selectedPlayer = roadToGSPlayerSelection();
-                const state = selectedPlayer ? { player: selectedPlayer } : {};
-                const cutoffSelect = document.getElementById('roadtogs-cutoff-select');
-                if (cutoffSelect && cutoffSelect.value && cutoffSelect.value !== 'live') {
-                    state.cutoff = cutoffSelect.value;
-                }
-                return state;
-            }
-
-            async function restoreRoadToGSUrlState(params) {
-                const cutoffSelect = document.getElementById('roadtogs-cutoff-select');
-                const cutoff = params.get('cutoff') || 'live';
-                if (cutoffSelect) setSelectValueFromSlug(cutoffSelect, cutoff);
-                const select = document.getElementById('roadtogsPlayerSelect');
-                if (!select) return;
-                await loadRoadToGSArchive();
-                if (_currentTabName !== 'roadtogs') return;
-                const requested = params.get('player') || '';
-                const player = roadToGSArchiveSelection(requested) || requested;
-                if (player && !findSelectValueBySlug(select, player)) {
-                    await checkRecentHistory();
-                    if (_currentTabName !== 'roadtogs') return;
-                }
-                if (!setSelectValueFromSlug(select, player)) setSelectValueFromSlug(select, '');
-                return renderRoadToGS();
-            }
-
             function collectFedBjkUrlState() {
                 const state = {};
                 const activeBtn = document.querySelector('#view-fedbcup .fedbcup-btn.active');
@@ -476,10 +454,8 @@
             }
 
             function collectHistoryUrlState() {
-                const state = {};
-                const player = getNormalizedPlayerSelection('playerHistorySelect');
-                if (player) state.player = player === '__ALL__' ? 'all' : player;
-                if (!player) return state;
+                const state = {id: 'all'};
+                if (!document.getElementById('profile-firsts').hidden) state.view = 'firsts';
                 const filters = getHistoryFilterSelectionState();
                 if (filters.surfaces.length) state.surface = filters.surfaces;
                 if (filters.rounds.length) state.round = filters.rounds;
@@ -502,21 +478,7 @@
                 return state;
             }
 
-            async function restoreHistoryUrlState(params) {
-                const playerSlug = params.get('player') || '';
-                const select = document.getElementById('playerHistorySelect');
-                if (!select) return;
-                let value = playerSlug.toLowerCase() === 'all' ? '__ALL__' : findSelectValueBySlug(select, playerSlug);
-                if (!value && playerSlug && _currentTabName === 'history') {
-                    await checkRecentHistory();
-                    if (_currentTabName !== 'history') return;
-                    value = findSelectValueBySlug(select, playerSlug);
-                }
-                select.value = value;
-                if (window.jQuery && $(select).data('select2')) $(select).val(value).trigger('change.select2');
-                await filterHistoryByPlayer();
-                if (!getNormalizedPlayerSelection('playerHistorySelect')) return;
-
+            function applyHistoryUrlFilters(params) {
                 HISTORY_URL_MULTI_FILTERS.forEach(([paramName, filterId]) => {
                     applyFilterOptionSlugs(filterId, splitUrlStateList(params.get(paramName)));
                 });
@@ -614,8 +576,7 @@
                     case 'draws': return collectDrawsUrlState();
                     case 'calendar': return collectCalendarUrlState();
                     case 'rankings': return collectRankingsUrlState();
-                    case 'roadtogs': return collectRoadToGSUrlState();
-                    case 'history': return collectHistoryUrlState();
+                    case 'player': return profileHistoryPlayer === '__ALL__' ? collectHistoryUrlState() : {};
                     case 'fedbcup': return collectFedBjkUrlState();
                     case 'tstrength': return collectTStrengthUrlState();
                     case 'planner': return collectPlannerUrlState();
@@ -633,11 +594,10 @@
                         case 'draws': await restoreDrawsUrlState(params); break;
                         case 'calendar': restoreCalendarUrlState(params); break;
                         case 'rankings': await restoreRankingsUrlState(params); break;
-                        case 'roadtogs': await restoreRoadToGSUrlState(params); break;
-                        case 'history': await restoreHistoryUrlState(params); break;
                         case 'fedbcup': restoreFedBjkUrlState(params); break;
                         case 'tstrength': restoreTStrengthUrlState(params); break;
                         case 'planner': await restorePlannerUrlState(params); break;
+                        case 'player': await showPlayerProfile(params); break;
                     }
                 } finally {
                     _urlStateApplying = false;
@@ -751,35 +711,12 @@
             let recentHistoryRows = [];
             let combinedHistory = null;
 
-            function addRecentHistoryPlayers(rows) {
-                const names = new Set();
-                for (const row of rows.map(normalizeHistoryRow)) {
-                    for (const side of ['_winner', '_loser']) {
-                        if (row[side + 'Country'] !== 'ARG') continue;
-                        const name = getDisplayName(String(row[side + 'Name'] || '').toUpperCase());
-                        if (name) names.add(name);
-                    }
-                }
-                for (const id of ['playerHistorySelect', 'roadtogsPlayerSelect']) {
-                    const select = document.getElementById(id);
-                    if (!select) continue;
-                    const known = new Set(Array.from(select.options, option => option.value.toUpperCase()));
-                    for (const name of names) {
-                        if (known.has(name.toUpperCase())) continue;
-                        if (id === 'roadtogsPlayerSelect' && roadToGSArchiveSelection(name, 'ARG')) continue;
-                        select.add(new Option(name, name));
-                        known.add(name.toUpperCase());
-                    }
-                }
-            }
-
             function checkRecentHistory() {
                 if (!window.readLiveMatchHistory) return Promise.resolve(recentHistoryRows);
                 if (!recentHistoryCheck || Date.now() - recentHistoryCheck.started >= 60000) {
                     recentHistoryCheck = { started: Date.now(), pending: window.readLiveMatchHistory().then(rows => {
                         if (rows && JSON.stringify(rows) !== JSON.stringify(recentHistoryRows)) {
                             recentHistoryRows = rows;
-                            addRecentHistoryPlayers(rows);
                         }
                         return recentHistoryRows;
                     }) };
@@ -1051,7 +988,7 @@
             }
             function _milestonesCell(items) {
                 if (!Array.isArray(items) || !items.length) return '<span class="text-muted">—</span>';
-                return items.map(item => `<div class="milestones-achiever"><span class="milestones-position">${escapeHtml(item.position)}-</span> ${escapeHtml(item.name)} <span class="milestones-date">(${escapeHtml(item.date)})</span></div>`).join('');
+                return items.map(item => `<div class="milestones-achiever"><span class="milestones-position">${escapeHtml(item.position)}-</span> ${playerLink(item.name, {country: 'ARG'})} <span class="milestones-date">(${escapeHtml(item.date)})</span></div>`).join('');
             }
 
             function _milestonesRenderHistorical() {
@@ -1063,83 +1000,24 @@
                 tbody.innerHTML = rows.map(row => `<tr><th scope="row">${escapeHtml(row.year)}</th><td>${_milestonesCell(row[metric])}</td></tr>`).join('');
             }
 
-            function _milestonesRenderPointRows(tbody, rows, emptyMessage, includeDropDate = true) {
-                if (!tbody) return;
-                const columnCount = includeDropDate ? 5 : 4;
-                if (!Array.isArray(rows) || !rows.length) {
-                    tbody.innerHTML = `<tr><td colspan="${columnCount}" class="cell-state-info">${escapeHtml(emptyMessage)}</td></tr>`;
-                    return;
-                }
-                tbody.innerHTML = rows.map(row => {
-                    const dropDateCell = includeDropDate ? `<td>${escapeHtml(row.dropDate)}</td>` : '';
-                    return `<tr><td>${escapeHtml(row.date)}</td><td>${escapeHtml(row.tournament)}</td><td>${escapeHtml(row.round)}</td><td>${escapeHtml(row.points)}</td>${dropDateCell}</tr>`;
-                }).join('');
-            }
-
-            function renderMilestonesPlayer() {
-                const select = document.getElementById('milestones-player-select');
-                const selected = select ? select.value : '';
-                const players = (window.WTARG_DATA.milestones || {}).active || [];
-                const player = players.find(item => item.name === selected);
+            function renderMilestonesCareer(player) {
                 const career = document.getElementById('milestones-career');
-                const expiredSection = document.getElementById('milestones-expired-section');
-                const liveTotal = document.getElementById('milestones-live-total');
-                if (!player) {
-                    if (career) career.hidden = true;
-                    if (expiredSection) expiredSection.hidden = true;
-                    if (liveTotal) liveTotal.textContent = 'Points: 0';
-                    _milestonesRenderPointRows(document.getElementById('milestones-live-body'), [], 'Select a player to view their results');
-                    return;
-                }
-                if (career) career.hidden = false;
-                if (liveTotal) liveTotal.textContent = `Points: ${player.livePoints}`;
-                _milestonesRenderPointRows(document.getElementById('milestones-live-body'), player.liveRows, 'No tournaments found in the current ranking window.');
+                career.hidden = !player;
+                if (!player) return;
                 const lastRanked = document.getElementById('milestones-last-ranked');
-                if (lastRanked) {
-                    lastRanked.hidden = !player.lastRankedWeek;
-                    lastRanked.textContent = player.lastRankedWeek ? `Last week with WTA ranking: ${player.lastRankedWeek}` : '';
-                }
-                const everTotal = document.getElementById('milestones-ever-total');
-                if (everTotal) everTotal.textContent = `Total ever WTA points earned: ${player.totalEverPoints}`;
-                const expiredRows = Array.isArray(player.expiredRows) ? player.expiredRows : [];
-                if (expiredSection) expiredSection.hidden = !expiredRows.length;
-                if (expiredRows.length) {
-                    _milestonesRenderPointRows(document.getElementById('milestones-expired-body'), expiredRows, '', false);
-                }
-            }
-
-            function switchMilestonesTab(tabName) {
-                const historical = tabName !== 'active';
-                const historicalPanel = document.getElementById('milestones-historical');
-                const activePanel = document.getElementById('milestones-active');
-                const historicalButton = document.getElementById('milestones-btn-historical');
-                const activeButton = document.getElementById('milestones-btn-active');
-                if (historicalPanel) historicalPanel.hidden = !historical;
-                if (activePanel) activePanel.hidden = historical;
-                if (historicalButton) {
-                    historicalButton.classList.toggle('active', historical);
-                    historicalButton.setAttribute('aria-selected', String(historical));
-                }
-                if (activeButton) {
-                    activeButton.classList.toggle('active', !historical);
-                    activeButton.setAttribute('aria-selected', String(!historical));
-                }
-                if (historical) _milestonesRenderHistorical();
-            }
-
-            function initInformationPage() {
-                _milestonesRenderHistorical();
-                const select = document.getElementById('milestones-player-select');
-                if (select && select.dataset.initialized !== '1') {
-                    select.dataset.initialized = '1';
-                    $(select).select2({ placeholder: 'Select Player...', allowClear: true, width: '100%' });
-                    $(select).on('change', renderMilestonesPlayer);
-                }
-                void window.refreshMilestones?.();
+                lastRanked.hidden = !player.lastRankedWeek;
+                lastRanked.textContent = player.lastRankedWeek ? `Last week with WTA ranking: ${player.lastRankedWeek}` : '';
+                document.getElementById('milestones-ever-total').textContent = `Total ever WTA points earned: ${player.totalEverPoints}`;
+                const expiredRows = player.expiredRows || [];
+                const expiredSection = document.getElementById('milestones-expired-section');
+                expiredSection.hidden = !expiredRows.length;
+                document.getElementById('milestones-expired-body').innerHTML = expiredRows.map(row =>
+                    `<tr><td>${escapeHtml(row.date)}</td><td>${escapeHtml(row.tournament)}</td><td>${escapeHtml(row.round)}</td><td>${escapeHtml(row.points)}</td></tr>`
+                ).join('');
             }
             function switchTab(tabName) {
                 if (tabName === 'home' && homeLocked) return;
-                if (tabName !== 'history') closeHistoryFilters(false);
+                closeHistoryFilters(false);
                 _currentTabName = (tabName || 'home').toString().trim().toLowerCase() || 'home';
                 _urlStateSwitching = true;
                 document.querySelectorAll('.menu-item').forEach(el => {
@@ -1171,28 +1049,35 @@
                 document.getElementById('view-entrylists').style.display = (tabName === 'entrylists') ? 'flex' : 'none';
 
                 document.getElementById('view-rankings').style.display = (tabName === 'rankings') ? 'flex' : 'none';
-                document.getElementById('view-history').style.display = (tabName === 'history') ? 'flex' : 'none';
+                const profile = document.getElementById('view-player');
+                if (tabName === 'player') {
+                    document.getElementById('milestones-career').hidden = true;
+                    document.getElementById('profile-history-results').hidden = true;
+                    document.getElementById('profile-points-results').hidden = true;
+                } else if (profile.style.display === 'flex') {
+                    profilePointsSelection = null;
+                    profileHistoryPlayer = '';
+                    currentPlayerData = [];
+                    _historyPagedMatches = [];
+                    document.getElementById('history-body').replaceChildren();
+                }
                 document.getElementById('view-fedbcup').style.display = (tabName === 'fedbcup') ? 'flex' : 'none';
                 document.getElementById('view-calendar').style.display = (tabName === 'calendar') ? 'flex' : 'none';
-                document.getElementById('view-roadtogs').style.display = (tabName === 'roadtogs') ? 'flex' : 'none';
                 document.getElementById('view-draws').style.display = (tabName === 'draws') ? 'block' : 'none';
                 document.getElementById('view-tstrength').style.display = (tabName === 'tstrength') ? 'flex' : 'none';
-                document.getElementById('view-information').style.display = (tabName === 'information') ? 'flex' : 'none';
                 document.getElementById('view-planner').style.display = (tabName === 'planner') ? 'flex' : 'none';
+                profile.style.display = (tabName === 'player') ? 'flex' : 'none';
+                if (tabName !== 'player') document.title = 'WTARG';
 
                 if (tabName === 'entrylists') {
                     setEntryMenuCollapsed(false);
                 }
                 if (tabName === 'draws') updateDraw();
-                if (tabName === 'upcoming') void window.refreshSchedule?.();
                 if (tabName === 'tstrength') void window.refreshWtnScores?.();
-                if (tabName === 'history' || tabName === 'roadtogs') void checkRecentHistory();
                 if (tabName === 'calendar') {
                     initCalendarFilters();
                     void window.refreshCalendar?.();
                 }
-                if (tabName === 'roadtogs') initRoadToGS();
-                if (tabName === 'information') initInformationPage();
                 if (tabName === 'planner') initPlanner();
                 if (tabName === 'fedbcup') {
                     syncFedBjkSeriesWidths();
@@ -1202,7 +1087,7 @@
                 applyMobileHistoryLayout();
                 syncEntryMenuToggle();
 
-                if (tabName !== 'home') {
+                if (tabName !== 'home' && tabName !== 'player') {
                     try { localStorage.setItem('lastTab', tabName); } catch(e) {}
                 }
 
@@ -1223,6 +1108,11 @@
 
             function fedBjkName(player) {
                 return getDisplayNameForIdentity('bjkc', player.id, player.name);
+            }
+
+            function fedBjkLinks(players) {
+                return players.map(player => playerLink(fedBjkName(player),
+                    {source: 'bjkc', id: player.id, country: player.country})).join(' / ');
             }
 
             function appendFedBjkDebuts(ties) {
@@ -1249,7 +1139,7 @@
                         row.insertCell().textContent = String(++number);
                         const playerCell = row.insertCell();
                         playerCell.style.fontWeight = 'bold';
-                        playerCell.textContent = player.displayName;
+                        playerCell.innerHTML = fedBjkLinks([player]);
                         if (debuts.length > 1) {
                             const note = document.createElement('small');
                             note.textContent = ' Debuted together';
@@ -1257,8 +1147,8 @@
                         }
                         row.insertCell().textContent = match.date;
                         row.insertCell().textContent = match.tie.title;
-                        row.insertCell().textContent = players.filter(partner => partner !== player).map(partner => partner.displayName).join(' / ');
-                        row.insertCell().textContent = match.opponents.map(fedBjkName).join(' / ');
+                        row.insertCell().innerHTML = fedBjkLinks(players.filter(partner => partner !== player));
+                        row.insertCell().innerHTML = fedBjkLinks(match.opponents);
                         const score = row.insertCell();
                         score.className = match.result === 'W' ? 'score-win' : 'score-loss';
                         const badge = document.createElement('span');
@@ -1306,7 +1196,7 @@
                         row.dataset.player = names.join('|');
                         row.dataset.type = names.length > 1 ? 'D' : 'S';
                         row.dataset.result = match.score ? match.result : '';
-                        row.insertCell().textContent = names.join(' / ');
+                        row.insertCell().innerHTML = fedBjkLinks(match.players);
                         row.cells[0].style.fontWeight = 'bold';
                         const score = row.insertCell();
                         score.className = match.score ? (match.result === 'W' ? 'score-win' : 'score-loss') : '';
@@ -1314,7 +1204,7 @@
                         badge.className = 'score-badge';
                         badge.textContent = [match.score, match.status && `(${match.status})`].filter(Boolean).join(' ');
                         score.append(badge);
-                        row.insertCell().textContent = match.opponents.map(fedBjkName).join(' / ');
+                        row.insertCell().innerHTML = fedBjkLinks(match.opponents);
                     }
                     const wins = body.querySelectorAll('[data-result="W"]').length;
                     const losses = body.querySelectorAll('[data-result="L"]').length;
@@ -1406,6 +1296,7 @@
             function filterFedBjkPlayer() {
                 const sel = document.getElementById('fedbcup-player-filter');
                 const player = sel ? sel.value : '';
+                setSelectedProfileLink(sel, player, {country: 'ARG'});
                 const visibleBlocks = [];
                 document.querySelectorAll('.bjkc-series-table tbody tr').forEach(function(tr) {
                     if (!player) { tr.style.display = ''; return; }
@@ -1448,7 +1339,7 @@
             }
 
             function applyMobileHistoryLayout() {
-                const historyLayout = document.querySelector('#view-history .history-layout');
+                const historyLayout = document.querySelector('#profile-history .history-layout');
                 if (!historyLayout) return;
 
                 const filterPanel = historyLayout.querySelector('.filter-panel');
@@ -1498,10 +1389,6 @@
                     historyFiltersMobile = mobile;
                     panel.querySelectorAll('.history-filter-dropdown').forEach(dropdown => {
                         dropdown.open = false;
-                    });
-                    panel.querySelectorAll('.filter-group').forEach(group => {
-                        group.classList.remove('collapsed');
-                        syncFilterGroupState(group);
                     });
                 }
                 const available = mobile;
@@ -1573,7 +1460,9 @@
                 return `<span class="history-player-cell">
                     <span class="history-player-rank">${rankHtml}</span>
                     <span class="history-player-flag">${flagHtml}</span>
-                    <span class="history-player-name">${escapeHtml(name)}${label}</span>
+                    <span class="history-player-name">${playerLink(name, {
+                        source: historyPlayerSource(row, side), id: row[side + 'Id'], country
+                    })}${label}</span>
                 </span>`;
             }
 
@@ -1770,6 +1659,12 @@
                 return value.toLowerCase();
             }
 
+            function historyPlayerSource(row, side) {
+                const source = historyIdentitySource(row);
+                // Older Slam and tour results use ITF identifiers alongside WTA identifiers.
+                return source === 'wta' && /^800\d{6}$/.test(row[side + 'Id']) ? 'itf' : source;
+            }
+
             function getDisplayName(upperCaseName) {
                 const normalizedKey = (upperCaseName || '').toString().trim().toUpperCase();
                 const cached = _displayNameCache[normalizedKey];
@@ -1786,55 +1681,6 @@
                 return result;
             }
 
-            function normalizeHistoryPlayerSelect() {
-                const select = document.getElementById('playerHistorySelect');
-                if (!select) return;
-
-                const currentValue = (select.value || '').toString();
-                const currentUpper = currentValue.toUpperCase();
-                const seen = new Set();
-                const fragment = document.createDocumentFragment();
-
-                function appendOption(value, text) {
-                    const option = document.createElement('option');
-                    option.value = value;
-                    option.textContent = text;
-                    if (value === '') option.defaultSelected = true;
-                    if (value === '' || value === '__ALL__') option.setAttribute('data-wtarg-static', '');
-                    fragment.appendChild(option);
-                }
-
-                appendOption('', 'Select Player');
-                appendOption('__ALL__', 'ALL PLAYERS');
-
-                Array.from(select.options).forEach(option => {
-                    const value = (option.value || '').toString().trim();
-                    if (!value || value === '__ALL__' || value === 'Select Player...') return;
-                    const canonical = getDisplayName(value.toUpperCase());
-                    const canonicalUpper = canonical.toUpperCase();
-                    if (seen.has(canonicalUpper)) return;
-                    seen.add(canonicalUpper);
-                    appendOption(canonical, canonical);
-                });
-
-                select.innerHTML = '';
-                select.appendChild(fragment);
-
-                if (currentUpper === '__ALL__') {
-                    select.value = '__ALL__';
-                } else if (currentUpper) {
-                    select.value = getDisplayName(currentUpper);
-                }
-
-            }
-
-            function getNormalizedPlayerSelection(selectId) {
-                const select = document.getElementById(selectId);
-                const value = select ? (select.value || '').toString().trim() : '';
-                if (!value || value === '__ALL__') return value;
-                return getDisplayName(value.toUpperCase()).toUpperCase();
-            }
-
             const selectSearchDefaults = $.fn.select2.defaults;
             const defaultSelectMatch = selectSearchDefaults.defaults.matcher;
             selectSearchDefaults.set('matcher', (params, option) => {
@@ -1849,18 +1695,6 @@
                 if (window.innerWidth <= 768) {
                     document.getElementById('sidebar').classList.add('mobile-hidden');
                 }
-
-                normalizeHistoryPlayerSelect();
-
-                $('#playerHistorySelect').select2({
-                    placeholder: 'Select Player',
-                    allowClear: true,
-                    width: '100%'
-                });
-
-                $('#playerHistorySelect').on('change', function() {
-                    filterHistoryByPlayer();
-                });
 
                 applyMobileHistoryLayout();
                 updateHistoryMobileFilterButton();
@@ -1962,6 +1796,12 @@
                 if (_savedRankingWeeks.has(snapshot.date)) _savedRankingWeeks.set(snapshot.date, players);
                 registerRankingDate(snapshot.date);
             }
+            async function currentRankingPlayers(snapshot) {
+                if (snapshot) useSharedRankings(snapshot);
+                const date = _sharedRanking?.date || _rankingsLatestDate;
+                if (!date) return [];
+                return (await _loadRankingDataForDate(date))[date] || [];
+            }
             function _rankingBundleForDate(dateStr) {
                 if (dateStr === _rankingsLatestDate) {
                     return { file: 'data/wta_rankings_latest_bundle.js', globalName: '__WTA_RANKINGS_LATEST__' };
@@ -2014,13 +1854,14 @@
                 return `<td${className ? ` class="${className}"` : ''}>${value}</td>`;
             }
 
-            function rankingPlayerCell(name, country, playing = false) {
+            function rankingPlayerCell(name, country, playing = false, identity = {}) {
                 if (!name) return rankingCell('');
                 const flag = countryFlag(country || '', false);
                 const label = escapeHtml(name);
                 const formatted = playing ? label.replace(/^(\S+)(\s+)/, '<span class="rankings-first-name">$1</span>$2') : label;
                 const prefix = flag ? `<span class="rankings-player-flag">${flag}</span> ` : '';
-                return rankingCell(`<span class="rankings-player-label">${prefix}<span>${formatted}</span></span>`, 'ranking-player');
+                const link = playerLink(name, {source: 'wta', country, ...identity}, formatted);
+                return rankingCell(`<span class="rankings-player-label">${prefix}${link}</span>`, 'ranking-player');
             }
 
             function _renderRankingRows(players) {
@@ -2030,7 +1871,7 @@
                     const dob = (p.d || '').split('T')[0];
                     const name = (p.n || '').toLowerCase().replace(/(^|\s)(\S)/g, (_, b, c) => b + c.toUpperCase());
                     html += `<tr data-country="${escapeHtml((p.c || '').toUpperCase())}">${rankingCell(escapeHtml(p.r))}
-                        ${rankingPlayerCell(name, p.c)}${rankingCell(escapeHtml(p.pts))}${rankingCell(escapeHtml(dob))}</tr>`;
+                        ${rankingPlayerCell(name, p.c, false, {id: p.id, dob})}${rankingCell(escapeHtml(p.pts))}${rankingCell(escapeHtml(dob))}</tr>`;
                 });
                 tbody.innerHTML = html;
                 filterRankings();
@@ -2231,7 +2072,7 @@
                             : rankingCell(escapeHtml(row.expired), row.expired < 0 ? 'rankings-expired' : '');
                         return `<tr data-country="${escapeHtml(row.c.toUpperCase())}">${rankingCell(escapeHtml(row.r))}
                             ${rankingCell(chrClass ? `<span class="rankings-chr-badge ${chrClass}">${chr}</span>` : chr)}
-                            ${rankingPlayerCell(row.n, row.c, row.playing.length > 0)}
+                            ${rankingPlayerCell(row.n, row.c, row.playing.length > 0, row)}
                             ${rankingCell(escapeHtml(row.pts))}${details}</tr>`;
                     }).join('');
                     filterRankings();
@@ -2381,7 +2222,18 @@
             }
 
             function entryDrawStrengthGM(players, key) {
-                const missingWtn = manualEntryLists.has(key) ? null : 30;
+                const list = manualEntryLists.get(key);
+                const missingWtn = list ? null : 30;
+                if (list?.teamRoster) {
+                    // Pick the highest-ranked entrant before checking whether she has a singles WTN.
+                    const leaders = new Map();
+                    for (const player of players || []) {
+                        if (!player?.country || !Number.isInteger(player.rank) || player.rank < 1) continue;
+                        const leader = leaders.get(player.country);
+                        if (!leader || player.rank < leader.rank) leaders.set(player.country, player);
+                    }
+                    players = [...leaders.values()];
+                }
                 const wtns = (players || []).filter(p => p && !itfEntryPlaceholder(p.name))
                     .map(p => entryWtnToNumber(p.wtn) ?? missingWtn)
                     .filter(wtn => wtn !== null);
@@ -2411,7 +2263,7 @@
                 const el = document.getElementById('entry-strength');
                 if (!el) return;
                 const isQual = String(key || '').includes('#qual');
-                const isITF = !!key && !String(key).startsWith('http');
+                const isITF = !!key && entryPlayerSource(key) === 'itf';
                 let gmPlayers = players || [];
                 if (isQual && (!gmPlayers || gmPlayers.length === 0)) {
                     const sorter = byPosFn || ((a, b) => (Number((a && a.pos_num) ?? 999) - Number((b && b.pos_num) ?? 999)) || String((a && a.name) || '').localeCompare(String((b && b.name) || '')));
@@ -2519,7 +2371,7 @@
                 if (!players?.length) return null;
                 const qualPlayers = players.filter(p => p && p.type === 'QUAL').sort(entryByPos);
                 if (key.includes('#qual')) return entryDrawStrengthGM(qualPlayers, key);
-                const isITF = !key.startsWith('http');
+                const isITF = entryPlayerSource(key) === 'itf';
                 const main = entryGetDisplayMain(players, isITF);
                 return entryDrawStrengthGM(isITF ? entryFillITFMainPlaceholders(main, qualPlayers) : main, key);
             }
@@ -2531,6 +2383,10 @@
                     const key = item.getAttribute('data-key') || '';
                     const players = entryPlayers(key);
                     if (!players) return;
+                    const list = manualEntryLists.get(key);
+                    if (list?.teamRoster) {
+                        list.rankRequest ||= loadTeamRanks(list).catch(() => { list.rankRequest = null; });
+                    }
                     const gm = entryTournamentGm(players, key);
                     rows.push({ item, gm, gmEl: item.querySelector('.entry-menu-gm-value') });
                 });
@@ -2629,6 +2485,30 @@
                 .filter(([, list]) => list.endDate >= madridToday.format(new Date()))
                 .map(([key, list]) => [key, { ...list, players: manualListPlayers(list) }]));
 
+            function teamRosterPlayers(players) {
+                const entryRatings = new Map();
+                for (const [key, list] of manualEntryLists) {
+                    if (!key.startsWith('http')) continue;
+                    for (const entry of list.players) {
+                        if (entryWtnToNumber(entry.wtn) !== null) entryRatings.set(entry.player_id, entry.wtn);
+                    }
+                }
+                const singlesWtn = window.WTARG_DATA.wtaSinglesWtn || {};
+                return players.map((player, index) => ({
+                    ...player, player_id: player.wta_id, wtn: singlesWtn[player.wta_id] ?? entryRatings.get(player.wta_id),
+                    type: 'MAIN', pos: String(index + 1), pos_num: index + 1,
+                }));
+            }
+
+            // Team events use the same verified players as Schedule, grouped by the official roster.
+            for (const event of window.WTARG_DATA.manualTournaments?.schedule || []) {
+                const week = event.weeks.at(-1);
+                const end = Date.parse(week + 'T00:00:00Z') + 7 * 86400000;
+                if (!event.players[0]?.team || Date.parse(madridToday.format(new Date())) >= end) continue;
+                const players = teamRosterPlayers(event.players);
+                manualEntryLists.set(event.id, { ...event, week, players, teamRoster: true });
+            }
+
             function applyManualEntrySeeds(list, rankings) {
                 const nameKey = name => normalizeSearchText(getDisplayName(name)).replace(/[^\p{L}\p{N}]/gu, '');
                 const byName = new Map();
@@ -2658,6 +2538,16 @@
                 return changed;
             }
 
+            async function entryRankingPlayers(date) {
+                const snapshot = await window.readSharedWtaSnapshot?.(date);
+                const players = snapshot?.date === date && rankingPlayers(snapshot);
+                if (players?.length) return players;
+                const [year, month, day] = date.split('-').map(Number);
+                if (!_rankingsDatesIndex[year]?.[month]?.includes(day)) return null;
+                const bundle = await _loadRankingDataForDate(date).catch(() => null);
+                return bundle?.[date];
+            }
+
             async function refreshManualEntrySeeds(today = madridToday.format(new Date())) {
                 const lists = [...manualEntryLists.values()].filter(list => list.level === 'Grand Slam' &&
                     list.endDate >= today);
@@ -2677,16 +2567,7 @@
                     monday.setUTCDate(monday.getUTCDate() - 7);
                     const target = monday.toISOString().slice(0, 10);
                     let date = target;
-                    let players;
-                    if (target <= today) {
-                        const snapshot = await window.readSharedWtaSnapshot?.(target);
-                        if (snapshot?.date === target) players = rankingPlayers(snapshot);
-                        const [year, month, day] = target.split('-').map(Number);
-                        if (!players?.length && _rankingsDatesIndex[year]?.[month]?.includes(day)) {
-                            const bundle = await _loadRankingDataForDate(target).catch(() => null);
-                            players = bundle?.[target];
-                        }
-                    }
+                    let players = target <= today ? await entryRankingPlayers(target) : null;
                     if (!players?.length) {
                         if (list.seedRankingDate === target) return false;
                         ({date, players} = await (current ||= currentRanking()));
@@ -2711,6 +2592,10 @@
                 ]);
                 return { ...list, asOf: model.qualifyingAsOf, qualifying: rows(model.qualifying),
                     alternates: rows(model.alternates || []), withdrawals: model.withdrawals || [] };
+            }
+
+            function entryPlayerSource(key) {
+                return key.startsWith('http') || manualEntryLists.get(key)?.teamRoster ? 'wta' : 'itf';
             }
 
             function entryPlayers(key) {
@@ -3003,6 +2888,7 @@
             };
 
             function entryWithdrawalsAvailable(key) {
+                if (manualEntryLists.get(key)?.teamRoster) return false;
                 if (key.startsWith('http')) return true;
                 const deadline = _liveItfEntries.get(key)?.deadline || window.WTARG_DATA?.entryWithdrawals?.[key]?.deadline;
                 // Match the refresh pipeline's calendar day, independent of the visitor's timezone.
@@ -3071,7 +2957,9 @@
                     name.style.textAlign = 'left';
                     // Provider names are text, never markup.
                     name.insertAdjacentHTML('beforeend', countryFlag(player.country, false) + ' ');
-                    name.append(document.createTextNode(player.name));
+                    name.insertAdjacentHTML('beforeend', playerLink(player.name, {
+                        source: entryPlayerSource(key), id: player.player_id, country: player.country
+                    }));
                     const rank = row.insertCell();
                     rank.className = 'entry-rank-col';
                     rank.textContent = player.rank || '-';
@@ -3099,15 +2987,49 @@
                     const wtnCell = showWtn ? `<td class="entry-wtn-col">${escapeHtml(entryWtnDisplay(p))}</td>` : '';
                     const srTitle = p.entry_rank_inferred || p.special_ranking === 'inferred' ? ' title="Inferred Special Ranking"' :
                         p.special_ranking === 'official' ? ' title="Special Ranking"' : '';
-                    html += `<tr><td class="entry-pos-col">${escapeHtml(displayPos)}</td><td class="entry-player-col" style="text-align:left;${bold}">${flag}${escapeHtml(nameDisplay)}</td>${seedCell(p)}${wtnCell}<td class="entry-rank-col"${srTitle}>${escapeHtml(entryRankDisplay(p))}</td>${prioCell(p)}</tr>`;
+                    const link = playerLink(nameDisplay, {source: isITF ? 'itf' : 'wta', id: p.player_id, country: p.country});
+                    html += `<tr><td class="entry-pos-col">${escapeHtml(displayPos)}</td><td class="entry-player-col" style="text-align:left;${bold}">${flag}${link}</td>${seedCell(p)}${wtnCell}<td class="entry-rank-col"${srTitle}>${escapeHtml(entryRankDisplay(p))}</td>${prioCell(p)}</tr>`;
                 });
                 return html;
+            }
+
+            function teamRosterRows(players) {
+                const groups = new Map();
+                for (const player of players) {
+                    if (!groups.has(player.group)) groups.set(player.group, []);
+                    groups.get(player.group).push(player);
+                }
+                return [...groups].map(([group, roster]) => {
+                    roster.sort((a, b) => (a.rank ?? Infinity) - (b.rank ?? Infinity) || a.name.localeCompare(b.name));
+                    const heading = `<tr class="divider-row"><td colspan="${_entryWtnVisible ? 4 : 3}">${escapeHtml(group)}</td></tr>`;
+                    return heading + renderRows(roster, true, false, true, false);
+                }).join('');
+            }
+
+            async function loadTeamRanks(list) {
+                const rankings = list.entryRankDate
+                    ? await entryRankingPlayers(list.entryRankDate)
+                    : await currentRankingPlayers(await window.readSharedWtaSnapshot('rankings'));
+                if (!rankings?.length) throw new Error('Entry rankings unavailable');
+                const ranks = new Map();
+                for (const row of rankings) {
+                    const identity = {source: 'wta', id: row.id, country: row.c, dob: row.d};
+                    const id = row.id || playerDirectory.resolve(row.n, identity)?.wta_id;
+                    if (id) ranks.set(String(id), row.r);
+                }
+                for (const player of list.players) player.rank = ranks.get(player.wta_id);
+                if (_currentTabName !== 'entrylists') return;
+                if (_entrySelectedKey === list.id) {
+                    document.getElementById('entry-body').innerHTML = teamRosterRows(list.players);
+                    setEntryDrawStrength(list.players, list.id);
+                }
+                updateEntryMenuLabels();
             }
 
             function entryListTableMarkup(key) {
                 const players = entryPlayers(key);
                 if (!players?.length) return '<p class="op-card-note">No entry list available yet.</p>';
-                const isITF = !key.startsWith('http');
+                const isITF = entryPlayerSource(key) === 'itf';
                 const showSeed = players.some(player => Number.isInteger(player.seed));
                 const cols = (isITF ? 4 : 3) + (showSeed ? 1 : 0);
                 const main = players.filter(player => player.type === 'MAIN').sort(entryByPos);
@@ -3158,13 +3080,15 @@
                 document.getElementById('entry-title').textContent = name || 'Entry List';
                 const players = entryPlayers(key) || [];
                 setEntryListState('ready');
-                const isITF = !key.startsWith('http');
+                const list = manualEntryLists.get(key);
+                const teamRoster = list?.teamRoster;
+                const isITF = entryPlayerSource(key) === 'itf';
                 const withdrawalsAvailable = entryWithdrawalsAvailable(key);
                 if (withdrawalsAvailable) _prioFilterActive = false;
                 else _entryWithdrawalsActive = false;
                 document.getElementById('entry-prio-header').style.display = isITF && !_entryWithdrawalsActive ? '' : 'none';
                 const btn = document.getElementById('btn-prio1');
-                btn.hidden = false;
+                btn.hidden = Boolean(teamRoster);
                 if (!isITF) _prioFilterActive = false;
                 btn.textContent = withdrawalsAvailable
                     ? entryWithdrawalLabel()
@@ -3173,11 +3097,18 @@
                 const table = document.getElementById('entrylists-table');
                 table.classList.toggle('entry-itf', isITF);
                 table.classList.toggle('entry-withdrawals', _entryWithdrawalsActive);
-                document.getElementById('entry-rank-header').textContent = 'E-Rank';
                 document.getElementById('entry-date-header').style.display = _entryWithdrawalsActive ? '' : 'none';
                 const showSeed = players.some(p => Number.isInteger(p.seed));
                 document.getElementById('entry-seed-header').style.display = showSeed && !_entryWithdrawalsActive ? '' : 'none';
                 document.getElementById('entry-wtn-header').style.display = _entryWtnVisible && !_entryWithdrawalsActive ? '' : 'none';
+                if (teamRoster) {
+                    body.innerHTML = teamRosterRows(players);
+                    setEntryDrawStrength(players, key);
+                    updateEntryMenuLabels();
+                    syncEntryMenuToggle();
+                    syncUrlStateForTab('entrylists');
+                    return;
+                }
                 if (_entryWithdrawalsActive) {
                     renderEntryWithdrawals(key, body);
                     setEntryDrawStrength(players.filter(p => p.type === 'MAIN'), key, players, entryByPos);
@@ -3281,28 +3212,6 @@
 
             let currentPlayerData = [];
 
-            function syncFilterGroupState(group) {
-                if (!group) return;
-                const title = group.querySelector('.filter-group-title');
-                if (title) {
-                    const dropdown = group.querySelector('.history-filter-dropdown');
-                    const expanded = dropdown ? dropdown.open : !group.classList.contains('collapsed');
-                    title.setAttribute('aria-expanded', String(expanded));
-                }
-            }
-
-            function toggleFilterGroup(element) {
-                const group = element.closest('.filter-group');
-                if (!group) return;
-                const dropdown = group.querySelector('.history-filter-dropdown');
-                if (dropdown) {
-                    dropdown.querySelector('summary').click();
-                    return;
-                }
-                group.classList.toggle('collapsed');
-                syncFilterGroupState(group);
-            }
-
             function getRowMatchType(row) {
                 const explicit = (row['MATCH_TYPE'] || row['matchType'] || '').toString().trim();
                 if (explicit) return explicit;
@@ -3371,6 +3280,7 @@
             }
 
             function getHistoryPerspective(row, selectedPlayer) {
+                if (typeof row._profileWon === 'boolean') return {isWinner: row._profileWon};
                 const winnerNameRaw = (row['_winnerName'] || "").toString().toUpperCase();
                 const loserNameRaw = (row['_loserName'] || "").toString().toUpperCase();
                 const winnerNameNormalized = getDisplayName(winnerNameRaw).toUpperCase();
@@ -3581,9 +3491,11 @@
                 return Array.from(values);
             }
 
+            let profileHistoryPlayer = '';
+
             function populateFilters(playerMatches, selectedState = null) {
                 const selectionState = selectedState || getHistoryFilterSelectionState();
-                const selectedPlayer = getNormalizedPlayerSelection('playerHistorySelect');
+                const selectedPlayer = profileHistoryPlayer;
 
                 const surfaces = collectHistoryFilterValues(playerMatches, selectionState, selectedPlayer, 'surface', row => row['SURFACE'] || '');
                 const rounds = collectHistoryFilterValues(playerMatches, selectionState, selectedPlayer, 'round', row => getRoundFilterLabel(row));
@@ -3610,7 +3522,13 @@
                     return playerSeed ? 'Yes' : 'No';
                 });
 
-                // Populate filter options
+                // Show the standard controls until a player's results determine the available choices.
+                if (!selectedPlayer) {
+                    surfaces.push('Clay', 'Grass', 'Hard', 'Ind. Clay', 'Ind. Hard');
+                    playerEntries.push('JR', 'LL', 'Q', 'WC');
+                    seeds.push('Yes', 'No');
+                    ['Wins', 'Losses', 'Wins by RET', 'Losses by RET'].forEach(result => resultsSet.add(result));
+                }
                 const orderedResults = [
                     'Wins',
                     'Losses',
@@ -3748,7 +3666,9 @@
                         rendered.textContent = selectedText;
                         rendered.title = selectedText;
                     }
-                    applyHistoryFilters();
+                    // Clearing a Select2 value toggles its menu after the change handler returns.
+                    // Let that finish before rebuilding the filter controls.
+                    queueMicrotask(applyHistoryFilters);
                 });
             }
 
@@ -3790,7 +3710,7 @@
                         rendered.textContent = selectedText;
                         rendered.title = selectedText;
                     }
-                    applyHistoryFilters();
+                    queueMicrotask(applyHistoryFilters);
                 });
             }
 
@@ -3826,7 +3746,6 @@
                 historyFilterPanel.addEventListener('toggle', event => {
                     const dropdown = event.target;
                     if (!dropdown.matches('.history-filter-dropdown')) return;
-                    syncFilterGroupState(dropdown.closest('.filter-group'));
                     if (!dropdown.open) {
                         const search = dropdown.querySelector('.filter-search');
                         if (search.value) {
@@ -3901,8 +3820,8 @@
                         else if (wc === 'ARG') { wins++; }
                     });
                     const losses = total - wins - argVsArg;
-                    const record = argVsArg > 0 ? `${wins}-${argVsArg}-${losses}` : `${wins}-${losses}`;
-                    counter.textContent = `Matches: ${total} (${record})`;
+                    const flag = countryFlag('ARG', false);
+                    counter.innerHTML = `Matches: ${total} (${wins}-${losses}) · ${argVsArg} ${flag} vs ${flag}`;
                     return;
                 }
 
@@ -3915,21 +3834,16 @@
             }
 
             function applyHistoryFilters() {
-                const selectedPlayer = getNormalizedPlayerSelection('playerHistorySelect');
+                const selectedPlayer = profileHistoryPlayer;
                 const filterState = getHistoryFilterSelectionState();
                 updateHistoryMobileFilterButton(filterState);
-                if (!selectedPlayer) {
-                    syncUrlStateForTab('history');
-                    return;
-                }
 
                 // Filter the data (if nothing selected in a category, show all)
                 const filtered = currentPlayerData.filter(row => rowMatchesHistoryFilters(row, filterState, selectedPlayer));
 
                 populateFilters(currentPlayerData, filterState);
-                updateHistoryCounter(filtered, selectedPlayer);
                 renderFilteredMatches(filtered, selectedPlayer);
-                syncUrlStateForTab('history');
+                if (selectedPlayer === '__ALL__') syncUrlStateForTab('player');
             }
 
             function clearHistoryFilters() {
@@ -3965,8 +3879,12 @@
 
                 if (matches.length === 0) {
                     _historyPagedMatches = [];
-                    tbody.innerHTML = '<tr><td class="cell-state-error">No matches found with the selected filters.</td></tr>';
-                    _updateHistoryPagination(0, 1, 1);
+                    if (selectedPlayer) {
+                        tbody.innerHTML = '<tr><td class="cell-state-error">No matches found with the selected filters.</td></tr>';
+                    } else {
+                        tbody.replaceChildren();
+                    }
+                    _updateHistoryPagination(0, 1);
                     return;
                 }
 
@@ -4018,7 +3936,7 @@
                 const name = historyTournamentName(row, type);
                 const surface = (row.SURFACE || '').trim();
                 const surfaceClass = /\b(hard|clay|grass|carpet)\b/i.exec(surface)?.[0].toLowerCase() || '';
-                const setting = /^(?:I|Ind)\.|\bindoor\b/i.test(surface) ? 'Indoor' : 'Outdoor';
+                const setting = surface ? (/^(?:I|Ind)\.|\bindoor\b/i.test(surface) ? 'Indoor' : 'Outdoor') : '';
                 return `<tr class="history-tournament"><td>
                     <div class="history-tournament-header">
                         <span class="history-surface" data-surface="${surfaceClass}" title="${escapeHtml(surface)}">${setting}</span>
@@ -4035,8 +3953,10 @@
                 const round = displayRound(row.ROUND, row.TOURNAMENT_ID, row.DATE, row.TOURNAMENT,
                     row.CATEGORY, row.MATCH_TYPE, row.DRAW);
                 const score = row._resultStatusDesc === 'Bye' ? '' : (row.SCORE || '').trim();
-                const dateLabel = escapeHtml(date).replace(/^(\d{4})-(\d{2})-(\d{2})$/, '$3/$2<small>$1</small>');
-                const sets = parseScore(score.toUpperCase().replace(/\b(RET|DEF)\.$/, '$1')).sets;
+                const day = row._tournamentWeek || date;
+                const week = row._tournamentWeek ? '<small>Week of</small>' : '';
+                const dateLabel = escapeHtml(day).replace(/^(\d{4})-(\d{2})-(\d{2})$/, '$3/$2<small>$1</small>');
+                const { sets, walkover } = parseScore(score.toUpperCase().replace(/\b(RET|DEF)\.$/, '$1'));
                 const status = score.match(/\b(ret|def)\.?$/i)?.[1].toLowerCase();
                 const setScores = (side, other) => {
                     const winner = side === 'w';
@@ -4053,12 +3973,12 @@
                     const content = sets.length ? cells.join('') : (winner && !status ? escapeHtml(score) : '');
                     return `<span class="history-sets" role="group" aria-label="${winner ? 'Win' : 'Loss'}">${content}</span>`;
                 };
-                const winnerScores = setScores('w', 'l');
-                const loserScores = setScores('l', 'w');
+                const winnerScores = walkover ? '<span class="history-sets history-walkover">W/O</span>' : setScores('w', 'l');
+                const loserScores = walkover ? '' : setScores('l', 'w');
                 return `<tr class="history-match"><td>
                     <div class="history-match-details">
                         <div class="history-match-meta">
-                            <time datetime="${escapeHtml(date)}">${dateLabel}</time>
+                            <time datetime="${escapeHtml(day)}">${week}${dateLabel}</time>
                             <span class="history-round ${roundClass}">${escapeHtml(round)}${status ? `<small class="history-status">(${status}.)</small>` : ''}</span>
                         </div>
                         ${player}
@@ -4093,18 +4013,24 @@
                     groups.get(key).push(historyMatch(row, date, selectedPlayer));
                 }
                 document.getElementById('history-body').innerHTML = Array.from(groups.values(), group => group.join('')).join('');
-                _updateHistoryPagination(total, _historyCurrentPage, totalPages);
+                _updateHistoryPagination(total, _historyCurrentPage);
             }
 
-            function _updateHistoryPagination(total, currentPage, totalPages) {
-                const container = document.getElementById('history-pagination');
+            function _updateHistoryPagination(total, currentPage) {
+                renderPagination(document.getElementById('history-pagination'), total, currentPage, HISTORY_PAGE_SIZE,
+                    _renderHistoryPage);
+            }
+
+            function renderPagination(container, total, currentPage, pageSize, renderPage) {
                 if (!container) return;
-                if (total <= HISTORY_PAGE_SIZE) {
+                const totalPages = Math.ceil(total / pageSize);
+                container.hidden = totalPages <= 1;
+                if (container.hidden) {
                     container.style.display = 'none';
                     return;
                 }
-                const start = (currentPage - 1) * HISTORY_PAGE_SIZE + 1;
-                const end = Math.min(currentPage * HISTORY_PAGE_SIZE, total);
+                const start = (currentPage - 1) * pageSize + 1;
+                const end = Math.min(currentPage * pageSize, total);
                 const prevDisabled = currentPage === 1 ? 'disabled' : '';
                 const nextDisabled = currentPage === totalPages ? 'disabled' : '';
                 container.style.display = 'flex';
@@ -4113,112 +4039,28 @@
                     `<span>${start}-${end} of ${total}</span>` +
                     `<button class="history-page-btn" ${nextDisabled}>Next &#9654;</button>`;
                 const [prev, next] = container.querySelectorAll('.history-page-btn');
-                prev.addEventListener('click', () => _renderHistoryPage(_historyCurrentPage - 1));
-                next.addEventListener('click', () => _renderHistoryPage(_historyCurrentPage + 1));
-            }
-
-            let _historyFilterRequestSeq = 0;
-            async function filterHistoryByPlayer(quiet = false) {
-                const requestSeq = ++_historyFilterRequestSeq;
-                const selectedPlayer = getNormalizedPlayerSelection('playerHistorySelect');
-                const tbody = document.getElementById('history-body');
-                if (!quiet) resetHistoryOptionSearches();
-
-                if (!selectedPlayer) {
-                    currentPlayerData = [];
-                    historyFilterPanel.querySelectorAll('.filter-search').forEach(search => { search.hidden = true; });
-                    historyFilterPanel.querySelectorAll('.history-filter-dropdown summary').forEach(summary => {
-                        summary.textContent = summary.dataset.placeholder;
-                        summary.title = '';
-                        summary.classList.remove('has-selection');
-                    });
-                    ['filter-surface', 'filter-round', 'filter-result', 'filter-year', 'filter-category', 'filter-opponent-country', 'filter-player-entry', 'filter-seed']
-                        .forEach(id => {
-                            const el = document.getElementById(id);
-                            if (el) el.innerHTML = '';
-                        });
-                    const tournSelect = document.getElementById('filter-tournament-select');
-                    if (tournSelect) {
-                        tournSelect.innerHTML = '<option value="">All Tournaments</option>';
-                        if ($(tournSelect).data('select2')) {
-                            $(tournSelect).select2('destroy');
-                        }
-                    }
-                    const asRankInput = document.getElementById('filter-as-rank');
-                    const vsRankInput = document.getElementById('filter-vs-rank');
-                    const asRankMode = document.getElementById('filter-as-rank-mode');
-                    const vsRankMode = document.getElementById('filter-vs-rank-mode');
-                    if (asRankInput) asRankInput.value = '';
-                    if (vsRankInput) vsRankInput.value = '';
-                    if (asRankMode) asRankMode.value = 'higher';
-                    if (vsRankMode) vsRankMode.value = 'higher';
-                    const oppSelect = document.getElementById('filter-opponent-select');
-                    if (oppSelect) {
-                        if ($(oppSelect).data('select2')) {
-                            $(oppSelect).select2('destroy');
-                        }
-                        oppSelect.innerHTML = '<option value="">All Opponents</option>';
-                    }
-                    tbody.replaceChildren();
-                    _historyPagedMatches = [];
-                    _updateHistoryPagination(0, 1, 1);
-                    updateHistoryCounter([], '');
-                    updateHistoryMobileFilterButton();
-                    syncUrlStateForTab('history');
-                    return;
-                }
-
-                if (!quiet) tbody.innerHTML = '<tr><td class="cell-state-info">Loading match history...</td></tr>';
-                let rows;
-                try {
-                    rows = await loadMatchHistory();
-                } catch (err) {
-                    if (quiet || requestSeq !== _historyFilterRequestSeq) return;
-                    console.error('Failed to load match history:', err);
-                    tbody.innerHTML = '<tr><td class="cell-state-error">Failed to load match history. Please refresh and try again.</td></tr>';
-                    updateHistoryCounter([], selectedPlayer);
-                    return;
-                }
-                if (requestSeq !== _historyFilterRequestSeq) return;
-
-                const filtered = rows.filter(row => {
-                    if (isDoublesHistoryRow(row)) return false;
-                    if (selectedPlayer === '__ALL__') return true;
-                    // For a selected player, only keep rows where she is the rendered PLAYER side.
-                    // This guarantees PLAYER remains the ARG-side view and nationality-switch rows
-                    // where she appears only as OPPONENT are excluded (but still visible in ALL).
-                    const perspective = getHistoryPerspective(row, selectedPlayer);
-                    const playerNameNormalized = perspective.isWinner
-                        ? perspective.winnerNameNormalized
-                        : perspective.loserNameNormalized;
-                    return playerNameNormalized === selectedPlayer;
-                });
-
-                if (filtered.length === 0) {
-                    const message = selectedPlayer === '__ALL__' ? 'No matches found.' : 'No matches found for this player.';
-                    tbody.innerHTML = `<tr><td class="cell-state-error">${message}</td></tr>`;
-                    updateHistoryCounter([], selectedPlayer);
-                    return;
-                }
-
-                // Store current player data for filtering
-                currentPlayerData = filtered;
-
-                const page = _historyCurrentPage;
-                applyHistoryFilters();
-                if (quiet && page > 1) _renderHistoryPage(page);
+                prev.addEventListener('click', () => renderPage(currentPage - 1));
+                next.addEventListener('click', () => renderPage(currentPage + 1));
             }
 
             setInterval(async () => {
                 const tab = _currentTabName;
                 if (document.visibilityState === 'hidden') return;
                 if (tab === 'fedbcup') { void refreshFedBjk(); return; }
-                if (tab === 'information') { void window.refreshMilestones?.(); return; }
-                if (!['history', 'roadtogs', 'planner'].includes(tab)) return;
+                if (tab === 'player' && !document.getElementById('profile-firsts').hidden) {
+                    void window.refreshMilestones?.();
+                    return;
+                }
+                const allPlayers = tab === 'player' && profileHistoryPlayer === '__ALL__';
+                if (!allPlayers && tab !== 'planner') return;
                 const previous = recentHistoryRows;
                 await checkRecentHistory();
                 if (tab === 'planner' && _currentTabName === tab) { void window.refreshPlannerInputs?.(); return; }
                 if (previous === recentHistoryRows || _currentTabName !== tab) return;
-                if (tab === 'history' && getNormalizedPlayerSelection('playerHistorySelect')) void filterHistoryByPlayer(true);
-                if (tab === 'roadtogs' && getNormalizedPlayerSelection('roadtogsPlayerSelect')) void renderRoadToGS(true);
+                const rows = await loadMatchHistory();
+                if (_currentTabName !== 'player' || profileHistoryPlayer !== '__ALL__') return;
+                currentPlayerData = rows.filter(row => !isDoublesHistoryRow(row));
+                const page = _historyCurrentPage;
+                applyHistoryFilters();
+                if (page > 1) _renderHistoryPage(page);
             }, 60000);

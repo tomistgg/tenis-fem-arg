@@ -54,7 +54,7 @@
         const daysToMonday = end.getUTCDay() === 0 ? 1 : 8 - end.getUTCDay();
         return addDays(event.endDate, daysToMonday + (['W15', 'W35'].includes(event.level) ? 7 : 0));
     }
-    function breakdown(playerName, horizon) {
+    function breakdown(playerKey, horizon) {
         const history = _rtgsHistoryRows();
         const recent = typeof recentHistoryRows !== 'undefined' ? recentHistoryRows : null;
         if (cachedHistory !== history || cachedRecent !== recent) {
@@ -62,8 +62,8 @@
             cachedRecent = recent;
             cache.clear();
         }
-        const key = playerName + '|' + horizon;
-        if (!cache.has(key)) cache.set(key, _rtgsComputeBreakdown(playerName.toUpperCase(), horizon));
+        const key = playerKey + '|' + horizon;
+        if (!cache.has(key)) cache.set(key, _rtgsComputeBreakdown(playerKey, horizon));
         return cache.get(key);
     }
     function sameEvent(result, event) {
@@ -94,10 +94,11 @@
         horizon = day(horizon || lastPublication);
         const publicationCutoff = horizon;
         const warnings = [];
-        const recorded = breakdown(playerName, horizon);
-        let results = [...recorded.countable, ...recorded.nonCountable];
-        const currentTotal = breakdown(playerName, asOf).totalPoints;
         const player = (global.WTARG_DATA.planner?.players || []).find(p => p.name === playerName);
+        const playerKey = _rtgsArchive?.rankingAwards?.has(player?.id) ? player.id : playerName.toUpperCase();
+        const recorded = breakdown(playerKey, horizon);
+        let results = [...recorded.countable, ...recorded.nonCountable];
+        const currentTotal = breakdown(playerKey, asOf).totalPoints;
         const officialPoints = Number.isFinite(player?.points) ? player.points : null;
         const reconciliationGap = officialPoints === null ? null : currentTotal - officialPoints;
         const events = new Map([...(global.WTARG_DATA.planner?.events || []), ...selections.map(item => item.event)]

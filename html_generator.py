@@ -67,8 +67,10 @@ _FRONTEND_SOURCE_ROOT = Path(__file__).resolve().parent / "web"
 _FRONTEND_TOKEN_RE = re.compile(r"@@WTARG_([A-Z0-9_]+)@@")
 _FRONTEND_ASSETS = {
     "css/app.css": "assets/app.css",
+    "css/notices.css": "assets/notices.css",
     "css/order-of-play.css": "assets/order-of-play.css",
     "js/app.js": "assets/js/app.js",
+    "js/player-links.js": "assets/js/player-links.js",
     "js/order-of-play.js": "assets/js/order-of-play.js",
     "order-of-play.json": "assets/order-of-play.json",
     "js/data-loader.js": "assets/js/data-loader.js",
@@ -78,12 +80,14 @@ _FRONTEND_ASSETS = {
     "js/tabs/schedule.js": "assets/js/tabs/schedule.js",
     "js/tabs/calendar.js": "assets/js/tabs/calendar.js",
     "js/tabs/milestones.js": "assets/js/tabs/milestones.js",
+    "js/tabs/player.js": "assets/js/tabs/player.js",
     "js/tabs/roadtogs.js": "assets/js/tabs/roadtogs.js",
     "js/tabs/ranking-projections.js": "assets/js/tabs/ranking-projections.js",
     "js/tabs/tstrength.js": "assets/js/tabs/tstrength.js",
     "js/tabs/planner.js": "assets/js/tabs/planner.js",
     "js/tabs/planner-points.js": "assets/js/tabs/planner-points.js",
     "css/planner.css": "assets/planner.css",
+    "css/player.css": "assets/player.css",
 }
 _CSP_PLACEHOLDER = "__WTARG_CSP_META__"
 _CSP_META_RE = re.compile(
@@ -148,6 +152,24 @@ def _version_frontend_urls(html, site_root, application_version, baseline_versio
         return tag
 
     return tag_pattern.sub(version_tag, html)
+
+
+def _saved_player_details(data_dir):
+    """Only publish the personal fields from saved singles profiles."""
+    path = Path(data_dir) / "itf_player_details.json"
+    if not path.is_file():
+        return {}
+    profiles = json.loads(path.read_text(encoding="utf-8-sig"))
+    return {
+        str(row["playerId"]): {
+            "year": row.get("birthYear"),
+            "playHand": row.get("playHand"),
+            "backHandStyle": row.get("backHandStyle"),
+        }
+        for row in profiles
+        if isinstance(row, dict) and re.fullmatch(r"800\d{1,12}", str(row.get("playerId", "")))
+        and row.get("fetchStatus") != "unavailable"
+    }
 
 
 def _itf_tournament_links(data_dir):
@@ -1666,37 +1688,6 @@ def generate_html(
             row += f'<td class="col-week">{rendered}</td>'
         table_rows += row + "</tr>"
 
-    # Build history players list
-    history_arg_players = set()
-    for m in match_history_data:
-        if m.get("winnerCountry") == "ARG" or m.get("winner_country") == "ARG":
-            name = m.get("winnerName") or m.get("winner_name")
-            if name:
-                if "/" in name:
-                    continue
-                name_upper = name.strip().upper()
-                display_name = NAME_LOOKUP.get(name_upper, name_upper)
-                history_arg_players.add(format_player_name(display_name))
-        if m.get("loserCountry") == "ARG" or m.get("loser_country") == "ARG":
-            name = m.get("loserName") or m.get("loser_name")
-            if name:
-                if "/" in name:
-                    continue
-                name_upper = name.strip().upper()
-                display_name = NAME_LOOKUP.get(name_upper, name_upper)
-                history_arg_players.add(format_player_name(display_name))
-
-    history_players_sorted = sorted(history_arg_players)
-
-    # Build roadtogs player list: only players present in the WTA rankings, sorted by rank
-    wta_rank_lookup = {
-        format_player_name(p.get("Player", "")).upper(): int(p.get("Rank") or 9999) for p in (wta_rankings or [])
-    }
-    roadtogs_players_sorted = sorted(
-        [name for name in history_arg_players if name.upper() in wta_rank_lookup],
-        key=lambda name: wta_rank_lookup.get(name.upper(), 9999),
-    )
-
     # Compute GS cutoff dates
     current_year = str(madrid_today().year)
     gs_list_raw = [
@@ -2432,10 +2423,6 @@ def generate_html(
         "ENTRY_MENU_HTML": entry_menu_html,
         "RANKINGS_YEAR_OPTIONS": rankings_year_options,
         "RANKINGS_ROWS": rankings_rows,
-        "HISTORY_PLAYER_OPTIONS": "".join(
-            f'<option value="{escape(name, quote=True)}">{escape(name)}</option>'
-            for name in history_players_sorted
-        ),
         "NATIONAL_HEADER_HTML": national_header_html,
         "NATIONAL_ROWS": national_rows,
         "CAPTAINS_HEADER_HTML": captains_header_html,
@@ -2443,15 +2430,8 @@ def generate_html(
         "BJKC_SERIES_HTML": bjkc_series_html,
         "CALENDAR_HTML": calendar_html,
         "CALENDAR_CHANGES_HTML": calendar_changes_html,
-        "ROADTOGS_PLAYER_OPTIONS": "".join(
-            f'<option value="{escape(name, quote=True)}">{escape(name)}</option>' for name in roadtogs_players_sorted
-        ),
         "GS_TABLES_HTML": gs_tables_html,
         "ROADTOGS_CUTOFF_OPTIONS": gs_cutoff_options_html,
-        "MILESTONES_ACTIVE_PLAYER_OPTIONS": "".join(
-            f'<option value="{escape(player["name"], quote=True)}">{escape(player["name"])}</option>'
-            for player in milestones_data["active"]
-        ),
         "GS_THRESHOLD_Q": GS_THRESHOLD_Q,
         "GS_THRESHOLD_MD": GS_THRESHOLD_MD,
         "DRAWS_DROPDOWN_HTML": draws_dropdown_html,
@@ -2497,6 +2477,7 @@ def generate_html(
         "tstrength": tstrength_json_list,
         "wtnTournamentGm": wtn_tstrength_json_list,
         "wtaSinglesWtn": saved_wta_singles_wtn(Path(source_data_dir) / ITF_WTN_CACHE_FILENAME),
+        "playerDetails": _saved_player_details(source_data_dir),
         "tournaments": tournament_store,
         "entryCalendarSurfaces": entry_calendar_surfaces,
         "entryWithdrawals": public_withdrawals(
@@ -2525,6 +2506,10 @@ def generate_html(
 
 def write_frontend_site(site_root, frontend_data, frontend_context):
     """Render the browser assets and templates from the public site data."""
+    # Saved releases can still contain the retired standalone player selectors.
+    frontend_context = dict(frontend_context)
+    for key in ("MILESTONES_ACTIVE_PLAYER_OPTIONS", "HISTORY_PLAYER_OPTIONS", "ROADTOGS_PLAYER_OPTIONS"):
+        frontend_context.pop(key, None)
     output_data_dir = os.path.join(site_root, "data")
     application_version = frontend_application_version()
     frontend_data["manualTournaments"] = load_tournament_lists()
@@ -2615,7 +2600,7 @@ def write_frontend_site(site_root, frontend_data, frontend_context):
   <link rel="icon" type="image/png" sizes="16x16" href="../assets/favicon-16.png">
   <script>
     (function() {{
-      location.replace('../app.html' + (location.search || '') + '#{tab}');
+      location.replace({target});
     }})();
   </script>
 </head>
@@ -2630,16 +2615,19 @@ def write_frontend_site(site_root, frontend_data, frontend_context):
         "draws",
         "calendar",
         "rankings",
-        "roadtogs",
-        "history",
+        "player",
         "fedbcup",
         "tstrength",
-        "information",
     ]
-    for tab in route_tabs:
+    redirects = {tab: f"'../app.html' + (location.search || '') + '#{tab}'" for tab in route_tabs}
+    # The router converts old bookmarks to profile links, retaining their filters and cutoff.
+    for tab in ("history", "roadtogs"):
+        redirects[tab] = f"'../app.html' + (location.search || '') + '#{tab}'"
+    redirects["information"] = "'../app.html?id=all&view=firsts#player'"
+    for tab, target in redirects.items():
         folder = os.path.join(site_root, tab)
         os.makedirs(folder, exist_ok=True)
-        route_html = route_template.format(tab=tab)
+        route_html = route_template.format(target=target)
         route_html = _apply_content_security_policy(
             route_html, trusted_html=route_html
         ).rstrip() + "\n"

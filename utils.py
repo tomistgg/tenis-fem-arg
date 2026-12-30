@@ -53,9 +53,12 @@ def format_player_name(text):
 
 
 def load_tournament_lists():
-    """Include the last verified PDF entries in offline builds and local imports."""
+    """Include verified team rosters and entry lists in offline builds and local imports."""
     web = Path(_BASE_DIR) / "web"
     data = json.loads((web / "manual-tournaments.json").read_bytes())
+    for tournament in data.get("schedule", []):
+        if snapshot := tournament.pop("snapshot", None):
+            tournament["players"] = json.loads((web / snapshot).read_bytes())
     for entry in data["entryLists"].values():
         if snapshot := entry.pop("snapshot", None):
             entry.update(json.loads((web / snapshot).read_bytes()))

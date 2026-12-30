@@ -530,6 +530,10 @@ def test_generated_site_loads_rankings_bundle_offline(offline_generated_site):
         wait.until(lambda current: current.find_element(
             By.CSS_SELECTOR, '.home-btn[href*="#calendar"] .home-label'
         ).text == 'Calendario')
+        profile_card = driver.find_element(By.CSS_SELECTOR, '.home-btn[href$="#player"]')
+        assert profile_card.text == "Perfil de Jugadora"
+        assert profile_card.find_element(By.TAG_NAME, 'img').get_attribute('src').endswith('/assets/player.png')
+        assert not driver.find_elements(By.CSS_SELECTOR, '.home-btn[href$="#history"], .home-btn[href$="#roadtogs"]')
         driver.find_element(By.CSS_SELECTOR, '.home-btn').click()
         wait.until(lambda current: current.find_element(By.TAG_NAME, 'html').get_attribute('lang') == 'es')
 
@@ -554,17 +558,9 @@ def test_generated_site_loads_rankings_bundle_offline(offline_generated_site):
             };
             const results = ['Jazmin', 'JAZMÍN', 'Jazmín'.normalize('NFD')].map(matches);
             matches('');
-            const history = document.getElementById('playerHistorySelect');
-            const option = new Option('Jazmín Ortenzi', 'accent-search-fixture');
-            history.append(option);
-            let dropdownMatch;
-            $(history).data('select2').dataAdapter.query({term: 'Jazmín'.normalize('NFD')}, ({results}) => {
-                dropdownMatch = results.find(item => item.id === option.value)?.text;
-            });
-            option.remove();
-            return {results, dropdownMatch};
+            return results;
         """)
-        assert ranking_search == {"results": [["Jazmín Ortenzi"]] * 3, "dropdownMatch": "Jazmín Ortenzi"}
+        assert ranking_search == [["Jazmín Ortenzi"]] * 3
 
         assert driver.execute_script('''
             const menu = document.querySelector('#view-entrylists .entry-menu');
@@ -597,98 +593,59 @@ def test_generated_site_loads_rankings_bundle_offline(offline_generated_site):
             }
         ''') == [1, 3]
 
-        driver.get(f'http://127.0.0.1:{server.server_port}/app.html#history')
-        wait.until(expected_conditions.presence_of_element_located((By.ID, 'playerHistorySelect')))
+        profile_button = driver.find_element(By.ID, 'btn-player')
+        assert profile_button.text == "Perfil de Jugadora"
+        assert profile_button.find_element(By.TAG_NAME, 'img').get_attribute('src').endswith('/assets/player.png')
+        assert not driver.find_elements(By.CSS_SELECTOR, '#btn-history, #btn-roadtogs')
+        profile_button.click()
+        heading = '#profile-name .select2-selection__rendered'
+        wait.until(lambda current: current.find_element(By.CSS_SELECTOR, heading).text == 'Seleccionar jugadora')
+        assert driver.current_url.endswith('/player/')
+        assert driver.find_element(By.ID, 'profile-schedule').is_displayed()
+        assert driver.find_element(By.ID, 'profile-history').is_displayed()
+        assert not driver.find_elements(By.CSS_SELECTOR, '#history-body tr, #profile-schedule .calendar-tournament')
+        assert not driver.find_element(By.CSS_SELECTOR, '[aria-controls="profile-points"]').is_enabled()
         driver.execute_script("WTARG_I18N.setLanguage('en');")
-        for tab, player_id, body_id in (
-            ("history", "playerHistorySelect", "history-body"),
-            ("roadtogs", "roadtogsPlayerSelect", "roadtogs-body"),
-        ):
-            driver.execute_script("switchTab(arguments[0]);", tab)
-            wait.until(lambda current, player_id=player_id, body_id=body_id: current.execute_script("""
-                const select = document.getElementById(arguments[0]);
-                return select.value === '' &&
-                    select.nextElementSibling?.querySelector('.select2-selection__placeholder')?.textContent ===
-                        'Select Player' && document.getElementById(arguments[1]).rows.length === 0;
-            """, player_id, body_id))
-            assert driver.execute_script("""
-                const select = document.getElementById(arguments[0]);
-                // Simulate the browser's selection when an API fragment adds the first player.
-                const staged = select.cloneNode(false);
-                staged.innerHTML = '<option value="Fixture Player">Fixture Player</option>';
-                staged.prepend(...Array.from(select.children)
-                    .filter(child => child.hasAttribute('data-wtarg-static'))
-                    .map(child => child.cloneNode(true)));
-                return staged.value;
-            """, player_id) == ''
+        wait.until(lambda current: current.find_element(By.CSS_SELECTOR, heading).text == 'Select Player')
+        driver.find_element(By.CSS_SELECTOR, '#profile-name .select2-selection').click()
+        wait.until(expected_conditions.element_to_be_clickable((By.CSS_SELECTOR, '.profile-argentine-history'))).click()
+        wait.until(expected_conditions.visibility_of_element_located((By.ID, 'history-table')))
+        wait.until(lambda current: current.find_element(By.CSS_SELECTOR, heading).text == 'All Argentine Players')
+        assert driver.current_url.endswith('/player/?id=all')
+
+        for path, panel in (('history', 'history'), ('roadtogs', 'points')):
+            driver.get(f'http://127.0.0.1:{server.server_port}/{path}/?player=fixture-player')
+            wait.until(expected_conditions.visibility_of_element_located((By.ID, f'profile-{panel}-results')))
+            assert '/player/' in driver.current_url
+            assert driver.find_element(By.CSS_SELECTOR, heading).text.lower() == 'fixture player'
+
         race_results = driver.execute_async_script('''
             const done = arguments[arguments.length - 1];
             (async () => {
                 const originalLoader = ensureHistoryDataLoaded;
-                const originalHistory = historyData;
                 try {
-                    WTARG_I18N.setLanguage('en');
-                    const historySelect = document.getElementById('playerHistorySelect');
-                    const roadSelect = document.getElementById('roadtogsPlayerSelect');
-                    for (const select of [historySelect, roadSelect]) {
-                        select.add(new Option('Fixture Player', 'Fixture Player'));
-                    }
-                    for (const value of ['', '__ALL__']) {
-                        if (!historySelect.querySelector(`option[value="${value}"][data-wtarg-static]`)) {
-                            throw new Error('Match History is missing a fixed player option');
-                        }
-                    }
-                    historyData = [];
-
-                    async function race(historyValue, rejectLoad) {
-                        let resolvePending, rejectPending;
-                        const pending = new Promise((resolve, reject) => {
-                            resolvePending = resolve;
-                            rejectPending = reject;
+                    const group = new URLSearchParams('id=all');
+                    for (const fail of [false, true]) {
+                        let finish;
+                        ensureHistoryDataLoaded = () => new Promise((resolve, reject) => {
+                            finish = () => fail ? reject(new Error('delayed failure')) : resolve([]);
                         });
-                        ensureHistoryDataLoaded = () => pending;
-                        $(historySelect).val(historyValue).trigger('change.select2');
-                        if (!getNormalizedPlayerSelection('playerHistorySelect')) {
-                            throw new Error('History test player was not selected');
-                        }
-                        const oldHistory = filterHistoryByPlayer();
-                        $(roadSelect).val('Fixture Player').trigger('change.select2');
-                        if (!getNormalizedPlayerSelection('roadtogsPlayerSelect')) {
-                            throw new Error('Points test player was not selected');
-                        }
-                        const oldRoad = renderRoadToGS();
-                        $(historySelect).val('').trigger('change.select2');
-                        const clearedHistory = filterHistoryByPlayer();
-                        $(roadSelect).val('').trigger('change.select2');
-                        const clearedRoad = renderRoadToGS();
-                        await Promise.all([clearedHistory, clearedRoad]);
-                        const snapshot = () => ({
-                            history: document.getElementById('history-body').textContent.trim(),
-                            road: document.getElementById('roadtogs-body').textContent.trim(),
-                            points: document.getElementById('roadtogs-points-total').textContent.trim()
-                        });
-                        const cleared = snapshot();
-                        if (rejectLoad) rejectPending(new Error('delayed history failure'));
-                        else resolvePending([]);
-                        await Promise.all([oldHistory, oldRoad]);
-                        return { cleared, afterLoad: snapshot() };
+                        const pending = showPlayerProfile(new URLSearchParams('name=Old+Player'));
+                        ensureHistoryDataLoaded = originalLoader;
+                        ++_urlStateRestoreSeq;
+                        await showPlayerProfile(group);
+                        finish();
+                        await pending;
+                        if (profileHistoryPlayer !== '__ALL__' || profilePointsSelection ||
+                            !document.getElementById('profile-points').hidden) return false;
                     }
-
-                    done({ success: await race('Fixture Player', false), failure: await race('__ALL__', true) });
-                } catch (error) {
-                    done({ error: String(error) });
+                    return true;
                 } finally {
                     ensureHistoryDataLoaded = originalLoader;
-                    historyData = originalHistory;
                 }
-            })();
+            })().then(done).catch(error => done({error: String(error)}));
         ''')
-        assert 'error' not in race_results, race_results
-        for outcome in race_results.values():
-            assert outcome['cleared'] == outcome['afterLoad']
-            assert outcome['cleared']['history'] == ''
-            assert outcome['cleared']['road'] == ''
-            assert outcome['cleared']['points'] == 'Points: 0'
+        assert race_results is True, race_results
 
         live_history = driver.execute_async_script('''
             const done = arguments[arguments.length - 1];
@@ -699,7 +656,7 @@ def test_generated_site_loads_rankings_bundle_offline(offline_generated_site):
                     DRAW: 'M', ROUND: 'Final', DATE: '2026-12-03', CATEGORY: 'W15', SURFACE: 'Clay',
                     _matchId: '81', _winnerId: '800', _winnerName: 'Fixture Winner', _winnerCountry: 'ARG',
                     _loserId: '801', _loserName: 'Fixture Opponent', _loserCountry: 'PER', SCORE: '6-4 6-4'};
-                const select = document.getElementById('playerHistorySelect');
+                const group = new URLSearchParams('id=all');
                 try {
                     historyData = [match];
                     recentHistoryCheck = null;
@@ -708,18 +665,16 @@ def test_generated_site_loads_rankings_bundle_offline(offline_generated_site):
                         {...match, _matchId: '82', ROUND: 'Quarter-finals', DATE: '2026-12-07',
                             _winnerId: '802', _winnerName: 'Live Player', SCORE: '6-2 6-3'},
                     ];
-                    await checkRecentHistory();
-                    const livePlayer = Array.from(select.options)
-                        .find(option => option.value.toUpperCase() === 'LIVE PLAYER');
-                    select.value = '__ALL__';
-                    await filterHistoryByPlayer();
+                    await showPlayerProfile(group);
+                    const livePlayer = profileSearchPlayers([], currentPlayerData)
+                        .find(player => player.name.toUpperCase() === 'LIVE PLAYER');
                     const all = currentPlayerData.map(row => [row._matchId, row.DATE]).sort();
-                    select.value = livePlayer?.value || '';
-                    await filterHistoryByPlayer();
+                    const individualParams = new URL(livePlayer.id, document.baseURI).searchParams;
+                    await showPlayerProfile(individualParams);
                     const individual = currentPlayerData.map(row => row._matchId);
                     recentHistoryCheck = null;
                     window.readLiveMatchHistory = async () => null;
-                    await filterHistoryByPlayer();
+                    await showPlayerProfile(individualParams);
                     const retainedAfterFailure = currentPlayerData.length;
                     recentHistoryRows = [];
                     recentHistoryCheck = null;
@@ -734,13 +689,11 @@ def test_generated_site_loads_rankings_bundle_offline(offline_generated_site):
                     const filtered = [];
                     const queries = ['category=itf-wtt', 'type=ITF&category=w80', 'category=wta-tour,grand-slams'];
                     for (const query of queries) {
-                        await restoreHistoryUrlState(new URLSearchParams('player=all&' + query));
+                        await showPlayerProfile(new URLSearchParams('id=all&' + query));
                         filtered.push(_historyPagedMatches.map(row => row._matchId).sort());
                     }
                     return {hasPlayer: Boolean(livePlayer), all, individual, retainedAfterFailure, filtered};
                 } finally {
-                    select.value = '';
-                    await filterHistoryByPlayer();
                     historyData = original;
                     recentHistoryCheck = null;
                     recentHistoryRows = [];
@@ -768,7 +721,6 @@ def test_generated_site_loads_rankings_bundle_offline(offline_generated_site):
                     DRAW: 'Q', ROUND: 'QR2', DATE: day(-21), CATEGORY: 'W50', _matchId: '51',
                     _winnerId: '900', _winnerName: 'Points Fixture', _winnerCountry: 'ARG',
                     _loserId: '901', _loserName: 'Fixture Opponent', _loserCountry: 'PER', SCORE: '6-4 6-4'};
-                const select = document.getElementById('roadtogsPlayerSelect');
                 const cutoffSelect = document.getElementById('roadtogs-cutoff-select');
                 const cutoffOption = new Option('Australian Open MD', 'ao-md');
                 const australianOpen = gsCutoffs.find(slam => slam.id.toLowerCase() === 'ao');
@@ -791,12 +743,9 @@ def test_generated_site_loads_rankings_bundle_offline(offline_generated_site):
                             DRAW: 'M', ROUND: 'Final', DATE: day(0), _eventEndDate: day(-8),
                             CATEGORY: 'W15', _mainDrawSize: 32},
                     ];
-                    await checkRecentHistory();
-                    const player = Array.from(select.options)
-                        .find(option => option.value.toUpperCase() === 'POINTS FIXTURE');
-                    select.value = player?.value || '';
-                    cutoffSelect.value = 'live';
-                    await renderRoadToGS();
+                    const player = profileSearchPlayers([], await loadMatchHistory())
+                        .find(player => player.name.toUpperCase() === 'POINTS FIXTURE');
+                    await showPlayerProfile(new URL(player.id, document.baseURI).searchParams);
                     const total = document.getElementById('roadtogs-points-total');
                     const live = total.textContent;
                     const after = _rtgsComputeBreakdown('POINTS FIXTURE', day(0));
@@ -811,8 +760,7 @@ def test_generated_site_loads_rankings_bundle_offline(offline_generated_site):
                     australianOpen.mdCutoff = originalCutoff;
                     cutoffOption.remove();
                     cutoffSelect.value = 'live';
-                    select.value = '';
-                    await renderRoadToGS();
+                    profilePointsSelection = null;
                     pointsDistribution.splice(tableCount);
                     _rtgs_pointsLookup = null;
                     historyData = original;
@@ -935,7 +883,11 @@ def test_generated_site_loads_rankings_bundle_offline(offline_generated_site):
                 });
                 window.WTARG_DATA.manualTournaments.schedule = [{
                     id: 'fixture-team-cup', name: 'Fixture Team Cup', level: 'WTA 500', country: 'AUS', surface: 'Hard',
-                    weeks: [week, nextWeek], players: ['Fixture Ranked', 'Fixture Team Player'],
+                    weeks: [week, nextWeek], players: [
+                        {name: 'Fixture Ranked', country: 'ARG', wta_id: '90001'},
+                        {name: 'Fixture Overseas', country: 'PER', wta_id: '90055'},
+                        'Fixture Team Player',
+                    ],
                 }];
                 Object.assign(window.WTARG_DATA.schedule, {
                     weeks: [week], wtaExcludedIds: ['1166'],
@@ -977,10 +929,81 @@ def test_generated_site_loads_rankings_bundle_offline(offline_generated_site):
                 const weeks = document.querySelectorAll('#schedule-table th.col-week').length;
                 const qualifyingWeek = [...document.querySelectorAll('#tb tr[data-name="fixture ranked"] .col-week')]
                     .findIndex(cell => cell.textContent.includes('Fixture Open (Q)'));
-                return {beforeRankings, rows: table(), weeks, qualifyingWeek};
+                const profileLinks = document.querySelectorAll('#tb td.col-name a[href^="player/?"]').length;
+                const rows = table();
+                const previousRanking = _sharedRanking;
+                const readSnapshot = window.readSharedWtaSnapshot;
+                const savedData = window.WTARG_DATA;
+                _sharedRanking = {date: today, players: [
+                    {n: 'Fixture Ranked', c: 'ARG', r: 1, id: '90001'},
+                    {n: 'Fixture Overseas', c: 'PER', r: 2, id: '90055'},
+                    ...Array.from({length: 99}, (_, i) => ({n: 'Ranked ' + (i + 3), c: 'USA', r: i + 3})),
+                ]};
+                try {
+                    const team = window.WTARG_DATA.manualTournaments.schedule[0];
+                    window.WTARG_DATA = {...savedData, wtaSinglesWtn: {'90001': 4}};
+                    const entries = [{player_id: '90001', wtn: 10}, {player_id: '90055', wtn: 16}];
+                    manualEntryLists.set(wta, {players: entries});
+                    const roster = teamRosterPlayers(team.players.filter(player => player.wta_id))
+                        .map(player => ({...player, team: player.country, group: 'Group A'}));
+                    manualEntryLists.delete(wta);
+                    const entryRankDate = '2026-11-16';
+                    const list = {id: team.id, teamRoster: true, players: roster, entryRankDate};
+                    manualEntryLists.set(team.id, list);
+                    const teamProfiles = profileSearchPlayers(_sharedRanking.players, [])
+                        .filter(player => roster.some(member => member.name === player.name))
+                        .map(player => player.key);
+                    roster.push(
+                        {name: 'Second Player', country: 'PER', group: 'Group A',
+                            wta_id: '90056', type: 'MAIN', wtn: 6},
+                        {name: 'Unranked Player', country: 'PER', group: 'Group A', wta_id: '90058', type: 'MAIN'},
+                        {name: 'Other Group', country: 'USA', group: 'Group B', wta_id: '90057', type: 'MAIN'});
+                    const ids = ['90055', '90001', '90057', '90056'];
+                    const entryRankings = {
+                        date: entryRankDate, rows: Array.from({length: 1000}, (_, i) => ({
+                            id: ids[i] || String(i), rank: i + 1, points: 1000 - i,
+                            name: 'Ranking Fixture', country: 'ARG', dob: '2000-01-01',
+                        })),
+                    };
+                    window.readSharedWtaSnapshot = async resource =>
+                        resource === entryRankDate ? entryRankings : readSnapshot(resource);
+                    await loadTeamRanks(list);
+                    const teamGm = entryTournamentGm(roster, team.id).toFixed(1);
+                    const tableBody = document.createElement('tbody');
+                    tableBody.innerHTML = teamRosterRows(roster);
+                    const teamRows = [...tableBody.rows].map(row => row.cells.length === 1 ? row.textContent :
+                        [row.cells[0].textContent, row.querySelector('a').textContent, row.cells[2].textContent]);
+                    document.getElementById('schedule-scope').click();
+                    await window.refreshSchedule();
+                    const first = table();
+                    document.querySelector('.schedule-pagination button:last-child').click();
+                    const second = table();
+                    document.querySelector('.schedule-pagination button:first-child').click();
+                    const returned = table().length;
+                    document.getElementById('schedule-scope').click();
+                    const all = {size: first.length, overseas: first[1], second, returned, restored: table().length};
+                    return {beforeRankings, rows, weeks, qualifyingWeek, profileLinks, all,
+                        teamProfiles, teamRows, teamGm};
+                } finally {
+                    manualEntryLists.delete('fixture-team-cup');
+                    window.WTARG_DATA = savedData;
+                    window.readSharedWtaSnapshot = readSnapshot;
+                    _sharedRanking = previousRanking;
+                }
             })().then(done).catch(error => done({error: String(error)}));
         ''')
         assert schedule_updates == {
+            "teamGm": "8.0",
+            "teamProfiles": ["wta:90001", "wta:90055"],
+            "teamRows": [
+                "Group A",
+                ["1", "Fixture Overseas", "1"],
+                ["2", "Fixture Ranked", "2"],
+                ["3", "Second Player", "4"],
+                ["4", "Unranked Player", "-"],
+                "Group B",
+                ["1", "Other Group", "3"],
+            ],
             "beforeRankings": [
                 ["fixture ranked", ["Fixture Team Cup", "Fixture Team Cup"]],
                 ["fixture team player", ["Fixture Team Cup", "Fixture Team Cup"]],
@@ -993,6 +1016,18 @@ def test_generated_site_loads_rankings_bundle_offline(offline_generated_site):
             ],
             "weeks": 4,
             "qualifyingWeek": 0,
+            "profileLinks": 3,
+            "all": {
+                "size": 100,
+                "overseas": ["fixture overseas", ["Fixture Open (Q)", "Fixture Team Cup", "Fixture Team Cup"]],
+                "second": [
+                    ["ranked 101", []],
+                    ["fixture late", ["W35 New Event"]],
+                    ["fixture team player", ["Fixture Team Cup", "Fixture Team Cup"]],
+                ],
+                "returned": 100,
+                "restored": 3,
+            },
         }
 
         driver.execute_script("switchTab('draws')")
@@ -1122,17 +1157,20 @@ def test_generated_site_loads_rankings_bundle_offline(offline_generated_site):
                 switchTab('planner');
                 await window.initPlanner();
                 const planner = window.WTARG_DATA.planner.events.some(item => item.sourceId === 'w-itf-arg-2026-148');
-                switchTab('information');
+                history.replaceState(null, '', '/player/?id=all&view=firsts');
+                switchTab('player');
                 await window.refreshMilestones();
-                const milestones = window.WTARG_DATA.milestones;
-                const active = milestones.active.find(item => item.name === player.name);
-                const first = milestones.historical.find(item => item.year === 2005)?.proWin[0]?.name;
+                const metric = document.getElementById('milestones-historical-metric');
+                metric.value = 'proWin';
+                metric.dispatchEvent(new Event('change'));
+                const first = document.querySelector('#profile-firsts .player-link')?.textContent;
+                const career = await window.getProfileCareer({...player, aliases: []}, await loadMatchHistory());
                 switchTab('fedbcup');
                 await refreshFedBjk();
                 const newTie = document.querySelector('[data-tie-key="W-FC-FIXTURE-ONLY"]');
                 const results = newTie?.querySelectorAll('[data-result="W"]').length;
                 const debuts = [...document.querySelectorAll('[data-live-debut]')].map(row => row.cells[1].textContent);
-                return {planner, livePoints: active?.livePoints, first, results, debuts};
+                return {planner, livePoints: career?.livePoints, first, results, debuts};
             })().then(done).catch(error => done({error: String(error)}));
         ''')
         assert live_views == {

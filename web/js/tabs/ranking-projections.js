@@ -413,7 +413,8 @@
                             const extra = rankingPointsScenario(player, progress, final, days.today);
                             return Math.max(pts, recorded(target, days.today, matches.concat(extra)).totalPoints + carried);
                         }));
-                    output.push({n: name, c: country, pts, gain: showGain ? gain : null, chr: Number.isFinite(chr) ? chr : null,
+                    output.push({n: name, c: country, key: player?.key, id: row?.id, dob: birth,
+                        pts, gain: showGain ? gain : null, chr: Number.isFinite(chr) ? chr : null,
                         playing: remaining.map(({event, number, rounds, translateRound}) => {
                             const {country, surface} = input.tournaments.get(rankingEditionId(event)) || {};
                             const nextRound = translateRound(number);
@@ -437,13 +438,7 @@
                 return {rows: output};
             }
 
-            async function projectRankings(official, officialDate, target, days, mode) {
-                await loadRoadToGSArchive();
-                if (!_rtgsArchive) throw new Error('The saved singles archive is unavailable.');
-                const inputKey = days.today + '|' + Math.floor(Date.now() / 120000);
-                if (rankingProjectionInputs?.key !== inputKey) {
-                    rankingProjectionInputs = {key: inputKey, promise: rankingLoadProjectionInputs(days.week, days.today)};
-                }
+            function loadRankingMetadata() {
                 rankingProjectionMetadata ||= fetch('data/wta-ranking-highs.json').then(response => {
                     if (!response.ok) throw new Error('The saved ranking history index is unavailable.');
                     return response.json();
@@ -451,6 +446,16 @@
                     rankingProjectionMetadata = null;
                     throw error;
                 });
-                const [input, metadata] = await Promise.all([rankingProjectionInputs.promise, rankingProjectionMetadata]);
+                return rankingProjectionMetadata;
+            }
+
+            async function projectRankings(official, officialDate, target, days, mode) {
+                await loadRoadToGSArchive();
+                if (!_rtgsArchive) throw new Error('The saved singles archive is unavailable.');
+                const inputKey = days.today + '|' + Math.floor(Date.now() / 120000);
+                if (rankingProjectionInputs?.key !== inputKey) {
+                    rankingProjectionInputs = {key: inputKey, promise: rankingLoadProjectionInputs(days.week, days.today)};
+                }
+                const [input, metadata] = await Promise.all([rankingProjectionInputs.promise, loadRankingMetadata()]);
                 return rankingBuildProjection(official, officialDate, target, days, input, metadata, mode === 'live');
             }

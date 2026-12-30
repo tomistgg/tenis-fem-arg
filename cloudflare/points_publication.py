@@ -176,6 +176,8 @@ def _calendar(client):
     return {f"{event['tournamentGroup']['id']}:{event['year']}": {
         "start": event["startDate"][:10], "end": event["endDate"][:10], "level": event["level"],
         "name": event.get("title") or event["tournamentGroup"]["name"],
+        "country": event.get("country") or event.get("countryCode"), "surface": event.get("surface"),
+        "indoor": event.get("inOutdoor") == "I",
     } for event in raw if str(event["year"]) not in
         str((event["tournamentGroup"].get("metadata") or {}).get("cancelledSeasons") or "")}
 
@@ -307,15 +309,23 @@ def prepare_points(work: Path, client, reference, today, *, restored=None,
             state["from"] = max(state["from"], retain_from.isoformat())
         packed = gzip.compress(database.read_bytes(), compresslevel=6, mtime=0)
 
-    payload = build_points_payload(database, verified, identities=aliases, weekly_rankings=weeks)
-    payload["coverage"]["from"] = state["from"]
-    _attach_zeros(payload, state["confirmed"])
     try:
         calendar = _calendar(client)
         models = client.call("GET", "/entry-lists", public=True)["snapshot"]["models"]
     except (CollectorError, ValueError, TypeError, KeyError):
         calendar, models = {}, []
         warnings.append("The published WTA entry lists could not be verified on this run.")
+    profile_calendar = dict(calendar)
+    if calendar:
+        try:
+            itf = client.call("GET", "/wtarg/v1/itf-calendar", public=True)["snapshot"]["items"]
+            profile_calendar.update({event["key"]: event for event in itf})
+        except (CollectorError, ValueError, TypeError, KeyError):
+            warnings.append("The ITF calendar was unavailable for player profiles.")
+    payload = build_points_payload(database, verified, identities=aliases, weekly_rankings=weeks,
+                                   calendar=profile_calendar)
+    payload["coverage"]["from"] = state["from"]
+    _attach_zeros(payload, state["confirmed"])
     state["lists"] = new_commitment_lists(models, weeks, today, calendar, state["lists"])
     floor = (today - timedelta(weeks=55, days=14)).isoformat()
     state["lists"] = {key: value for key, value in state["lists"].items() if value["end"] >= floor}

@@ -156,6 +156,20 @@ def _drawsheet_nationality_status(data, nationality):
     return published, present
 
 
+def itf_set_scores(winner, loser):
+    """Return completed and partial sets in winner-first order, including tiebreak points."""
+    parts = []
+    for ws, ls in zip(winner.get("scores") or [], loser.get("scores") or [], strict=False):
+        if not isinstance(ws, dict) or not isinstance(ls, dict):
+            continue
+        won, lost = ws.get("score"), ls.get("score")
+        if won is None or lost is None:
+            continue
+        tiebreak = ws.get("losingScore") or ls.get("losingScore")
+        parts.append(f"{won}-{lost}" + (f"({tiebreak})" if tiebreak else ""))
+    return " ".join(parts)
+
+
 def drawsheet_is_complete(data):
     """Return whether every knockout group has a decided final round."""
     groups = data.get("koGroups") if isinstance(data, dict) else None
