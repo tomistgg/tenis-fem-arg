@@ -4057,8 +4057,10 @@
                 const loserScores = setScores('l', 'w');
                 return `<tr class="history-match"><td>
                     <div class="history-match-details">
-                        <time datetime="${escapeHtml(date)}">${dateLabel}</time>
-                        <span class="history-round ${roundClass}">${escapeHtml(round)}${status ? `<small class="history-status">(${status}.)</small>` : ''}</span>
+                        <div class="history-match-meta">
+                            <time datetime="${escapeHtml(date)}">${dateLabel}</time>
+                            <span class="history-round ${roundClass}">${escapeHtml(round)}${status ? `<small class="history-status">(${status}.)</small>` : ''}</span>
+                        </div>
                         ${player}
                         ${isWinner ? winnerScores : loserScores}
                         ${opponent}
