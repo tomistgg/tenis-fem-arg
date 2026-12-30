@@ -1,22 +1,25 @@
 """Refresh the rolling singles archive from completed official tournaments."""
 
 import json
+import logging
 import os
 import sqlite3
 import time
 from contextlib import closing
-from datetime import timedelta
+from datetime import date, timedelta
 from urllib.parse import urlencode
 
 import requests
 
 from cloudflare.itf_request_audit import audit_itf_browser, enable_itf_browser_audit
-from itf_drawsheet_cache import drawsheet_is_complete
+from itf_drawsheet_cache import drawsheet_is_complete, itf_set_scores
+from points_archive import ITF_PROFILE_DATES_FROM
 
 WTA_LEVELS = {"WTA 125", "WTA 250", "WTA 500", "WTA 1000", "Finals", "WTA Finals", "Grand Slam"}
 WTA_HEADERS = {"Accept": "application/json", "Referer": "https://www.wtatennis.com/", "account": "wta"}
 ITF_API = "https://www.world.tennis/tennis/api/TournamentApi/"
 SINGLES = {"M": "MDS", "Q": "QS"}
+ORDER_OF_PLAY_SINGLES = {"WS": "MDS", "WSQ": "QS"}
 
 
 def saved_calendar(client, path, version, start, cutoff):
@@ -37,13 +40,13 @@ def player(identifier, given, family, country, entry, seed):
             text(country), text(entry), text(seed)]
 
 
-def record(edition, draw, identifier, played, rnd, winner, status, sides):
+def record(edition, draw, identifier, played, rnd, winner, status, sides, score):
     if not identifier or any(not side[0] for side in sides) or winner not in {1, 2}:
         raise ValueError("An official result is missing a participant or winner.")
     source, key, start, end, number, name, category, surface = edition
     participants = json.dumps([[side] for side in sides], ensure_ascii=False, separators=(",", ":"))
     return (source, key, draw, text(identifier), start, end, played, number, name, category, surface, text(rnd),
-            winner, status, "", sides[0][0] or None, sides[1][0] or None, participants, "official")
+            winner, status, score, sides[0][0] or None, sides[1][0] or None, participants, "official")
 
 
 def wta_edition(event):
@@ -68,15 +71,15 @@ def wta_singles(event, document):
         if any(side[1].casefold() == "bye" for side in sides):
             continue
         code = text(match.get("Winner"))
-        score = text(match.get("ScoreString")).upper()
+        score = text(match.get("ScoreString"))
         if match.get("MatchState") != "F":
             if all(side[0] for side in sides):
                 raise ValueError("The WTA draw has unfinished singles matches.")
             continue
         winner = {"2": 1, "3": 2, "4": 1, "5": 2, "6": 1, "7": 2}.get(code)
-        status = "walkover" if "W/O" in score or code in {"6", "7"} else "completed"
+        status = "walkover" if "W/O" in score.upper() or code in {"6", "7"} else "completed"
         result.append(record(edition, draw, match.get("MatchID"), text(match.get("MatchTimeStamp"))[:10] or None,
-                             match.get("RoundID"), winner, status, sides))
+                             match.get("RoundID"), winner, status, sides, score))
     if not any(row[2] == "MDS" and row[11] == "F" for row in result):
         raise ValueError("The WTA singles final is missing.")
     if any(match["DrawLevelType"] == "Q" for match in matches) and not any(row[2] == "QS" for row in result):
@@ -123,8 +126,11 @@ def itf_singles(event, details, read_draw):
                                  for person, team in zip((first, second), teams, strict=True)]
                         winner, = (i for i, team in enumerate(teams, 1) if team.get("isWinner") is True)
                         status = "walkover" if code == "WO" else "completed"
+                        score = itf_set_scores(teams[winner - 1], teams[2 - winner])
+                        if code in {"RET", "DEF"}:
+                            score = f"{score} {code.lower()}.".strip()
                         rows.append(record(edition, SINGLES[classification], f"{week}:{match['matchId']}",
-                                           None, rnd["roundDesc"], winner, status, sides))
+                                           None, rnd["roundDesc"], winner, status, sides, score))
     return rows
 
 
@@ -156,15 +162,81 @@ def _refresh_wta(db, start, cutoff, errors, client):
 def _replace(db, rows):
     if not rows:
         raise ValueError("The official edition contains no verified results.")
+    if rows[0][0] == "itf":
+        # A retry of the same weekly refresh may have a draw but no daily schedule.
+        saved = dict(db.execute("""
+            SELECT match_id, played_on FROM wtarg_match_archive
+            WHERE source='itf' AND edition_key=? AND played_on IS NOT NULL
+        """, (rows[0][1],)))
+        if saved:
+            rows = [(*row[:6], saved.get(row[3]), *row[7:]) for row in rows]
     with db:
         db.execute("DELETE FROM wtarg_match_archive WHERE source=? AND edition_key=?", rows[0][:2])
         db.executemany(f"INSERT INTO wtarg_match_archive VALUES ({','.join('?' for _ in range(19))})", rows)
 
 
+def _confirmed_result(match, row):
+    """The schedule can include placeholders, abandoned matches and changed opponents."""
+    code = match.get("resultStatusCode")
+    if code not in {None, "", "RET", "DEF"} or row["status"] == "walkover":
+        return False
+    if match.get("playStatusCode") != "PC" and code not in {"RET", "DEF"}:
+        return False
+    teams = match.get("teams") or []
+    if len(teams) != 2:
+        return False
+    players = []
+    for team in teams:
+        members = [player for player in team.get("players", []) if player]
+        if len(members) != 1:
+            return False
+        players.append(text(members[0].get("playerId")))
+    expected = [row["player_a_id"], row["player_b_id"]]
+    if len(set(players)) != 2 or set(players) != set(expected):
+        return False
+    winner = players.index(expected[row["winner_side"] - 1])
+    if teams[winner].get("isWinner") is not True or teams[1 - winner].get("isWinner") is True:
+        return False
+    score = itf_set_scores(teams[winner], teams[1 - winner])
+    archived = row["score"].removesuffix(" ret.").removesuffix(" def.")
+    return bool(score) and (not archived or archived == score)
+
+
+def itf_match_dates(rows, read):
+    """Resolve a single edition by the official singles match ID, including qualifying days."""
+    edition = rows[0]["edition_key"]
+    matches = {(row["draw"], row["match_id"].split(":")[-1]): row for row in rows}
+    if len(matches) != len(rows) or any(row["edition_key"] != edition for row in rows):
+        raise ValueError("The ITF schedule needs unique match IDs from a single edition.")
+    days = read("GetOrderOfPlayDays", {"tournamentKey": edition})
+    # Qualifying can start before the published week, and rain can delay the final.
+    earliest = max(ITF_PROFILE_DATES_FROM, date.fromisoformat(rows[0]["start_date"]) - timedelta(days=7))
+    latest = date.fromisoformat(rows[0]["end_date"]) + timedelta(days=7)
+    dates = {}
+    ambiguous = set()
+    for day in days:
+        played = date.fromisoformat(day["playDate"][:10])
+        if not earliest <= played <= latest:
+            continue
+        courts = read("GetOrderOfPlay", {"orderOfPlayDayId": day["orderOfPlayDayId"]})
+        for court in courts:
+            for match in court["matches"]:
+                draw = ORDER_OF_PLAY_SINGLES.get(match.get("matchDescription"))
+                row = matches.get((draw, text(match.get("matchId"))))
+                if not row or not _confirmed_result(match, row):
+                    continue
+                match_id = row["match_id"]
+                if dates.setdefault(match_id, played) != played:
+                    ambiguous.add(match_id)
+    return {match_id: day.isoformat() for match_id, day in dates.items() if match_id not in ambiguous}
+
+
 def _refresh_itf(db, start, cutoff, client, errors):
     from selenium import webdriver
+    from selenium.common.exceptions import WebDriverException
     from selenium.webdriver.chrome.service import Service
 
+    from cloudflare.collector_client import CollectorError
     from itf import _ensure_itf_session, _fetch_itf_json
 
     events = saved_calendar(client, "/wtarg/v1/itf-calendar", 1, start - timedelta(days=14), cutoff)
@@ -190,13 +262,12 @@ def _refresh_itf(db, start, cutoff, client, errors):
             client.pace("itf", "api")
             result = _fetch_itf_json(browser, ITF_API + endpoint + "?" + urlencode(params),
                                      retries=1, report_failure=False)
-            if not isinstance(result, dict):
+            expected = list if endpoint in {"GetOrderOfPlayDays", "GetOrderOfPlay"} else dict
+            if not isinstance(result, expected):
                 raise ConnectionError("The ITF did not return a usable response.")
             return result
 
         def read_draw(number, classification, week):
-            from cloudflare.collector_client import CollectorError
-
             try:
                 cached = client.call("GET", f"/itf-drawsheet/{number}_{classification}_{week}").get("data")
             except CollectorError:
@@ -206,13 +277,32 @@ def _refresh_itf(db, start, cutoff, client, errors):
             return read("GetDrawsheet", {"eventClassificationCode": classification, "matchTypeCode": "S",
                                          "tourType": "N", "tournamentId": number, "weekNumber": week})
 
+        new_editions = []
         for event in finished:
             key = event["key"].removeprefix("itf:")
             try:
                 details = read("GetEventFilters", {"tournamentKey": key})
                 _replace(db, itf_singles(event, details, read_draw))
+                if event["endDate"] >= ITF_PROFILE_DATES_FROM.isoformat():
+                    new_editions.append(key)
             except (ValueError, KeyError, TypeError, IndexError):
                 errors.append(key)
+
+        # Only use schedules for editions just imported. Missing schedules must not block scoring.
+        for key in new_editions:
+            rows = db.execute("""
+                SELECT * FROM wtarg_match_archive WHERE source='itf' AND edition_key=?
+            """, (key,)).fetchall()
+            try:
+                dates = itf_match_dates(rows, read)
+            except (OSError, CollectorError, WebDriverException, ValueError, TypeError, KeyError, AttributeError):
+                logging.warning("ITF match dates unavailable for %s", key)
+                continue
+            with db:
+                db.executemany("""
+                    UPDATE wtarg_match_archive SET played_on=?
+                    WHERE source='itf' AND edition_key=? AND match_id=?
+                """, [(day, key, match_id) for match_id, day in dates.items()])
 
 
 def refresh_matches(archive, verified_through, cutoff, client, *, retain_from):
@@ -223,6 +313,7 @@ def refresh_matches(archive, verified_through, cutoff, client, *, retain_from):
 
     errors = []
     with closing(sqlite3.connect(archive)) as db:
+        db.row_factory = sqlite3.Row
         for provider, refresh in (
             ("WTA", lambda start: _refresh_wta(db, start, cutoff, errors, client)),
             ("ITF", lambda start: _refresh_itf(db, start, cutoff, client, errors)),

@@ -56,6 +56,7 @@ const ALLOWED_ANALYTICS_PAGES_ = new Set([
   'rankings',
   'roadtogs',
   'history',
+  'player',
   'fedbcup',
   'tstrength',
   'information',
@@ -64,6 +65,7 @@ const ALLOWED_ANALYTICS_PAGES_ = new Set([
 
 const ANALYTICS_FILTER_PARAMS_ = {
   home: [],
+  player: [],
   information: [],
   planner: ['player', 'starting', 'ending', 'compare', 'schedule', 'target', 'results'],
   upcoming: ['q'],

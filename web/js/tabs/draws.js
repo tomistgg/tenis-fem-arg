@@ -517,15 +517,34 @@
                 return matches.length === 1 ? matches[0] : null;
             }
 
-            function drawPlayerKeys(player) {
-                const members = Array.isArray(player.members) && player.members.length ? player.members :
+            function drawPlayerMembers(player) {
+                return Array.isArray(player.members) && player.members.length ? player.members :
                     player.name?.includes(' / ') ? player.name.split(' / ').map(name => ({name})) : [player];
-                return members.flatMap(({itf_id, wta_id, id, name, country}) => {
+            }
+
+            function drawPlayerKeys(player) {
+                return drawPlayerMembers(player).flatMap(({itf_id, wta_id, id, name, country}) => {
                     const playerId = itf_id || wta_id || id;
                     if (playerId) return ['id:' + playerId];
                     const fullName = name?.normalize('NFD').replace(/\p{M}/gu, '').trim().toUpperCase();
                     return fullName ? ['name:' + (country || '') + ':' + fullName.replace(/\s+/g, ' ')] : [];
                 });
+            }
+
+            function drawPlayerIdentity(player, tournamentKey) {
+                const source = tournamentKey.startsWith('http') ? 'wta' : 'itf';
+                const id = player[source + '_id'] || player.id;
+                const [family, given] = player.name.split(/,\s*/, 2);
+                return {name: given ? `${given} ${family}` : family, source, id, country: player.country};
+            }
+
+            function drawPlayerLink(player) {
+                if (!player.name) return '';
+                if (player.name.includes(' / ')) {
+                    return player.name.split(' / ').map(name => drawPlayerLink({name})).join(' / ');
+                }
+                const identity = drawPlayerIdentity(player, currentDrawTKey);
+                return playerLink(identity.name, identity, escapeHtml(formatDrawName(player)));
             }
 
             function renderPlayer(player, isBye, isQualifier, isWinner, isTop, scoreData, matchConcluded, showWalkover) {
@@ -545,7 +564,7 @@
                     seedEntry = '<span class="seed-entry">' + seText + '</span>';
                 }
                 let name = '';
-                if (player && !isTeam) name = player.name ? formatDrawName(player) : (player.entry || '');
+                if (player && !isTeam) name = player.entry || '';
                 else if (isBye) name = 'BYE';
                 else if (isQualifier) name = 'Qualifier';
                 const uiLabel = !player && (isBye || isQualifier) ? ' data-ui-label' : '';
@@ -553,9 +572,9 @@
                     ? '<span class="name team-names">' + player.members.map(member =>
                         '<span class="team-member"><span class="country">' + countryFlag(member.country, false) +
                         '</span><span class="team-member-name">' +
-                        escapeHtml(formatDrawName(member)) +
+                        drawPlayerLink(member) +
                         '</span></span>').join('') + '</span>'
-                    : '<span class="name"' + uiLabel + '>' + escapeHtml(name) + '</span>';
+                    : '<span class="name"' + uiLabel + '>' + (player?.name ? drawPlayerLink(player) : escapeHtml(name)) + '</span>';
                 const wtn = player && entryWtnToNumber(player.wtn);
                 const wtnHtml = _drawWtnVisible && ['MDS', 'QS'].includes(currentDrawType) && wtn !== null
                     ? '<span class="draw-player-wtn" title="WTN">' + escapeHtml(String(player.wtn)) + '</span>'

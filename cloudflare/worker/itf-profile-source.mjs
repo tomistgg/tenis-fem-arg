@@ -109,13 +109,20 @@ export async function itfProfileResponse(env, headers) {
     const db = env.ENTRY_LISTS_DB;
     if (!db) return Response.json({ snapshot: null }, { headers });
     const { results } = await db.prepare(`SELECT scope AS id,json_extract(payload_json,'$.profile.birthYear') AS year,
-        coalesce(json_extract(payload_json,'$.profile.displayName'),json_extract(payload_json,'$.profile.fullName')) AS name
+        coalesce(json_extract(payload_json,'$.profile.displayName'),json_extract(payload_json,'$.profile.fullName')) AS name,
+        json_extract(payload_json,'$.profile.playHand') AS playHand,
+        json_extract(payload_json,'$.profile.backHandStyle') AS backHandStyle
         FROM wtarg_source_state WHERE source='itf_player_details'
         AND CAST(json_extract(payload_json,'$.profile.birthYear') AS INTEGER) BETWEEN 1900 AND 2100
         UNION ALL
-        SELECT scope,json_extract(payload_json,'$.birthYear'),json_extract(payload_json,'$.name')
+        SELECT scope,json_extract(payload_json,'$.birthYear'),json_extract(payload_json,'$.name'),
+            json_extract(payload_json,'$.playHand'),json_extract(payload_json,'$.backHandStyle')
         FROM wta_snapshots WHERE kind=? AND json_type(payload_json,'$.birthYear')='integer' LIMIT 1000`)
         .bind(KIND).all();
-    const profiles = Object.fromEntries(results.filter(row => isId(row.id)).map(row => [row.id, { year: Number(row.year), name: row.name }]));
+    const profiles = Object.fromEntries(results.filter(row => isId(row.id)).map(row => [
+        row.id, { year: Number(row.year), name: row.name,
+            ...(row.playHand && { playHand: row.playHand }),
+            ...(row.backHandStyle && { backHandStyle: row.backHandStyle }) },
+    ]));
     return Response.json({ snapshot: { schema_version: 1, profiles } }, { headers });
 }

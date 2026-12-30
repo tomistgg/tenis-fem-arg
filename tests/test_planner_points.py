@@ -141,6 +141,39 @@ def test_ranking_gap_notes_compare_as_of_the_published_date():
     """)
 
 
+def test_reviewed_awards_change_the_counting_results_and_expirations():
+    run_points_check("""
+        context._rtgsComputeBreakdown = realBreakdown;
+        context.pointsDistribution = [table, {Description: 'W35 (32M, 64/48/32/24Q)', SF: 14, R16: 4}];
+        context.itfDrawSizes = [];
+        context.wtaDrawSizes = [];
+        const player = {key: 'player-1', rankingPoints: 191, rankingNote: {
+            events: ['Bolszewo'], projectionPoints: [0], difference: -10, text: 'WTA adjustment'
+        }};
+        const events = [];
+        const matches = [];
+        function add(key, week, category, round) {
+            const index = events.length;
+            events.push({key, name: key, id: key, type: 'ITF', category, start: week, end: week, main: 32});
+            matches.push([index, 'M', week, '1st Round', 0, 1, false], [index, 'M', week, round, 1, 0, false]);
+        }
+        for (let i = 0; i < 17; i++) add('Regular ' + i, '2026-03-02', 'W50', 'Quarter-finals');
+        add('Bolszewo', '2026-06-15', 'W35', 'Semi-finals');
+        add('Buenos Aires', '2026-01-19', 'W35', '2nd Round');
+        const rankingDate = '2026-10-12';
+        context._rtgsPrepareArchive({players: [player, {key: 'opponent'}], events, matches, rankingDate});
+        const ledger = realBreakdown(player.key, rankingDate);
+        assert.equal(ledger.totalPoints, 191);
+        assert.equal(ledger.nonCountable.find(t => t.tournament === 'Bolszewo').points, 0);
+        const replacement = ledger.countable.find(t => t.tournament === 'Buenos Aires');
+        assert.equal(replacement.points, 4);
+        assert.equal(replacement.dropDate, '2027-02-01');
+        assert.equal(context.computeBest18(player.key, replacement.dropDate), 187);
+        assert.equal(context._rtgsRankingGapNote(player, ledger, rankingDate, true).text, 'WTA adjustment');
+        assert.equal(schedule([], rankingDate).currentTotal, 191);
+    """)
+
+
 def test_projected_breakdown_moves_displaced_results_without_mutating_the_baseline():
     run_points_check("""
         const value = scenario(event, 'SF');
@@ -588,7 +621,7 @@ def run_eligibility_check(check):
         const handlers = {};
         const root = {innerHTML: '', contains: () => false,
             addEventListener(type, callback) { handlers[type] = callback; }};
-        const context = {document: {getElementById: () => root, querySelector: () => null,
+        const context = {URLSearchParams, document: {getElementById: () => root, querySelector: () => null,
             addEventListener() {}}, console,
             WTARG_DATA: {planner: {asOf: '2026-10-18', events,
                 players: [{id: 'player-1', name: 'Test Player', rank: 300, points: 200}]}},
@@ -600,6 +633,7 @@ def run_eligibility_check(check):
         context.window = context;
         vm.createContext(context);
         vm.runInContext(input.formatter, context);
+        vm.runInContext(input.links, context);
         vm.runInContext(input.entries, context);
         vm.runInContext(input.ledger, context);
         vm.runInContext(input.frontend, context);
@@ -614,6 +648,11 @@ def run_eligibility_check(check):
         "points": (PROJECT_ROOT / "web/js/tabs/planner-points.js").read_text(encoding="utf-8"),
         "ledger": (PROJECT_ROOT / "web/js/tabs/roadtogs.js").read_text(encoding="utf-8"),
         "formatter": app[app.index("function _formatTournName("):app.index("function getRoundFilterLabel(")],
+        "links": (
+            "const playerMapping = [], location = {protocol: 'https:'};\n"
+            + app[app.index("function normalizeSearchText("):app.index("function slugStateValue(")]
+            + (PROJECT_ROOT / "web/js/player-links.js").read_text(encoding="utf-8")
+        ),
         "entries": (
             app[app.index("let _sharedEntryPlayers"):app.index("function applySharedWtaEntries(")]
             + app[app.index("function entryByPos("):app.index("function entryDrawStrengthGM(")]

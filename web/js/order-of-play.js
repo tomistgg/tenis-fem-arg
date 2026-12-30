@@ -80,6 +80,8 @@
         if (player.tag) text.append(node('span', 'player-status', '[' + player.tag + ']'), ' ');
         const name = node('span', 'player-name', player.name);
         name.translate = false;
+        const country = Object.keys(_iocToIso2).find(code => _iocToIso2[code] === player.flag);
+        linkPlayerNode(name, player.name, {country});
         text.append(name);
         if (player.rank) text.append(' ', node('span', 'player-ranking', '(#' + player.rank + ')'));
         line.append(text);

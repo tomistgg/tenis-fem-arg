@@ -27,9 +27,8 @@
         '#rankings-body tr:not(.rankings-system-row) td:nth-child(2)',
         '.ts-name', '.draw-player .name:not([data-ui-label])',
         '.draws-tournament-option', '.draws-tournament-name', '.national-opponent-name',
-        '.national-opponent-player', '.milestones-achiever', '#milestones-table tbody td:first-child:not([colspan])',
-        '#milestones-historical-body td',
-        '#milestones-live-body td:nth-child(2)', '#milestones-expired-body td:nth-child(2)',
+        '.national-opponent-player', '.milestones-achiever', '#milestones-historical-body td',
+        '#milestones-expired-body td:nth-child(2)',
         '#roadtogs-body td:nth-child(2)', '.bjkc-series-table td:first-child', '.bjkc-series-table td:last-child'
     ].join(',');
     const nameSelect = /player|opponent|tournament/i;
@@ -113,8 +112,9 @@
         if (keyedElement && language !== 'en') {
             const keyedValue = (catalog[language] || {})[keyedElement.dataset.i18nKey];
             rendered = keyedValue === undefined ? source : source.replace(source.trim(), keyedValue);
-        } else if (node.parentElement.closest('.cal-week-header, .entry-menu-week, .op-week-date')) rendered = translateWeekHeader(source);
-        else if (node.parentElement.closest('.gs-cutoff-date')) rendered = translateCutoffDate(source);
+        } else if (node.parentElement.closest('.cal-week-header, .entry-menu-week, .op-week-date, #profile-schedule th, #schedule-table th.col-week')) {
+            rendered = translateWeekHeader(source);
+        } else if (node.parentElement.closest('.gs-cutoff-date')) rendered = translateCutoffDate(source);
         else rendered = translate(source);
         // An option without an explicit value derives its value from its label.
         const option = node.parentElement.closest('option');

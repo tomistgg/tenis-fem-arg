@@ -123,11 +123,14 @@ def test_all_site_routes_and_filter_visits_are_accepted_by_analytics_receiver():
             page.context.location = new URL('https://wtarg.com/calendar/');
             page.listeners.popstate();
             await flush();
-            page.context.location.hash = '#information';
+            page.context.location.hash = '#player';
             page.listeners.hashchange();
             await flush();
             assert.deepEqual(page.events.map(event => event.page_type),
-                ['calendar', 'planner', 'planner', 'calendar', 'information']);
+                ['calendar', 'planner', 'planner', 'calendar', 'player']);
+            const profile = browser('/player/?id=wta%3A329081&view=points');
+            await flush();
+            assert.equal(profile.events[0].content_id, '');
             const privatePage = browser('/rankings/?scope=arg&email=secret%40example.com');
             await flush();
             assert.equal(privatePage.events[0].content_id, 'scope=arg');
@@ -136,7 +139,7 @@ def test_all_site_routes_and_filter_visits_are_accepted_by_analytics_receiver():
             assert.equal(privatePage.events.length, 2); // Distinct URLs still count without sending unknown fields.
             assert.equal(privatePage.events[1].content_id, 'scope=arg');
             for (const navigator of [{globalPrivacyControl: true}, {doNotTrack: '1'}, {webdriver: true}]) {
-                const excluded = browser('/information/', navigator);
+                const excluded = browser('/player/', navigator);
                 await flush();
                 assert.equal(excluded.events.length, 0);
             }

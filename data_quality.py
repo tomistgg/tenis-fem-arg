@@ -52,8 +52,7 @@ GENERATED_SITE_FILES = (
     "draws/index.html",
     "calendar/index.html",
     "rankings/index.html",
-    "roadtogs/index.html",
-    "history/index.html",
+    "player/index.html",
     "fedbcup/index.html",
     "tstrength/index.html",
 )

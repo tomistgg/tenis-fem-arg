@@ -653,6 +653,7 @@
             + (!player ? '' : shown.length ? calendarMarkup(shown, plan) : '<p class="op-empty">' + text('No matching tournaments') + '</p>')
             + '</section>' + breakdownMarkup(plan) + '</div></div>';
         initWeekSelectors();
+        setSelectedProfileLink(document.getElementById('op-player'), player?.name, {key: player?.id, country: 'ARG'});
     }
     function allowedIds() {
         if (!selectedPlayer()) return new Set();
@@ -736,7 +737,7 @@
             : typeof ensureHistoryDataLoaded === 'function' ? ensureHistoryDataLoaded : null;
         if (loadResults) {
             if (!mounted) root.innerHTML = '<div class="op-panel op-empty" role="status">' + text('Loading player results…') + '</div>';
-            try { await loadResults(); }
+            try { await Promise.all([loadResults(), loadRoadToGSArchive()]); }
             catch (_) {
                 root.innerHTML = '<div class="op-panel op-empty" role="alert">' + text('Player results could not be loaded. Reload the page to retry.') + '</div>';
                 return false;

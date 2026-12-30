@@ -629,7 +629,7 @@ def _fetch_itf_json(
         url,
         settle_seconds=random.uniform(1.0, 1.8) if is_calendar_endpoint else random.uniform(0.8, 1.5),
     )
-    if isinstance(nav_data, dict):
+    if isinstance(nav_data, (dict, list)):
         return nav_data
 
     if blocked_seen:
@@ -639,7 +639,7 @@ def _fetch_itf_json(
             url,
             settle_seconds=random.uniform(1.4, 2.2),
         )
-        if isinstance(nav_data, dict):
+        if isinstance(nav_data, (dict, list)):
             return nav_data
 
     browser_cookies = None
@@ -695,7 +695,7 @@ def _fetch_itf_json_via_navigation(driver, url, settle_seconds=1.0):
             return None
         parsed = json.loads(raw)
         _itf_note_successful_response()
-        return parsed if isinstance(parsed, dict) else None
+        return parsed if isinstance(parsed, (dict, list)) else None
     except (WebDriverException, Urllib3HTTPError, json.JSONDecodeError, AttributeError, TypeError, ValueError) as exc:
         if _is_invalid_browser_session(exc):
             _itf_note_browser_unavailable(exc)
@@ -1426,7 +1426,7 @@ def get_draws_itf_tournament_list(driver, *, include_next_week=False):
                 nav_data = (
                     _fetch_itf_json_via_navigation(driver, api_url, settle_seconds=random.uniform(0.8, 1.5)) or {}
                 )
-                nav_tid = nav_data.get("tournamentId")
+                nav_tid = nav_data.get("tournamentId") if isinstance(nav_data, dict) else None
                 if isinstance(nav_tid, int) and nav_tid > 0:
                     tid = nav_tid
             if transport_failed and not (isinstance(tid, int) and tid > 0):

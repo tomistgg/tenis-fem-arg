@@ -36,6 +36,7 @@ from itf_drawsheet_cache import (
     drawsheet_is_complete,
     drawsheet_is_complete_for_nationality,
     get_cached_drawsheet,
+    itf_set_scores,
     save_drawsheet,
     tournament_draw_codes_with_definitive_no_nationality,
     tournament_ids_with_definitive_no_nationality,
@@ -920,23 +921,7 @@ def parse_drawsheet(data, tourney_meta, draw_type, week_offset=0):
                     l_en = loser.get("entryStatus") or ""
                     l_sd = int(loser["seeding"]) if loser.get("seeding") else ""
 
-                    # Score Parsing
-                    w_s, l_s = winner.get("scores", []), loser.get("scores", [])
-                    parts = []
-                    for i in range(max(len(w_s), len(l_s))):
-                        ws = w_s[i] if i < len(w_s) else {}
-                        ls = l_s[i] if i < len(l_s) else {}
-                        if isinstance(ws, dict) and isinstance(ls, dict):
-                            sc_w = ws.get("score")
-                            sc_l = ls.get("score")
-                            if sc_w is not None and sc_l is not None:
-                                s = f"{sc_w}-{sc_l}"
-                                tb = ws.get("losingScore") or ls.get("losingScore")
-                                if tb:
-                                    s += f"({tb})"
-                                parts.append(s)
-
-                    res = " ".join(parts)
+                    res = itf_set_scores(winner, loser)
                     status_desc = match.get("resultStatusDesc", "Completed")
                     if status_desc:
                         if "Retired" in status_desc:

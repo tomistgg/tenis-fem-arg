@@ -17,6 +17,7 @@ WTA_ROUNDS = {
     "Q": "Quarter-finals", "S": "Semi-finals", "F": "Final", "RR": "Round Robin",
 }
 ITF_QUAL_ROUNDS = {"1st Round": "QR1", "2nd Round": "QR2", "3rd Round": "QR3", "4th Round": "QR4"}
+ITF_PROFILE_DATES_FROM = date(2026, 12, 30)
 SLAM_NAMES = {"901": "Australian Open", "903": "Roland Garros", "904": "Wimbledon", "905": "US Open"}
 COUNTRY_CODES = {
     "BGR": "BUL", "CHE": "SUI", "DEU": "GER", "DZA": "ALG", "GRC": "GRE",
@@ -128,8 +129,23 @@ def archived_editions(rows, edition_additions):
         yield source, key, event, []
 
 
-def preview_payload(connection, identity_rows, match_additions=None, *, edition_additions=None):
+def _match_details(row, winner, loser, correction):
+    """Keep the seven-field scoring record intact and export optional profile data alongside it."""
+    score = row.get("score") or correction.get("score", "")
+    score = score.replace(",", " ").replace("Ret'd", "ret.").replace("ret'd", "ret.")
+    if row.get("status") == "walkover":
+        score = "W/O"
+    entries = []
+    for side in (winner, loser):
+        entry = str(side[3] or "").upper() if len(side) > 3 else ""
+        seed = side[4] if len(side) > 4 else ""
+        entries.extend(("" if entry == "DA" else entry, seed))
+    return [row.get("played_on") or correction.get("date", ""), score, *entries]
+
+
+def preview_payload(connection, identity_rows, match_additions=None, *, edition_additions=None, match_details=None):
     events, matches = [], []
+    details = []
     observed = {}
     identities = PlayerIdentityIndex(identity_rows)
     itf_qualifiers = defaultdict(set)
@@ -160,8 +176,7 @@ def preview_payload(connection, identity_rows, match_additions=None, *, edition_
         return provider_id
 
     archive = connection.execute("""
-        SELECT source, edition_key, draw, start_date, end_date, played_on, tournament_id, tournament_name,
-            category, round_code, winner_side, player_a_id, player_b_id, participants_json, status
+        SELECT *
         FROM wtarg_match_archive
         WHERE draw IN ('MDS', 'QS') AND winner_side IN (1, 2)
         ORDER BY source, edition_key, draw, match_id
@@ -169,6 +184,7 @@ def preview_payload(connection, identity_rows, match_additions=None, *, edition_
     for source, key, event, rows in archived_editions(archive, edition_additions):
         names_by_draw = {"MDS": set(), "QS": set()}
         additions = (match_additions or {}).get(f"{source}:{key}", [])
+        corrections = (match_details or {}).get(f"{source}:{key}", {})
         qual_rounds = {
             frozenset((match["winner"][0], match["loser"][0])): f'QR{match["round"]}'
             for match in additions if match.get("draw") == "QS"
@@ -193,8 +209,16 @@ def preview_payload(connection, identity_rows, match_additions=None, *, edition_
             round_name = qual_rounds.get(pair) if draw == "QS" else None
             round_name = round_name or match_round(row, slam_qual_wins)
             archived_rounds.add((draw, round_name, pair))
-            matches.append([len(events), "Q" if draw == "QS" else "M", row["played_on"] or row["end_date"],
+            scoring_date = row["played_on"] or row["end_date"]
+            # Newly recorded ITF days are for profiles. Preserve the points ledger's existing dates.
+            if source == "itf" and scoring_date >= ITF_PROFILE_DATES_FROM.isoformat():
+                scoring_date = row["end_date"]
+            matches.append([len(events), "Q" if draw == "QS" else "M", scoring_date,
                             round_name, winner, loser, row["status"] == "walkover"])
+            record = dict(row)
+            correction = corrections.get(record.get("match_id"), {})
+            won = row["winner_side"] - 1
+            details.append(_match_details(record, sides[won][0], sides[1 - won][0], correction))
             if source == "itf":
                 if draw == "QS":
                     itf_qualifying_winners[round_name].add(winner[1])
@@ -217,6 +241,7 @@ def preview_payload(connection, identity_rows, match_additions=None, *, edition_
             first, second = (observe_player(source, side, (len(events), draw), slam=slam) for side in (winner, loser))
             matches.append([len(events), "Q" if draw == "QS" else "M", match["date"], round_name,
                             first, second, match.get("status") == "walkover"])
+            details.append(_match_details(match, winner, loser, {"date": match["date"]}))
         if source == "itf":
             qualifiers = itf_entries["Q"]
             main_draw = names_by_draw["MDS"]
@@ -242,8 +267,11 @@ def preview_payload(connection, identity_rows, match_additions=None, *, edition_
         events.append({
             "key": f"{source}:{key}", "name": name, "id": identifier, "type": kind, "category": category,
             "start": event["start_date"], "end": event["end_date"],
+            "surface": dict(event).get("surface", ""),
             "main": len(names_by_draw["MDS"]), "qual": len(names_by_draw["QS"]),
         })
+        if source == "itf" and key.startswith("w-itf-"):
+            events[-1]["country"] = key.split("-")[2].upper()
     if not matches:
         raise ValueError("The local archive contains no resolved singles matches")
     players, player_numbers = archive_players(identity_rows, observed)
@@ -257,7 +285,7 @@ def preview_payload(connection, identity_rows, match_additions=None, *, edition_
         match[4], match[5] = player_numbers[match[4]], player_numbers[match[5]]
         if match[4] == match[5]:
             raise ValueError(f"Archived singles match has the same player on both sides in {events[match[0]]['key']}")
-    return {"players": players, "events": events, "matches": matches}
+    return {"players": players, "events": events, "matches": matches, "matchDetails": details}
 
 
 def ranking_weeks(path, earliest):
@@ -409,14 +437,42 @@ def points_identity_rows(path):
     return list(rows.values())
 
 
+def annotate_profile_events(payload, weeks, calendar):
+    """Use the tournament week's published ranking and the host calendar for each edition."""
+    events = payload["events"]
+    players = payload["players"]
+    rankings = []
+    for event in events:
+        itf = event["type"] == "ITF"
+        key = event["key"] if itf else f'{event["id"]}:{event["start"][:4]}'
+        info = calendar.get(key, {})
+        if info.get("country"):
+            event["country"] = info["country"]
+        surface = event["surface"] or info.get("surface") or ""
+        if surface and info.get("indoor") and not surface.startswith("Ind. "):
+            surface = "Ind. " + surface
+        event["surface"] = surface
+        rankings.append(weeks.get(tournament_monday(event["start"], itf=itf).isoformat(), {}))
+    for event_no, _, _, _, winner, loser, _ in payload["matches"]:
+        week = rankings[event_no]
+        ranks = events[event_no].setdefault("ranks", {})
+        for index in (winner, loser):
+            if index in ranks:
+                continue
+            ids = [identifier for identifier in players[index]["wtaIds"] if identifier in week]
+            if len(ids) == 1:
+                ranks[index] = week[ids[0]][0]
+
+
 def build_points_payload(archive, verified_through=None, *, ranking_update=None, identities=None,
-                         weekly_rankings=None):
+                         weekly_rankings=None, calendar=None):
     identity_rows = points_identity_rows(identities or DATA_DIR / "player_aliases_wta_itf.json")
     corrections = json.loads((PROJECT_ROOT / "data/points_archive_corrections.json").read_bytes())
     with closing(sqlite3.connect(archive.resolve().as_uri() + "?mode=ro", uri=True)) as db:
         db.row_factory = sqlite3.Row
         payload = preview_payload(db, identity_rows, corrections["matchAdditions"],
-                                  edition_additions=corrections.get("editionAdditions"))
+                                  edition_additions=corrections.get("editionAdditions"),
+                                  match_details=corrections.get("matchDetails"))
     weeks = weekly_rankings
     if weeks is None:
         earliest = date.fromisoformat(min(event["start"] for event in payload["events"])) - timedelta(weeks=8)
@@ -424,6 +480,7 @@ def build_points_payload(archive, verified_through=None, *, ranking_update=None,
         weeks = ranking_weeks(base_rankings, earliest.isoformat()) if base_rankings.exists() else {}
         if ranking_update is not None and ranking_update != base_rankings:
             weeks.update(ranking_weeks(ranking_update, earliest.isoformat()))
+    annotate_profile_events(payload, weeks, calendar or {})
     adjustments = json.loads((PROJECT_ROOT / "points_commitment_results.json").read_bytes())
     exclusions = {player: {event: entry["reason"] for event, entry in results.items()}
                   for player, results in corrections["excludedResults"].items()}

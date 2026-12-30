@@ -6,11 +6,9 @@
                 'draws',
                 'calendar',
                 'rankings',
-                'roadtogs',
-                'history',
+                'player',
                 'fedbcup',
                 'tstrength',
-                'information',
                 'planner',
             ]);
 
@@ -88,6 +86,25 @@
             }
 
             function applyRoute() {
+                const hash = location.hash.toLowerCase();
+                if (hash === '#information') {
+                    history.replaceState(null, '', '?id=all&view=firsts#player');
+                } else if (hash === '#history' || hash === '#roadtogs') {
+                    const params = new URLSearchParams(location.search);
+                    const player = params.get('player')?.trim();
+                    params.delete('player');
+                    if (!player || player.toLowerCase() === 'all') {
+                        params.set('id', 'all');
+                    } else {
+                        const key = player.match(/^(wta|itf|bjkc)[-:](\d+)$/i);
+                        const saved = playerDirectory.resolve(player);
+                        if (key) params.set('id', key[1].toLowerCase() + ':' + key[2]);
+                        else if (saved) params.set('id', saved.player_key);
+                        else params.set('name', deslugSearchValue(player));
+                        if (hash === '#roadtogs') params.set('view', 'points');
+                    }
+                    history.replaceState(null, '', '?' + params + '#player');
+                }
                 const tab = tabFromHash() || tabFromPath();
                 if (tab && tab !== 'home') {
                     window.switchTab(tab);

@@ -21,9 +21,8 @@
     .home-hero { width: 100%; min-height: 90vh; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 18px; padding: 8px 12px; box-sizing: border-box; }
     .home-title { margin: 0; text-align: center; line-height: 0; }
     .home-logo { display: block; width: min(240px, 58vw); height: auto; }
-    .home-note { margin: -2px 0 4px; font-size: 14px; color: #334155; text-align: center; }
-    .home-note strong { color: #75AADB; }
-    .home-grid { width: 100%; max-width: 1200px; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 14px; margin: 0 auto; justify-items: center; }
+    .home-note, .home-grid { width: 100%; max-width: 1050px; }
+    .home-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; margin: 0 auto; justify-items: center; }
     .home-btn { padding: 18px 12px; border: 2px solid #75AADB; border-radius: 12px; background: #eaf3fb; font-family: inherit; font-size: 14px; font-weight: bold; color: #1e293b; cursor: pointer; min-height: 92px; display: flex; align-items: center; justify-content: flex-start; gap: 10px; white-space: normal; line-height: 1.2; overflow: hidden; width: 100%; text-decoration: none; box-sizing: border-box; transition: background 0.15s, transform 0.15s, box-shadow 0.15s; }
     .home-icon-img { width: 30px; height: 30px; object-fit: contain; margin-left: 6px; flex-shrink: 0; }
     .home-label { flex: 1; text-align: center; padding-right: 28px; word-break: break-word; }
@@ -38,7 +37,6 @@
     *:focus-visible { outline: 3px solid #9bd5ff; outline-offset: 2px; }
 
     [data-theme="dark"] body { background: #093366; }
-    [data-theme="dark"] .home-note { color: #94a3b8; }
     [data-theme="dark"] .home-btn { background: #1a3350; border-color: #3b7ec4; color: #e2e8f0; }
     [data-theme="dark"] .home-btn:hover { background: #1e3a5c; box-shadow: 0 6px 16px rgba(0,0,0,0.4); }
     [data-theme="dark"] .home-dark-btn { background: #1a3350; border-color: #3b7ec4; color: #e2e8f0; }
@@ -49,8 +47,8 @@
       .home-hero { min-height: 0; padding: 12px 10px; gap: 10px; }
       .home-title { margin: 4px 0 2px; }
       .home-logo { width: min(190px, 52vw); }
-      .home-note { margin: 0 0 2px; font-size: 13px; }
-      .home-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; width: calc(100vw - 20px); max-width: 420px; padding: 0; }
+      .home-note, .home-grid { width: calc(100vw - 20px); max-width: 420px; }
+      .home-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; padding: 0; }
       .home-btn { min-height: 78px; font-size: 13px; padding: 10px 8px; width: 100%; }
       .home-label { padding-right: 0; }
       .home-btn.last { grid-column: auto; }
@@ -62,9 +60,9 @@
     }
     .home-hero { position: relative; z-index: 1; min-height: 100vh; padding: 28px 18px; }
     .home-logo { width: min(210px, 52vw); filter: none; }
-    .home-grid { max-width: 1050px; display: flex; flex-wrap: wrap; justify-content: center; gap: 12px; }
+    .home-grid { display: flex; flex-wrap: wrap; justify-content: center; gap: 12px; }
     .home-btn {
-      flex: 0 1 calc((100% - 48px) / 5);
+      flex: 0 1 calc((100% - 36px) / 4);
       min-height: 88px;
       border: 1px solid rgba(255,255,255,.24);
       border-radius: 16px;
@@ -99,22 +97,22 @@
       .home-dark-btn { padding: 8px 16px; font-size: 11px; }
     }
   </style>
+  <link rel="stylesheet" href="assets/notices.css">
   <link rel="stylesheet" href="assets/language.css?v=20261002-focus-contrast">
 </head>
 <body>
   <div class="home-hero">
     <h1 class="home-title"><img class="home-logo" src="assets/wtarg-app-icon.png" alt="Women's Tennis Argentina"></h1>
+    <p class="home-note ranking-notice"><span>Points Breakdown, Match History and First &amp; Points are now in Player Profile.</span></p>
     <div class="home-grid">
       <a class="home-btn" href="app.html#entrylists"><img class="home-icon-img" src="assets/files.png" alt="Files icon"><span class="home-label">Entry Lists</span></a>
-      <a class="home-btn" href="app.html#roadtogs"><img class="home-icon-img" src="assets/data.png" alt="Data icon"><span class="home-label">Points Breakdown</span></a>
+      <a class="home-btn" href="app.html#player"><img class="home-icon-img" src="assets/player.png" alt=""><span class="home-label">Player Profile</span></a>
       <a class="home-btn" href="app.html#calendar"><img class="home-icon-img" src="assets/calendar.png" alt="Calendar icon"><span class="home-label">Calendar</span></a>
       <a class="home-btn" href="app.html#upcoming"><img class="home-icon-img" src="assets/trophy.png" alt="Trophy icon"><span class="home-label">Schedule</span></a>
-      <a class="home-btn" href="app.html#history"><img class="home-icon-img" src="assets/tennis-player.png" alt="Tennis player icon"><span class="home-label">Match History</span></a>
       <a class="home-btn" href="app.html#draws"><img class="home-icon-img" src="assets/tournament.png" alt="Tournament icon"><span class="home-label">Draws</span></a>
       <a class="home-btn" href="app.html#rankings"><img class="home-icon-img" src="assets/list.png" alt="List icon"><span class="home-label">WTA Rankings</span></a>
       <a class="home-btn" href="app.html#tstrength"><img class="home-icon-img" src="assets/score-board.png" alt="Analytics icon"><span class="home-label">Tournament Strength</span></a>
       <a class="home-btn" href="app.html#fedbcup"><img class="home-icon-img no-invert" src="assets/argentina.png" alt="Argentina flag icon"><span class="home-label">Fed/BJK Cup</span></a>
-      <a class="home-btn" href="app.html#information"><img class="home-icon-img" src="assets/podium.png" alt="Firsts and points icon"><span class="home-label">Firsts &amp; Points</span></a>
     </div>
     <button class="home-dark-btn" id="home-dark-btn" onclick="toggleDarkMode()"><svg class="dm-icon dm-icon-moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12.79A9 9 0 1 1 11.21 3a7 7 0 0 0 9.79 9.79z" fill="currentColor"/></svg><svg class="dm-icon dm-icon-sun" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="4" fill="currentColor"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/></svg><span id="home-dark-label">Dark Mode</span></button>
   </div>
