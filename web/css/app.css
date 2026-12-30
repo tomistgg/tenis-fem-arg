@@ -1703,32 +1703,32 @@
 
             #history-table .history-player-cell {
                 grid-column: 3;
-                display: flex;
+                display: grid;
+                grid-template-columns: auto auto minmax(0, 1fr);
                 align-items: center;
                 gap: 4px;
-                width: 100%;
                 text-align: left;
             }
             #history-table .history-player-flag {
-                flex: 0 0 auto;
                 min-width: 20px;
                 display: flex;
                 align-items: center;
             }
             #history-table .history-player-flag img { margin-right: 0 !important; }
             #history-table .history-player-rank {
-                display: flex;
-                align-items: center;
-                justify-content: flex-end;
-                flex: 0 0 3.3em;
+                min-width: 3.3em;
+                text-align: right;
                 font-size: 0.82em;
                 color: var(--c-text-muted);
                 white-space: nowrap;
             }
             #history-table .history-player-name {
-                flex: 1 1 auto;
-                min-width: 0;
+                white-space: normal;
                 overflow-wrap: anywhere;
+            }
+            @container (max-width: 340px) {
+                .history-match-details { margin-inline: 4px; column-gap: 3px; }
+                #history-table .history-player-cell { gap: 3px; }
             }
             @container (min-width: 500px) {
                 .history-tournament-header { padding: 14px 18px; gap: 10px; }
@@ -2582,6 +2582,7 @@
                     width: 100%;
                 }
 
+                #history-table .history-player-name { text-wrap: balance; }
                 #history-table .history-player-flag { min-width: 14px; }
                 #history-table .history-player-flag img {
                     width: 12px !important;

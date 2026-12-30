@@ -524,7 +524,12 @@
 
                 const tournSelect = document.getElementById('filter-tournament-select');
                 const tournSlug = params.get('t') || params.get('tournament');
-                if (tournSelect && tournSlug) setSelectValueFromSlug(tournSelect, tournSlug);
+                if (tournSelect && tournSlug && !setSelectValueFromSlug(tournSelect, tournSlug)) {
+                    // Older Cup links used the group or opponent after the stage name.
+                    const cup = currentPlayerData.find(row => getRowMatchType(row) === 'Fed/BJK Cup' &&
+                        stateSlugMatches(`Fed/BJK Cup ${row.TOURNAMENT?.split(' - ').pop()}`, tournSlug));
+                    if (cup) setSelectValueFromSlug(tournSelect, historyTournamentName(cup, 'Fed/BJK Cup'));
+                }
 
                 const oppSelect = document.getElementById('filter-opponent-select');
                 if (oppSelect && params.has('opp')) setSelectValueFromSlug(oppSelect, params.get('opp'));
@@ -3430,6 +3435,11 @@
                 name = name.replace(/\s*\(\s*moved\s+from\b[^)]*\)/gi, '').trim();
                 if ((matchType || '').toUpperCase() === 'ITF' || (category || '').toUpperCase() === 'GS') return name;
                 if (name.toUpperCase().includes('MALLORCA')) return 'WTA 125 Mallorca';
+                if (matchType === 'Fed/BJK Cup') {
+                    const stage = name.split(' - ', 1)[0];
+                    if (/^play[- ]?offs$/i.test(stage)) return 'Fed/BJK Cup Playoffs';
+                    if (/^qualifiers$/i.test(stage)) return 'Fed/BJK Cup Qualifiers';
+                }
                 const displayCategory = category && category.toUpperCase() === 'WT' ? 'World Tour' : (category && category.toUpperCase() === 'OG' ? '' : category);
                 const sep = name.lastIndexOf(' - ');
                 let label = sep === -1 ? name : name.slice(sep + 3).split(',')[0].trim();
@@ -4069,7 +4079,11 @@
                 for (const row of pageMatches) {
                     const date = formatDate(row.DATE || '');
                     const type = getRowMatchType(row);
-                    const key = `${type}:${row.TOURNAMENT_ID || row.TOURNAMENT}:${date.slice(0, 4)}`;
+                    // Fed/BJK Cup IDs identify individual ties within the same event.
+                    const event = type === 'Fed/BJK Cup'
+                        ? row.TOURNAMENT || row.TOURNAMENT_ID
+                        : row.TOURNAMENT_ID || row.TOURNAMENT;
+                    const key = `${type}:${event}:${date.slice(0, 4)}`;
                     if (!groups.has(key)) {
                         const country = row.TOURNAMENT_COUNTRY || historyHosts.get(key);
                         groups.set(key, [historyTournamentHeader(row, type, country)]);
