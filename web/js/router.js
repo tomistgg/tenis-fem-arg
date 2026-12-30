@@ -50,7 +50,7 @@
             const originalSwitchTab = window.switchTab;
             if (typeof originalSwitchTab !== 'function') return;
 
-            window.switchTab = function(tabName) {
+            window.switchTab = function(tabName, fromRoute = false) {
                 let tab = (tabName || '').trim().toLowerCase();
                 if (!VALID_TABS.has(tab)) {
                     originalSwitchTab(tabName);
@@ -59,7 +59,18 @@
                 try {
                     let desired = tabToPath(tab);
                     const current = normalizePath(location.pathname || '/');
-                    const suffix = (current === desired || location.hash) ? (location.search || '') : '';
+                    if (tab === 'player' && fromRoute && playerRoute(current)) desired = current;
+                    let suffix = (current === desired || location.hash) ? (location.search || '') : '';
+                    if (tab === 'player' && suffix && !playerRoute(desired)) {
+                        const params = new URLSearchParams(suffix);
+                        const profile = params.get('id') === 'all' ? null : profileIdentity(params);
+                        const href = profile?.wtaId && playerHref(profile.name, profile);
+                        if (href && playerRoute(href)) {
+                            desired = BASE_PATH + href;
+                            for (const field of ['id', 'name', 'country', 'dob']) params.delete(field);
+                            suffix = params.size ? '?' + params : '';
+                        }
+                    }
                     if (desired && current !== desired) {
                         history.replaceState(null, '', desired + suffix);
                     } else if (location.hash) {
@@ -78,6 +89,7 @@
             function tabFromPath() {
                 const base = BASE_PATH.toLowerCase();
                 const fullPath = normalizePath((location.pathname || '/').toLowerCase());
+                if (playerRoute(fullPath)) return 'player';
                 let rel = fullPath.startsWith(base) ? fullPath.slice(base.length) : fullPath.replace(/^\/+/, '');
                 rel = rel.replace(/index\.html$/, '');
                 rel = rel.replace(/^\/+|\/+$/g, '');
@@ -107,7 +119,7 @@
                 }
                 const tab = tabFromHash() || tabFromPath();
                 if (tab && tab !== 'home') {
-                    window.switchTab(tab);
+                    window.switchTab(tab, true);
                     return;
                 }
                 try {

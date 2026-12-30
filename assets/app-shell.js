@@ -191,10 +191,10 @@
     function wrapTabSwitch() {
         if (typeof window.switchTab !== 'function' || window.switchTab.__appShellWrapped) return;
         var original = window.switchTab;
-        var wrapped = function (tabName) {
+        var wrapped = function (tabName, fromRoute) {
             var tab = String(tabName || 'home').trim().toLowerCase();
             var menuWasOpen = document.body.classList.contains('mobile-more-open');
-            original(tab);
+            original(tab, fromRoute);
             updateShell(tab);
             closeMobileMore();
             if (menuWasOpen) {

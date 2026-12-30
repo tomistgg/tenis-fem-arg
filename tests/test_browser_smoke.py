@@ -613,6 +613,21 @@ def test_generated_site_loads_rankings_bundle_offline(offline_generated_site):
         wait.until(lambda current: current.find_element(By.CSS_SELECTOR, heading).text == 'All Argentine Players')
         assert driver.current_url.endswith('/player/?id=all')
 
+        profile_url = f'http://127.0.0.1:{server.server_port}/player/fixture-player-1/'
+        driver.get(profile_url + '?view=points')
+        wait.until(expected_conditions.visibility_of_element_located((By.ID, 'profile-points-results')))
+        assert driver.current_url == profile_url + '?view=points'
+        assert driver.find_element(By.CSS_SELECTOR, heading).text == 'Fixture Player'
+        driver.refresh()
+        wait.until(expected_conditions.visibility_of_element_located((By.ID, 'profile-points-results')))
+        assert driver.current_url == profile_url + '?view=points'
+        driver.get(f'http://127.0.0.1:{server.server_port}/player/?id=wta%3A1')
+        wait.until(expected_conditions.visibility_of_element_located((By.ID, 'profile-history-results')))
+        assert driver.current_url == profile_url
+        driver.find_element(By.ID, 'btn-player').click()
+        wait.until(lambda current: current.find_element(By.CSS_SELECTOR, heading).text == 'Select Player')
+        assert driver.current_url.endswith('/player/')
+
         for path, panel in (('history', 'history'), ('roadtogs', 'points')):
             driver.get(f'http://127.0.0.1:{server.server_port}/{path}/?player=fixture-player')
             wait.until(expected_conditions.visibility_of_element_located((By.ID, f'profile-{panel}-results')))
@@ -929,7 +944,7 @@ def test_generated_site_loads_rankings_bundle_offline(offline_generated_site):
                 const weeks = document.querySelectorAll('#schedule-table th.col-week').length;
                 const qualifyingWeek = [...document.querySelectorAll('#tb tr[data-name="fixture ranked"] .col-week')]
                     .findIndex(cell => cell.textContent.includes('Fixture Open (Q)'));
-                const profileLinks = document.querySelectorAll('#tb td.col-name a[href^="player/?"]').length;
+                const profileLinks = document.querySelectorAll('#tb td.col-name a[href^="player/"]').length;
                 const rows = table();
                 const previousRanking = _sharedRanking;
                 const readSnapshot = window.readSharedWtaSnapshot;

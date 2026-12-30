@@ -543,8 +543,7 @@
                 if (player.name.includes(' / ')) {
                     return player.name.split(' / ').map(name => drawPlayerLink({name})).join(' / ');
                 }
-                const identity = drawPlayerIdentity(player, currentDrawTKey);
-                return playerLink(identity.name, identity, escapeHtml(formatDrawName(player)));
+                return playerLink(formatDrawName(player), drawPlayerIdentity(player, currentDrawTKey));
             }
 
             function renderPlayer(player, isBye, isQualifier, isWinner, isTop, scoreData, matchConcluded, showWalkover) {

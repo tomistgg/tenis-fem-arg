@@ -260,8 +260,10 @@ def test_player_profile_resolves_ids_and_merges_overlapping_singles_results():
                 {type: 'ITF', id: '777', name: 'Test', start: '2026-07-06', end: '2026-07-10',
                     country: 'PER', surface: 'Clay', ranks: {0: 337, 1: 1455}}]};
         eval(require('node:fs').readFileSync(0, 'utf8') + '\n' + String.raw`
-            assert.equal(playerHref('Eva R.', {source: 'itf', id: '800000001'}), 'player/?id=wta%3A1');
-            assert.equal(playerHref('Eva Ruiz', {country: 'ESP'}), 'player/?id=wta%3A2');
+            assert.equal(playerHref('Eva R.', {source: 'itf', id: '800000001'}), 'player/eva-ruiz-1/');
+            assert.equal(playerHref('Eva Ruiz', {country: 'ESP'}), 'player/eva-ruiz-2/');
+            assert.equal(playerRoute('/player/eva-ruiz-1/').key, 'wta:1');
+            assert.equal(playerHref('Anna Lee', {source: 'itf', id: '800000003'}), 'player/?id=itf%3A800000003');
             assert.equal(playerHref('Qualifier'), '');
             assert.equal(playerDirectory.resolve('Eva Ruiz'), null);
             const player = profileIdentity(new URLSearchParams('id=wta:1'));
@@ -445,7 +447,7 @@ def test_draws_use_canonical_player_names_without_changing_provider_results():
             {name: 'Jacquemot', id: '103'}, {name: 'Nguyen Tan, L.', id: '101'},
         ]}, false, false, false, true)`, context);
         assert.match(wtaTeam, /Elsa Jacquemot.*Lucie Nguyen Tan/);
-        assert.match(wtaTeam, /player\/\?id=wta%3A103.*player\/\?id=wta%3A101/);
+        assert.match(wtaTeam, /player\/elsa-jacquemot-103\/.*player\/lucie-nguyen-tan-101\//);
         const itfTeam = vm.runInContext(`
             currentDrawTKey = 'w-itf-per-2026-003';
             renderPlayer({members: [
