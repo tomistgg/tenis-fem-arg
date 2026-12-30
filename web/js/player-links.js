@@ -47,22 +47,34 @@ function isProfileName(name) {
     return Boolean(name) && !/^(?:\(.*\)|-|bye|qualifier|q|tbd|tba|unknown|vacant|winner|loser|alternate|lucky loser)$/i.test(name);
 }
 
+function playerRoute(pathname) {
+    const match = /(?:^|\/)player\/([a-z0-9-]+)-(\d+)\/?$/i.exec(pathname);
+    return match ? {key: 'wta:' + match[2], name: match[1].replace(/-/g, ' ')} : null;
+}
+
 function playerHref(name, identity = {}) {
     name = String(name || '').trim();
     if (!isProfileName(name)) return '';
     const player = playerDirectory.resolve(name, identity);
+    const {key, source, id, country, dob} = identity;
+    const fallback = key || (id && source ? source + ':' + id : '');
+    const local = location.protocol === 'file:';
+    const wtaId = player?.wta_id || (player?.player_key || fallback).match(/^wta:(\d+)$/)?.[1];
+    if (!local && /^\d+$/.test(wtaId)) {
+        const display = player?.presentation_name || player?.display_name || name;
+        const slug = playerDirectory.fold(display).replace(/ø/g, 'o').match(/[a-z0-9]+/g)?.join('-');
+        if (slug) return 'player/' + slug + '-' + wtaId + '/';
+    }
+
     const params = new URLSearchParams();
     if (player) {
         params.set('id', player.player_key);
     } else {
-        const {key, source, id, country, dob} = identity;
-        const fallback = key || (id && source ? source + ':' + id : '');
         if (fallback) params.set('id', fallback);
         params.set('name', name);
         if (country && country !== '-') params.set('country', country);
         if (dob) params.set('dob', dob);
     }
-    const local = location.protocol === 'file:';
     return (local ? 'app.html?' : 'player/?') + params + (local ? '#player' : '');
 }
 

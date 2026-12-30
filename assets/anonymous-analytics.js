@@ -50,9 +50,9 @@
         return option ? analyticsSlug(option.text || option.value) : '';
     }
 
-    function profileAnalyticsParams(params) {
+    function profileAnalyticsParams(params, route) {
         var result = new URLSearchParams();
-        var key = params.get('id') || '';
+        var key = route?.key || params.get('id') || '';
         var view = params.get('view');
         if (key === 'all') {
             result.set('player', 'all-argentine-players');
@@ -74,9 +74,9 @@
         return result;
     }
 
-    function canonicalFilterContentId(url, pageType) {
+    function canonicalFilterContentId(url, pageType, route) {
         var allowedKeys = ANALYTICS_FILTER_PARAMS[pageType] || [];
-        var params = pageType === 'player' ? profileAnalyticsParams(url.searchParams) : url.searchParams;
+        var params = pageType === 'player' ? profileAnalyticsParams(url.searchParams, route) : url.searchParams;
         var parts = [];
         allowedKeys.forEach(function (key) {
             var value = (params.get(key) || '').trim().toLowerCase();
@@ -99,6 +99,8 @@
         var segments = url.pathname.split('/').filter(Boolean);
         if (segments[segments.length - 1] === 'index.html') segments.pop();
         var pageType = segments.length ? segments[segments.length - 1].toLowerCase() : 'home';
+        var route = typeof playerRoute === 'function' ? playerRoute(url.pathname) : null;
+        if (route) pageType = 'player';
         if (pageType === 'app.html' || pageType === 'index.html') pageType = '';
         var hashTab = (url.hash || '').replace(/^#/, '').split(/[?&/]/)[0].toLowerCase();
         if (ANALYTICS_PAGES.has(hashTab)) pageType = hashTab;
@@ -114,7 +116,7 @@
             else url.searchParams.delete('player');
         }
         var contentId = pageType === 'roadtogs' && !url.searchParams.get('cutoff')
-            ? playerSlug : canonicalFilterContentId(url, pageType);
+            ? playerSlug : canonicalFilterContentId(url, pageType, route);
         return { page_type: pageType, content_id: contentId };
     }
 
@@ -195,9 +197,11 @@
         } catch (error) {
             url = location.href;
         }
-        if (lastTrackedUrl === url) return;
         var page = normalizedAggregatePage(url);
         if (!page) return;
+        // The app replaces its bootstrap URL with the public profile URL on first load.
+        if (page.page_type === 'player') url = 'player:' + page.content_id;
+        if (lastTrackedUrl === url) return;
         sendAggregatePage(page);
         lastTrackedUrl = url;
     }

@@ -597,7 +597,15 @@
                         case 'fedbcup': restoreFedBjkUrlState(params); break;
                         case 'tstrength': restoreTStrengthUrlState(params); break;
                         case 'planner': await restorePlannerUrlState(params); break;
-                        case 'player': await showPlayerProfile(params); break;
+                        case 'player': {
+                            const route = playerRoute(location.pathname);
+                            if (route) {
+                                params.set('id', route.key);
+                                if (!playerDirectory.resolve('', {key: route.key})) params.set('name', route.name);
+                            }
+                            await showPlayerProfile(params);
+                            break;
+                        }
                     }
                 } finally {
                     _urlStateApplying = false;

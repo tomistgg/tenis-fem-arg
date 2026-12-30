@@ -28,7 +28,7 @@ def test_all_site_routes_and_filter_visits_are_accepted_by_analytics_receiver():
             const players = [{value: 'Solana Sierra', text: 'Solana Sierra'}];
             const sierra = {player_key: 'wta:329081', wta_id: '329081', display_name: 'Solana Sierra'};
             const context = {URL, URLSearchParams, Intl, console, location: new URL(path, 'https://wtarg.com/'),
-                playerDirectory: {resolve: (_, {key}) => key === sierra.player_key ? sierra : null},
+                playerMapping: [sierra], normalizeSearchText: value => String(value).toLowerCase(),
                 navigator: {userAgent: 'Mozilla/5.0', ...navigator},
                 document: {querySelectorAll: () => players},
                 setTimeout: () => 1, clearTimeout() {},
@@ -48,6 +48,7 @@ def test_all_site_routes_and_filter_visits_are_accepted_by_analytics_receiver():
                 replaceState: (_, __, path) => { context.location = new URL(path, context.location.href); }
             };
             context.window = context;
+            vm.runInNewContext(input.links, context);
             vm.runInNewContext(input.browser, context);
             return {context, events, listeners, players};
         }
@@ -131,7 +132,8 @@ def test_all_site_routes_and_filter_visits_are_accepted_by_analytics_receiver():
             assert.deepEqual(page.events.map(event => event.page_type),
                 ['calendar', 'planner', 'planner', 'calendar', 'player']);
             const profile = browser('/player/?id=wta%3A329081');
-            profile.context.history.replaceState(null, '', '/player/?id=wta%3A329081&view=points');
+            profile.context.history.replaceState(null, '', '/player/solana-sierra-329081/');
+            profile.context.history.replaceState(null, '', '/player/solana-sierra-329081/?view=points');
             await flush();
             assert.deepEqual(profile.events.map(event => event.content_id), [
                 'player=solana-sierra&id=wta:329081', 'player=solana-sierra&id=wta:329081&view=points'
@@ -162,6 +164,7 @@ def test_all_site_routes_and_filter_visits_are_accepted_by_analytics_receiver():
     """
     payload = {
         "browser": (PROJECT_DIR / "assets/anonymous-analytics.js").read_text(encoding="utf-8"),
+        "links": (PROJECT_DIR / "web/js/player-links.js").read_text(encoding="utf-8"),
         "receiver": (PROJECT_DIR / "google_apps_script_visit_tracker.gs").read_text(encoding="utf-8"),
         "app": (PROJECT_DIR / "web/js/app.js").read_text(encoding="utf-8"),
     }

@@ -5,6 +5,7 @@ import json
 import math
 import os
 import re
+import unicodedata
 from datetime import datetime, timedelta
 from html import escape, unescape
 from pathlib import Path
@@ -2504,6 +2505,29 @@ def generate_html(
     write_frontend_site(output_site_root, frontend_data, frontend_context)
 
 
+def _write_player_routes(site_root, route_html):
+    """Give each WTA profile a real Pages entry point, using the same identities as the browser."""
+    bundle = Path(site_root) / "data" / "player_aliases_wta_itf_bundle.js"
+    if not bundle.is_file():
+        return
+    content = bundle.read_text(encoding="utf-8-sig").strip()
+    players = json.loads(content.removeprefix("window.__WTA_PLAYER_MAPPING__ = ").removesuffix(";"))
+    if not isinstance(players, list):
+        return
+    for player in players:
+        wta_id = str(player.get("wta_id") or "")
+        if not re.fullmatch(r"[0-9]+", wta_id):
+            continue
+        name = player.get("presentation_name") or player.get("display_name") or ""
+        letters = unicodedata.normalize("NFD", name).lower().replace("ø", "o")
+        letters = "".join(c for c in letters if not unicodedata.category(c).startswith("M"))
+        slug = re.sub(r"[^a-z0-9]+", "-", letters).strip("-")
+        if slug:
+            path = Path(site_root) / "player" / f"{slug}-{wta_id}" / "index.html"
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(route_html, encoding="utf-8", newline="\n")
+
+
 def write_frontend_site(site_root, frontend_data, frontend_context):
     """Render the browser assets and templates from the public site data."""
     # Saved releases can still contain the retired standalone player selectors.
@@ -2559,8 +2583,8 @@ def write_frontend_site(site_root, frontend_data, frontend_context):
     schedule_path.parent.mkdir(exist_ok=True)
     write_text_if_changed(str(schedule_path), schedule_html, encoding="utf-8")
 
-    # SPA fallback: GitHub Pages serves this for any unknown path.
-    not_found_template = """<!DOCTYPE html>
+    # A renamed player can still be reached through an old slug served by the Pages fallback.
+    not_found_template = r"""<!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="UTF-8">
@@ -2574,7 +2598,15 @@ def write_frontend_site(site_root, frontend_data, frontend_context):
   <link rel="icon" type="image/png" sizes="16x16" href="/assets/favicon-16.png">
   <script>
     (function() {
-      location.replace('/');
+      const match = location.pathname.match(/^\/player\/([a-z0-9-]+)-(\d+)\/?(?:index\.html)?$/i);
+      if (!match) {
+        location.replace('/');
+        return;
+      }
+      const params = new URLSearchParams(location.search);
+      params.set('id', 'wta:' + match[2]);
+      params.set('name', match[1].replace(/-/g, ' '));
+      location.replace('/app.html?' + params + '#player');
     })();
   </script>
 </head>
@@ -2585,6 +2617,7 @@ def write_frontend_site(site_root, frontend_data, frontend_context):
         not_found_template, trusted_html=not_found_template
     ).rstrip() + "\n"
     write_text_if_changed(os.path.join(site_root, "404.html"), not_found_template, encoding="utf-8-sig")
+    _write_player_routes(site_root, not_found_template)
 
     route_template = """<!DOCTYPE html>
 <html lang="en">

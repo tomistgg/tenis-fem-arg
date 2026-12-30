@@ -25,6 +25,10 @@ def offline_generated_site(tmp_path_factory):
     site_dir.mkdir()
     (data_dir / "points_distribution.json").write_text("[]\n", encoding="utf-8")
     (data_dir / "tournament_draw_sizes.json").write_text("[]\n", encoding="utf-8")
+    (data_dir / "player_aliases_wta_itf.json").write_text(
+        '[{"player_key":"wta:1","wta_id":"1","display_name":"Fixture Player","country":"ARG"}]\n',
+        encoding="utf-8",
+    )
     (data_dir / "wta_rankings_20_29.csv").write_text(
         "week_date,id,rank,points,player,country,dob\n"
         "2026-07-20,1,1,1000,Fixture Player,ARG,2000-01-01\n",
