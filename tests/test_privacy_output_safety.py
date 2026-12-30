@@ -26,7 +26,9 @@ def test_all_site_routes_and_filter_visits_are_accepted_by_analytics_receiver():
         function browser(path, navigator = {}) {
             const events = [], listeners = {};
             const players = [{value: 'Solana Sierra', text: 'Solana Sierra'}];
-            const context = {URL, Intl, console, location: new URL(path, 'https://wtarg.com/'),
+            const sierra = {player_key: 'wta:329081', wta_id: '329081', display_name: 'Solana Sierra'};
+            const context = {URL, URLSearchParams, Intl, console, location: new URL(path, 'https://wtarg.com/'),
+                playerDirectory: {resolve: (_, {key}) => key === sierra.player_key ? sierra : null},
                 navigator: {userAgent: 'Mozilla/5.0', ...navigator},
                 document: {querySelectorAll: () => players},
                 setTimeout: () => 1, clearTimeout() {},
@@ -128,9 +130,19 @@ def test_all_site_routes_and_filter_visits_are_accepted_by_analytics_receiver():
             await flush();
             assert.deepEqual(page.events.map(event => event.page_type),
                 ['calendar', 'planner', 'planner', 'calendar', 'player']);
-            const profile = browser('/player/?id=wta%3A329081&view=points');
+            const profile = browser('/player/?id=wta%3A329081');
+            profile.context.history.replaceState(null, '', '/player/?id=wta%3A329081&view=points');
             await flush();
-            assert.equal(profile.events[0].content_id, '');
+            assert.deepEqual(profile.events.map(event => event.content_id), [
+                'player=solana-sierra&id=wta:329081', 'player=solana-sierra&id=wta:329081&view=points'
+            ]);
+            const legacy = browser('/app.html?id=wta%3A329081&name=private%40example.com&dob=2004-06-17#player');
+            const group = browser('/player/?id=all&view=firsts');
+            const unknown = browser('/player/?id=private%40example.com&name=private%40example.com');
+            await flush();
+            assert.equal(legacy.events[0].content_id, 'player=solana-sierra&id=wta:329081');
+            assert.equal(group.events[0].content_id, 'player=all-argentine-players&id=all&view=firsts');
+            assert.equal(unknown.events[0].content_id, '');
             const privatePage = browser('/rankings/?scope=arg&email=secret%40example.com');
             await flush();
             assert.equal(privatePage.events[0].content_id, 'scope=arg');
