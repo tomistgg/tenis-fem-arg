@@ -1665,6 +1665,7 @@
                 font-variant-numeric: tabular-nums;
             }
             #history-table .history-match + .history-match td { border-top: 1px solid var(--c-border-soft); }
+            .history-match-meta { display: contents; }
             .history-match-details time,
             .history-round { grid-row: 1 / 3; }
             .history-match-details time,
@@ -1673,7 +1674,7 @@
             .history-entry { font-size: 0.85em; color: var(--c-text-subtle); white-space: nowrap; }
             .history-sets {
                 display: flex;
-                grid-column: 4;
+                grid-column: -2;
                 justify-content: flex-end;
                 white-space: nowrap;
             }
@@ -1702,7 +1703,7 @@
             }
 
             #history-table .history-player-cell {
-                grid-column: 3;
+                grid-column: -3;
                 display: grid;
                 grid-template-columns: auto auto minmax(0, 1fr);
                 align-items: center;
@@ -2582,6 +2583,18 @@
                     width: 100%;
                 }
 
+                .history-match-details {
+                    grid-template-columns: minmax(3em, max-content) minmax(0, 1fr) max-content;
+                }
+                .history-match-meta {
+                    grid-row: 1 / 3;
+                    display: flex;
+                    flex-direction: column;
+                    gap: 3px;
+                    line-height: 1.2;
+                }
+                .history-match-meta .history-round { order: -1; font-size: 0.95em; }
+                .history-match-meta time { font-size: calc(0.78em - 1px); }
                 #history-table .history-player-name { text-wrap: balance; }
                 #history-table .history-player-flag { min-width: 14px; }
                 #history-table .history-player-flag img {
