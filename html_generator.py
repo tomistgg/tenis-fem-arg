@@ -2588,6 +2588,7 @@ def write_frontend_site(site_root, frontend_data, frontend_context):
 <html lang="en">
 <head>
   <meta charset="UTF-8">
+  <meta name="googlebot" content="noindex">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   __WTARG_CSP_META__
   <title>WTARG</title>
@@ -2623,6 +2624,7 @@ def write_frontend_site(site_root, frontend_data, frontend_context):
 <html lang="en">
 <head>
   <meta charset="UTF-8">
+  <meta name="googlebot" content="noindex">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   __WTARG_CSP_META__
   <title>WTARG</title>
