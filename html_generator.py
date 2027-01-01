@@ -31,7 +31,7 @@ from config import (
     resolve_player_presentation_name,
 )
 from entry_withdrawals import WITHDRAWALS_FILENAME, load_withdrawals, public_withdrawals
-from itf_wtn import ITF_WTN_CACHE_FILENAME, saved_wta_singles_wtn
+from itf_wtn import ITF_WTN_CACHE_FILENAME, saved_itf_singles_wtn, saved_wta_singles_wtn
 from milestones import build_milestones_data
 from pipeline_errors import DataValidationError
 from planner import build_planner_data, planner_slam_deadlines
@@ -2583,6 +2583,8 @@ def generate_html(
                 draw = re.search(r"\b(MD|Q)\b", label)
                 planner_cutoff_draws[key].append({"name": gs_data[order // 3]["name"],
                                                  "draw": draw.group(1) if draw else ""})
+    wtn_cache_path = Path(source_data_dir) / ITF_WTN_CACHE_FILENAME
+    itf_ratings = saved_itf_singles_wtn(wtn_cache_path)
     frontend_data = {
         "schemaVersion": 1,
         "calendarPresentation": _CALENDAR_PRESENTATION,
@@ -2607,7 +2609,8 @@ def generate_html(
         },
         "tstrength": tstrength_json_list,
         "wtnTournamentGm": wtn_tstrength_json_list,
-        "wtaSinglesWtn": saved_wta_singles_wtn(Path(source_data_dir) / ITF_WTN_CACHE_FILENAME),
+        "itfSinglesWtn": itf_ratings,
+        "wtaSinglesWtn": saved_wta_singles_wtn(wtn_cache_path, itf_ratings=itf_ratings),
         "playerDetails": _saved_player_details(source_data_dir),
         "tournaments": tournament_store,
         "entryCalendarSurfaces": entry_calendar_surfaces,
