@@ -585,64 +585,96 @@
                 <div id="view-fedbcup" class="single-layout" style="display: none;">
                     <div class="header-row">
                         <h1>BJKC</h1>
-                    </div>
-                    <div class="fedbcup-header-controls">
-                        <div class="fedbcup-filter" id="fedbcup-filter-left">
-                            <button type="button" class="picker-toggle" aria-haspopup="listbox" aria-expanded="false" aria-controls="fedbcup-player-menu">
-                                <span class="picker-current">All Players</span>
-                                <span class="picker-chevron" aria-hidden="true"></span>
-                            </button>
-                            <div id="fedbcup-player-menu" class="picker-menu" role="listbox" aria-label="Player" hidden></div>
-                            <select class="picker-native" id="fedbcup-player-filter" tabindex="-1" aria-hidden="true" onchange="filterFedBjk()">
-                                <option value="">All Players</option>
-                            </select>
-                        </div>
-                        <div class="fedbcup-filter" id="fedbcup-filter-captain">
-                            <button type="button" class="picker-toggle" aria-haspopup="listbox" aria-expanded="false" aria-controls="fedbcup-captain-menu">
-                                <span class="picker-current">All Captains</span>
-                                <span class="picker-chevron" aria-hidden="true"></span>
-                            </button>
-                            <div id="fedbcup-captain-menu" class="picker-menu" role="listbox" aria-label="Captain" hidden></div>
-                            <select class="picker-native" id="fedbcup-captain-filter" tabindex="-1" aria-hidden="true" onchange="filterFedBjk()" data-wtarg-fragment="CAPTAINS_OPTIONS">
-                                <option data-wtarg-static value="">All Captains</option>
-                                @@WTARG_CAPTAINS_OPTIONS@@
-                            </select>
-                        </div>
-                        <div class="fedbcup-filter" id="fedbcup-filter-country">
-                            <button type="button" class="picker-toggle" aria-haspopup="listbox" aria-expanded="false" aria-controls="fedbcup-country-menu">
-                                <span class="picker-current">All Countries</span>
-                                <span class="picker-chevron" aria-hidden="true"></span>
-                            </button>
-                            <div id="fedbcup-country-menu" class="picker-menu" role="listbox" aria-label="Opponent Country" hidden></div>
-                            <select class="picker-native" id="fedbcup-country-filter" tabindex="-1" aria-hidden="true" translate="no" onchange="filterFedBjk()">
-                                <option value="">All Countries</option>
-                            </select>
-                        </div>
-                        <div class="fedbcup-filter" id="fedbcup-filter-surface">
-                            <button type="button" class="picker-toggle" aria-haspopup="listbox" aria-expanded="false" aria-controls="fedbcup-surface-menu">
-                                <span class="picker-current">All Surfaces</span>
-                                <span class="picker-chevron" aria-hidden="true"></span>
-                            </button>
-                            <div id="fedbcup-surface-menu" class="picker-menu" role="listbox" aria-label="Surface" hidden></div>
-                            <select class="picker-native" id="fedbcup-surface-filter" tabindex="-1" aria-hidden="true" translate="no" onchange="filterFedBjk()">
-                                <option value="">All Surfaces</option>
-                            </select>
-                        </div>
-                        <div id="fedbcup-record" class="fedbcup-record-text">
-                            <span><span>Singles</span>: <span id="fedbcup-singles-record"></span></span> |
-                            <span><span>Doubles</span>: <span id="fedbcup-doubles-record"></span></span> |
-                            <span><span>Series</span>: <span id="fedbcup-series-record"></span></span>
+                        <div class="view-tabs" role="group" aria-label="BJKC">
+                            <button id="fedbcup-series-toggle" type="button" aria-controls="fedbcup-series" aria-pressed="true">Series</button>
+                            <button id="fedbcup-records-toggle" type="button" aria-controls="fedbcup-records" aria-pressed="false">Records</button>
                         </div>
                     </div>
-                    <table id="national-table" hidden>
-                        <thead>
-                            <tr data-wtarg-fragment="NATIONAL_HEADER_HTML">@@WTARG_NATIONAL_HEADER_HTML@@</tr>
-                        </thead>
-                        <tbody id="national-body" data-wtarg-fragment="NATIONAL_ROWS">@@WTARG_NATIONAL_ROWS@@</tbody>
-                    </table>
-                    <p id="fedbcup-empty" role="status" hidden>No results found</p>
-                    <div id="fedbcup-view-series" data-wtarg-fragment="BJKC_SERIES_HTML">
-                        @@WTARG_BJKC_SERIES_HTML@@
+                    <div id="fedbcup-series">
+                        <div class="fedbcup-header-controls">
+                            <div class="fedbcup-filter" id="fedbcup-filter-left">
+                                <button type="button" class="picker-toggle" aria-haspopup="listbox" aria-expanded="false" aria-controls="fedbcup-player-menu">
+                                    <span class="picker-current">All Players</span>
+                                    <span class="picker-chevron" aria-hidden="true"></span>
+                                </button>
+                                <div id="fedbcup-player-menu" class="picker-menu" role="listbox" aria-label="Player" hidden></div>
+                                <select class="picker-native" id="fedbcup-player-filter" tabindex="-1" aria-hidden="true" onchange="filterFedBjk()">
+                                    <option value="">All Players</option>
+                                </select>
+                            </div>
+                            <div class="fedbcup-filter" id="fedbcup-filter-captain">
+                                <button type="button" class="picker-toggle" aria-haspopup="listbox" aria-expanded="false" aria-controls="fedbcup-captain-menu">
+                                    <span class="picker-current">All Captains</span>
+                                    <span class="picker-chevron" aria-hidden="true"></span>
+                                </button>
+                                <div id="fedbcup-captain-menu" class="picker-menu" role="listbox" aria-label="Captain" hidden></div>
+                                <select class="picker-native" id="fedbcup-captain-filter" tabindex="-1" aria-hidden="true" onchange="filterFedBjk()" data-wtarg-fragment="CAPTAINS_OPTIONS">
+                                    <option data-wtarg-static value="">All Captains</option>
+                                    @@WTARG_CAPTAINS_OPTIONS@@
+                                </select>
+                            </div>
+                            <div class="fedbcup-filter" id="fedbcup-filter-country">
+                                <button type="button" class="picker-toggle" aria-haspopup="listbox" aria-expanded="false" aria-controls="fedbcup-country-menu">
+                                    <span class="picker-current">All Countries</span>
+                                    <span class="picker-chevron" aria-hidden="true"></span>
+                                </button>
+                                <div id="fedbcup-country-menu" class="picker-menu" role="listbox" aria-label="Opponent Country" hidden></div>
+                                <select class="picker-native" id="fedbcup-country-filter" tabindex="-1" aria-hidden="true" translate="no" onchange="filterFedBjk()">
+                                    <option value="">All Countries</option>
+                                </select>
+                            </div>
+                            <div class="fedbcup-filter" id="fedbcup-filter-surface">
+                                <button type="button" class="picker-toggle" aria-haspopup="listbox" aria-expanded="false" aria-controls="fedbcup-surface-menu">
+                                    <span class="picker-current">All Surfaces</span>
+                                    <span class="picker-chevron" aria-hidden="true"></span>
+                                </button>
+                                <div id="fedbcup-surface-menu" class="picker-menu" role="listbox" aria-label="Surface" hidden></div>
+                                <select class="picker-native" id="fedbcup-surface-filter" tabindex="-1" aria-hidden="true" translate="no" onchange="filterFedBjk()">
+                                    <option value="">All Surfaces</option>
+                                </select>
+                            </div>
+                            <div id="fedbcup-record" class="fedbcup-record-text">
+                                <span><span>Singles</span>: <span id="fedbcup-singles-record"></span></span> |
+                                <span><span>Doubles</span>: <span id="fedbcup-doubles-record"></span></span> |
+                                <span><span>Series</span>: <span id="fedbcup-series-record"></span></span>
+                            </div>
+                        </div>
+                        <table id="national-table" hidden>
+                            <thead>
+                                <tr data-wtarg-fragment="NATIONAL_HEADER_HTML">@@WTARG_NATIONAL_HEADER_HTML@@</tr>
+                            </thead>
+                            <tbody id="national-body" data-wtarg-fragment="NATIONAL_ROWS">@@WTARG_NATIONAL_ROWS@@</tbody>
+                        </table>
+                        <p id="fedbcup-empty" role="status" hidden>No results found</p>
+                        <div id="fedbcup-view-series" data-wtarg-fragment="BJKC_SERIES_HTML">
+                            @@WTARG_BJKC_SERIES_HTML@@
+                        </div>
+                    </div>
+                    <div id="fedbcup-records" hidden>
+                        <div class="content-card table-wrapper" tabindex="0" role="region" aria-labelledby="bjkc-total-title">
+                            <table data-record="total" aria-labelledby="bjkc-total-title">
+                                <thead><tr><th scope="col">#</th><th scope="col" id="bjkc-total-title">Most wins</th><th scope="col">W–L</th></tr></thead>
+                                <tbody></tbody>
+                            </table>
+                        </div>
+                        <div class="content-card table-wrapper" tabindex="0" role="region" aria-labelledby="bjkc-singles-title">
+                            <table data-record="singles" aria-labelledby="bjkc-singles-title">
+                                <thead><tr><th scope="col">#</th><th scope="col" id="bjkc-singles-title">Most singles wins</th><th scope="col">W–L</th></tr></thead>
+                                <tbody></tbody>
+                            </table>
+                        </div>
+                        <div class="content-card table-wrapper" tabindex="0" role="region" aria-labelledby="bjkc-doubles-title">
+                            <table data-record="doubles" aria-labelledby="bjkc-doubles-title">
+                                <thead><tr><th scope="col">#</th><th scope="col" id="bjkc-doubles-title">Most doubles wins</th><th scope="col">W–L</th></tr></thead>
+                                <tbody></tbody>
+                            </table>
+                        </div>
+                        <div class="content-card table-wrapper" tabindex="0" role="region" aria-labelledby="bjkc-ties-title">
+                            <table data-record="ties" aria-labelledby="bjkc-ties-title">
+                                <thead><tr><th scope="col">#</th><th scope="col" id="bjkc-ties-title">Most ties played</th><th scope="col">Ties</th></tr></thead>
+                                <tbody></tbody>
+                            </table>
+                        </div>
                     </div>
                 </div>
 

@@ -1211,9 +1211,14 @@ def test_generated_site_loads_rankings_bundle_offline(offline_generated_site):
                     argRankingWeeks: {players: [{id: '97999', name: player.name, first: day(-1), last: day(-1)}]},
                     bjkc: {schema_version: 1, saved_at: now.toISOString(), ties: [{key: 'W-FC-FIXTURE-ONLY',
                         title: 'Fixture Cup', country: 'ITA', date: today, opponent: 'Italy',
-                        matches: [{id: 'fixture-only',
-                            order: 1, date: today, started: now.toISOString(), result: 'W', score: '6-4 6-4',
-                            players: [player, partner], opponents: [opponent], status: ''}]}]},
+                        matches: [
+                            {id: 'fixture-double', order: 1, date: today, started: now.toISOString(),
+                                result: 'W', score: '6-4 6-4', players: [player, partner], opponents: [opponent]},
+                            {id: 'fixture-single', order: 2, date: today, result: 'L', score: '4-6 4-6',
+                                players: [player], opponents: [opponent]},
+                            {id: 'fixture-unplayed', order: 3, date: today, result: 'W', score: '',
+                                players: [partner], opponents: [opponent]},
+                        ]}]},
                 }[resource] || null);
                 window.loadMatchHistory = async () => [{MATCH_TYPE: 'ITF', CATEGORY: 'W35', DRAW: 'M', DATE: today,
                     TOURNAMENT: 'W35 Existing Result', TOURNAMENT_ID: '333333', ROUND: '1st Round', SCORE: '6-4 6-4',
@@ -1235,12 +1240,26 @@ def test_generated_site_loads_rankings_bundle_offline(offline_generated_site):
                 const newTie = document.querySelector('[data-tie-key="W-FC-FIXTURE-ONLY"]');
                 const results = newTie?.querySelectorAll('[data-result="W"]').length;
                 const debuts = [...document.querySelectorAll('[data-live-debut]')].map(row => row.cells[1].textContent);
-                return {planner, livePoints: career?.livePoints, first, results, debuts};
+                document.getElementById('fedbcup-player-filter').value = partner.name;
+                filterFedBjk();
+                document.getElementById('fedbcup-records-toggle').click();
+                const records = {};
+                for (const table of document.querySelectorAll('#fedbcup-records table')) {
+                    records[table.dataset.record] = Object.fromEntries([...table.tBodies[0].rows].map(row =>
+                        [row.cells[1].textContent, row.cells[2].textContent]));
+                }
+                return {planner, livePoints: career?.livePoints, first, results, debuts, records};
             })().then(done).catch(error => done({error: String(error)}));
         ''')
         assert live_views == {
             "planner": True, "livePoints": 1, "first": "Fixture Pro", "results": 1,
             "debuts": ["Fixture Ace Debuted together", "Fixture Pro Debuted together"],
+            "records": {
+                "total": {"Fixture Ace": "1–0", "Fixture Pro": "1–1"},
+                "singles": {"Fixture Pro": "0–1"},
+                "doubles": {"Fixture Ace": "1–0", "Fixture Pro": "1–0"},
+                "ties": {"Fixture Ace": "1", "Fixture Pro": "1"},
+            },
         }
 
         driver.get(f"http://127.0.0.1:{server.server_port}/app.html?outage=1#rankings")
