@@ -1249,16 +1249,48 @@
             const fedBjkRecords = document.getElementById('fedbcup-records');
             const fedBjkSeriesToggle = document.getElementById('fedbcup-series-toggle');
             const fedBjkRecordsToggle = document.getElementById('fedbcup-records-toggle');
+            const fedBjkRecordTables = fedBjkRecords.querySelectorAll('table');
+            const fedBjkMobileRecords = window.matchMedia('(max-width: 768px)');
+            const fedBjkRecordHeader = document.getElementById('fedbcup-record-picker');
+            const fedBjkRecordSelect = fedBjkRecordHeader.querySelector('select');
             fedBjkSeriesToggle.onclick = () => showFedBjkRecords(false);
             fedBjkRecordsToggle.onclick = () => showFedBjkRecords(true);
 
+            for (const table of fedBjkRecordTables) {
+                const title = table.querySelector('.desktop-only');
+                fedBjkRecordSelect.add(new Option(title.textContent, table.dataset.record));
+            }
+            const fedBjkRecordPicker = createOptionPicker(fedBjkRecordHeader, (label, option) => {
+                label.textContent = option.textContent;
+            }, () => {
+                syncFedBjkRecordLayout();
+                fedBjkRecordPicker.sync();
+                window.scrollTo(0, 0);
+            });
+            fedBjkRecordPicker.rebuild((menu, addOption) => [...fedBjkRecordSelect.options].forEach(addOption));
+            window.addEventListener('wtarg-language-change', fedBjkRecordPicker.sync);
+
+            function syncFedBjkRecordLayout() {
+                for (const table of fedBjkRecordTables) {
+                    const selected = table.dataset.record === fedBjkRecordSelect.value;
+                    table.parentElement.hidden = fedBjkMobileRecords.matches && !selected;
+                    if (selected && !table.contains(fedBjkRecordHeader)) {
+                        table.tHead.rows[0].cells[1].append(fedBjkRecordHeader);
+                    }
+                }
+            }
+
+            fedBjkMobileRecords.addEventListener('change', syncFedBjkRecordLayout);
+            syncFedBjkRecordLayout();
+
             function showFedBjkRecords(show) {
+                fedBjkRecordPicker.close();
                 fedBjkSeries.hidden = show;
                 fedBjkRecords.hidden = !show;
                 fedBjkSeriesToggle.setAttribute('aria-pressed', String(!show));
                 fedBjkRecordsToggle.setAttribute('aria-pressed', String(show));
+                syncFedBjkSeriesWidths();
                 if (show) renderFedBjkRecords();
-                else syncFedBjkSeriesWidths();
                 syncUrlStateForTab('fedbcup');
             }
 
@@ -1286,7 +1318,7 @@
                     }
                 }
 
-                for (const table of fedBjkRecords.querySelectorAll('table')) {
+                for (const table of fedBjkRecordTables) {
                     const category = table.dataset.record;
                     const ties = category === 'ties';
                     const standings = [...players.values()].map(player => ({
@@ -1556,8 +1588,8 @@
                 fedBjkSavedAt = feed.saved_at;
                 _fedBjkSeriesWidth = 0;
                 filterFedBjk();
-                if (fedBjkRecords.hidden) syncFedBjkSeriesWidths();
-                else renderFedBjkRecords();
+                syncFedBjkSeriesWidths();
+                if (!fedBjkRecords.hidden) renderFedBjkRecords();
             }
 
             let _fedBjkSeriesWidth = 0;
@@ -1573,10 +1605,13 @@
                     view.style.setProperty('--bjkc-series-width', _fedBjkSeriesWidth + 'px');
                     return;
                 }
-                if (getComputedStyle(view).display === 'none' || getComputedStyle(series).display === 'none') return;
+                if (getComputedStyle(view).display === 'none') return;
 
                 const blocks = Array.from(series.querySelectorAll('details.bjkc-series-block'));
                 if (!blocks.length) return;
+                // A direct link to Records can arrive before the first Series measurement.
+                const wasHidden = fedBjkSeries.hidden;
+                fedBjkSeries.hidden = false;
                 const openStates = blocks.map(function(block) { return block.open; });
                 view.style.removeProperty('--bjkc-series-width');
                 blocks.forEach(function(block) { block.open = true; });
@@ -1593,6 +1628,7 @@
                 }, 0));
 
                 blocks.forEach(function(block, index) { block.open = openStates[index]; });
+                fedBjkSeries.hidden = wasHidden;
                 if (_fedBjkSeriesWidth) {
                     view.style.setProperty('--bjkc-series-width', _fedBjkSeriesWidth + 'px');
                 }

@@ -1673,18 +1673,19 @@
 
             /* BJK Cup: current view refinements. */
             #view-fedbcup { max-width: 1380px; container-type: inline-size; }
+            #view-fedbcup .view-tabs {
+                width: min(100%, var(--bjkc-series-width, 1020px));
+            }
             #fedbcup-records {
                 display: grid;
-                grid-template-columns: repeat(2, minmax(0, 1fr));
-                gap: 16px;
-                width: min(100%, 1020px);
-                margin-inline: auto;
+                grid-template-columns: repeat(4, minmax(176px, 1fr));
+                gap: clamp(8px, 1.2cqw, 16px);
                 --record-header-height: 38px;
                 --record-row-height: 42px;
             }
             #fedbcup-records .table-wrapper {
                 box-sizing: border-box;
-                max-height: calc(var(--record-header-height) + 5 * var(--record-row-height) + 2px);
+                max-height: calc(var(--record-header-height) + 10 * var(--record-row-height) + 2px);
                 overflow-y: auto;
             }
             #fedbcup-records table { overflow: visible; border-radius: 0; }
@@ -1704,8 +1705,61 @@
             }
             #fedbcup-records td:first-child { color: var(--c-text-secondary); }
             #fedbcup-records td:last-child, #fedbcup-records tr:first-child td { font-weight: 700; }
+            @media (min-width: 769px) {
+                @container (max-width: 1160px) {
+                    #fedbcup-records th:first-child { width: clamp(30px, 3.2cqw, 38px); }
+                    #fedbcup-records th:last-child { width: clamp(44px, 5.4cqw, 64px); }
+                    #fedbcup-records [data-record="ties"] th:last-child { width: max(52px, 5.4cqw); }
+                    #fedbcup-records :is(th, td) {
+                        padding: 4px 2px;
+                        font-size: clamp(11px, 1.2cqw, 12px);
+                        line-height: 1.2;
+                        text-wrap: balance;
+                        overflow-wrap: anywhere;
+                    }
+                }
+                @container (max-width: 920px) {
+                    #fedbcup-records { --record-header-height: 52px; }
+                }
+                @container (max-width: 734px) {
+                    #fedbcup-records { overflow-x: auto; }
+                }
+            }
+            @media (max-width: 768px) {
+                /* Let the table header stick to the viewport while the page scrolls. */
+                body[data-active-tab="fedbcup"]:has(#fedbcup-records:not([hidden])) { overflow: clip; }
+                #fedbcup-records { display: block; }
+                #fedbcup-records .table-wrapper { max-height: none; overflow: visible !important; }
+                #fedbcup-records thead th {
+                    top: calc(var(--app-mobile-header) + env(safe-area-inset-top));
+                    height: 46px;
+                    padding: 0;
+                }
+                #fedbcup-records th:first-child { border-top-left-radius: 12px; }
+                #fedbcup-records th:last-child { border-top-right-radius: 12px; }
+                #fedbcup-records th:nth-child(2) { overflow: visible; }
+                #fedbcup-records .picker-toggle {
+                    justify-content: center;
+                    gap: 8px;
+                    min-height: 44px;
+                    padding: 4px 8px;
+                    border: 0;
+                    background: transparent;
+                    color: inherit;
+                    font: inherit;
+                    letter-spacing: inherit;
+                }
+                #fedbcup-records .picker-toggle:focus-visible { outline-offset: -4px; }
+                #fedbcup-records .picker-chevron { border-color: currentColor; }
+                #fedbcup-records .picker-menu { box-sizing: border-box; width: 100%; }
+                #fedbcup-records .picker-option {
+                    justify-content: center;
+                    min-height: 44px;
+                    font-size: 12px;
+                    text-align: center;
+                }
+            }
             @container (max-width: 660px) {
-                #fedbcup-records { grid-template-columns: minmax(0, 1fr); gap: 12px; }
                 .fedbcup-header-controls { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
                 #fedbcup-captain-menu { left: auto; right: 0; }
             }
