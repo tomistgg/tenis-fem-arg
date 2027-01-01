@@ -1143,6 +1143,27 @@ def test_generated_site_loads_rankings_bundle_offline(offline_generated_site):
             "wta": {"selected": True, "types": ["QS", "MDS", "MDD"]},
         }
 
+        draw_weeks = driver.execute_script("""
+            const event = {country: 'AUS', end_date: '2027-01-10', types: ['MDS']};
+            const cup = {...event, key: 'https://www.wtatennis.com/tournaments/2084/united-cup/2027/player-list',
+                name: 'United Cup', start_date: '2027-01-01', grouped: true};
+            const brisbane = {...event, key: 'https://www.wtatennis.com/tournaments/800/brisbane/2027/player-list',
+                name: 'WTA 500 Brisbane', start_date: '2027-01-03'};
+            const itf = {...event, key: 'w-itf-tun-2026-048', name: 'W15 Monastir', country: 'TUN',
+                start_date: '2026-12-28', end_date: '2027-01-03'};
+            applyLiveDrawCatalogue([itf], [cup, brisbane]);
+            const options = [...document.getElementById('draws-tournament-select').options];
+            const weeks = [itf, cup, brisbane].map(t => options.find(o => o.value === t.key).parentElement.label);
+            const bracket = document.getElementById('draw-bracket');
+            bracket.replaceChildren();
+            showExtraMatches({players: [], extra: []}, bracket);
+            const borders = [...bracket.querySelectorAll('.draw-pending')]
+                .map(row => getComputedStyle(row).borderBottomWidth);
+            return {weeks, borders};
+        """)
+        assert draw_weeks["weeks"] == ["WEEK OF DECEMBER 28", "WEEK OF JANUARY 4", "WEEK OF JANUARY 4"]
+        assert draw_weeks["borders"] == ["1px"] * 7
+
         acceptance = driver.execute_script(r'''
             const key = 'w-itf-fra-2027-011';
             applySharedItfEntries({schema_version: 1, saved_at: new Date().toISOString(), models: [{

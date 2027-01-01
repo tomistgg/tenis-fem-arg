@@ -172,6 +172,28 @@ def test_namesakes_remain_separate_and_missing_ids_or_names_are_reported(tmp_pat
     assert any(row.get("candidate_ids") == ["800100001", "800100002"] for row in result["unlinked"])
 
 
+def test_wta_pdf_without_country_uses_only_unique_registered_full_names(tmp_path):
+    path = tmp_path / "aliases.json"
+    write_player_rows(path, [
+        {"player_key": "wta:123456", "wta_id": "123456", "itf_id": "800100001",
+         "display_name": "Sophie Martin", "aliases": ["Sophie Martin-Dupont"], "country": "FRA"},
+        {"player_key": "wta:123457", "wta_id": "123457", "display_name": "Marie Dubois", "country": "FRA"},
+        {"player_key": "wta:123458", "wta_id": "123458", "display_name": "Marie Dubois (WTA 123458)",
+         "wta_name": "Marie Dubois", "country": "CAN"},
+    ])
+    before = path.read_bytes()
+    current = [player("wta", "", name, "") for name in (
+        "Sophie Martin", "Sophie Martin-Dupont", "Marie Dubois", "S. Martin", "Martin",
+    )]
+    current.append(player("wta", "", "Sophie Martin", "USA"))
+    result = update_draw_registry(path, current, [])
+    assert [row["name"] for row in result["missing_aliases"]] == [
+        "Marie Dubois", "S. Martin", "Martin", "Sophie Martin",
+    ]
+    assert result["unlinked"] == []
+    assert path.read_bytes() == before
+
+
 def test_ignored_itf_id_keeps_its_draw_alias_without_linking_or_review(tmp_path):
     path = tmp_path / "aliases.json"
     write_player_rows(path, [{"player_key": "wta:329083", "wta_id": "329083", "display_name": "Daianne Hayashida",

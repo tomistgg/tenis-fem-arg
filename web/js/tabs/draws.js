@@ -98,6 +98,11 @@
                     if (label.startsWith('Group ')) section.classList.add('archive-group');
                     const heading = window.WTARG_I18N?.translate(label) || label;
                     section.innerHTML = '<div class="draw-round-header">' + escapeHtml(heading) + '</div>' + matches.join('');
+                    if (!archiveMode) {
+                        for (const name of section.querySelectorAll('.draw-player.winner .name')) {
+                            name.insertAdjacentHTML('afterend', '<span class="draw-result-status" data-ui-label>Finished</span>');
+                        }
+                    }
                     container.append(section);
                 }
             }
@@ -540,7 +545,8 @@
                 select.querySelectorAll('optgroup[data-live-itf]:empty').forEach(group => group.remove());
                 const existing = new Map(Array.from(select.options, option => [option.value, option]));
                 for (const event of events) {
-                    const name = liveWtaEvents.has(event.key) ? wtaDrawTournamentName(event) : event.name;
+                    const isWta = liveWtaEvents.has(event.key);
+                    const name = isWta ? wtaDrawTournamentName(event) : event.name;
                     const existingOption = existing.get(event.key);
                     if (existingOption) {
                         if (existingOption.dataset.liveItf || event.grouped) {
@@ -550,7 +556,10 @@
                         continue;
                     }
                     const monday = new Date(event.start_date + 'T00:00:00Z');
-                    monday.setUTCDate(monday.getUTCDate() - (monday.getUTCDay() + 6) % 7);
+                    const daysSinceMonday = (monday.getUTCDay() + 6) % 7;
+                    // The calendar skips a WTA opening week with fewer than four days of play.
+                    const nextWeek = isWta && daysSinceMonday >= 4;
+                    monday.setUTCDate(monday.getUTCDate() - daysSinceMonday + (nextWeek ? 7 : 0));
                     const week = 'WEEK OF ' + monday.toLocaleDateString('en-US', {
                         month: 'long', day: 'numeric', timeZone: 'UTC',
                     }).toUpperCase();

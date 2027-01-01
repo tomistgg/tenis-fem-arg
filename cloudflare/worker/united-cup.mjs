@@ -1,5 +1,8 @@
 import { decodeHTML } from "entities";
 import { addDays } from "./entry-utils.mjs";
+import { responseJSON } from "./shared-io.mjs";
+import { strengthNameKey } from "./tournament-strength.mjs";
+import roster2027 from "../../web/united-cup-2027.json" with { type: "json" };
 
 const origin = "https://www.unitedcup.com";
 const stages = { QF: "Quarterfinals", SF: "Semifinals", F: "Final" };
@@ -113,6 +116,79 @@ function updateScores(fixtures, feed, year) {
     }
 }
 
+// The WTA results page uses Sportradar competitor IDs. Only the women's roster
+// and the scheduled lineups identify those competitors by their WTA IDs.
+function standingsPlayers(fixtures, year) {
+    const roster = year === "2027" ? [...roster2027] : [];
+    for (const fixture of fixtures.values()) roster.push(...fixture.players);
+    const names = new Map();
+    for (const { name, country, wta_id } of roster) {
+        const key = strengthNameKey(name);
+        const existing = names.get(key);
+        if (existing === undefined) names.set(key, { name, country, wta_id });
+        else if (existing?.wta_id !== wta_id) names.set(key, null);
+    }
+    return names;
+}
+
+function standingsScore(status, winner) {
+    const side = winner.qualifier;
+    if (!["home", "away"].includes(side)) return "";
+    const opponent = side === "home" ? "away" : "home";
+    const result = status.match_status;
+    if (result === "walkover") return "W/O";
+    const sets = status.period_scores;
+    if (!Array.isArray(sets) || !sets.length || sets.length > 3) return "";
+    const scores = sets.map(set => {
+        const a = set[side + "_score"], b = set[opponent + "_score"];
+        if (set.type !== "set" || ![a, b].every(v => Number.isInteger(v) && v >= 0 && v <= 99)) return "";
+        const tb = set[(a > b ? opponent : side) + "_tiebreak_score"];
+        const tie = Math.max(a, b) === 7 && Math.min(a, b) === 6 && Number.isInteger(tb) && tb >= 0;
+        return `${a}-${b}${tie ? `(${tb})` : ""}`;
+    });
+    if (scores.includes("")) return "";
+    const suffix = result === "retired" ? " RET" : result === "defaulted" ? " DEF" : "";
+    return scores.join(" ") + suffix;
+}
+
+function updateStandings(fixtures, response, event) {
+    const year = event.start_date.slice(0, 4);
+    const tournament = response?.tournament;
+    if (String(tournament?.tournamentGroup?.id) !== "2084" || String(tournament.year) !== year ||
+        tournament.startDate !== event.start_date) return;
+    const raw = Array.isArray(response.standingInfo) ? response.standingInfo[0] : response.standingInfo;
+    const rows = (typeof raw === "string" ? JSON.parse(raw) : raw)?.STANDINGS;
+    if (!Array.isArray(rows)) return;
+    const names = standingsPlayers(fixtures, year);
+    const parents = new Map(rows.filter(row => row?.sport_event?.type === "parent")
+        .map(row => [row.sport_event.id, row.sport_event]));
+    for (const row of rows) {
+        const { sport_event: match, sport_event_status: status } = row || {};
+        if (match?.type !== "child" || !["closed", "ended"].includes(status?.status) ||
+            String(match.sport_event_context?.season?.year) !== year || !Array.isArray(match.competitors) ||
+            match.competitors.length !== 2 || match.competitors.some(p => p?.players || typeof p?.name !== "string")) continue;
+        const parent = parents.get(match.parent_id);
+        const context = parent?.sport_event_context;
+        const group = context?.groups?.[0]?.group_name;
+        const label = /^[A-F]$/.test(group) ? "Group " + group : stage(context?.round?.name);
+        if (!label) continue;
+        const players = match.competitors.map(p => {
+            const [last, first] = p.name.split(", ");
+            return names.get(strengthNameKey(first ? first + " " + last : p.name));
+        });
+        if (!players.every(Boolean) || players[0].country === players[1].country) continue;
+        const winner = match.competitors.findIndex(p => p.id === status.winner_id);
+        if (winner < 0 || !status.winner_id) continue;
+        const score = standingsScore(status, match.competitors[winner]);
+        if (!score) continue;
+        if (winner === 1) players.reverse();
+        const key = tieKey(label, players);
+        const date = fixtures.get(key)?.date || parent.start_time?.slice(0, 10);
+        if (!date || date < event.start_date || date > event.end_date) continue;
+        fixtures.set(key, { label, players, date, score, finished: true });
+    }
+}
+
 export async function unitedCupDraw(fetcher, event, previous, now) {
     const { start_date: start, end_date: end } = event;
     const players = new Map((previous?.players || []).map(p => [p.pos, p]));
@@ -131,6 +207,11 @@ export async function unitedCupDraw(fetcher, event, previous, now) {
     }
     const feed = get("/-/tournaments/UCliveScoresApi/UnitedCupLiveScores")
         .then(response => response.ok ? response.json() : null).catch(() => null);
+    const standings = fetcher(`https://api.wtatennis.com/tennis/tournaments/2084/${start.slice(0, 4)}/standings`, {
+        headers: { Accept: "application/json", account: "wta", Origin: "https://www.wtatennis.com",
+            Referer: "https://www.wtatennis.com/" },
+        redirect: "manual", signal: AbortSignal.timeout(12000), cache: "no-store",
+    }).then(response => response.ok ? responseJSON(response) : null).catch(() => null);
     for (const date of [...days].sort()) {
         if (date < start || date > end) continue;
         const day = 1 + (Date.parse(date) - Date.parse(start)) / 86400000;
@@ -142,6 +223,8 @@ export async function unitedCupDraw(fetcher, event, previous, now) {
         }
     }
     updateScores(fixtures, await feed, start.slice(0, 4));
+    try { updateStandings(fixtures, await standings, event); }
+    catch { /* A malformed response must not discard the scheduled matches or previous scores. */ }
     if (!fixtures.size) return null;
     const roster = new Map(), extra = [];
     for (const { label, players: pair, score, finished, date } of fixtures.values()) {

@@ -255,6 +255,11 @@ def update_draw_registry(path: Path, players, reviewed, archived=()):
             matches = keyed[player.source, match]
             if len(matches) == 1:
                 key, = matches
+        elif not player.identifier and player.source == "wta" and name_key(player.name, "ANY"):
+            # WTA PDFs can omit both IDs and nationalities. Only reuse a unique, registered full name.
+            record = index.resolve("wta", name=player.name)
+            if record and record.wta_id:
+                key = "wta", record.wta_id
         return key
 
     primary = {key for player in players if (key := observed_key(player))[1]}

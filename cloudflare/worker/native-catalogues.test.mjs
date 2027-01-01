@@ -992,6 +992,40 @@ test("the WTA catalogue includes a 24-player qualifying draw four days before th
         .first("count"), 1);
 });
 
+test("United Cup resolves WTA standings against the roster when the live feed has no results", async () => {
+    const { unitedCupDraw } = await import("./united-cup.mjs");
+    const event = { start_date: "2027-01-01", end_date: "2027-01-10" };
+    const result = (group, home, away, winner, scores, status = "closed") => {
+        const competitors = [{ name: home, id: "sr:1", qualifier: "home" }, { name: away, id: "sr:2", qualifier: "away" }];
+        const parent = { type: "parent", id: group, start_time: "2027-01-01T04:00:00Z",
+            sport_event_context: { groups: [{ group_name: group }] } };
+        const match = { type: "child", parent_id: group, competitors, sport_event_context: { season: { year: "2027" } } };
+        const period_scores = scores.map(([home_score, away_score]) => ({ type: "set", home_score, away_score }));
+        return [{ sport_event: parent }, { sport_event: match, sport_event_status: {
+            status, match_status: "ended", winner_id: competitors[winner].id, period_scores,
+        } }];
+    };
+    const rows = [
+        ...result("A", "Vekic, Donna", "Putintseva, Yulia", 1, [[5, 7], [3, 6]]),
+        ...result("E", "Chwalińska, Maja", "Bencic, Belinda", 0, [[7, 5], [6, 1]]),
+        ...result("A", "Prizmic, Dino", "Shevchenko, Alexander", 0, [[4, 6], [6, 3], [6, 4]]),
+        ...result("F", "Sierra, Solana", "Mertens, Elise", 0, [[6, 4]], "live"),
+    ];
+    const standings = { tournament: { tournamentGroup: { id: 2084 }, year: 2027, startDate: event.start_date },
+        standingInfo: [JSON.stringify({ STANDINGS: rows })] };
+    const fetcher = async url => url.endsWith("/2084/2027/standings") ? Response.json(standings) :
+        new Response(null, { status: 404 });
+    const now = Date.parse("2027-01-01T14:00:00Z");
+    const draw = await unitedCupDraw(fetcher, event, null, now);
+    assert.deepEqual(draw.extra, [
+        ["Group A", "317683", "318516", "7-5 6-3", false, event.start_date],
+        ["Group E", "325639", "319001", "7-5 6-1", false, event.start_date],
+    ]);
+    assert.equal(draw.players.find(p => p.wta_id === "325639").name, "Maja Chwalinska");
+    standings.standingInfo = ["invalid"];
+    assert.deepEqual(await unitedCupDraw(fetcher, event, draw, now), draw);
+});
+
 test("United Cup publishes women's singles by group and retains results when the feed goes quiet", async t => {
     const bundle = await build({ bundle: true, format: "esm", platform: "browser", write: false,
         stdin: { resolveDir: import.meta.dirname, contents: `

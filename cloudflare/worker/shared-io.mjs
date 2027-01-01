@@ -143,7 +143,7 @@ function compactRankings(rows) {
     return rows;
 }
 
-async function responseJSON(response) {
+export async function responseJSON(response) {
     if (Number(response.headers.get("Content-Length")) > MAX_RESPONSE_BYTES) throw new Error("WTA response exceeds the collection limit.");
     const reader = response.body?.getReader(), chunks = [];
     let length = 0;
