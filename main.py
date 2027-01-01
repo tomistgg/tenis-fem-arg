@@ -78,6 +78,7 @@ from entry_withdrawals import (
     withdrawal_deadline,
 )
 from itf import (
+    ITF_CALENDAR_CACHE_FILE,
     _load_itf_event_filters_cache,
     apply_itf_deadline_ranks,
     get_draws_itf_tournament_list,
@@ -130,6 +131,7 @@ from utils import (
     fix_encoding_keep_accents,
     format_player_name,
     get_cache_entry_meta,
+    get_cache_file_meta,
     get_cache_timestamp,
     is_draw_completed,
     load_cache,
@@ -2557,8 +2559,11 @@ def main():
     configure_logging(verbose=True if args.verbose else None)
 
     shared_calendars = os.getenv("WTARG_SHARED_CALENDARS_ONLY") == "1"
-    if shared_calendars and args.scheduled_itf_job in {None, "full", "calendar"}:
-        refresh_cloudflare_itf_calendar()
+    if shared_calendars:
+        # A scoped job can be the first to run after the calendar year changes.
+        verified_year = get_cache_file_meta(ITF_CALENDAR_CACHE_FILE).get("year")
+        if args.scheduled_itf_job in {None, "full", "calendar"} or verified_year != wtn_today.year:
+            refresh_cloudflare_itf_calendar()
     if args.scheduled_itf_job:
         os.environ["WTARG_ITF_CALENDAR_MODE"] = "refresh" if args.scheduled_itf_job == "calendar" else "saved"
         if args.scheduled_itf_job != "full":

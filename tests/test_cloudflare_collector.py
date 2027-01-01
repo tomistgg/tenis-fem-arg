@@ -697,6 +697,7 @@ def test_monday_retry_checks_the_audit_before_claiming(tmp_path, monkeypatch, st
     (None, "ranking", False, None, False), (None, "planning", False, None, False), ([], None, False, None, False),
     (None, None, False, "draws", False), (None, None, False, "history", False), (None, None, False, None, True),
     (None, None, False, "retry-points", False), (None, None, False, "monday-points", False),
+    (None, None, False, "calendar", False),
 ])
 @pytest.mark.parametrize("outcome", ["success", "degraded"])
 def test_runner_publishes_only_after_bounded_deltas_checkpoint_and_parts(
@@ -706,6 +707,7 @@ def test_runner_publishes_only_after_bounded_deltas_checkpoint_and_parts(
     _, source, blobs = small_sources
     source["gitIdentityHash"] = "f" * 64
     catching_up = scheduled_job in {"draws", "history"}
+    silent_repair = scheduled_job == "calendar"
     monday_retry = scheduled_job == "monday-points"
     retrying_points = scheduled_job == "retry-points" or monday_retry
     unchanged_sources = catching_up or retrying_points
@@ -831,10 +833,11 @@ def test_runner_publishes_only_after_bounded_deltas_checkpoint_and_parts(
             if identity_only or repair_keys == []:
                 assert options == {"website_only": True}
             else:
-                assert options == ({"itf_only": True} if unchanged_sources else {})
+                assert options == ({"itf_only": True} if unchanged_sources or silent_repair else {})
             return {"jobId": self.job_id, "leaseToken": self.lease_token, "baseSourceVersion": source["sourceVersion"],
                     "baseReleaseId": self.current["releaseId"], "repairing": False,
                     "pointsEmailSupported": retrying_points, "identityEmailSupported": changes_aliases,
+                    "wtnEmailSupported": silent_repair,
                     "entryDuplicateEmailSupported": not identity_only, "wtaDirectorySupported": True,
                     "wtaDirectoryCache": {}}
 
@@ -903,14 +906,18 @@ def test_runner_publishes_only_after_bounded_deltas_checkpoint_and_parts(
         if catching_up:
             assert options == {"scheduled_itf_job": "history", "itf_history_start": "2026-11-02"}
         else:
-            if identity_only:
+            if silent_repair:
+                assert options == {"scheduled_itf_job": "calendar"}
+            elif identity_only:
                 assert options == {"identity_only": True}
             else:
                 assert options == ({"repair_keys": repair_keys} if repair_keys is not None
                                    else {"itf_history_start": "2026-11-09"})
             (work / "data/settings.json").write_text('{"updated":true}', encoding="utf-8")
         notices = [{"component": "entry-list", "operation": "remove duplicate players",
-                    "message": "Duplicate players removed from W35 Santiago."}] if scheduled_job == "history" else []
+                    "message": "Duplicate players removed from W35 Santiago."}] if scheduled_job in {
+                        "history", "calendar",
+                    } else []
         return {"status": outcome, "started_at": STAMP, "finished_at": "2026-11-14T03:00:00+00:00", "issues": [],
                 "notices": notices,
                 "promotion": {"deploy_site_promoted": True}}
@@ -920,11 +927,12 @@ def test_runner_publishes_only_after_bounded_deltas_checkpoint_and_parts(
         client=client, pipeline=collect_fixture, asset_publisher=publish_fixture, repair_keys=repair_keys,
         scheduled_itf_job=None if retrying_points else scheduled_job, identity_patch=patch_path,
         retry_points_coverage=scheduled_job == "retry-points", retry_monday_points=monday_retry,
+        no_email=silent_repair,
     )
     paths = [path for method, path, body in client.calls]
     initial_calls = (["/source"] if monday_retry else []) + ["/gc", "/gc", "/storage"]
     assert paths[:len(initial_calls)] == initial_calls
-    full_job = repair_keys is None and not unchanged_sources and not identity_only
+    full_job = repair_keys is None and not unchanged_sources and not identity_only and not silent_repair
     assert len(metric_calls) == (1 if full_job or repair_keys == [] else 0)
     assert len(draw_alias_calls) == (1 if full_job or scheduled_job == "draws" else 0)
     if publication_failure:
@@ -972,8 +980,7 @@ def test_runner_publishes_only_after_bounded_deltas_checkpoint_and_parts(
     if scheduled_job == "history":
         assert accepted[runner.RETRIES_CHECKPOINT_KEY] == {"wta": {"1167/2026": retry_event}}
     assert (accepted["sourceVersion"] == source["sourceVersion"]) == unchanged_sources
-    expected_history_start = (STAMP if outcome == "success" and repair_keys is None
-                              and not identity_only and not retrying_points
+    expected_history_start = (STAMP if outcome == "success" and (full_job or catching_up)
                               else source["matchHistorySince"])
     assert accepted["matchHistorySince"] == expected_history_start
     if identity_only:
