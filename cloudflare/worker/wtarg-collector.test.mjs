@@ -1085,6 +1085,32 @@ test("the December 15 reserve is only available to website publications that day
     assert.equal((await f.call("preflight", { ...tomorrow, ...plan }, end)).status, 429);
 });
 
+test("the January 1 reserve covers only website publication above the existing daily balance", async t => {
+    const f = await setup(t);
+    const start = Date.parse("2027-01-01T00:00:00Z"), end = Date.parse("2027-01-02T00:00:00Z");
+    const seedBudget = (day, reserved) => f.db.prepare(
+        "INSERT INTO wtarg_source_state(source,scope,payload_json) VALUES('wtarg:collector',?,?) " +
+        "ON CONFLICT(source,scope) DO UPDATE SET payload_json=excluded.payload_json",
+    ).bind(`write-budget:${day}`, json({ reserved })).run();
+    await seedBudget("2027-01-01", 81738);
+    assert.equal((await f.call("gc", { limit: 50 }, start)).status, 429);
+    f.env.WTARG_DAILY_WRITE_BUDGET = "60000";
+    assert.equal((await f.call("gc", { limit: 50, websiteOnly: true }, start)).status, 429);
+    f.env.WTARG_DAILY_WRITE_BUDGET = "80000";
+    await f.cleanup(start, true);
+    const lease = (await f.call("claim", { websiteOnly: true }, start)).data;
+    assert.ok(lease.jobId);
+    await f.cleanup(start, true);
+    const release = await f.stage(lease, [], f.texts, f.source, start);
+    await f.upload(lease, f.texts, start);
+    assert.equal((await f.call("commit", { ...lease, outcome: "success" }, start)).data.releaseId, release.releaseId);
+    await f.cleanup(start, true);
+    await seedBudget("2027-01-01", 86000);
+    assert.equal((await f.call("gc", { limit: 50, websiteOnly: true }, end - 1)).status, 429);
+    await seedBudget("2027-01-02", 80000);
+    assert.equal((await f.call("gc", { limit: 50, websiteOnly: true }, end)).status, 429);
+});
+
 test("write budget exhaustion keeps the old accepted version and does not prevent prepaid rollback", async t => {
     const f = await setup(t), lease = await f.claim();
     const after = { player_key: "fixture:budget", display_name: "Budget Fixture", name_key: "budget fixture", presentation_name: "",

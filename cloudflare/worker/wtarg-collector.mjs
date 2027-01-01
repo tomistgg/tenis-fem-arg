@@ -274,6 +274,9 @@ function collectorWriteBudget(env, now, websiteOnly = false) {
     if (limit === DEFAULT_COLLECTOR_WRITE_BUDGET && websiteOnly && writeBudgetScope(now) === "write-budget:2026-12-15") {
         return 80640;
     }
+    if (limit === DEFAULT_COLLECTOR_WRITE_BUDGET && websiteOnly && writeBudgetScope(now) === "write-budget:2027-01-01") {
+        return 86000;
+    }
     return limit;
 }
 
