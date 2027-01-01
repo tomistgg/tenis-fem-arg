@@ -653,25 +653,51 @@
                     <div id="fedbcup-records" hidden>
                         <div class="content-card table-wrapper" tabindex="0" role="region" aria-labelledby="bjkc-total-title">
                             <table data-record="total" aria-labelledby="bjkc-total-title">
-                                <thead><tr><th scope="col">#</th><th scope="col" id="bjkc-total-title">Most wins</th><th scope="col">W–L</th></tr></thead>
+                                <thead><tr>
+                                    <th scope="col">#</th>
+                                    <th scope="col">
+                                        <span class="desktop-only" id="bjkc-total-title">Most wins</span>
+                                        <div id="fedbcup-record-picker" class="mobile-only">
+                                            <button type="button" class="picker-toggle" aria-haspopup="listbox" aria-expanded="false" aria-controls="fedbcup-record-menu">
+                                                <span class="picker-current"></span>
+                                                <span class="picker-chevron" aria-hidden="true"></span>
+                                            </button>
+                                            <div id="fedbcup-record-menu" class="picker-menu" role="listbox" aria-label="Records" hidden></div>
+                                            <select class="picker-native" tabindex="-1" aria-hidden="true"></select>
+                                        </div>
+                                    </th>
+                                    <th scope="col">W–L</th>
+                                </tr></thead>
                                 <tbody></tbody>
                             </table>
                         </div>
                         <div class="content-card table-wrapper" tabindex="0" role="region" aria-labelledby="bjkc-singles-title">
                             <table data-record="singles" aria-labelledby="bjkc-singles-title">
-                                <thead><tr><th scope="col">#</th><th scope="col" id="bjkc-singles-title">Most singles wins</th><th scope="col">W–L</th></tr></thead>
+                                <thead><tr>
+                                    <th scope="col">#</th>
+                                    <th scope="col"><span class="desktop-only" id="bjkc-singles-title">Most singles wins</span></th>
+                                    <th scope="col">W–L</th>
+                                </tr></thead>
                                 <tbody></tbody>
                             </table>
                         </div>
                         <div class="content-card table-wrapper" tabindex="0" role="region" aria-labelledby="bjkc-doubles-title">
                             <table data-record="doubles" aria-labelledby="bjkc-doubles-title">
-                                <thead><tr><th scope="col">#</th><th scope="col" id="bjkc-doubles-title">Most doubles wins</th><th scope="col">W–L</th></tr></thead>
+                                <thead><tr>
+                                    <th scope="col">#</th>
+                                    <th scope="col"><span class="desktop-only" id="bjkc-doubles-title">Most doubles wins</span></th>
+                                    <th scope="col">W–L</th>
+                                </tr></thead>
                                 <tbody></tbody>
                             </table>
                         </div>
                         <div class="content-card table-wrapper" tabindex="0" role="region" aria-labelledby="bjkc-ties-title">
                             <table data-record="ties" aria-labelledby="bjkc-ties-title">
-                                <thead><tr><th scope="col">#</th><th scope="col" id="bjkc-ties-title">Most ties played</th><th scope="col">Ties</th></tr></thead>
+                                <thead><tr>
+                                    <th scope="col">#</th>
+                                    <th scope="col"><span class="desktop-only" id="bjkc-ties-title">Most ties played</span></th>
+                                    <th scope="col">Ties</th>
+                                </tr></thead>
                                 <tbody></tbody>
                             </table>
                         </div>
