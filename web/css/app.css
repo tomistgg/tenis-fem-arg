@@ -598,6 +598,8 @@
             .archive-matches .draw-match { margin-bottom: 5px; }
             .archive-matches .draw-round-header { cursor: default; text-decoration: none; }
             .archive-matches .draw-pending { min-height: 39px; justify-content: center; opacity: .7; }
+            .archive-matches .draw-result-status { flex-shrink: 0; font-size: 9px; font-weight: 600; color: #17613c; }
+            [data-theme="dark"] .archive-matches .draw-result-status { color: #9ae1b2; }
             #view-tournaments .draw-bracket:has(> .archive-group) {
                 display: grid;
                 grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr));
@@ -730,7 +732,7 @@
             .draw-match-wrapper { flex: 1; display: flex; align-items: center; padding: 2px 0; }
             .draw-match { display: flex; flex-direction: column; width: 100%; }
             .draw-match .draw-player { display: flex; align-items: center; padding: 1px 3px; font-size: 10px; border: 1px solid var(--c-border-strong); background: white; min-height: 18px; gap: 1px; cursor: default; }
-            .draw-match .draw-player:first-child { border-bottom: none; }
+            .draw-match .draw-player:first-child:not(:only-child) { border-bottom: none; }
             .draw-match .draw-player.winner { font-weight: bold; background: #d2f8de; }
             .draw-player .seed-entry { display: flex; gap: 0; width: 30px; flex-shrink: 0; justify-content: center; overflow: hidden; }
             .draw-player .seed { color: #6b7280; font-size: 9px; min-width: 10px; text-align: center; }

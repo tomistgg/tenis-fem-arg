@@ -370,6 +370,7 @@ window.WTARG_TRANSLATIONS = {
         "Group E": "Grupo E",
         "Group F": "Grupo F",
         "To be confirmed": "Por confirmar",
+        "Finished": "Finalizado",
         "City Finals": "Finales de sede",
         "1st Round": "1ra Ronda",
         "2nd Round": "2da Ronda",
