@@ -59,7 +59,8 @@ const SOURCE_INVENTORIES = new Map([
     [2, VERSION_2_FILES],
     [3, FILES],
 ]);
-const PROTECTED = new Set(["manually_added_matches.csv", "current_gs.json", "olympic_games.json", "manual_calendar_entries.json",
+const PROTECTED = new Set(["manually_added_matches.csv", "united_cup_matches_arg.csv", "current_gs.json",
+    "olympic_games.json", "manual_calendar_entries.json",
     "ao27_md_race.json", "ao27_q_race.json", "points_distribution.json", "points_distribution_history.json", "captains.csv",
     "national_team_order.csv"]);
 

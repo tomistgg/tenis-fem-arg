@@ -8473,6 +8473,7 @@ var SOURCE_INVENTORIES = /* @__PURE__ */ new Map([
 ]);
 var PROTECTED = /* @__PURE__ */ new Set([
   "manually_added_matches.csv",
+  "united_cup_matches_arg.csv",
   "current_gs.json",
   "olympic_games.json",
   "manual_calendar_entries.json",

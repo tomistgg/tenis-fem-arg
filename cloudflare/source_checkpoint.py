@@ -272,7 +272,7 @@ def unpack_sources(manifest: dict, target: Path, fetch_blob) -> None:
 def authored_names() -> set[str]:
     mapping = read_json(ROOT / "cloudflare/import-map.json")["sources"]
     return {name for name, description in mapping.items()
-            if description["mode"] == "config" or name == "manually_added_matches.csv"}
+            if description["mode"] == "config" or name in {"manually_added_matches.csv", "united_cup_matches_arg.csv"}}
 
 
 def overlay_authored(checkout_data: Path, target: Path) -> list[str]:

@@ -126,6 +126,21 @@ def test_reviewed_import_map_keeps_retired_recovery_metadata_outside_current_aut
     assert not checkpoint.RETIRED_FILES & checkpoint.authored_names()
 
 
+def test_reviewed_united_cup_scores_replace_saved_results_without_overwriting_provider_history(tmp_path):
+    authored, saved = tmp_path / "authored", tmp_path / "saved"
+    authored.mkdir()
+    saved.mkdir()
+    for name in checkpoint.authored_names():
+        (authored / name).write_bytes(b"same")
+        (saved / name).write_bytes(b"same")
+    cup = "united_cup_matches_arg.csv"
+    (authored / cup).write_bytes(b"corrected")
+    (saved / "wta_matches_arg.csv").write_bytes(b"collected")
+    assert checkpoint.overlay_authored(authored, saved) == [cup]
+    assert (saved / cup).read_bytes() == b"corrected"
+    assert (saved / "wta_matches_arg.csv").read_bytes() == b"collected"
+
+
 @pytest.mark.parametrize("boundary", [None, 123, "2026-11-14T23:00:00", "2026-02-30T00:00:00Z",
                                       "2026-11-15T24:00:00Z", "2026-11-15T00:00:01Z"])
 def test_source_rejects_invalid_or_post_capture_match_history_boundary(inventories, boundary):

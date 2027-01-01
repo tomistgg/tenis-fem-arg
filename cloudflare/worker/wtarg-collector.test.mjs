@@ -744,10 +744,14 @@ test("altered source manifests, checksums, authored files and static backing ref
     const bad = structuredClone(f.source); bad.files.pop();
     let response = await f.call("stage", { ...lease, manifest: f.manifest(), sourceManifest: bad, expectedBatches: 0, deltaHashes: [] });
     assert.equal(response.status, 400);
-    const changed = structuredClone(f.source); changed.files.find(file => file.name === "ao27_q_race.json").rawSha256 = hash("changed");
-    changed.sourceVersion = hash(json(changed.files.map(file => ({ name: file.name, bytes: file.rawBytes, sha256: file.rawSha256 }))));
-    response = await f.call("stage", { ...lease, manifest: { ...f.manifest(), sourceVersion: changed.sourceVersion }, sourceManifest: changed, expectedBatches: 0, deltaHashes: [] });
-    assert.equal(response.status, 409); assert.match(response.data.error, /Authored/);
+    for (const name of ["ao27_q_race.json", "united_cup_matches_arg.csv"]) {
+        const changed = structuredClone(f.source);
+        changed.files.find(file => file.name === name).rawSha256 = hash("changed");
+        resealSource(changed);
+        response = await f.call("stage", { ...lease, manifest: { ...f.manifest(), sourceVersion: changed.sourceVersion },
+            sourceManifest: changed, expectedBatches: 0, deltaHashes: [] });
+        assert.equal(response.status, 409); assert.match(response.data.error, /Authored/);
+    }
     await f.stage(lease);
     assert.equal((await f.call("part", { ...lease, resource: "bootstrap", index: 0, text: "corrupt" })).status, 400);
     assert.equal((await f.call("source/blobs/" + f.part.sha256, { ...lease, sha256: f.part.sha256, bytes: 1, base64: "AA==" })).status, 400);
