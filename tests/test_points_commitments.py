@@ -51,7 +51,7 @@ def test_wta_500_does_not_send_a_zero_warning_when_other_opportunities_cover_the
 def test_slam_cutoff_uses_the_manual_pdfs_without_a_shared_entry_list():
     key = "901:2027"
     deadline = "2026-11-16"
-    today = date(2026, 12, 25)
+    today = date(2027, 1, 1)
     event = {"start": "2027-01-17", "end": "2027-01-31", "level": "Grand Slam", "name": "Australian Open"}
     calendar = {key: event}
     rankings = {deadline: {
@@ -85,11 +85,11 @@ def test_slam_cutoff_uses_the_manual_pdfs_without_a_shared_entry_list():
             "https://www.tennis.com.au/content/dam/tennisaustralia/documents/elite-player/"
             "ao27/entry-lists/Womens-Qualifying.pdf"
         )},
-        "verified": {"qualifying": True}, "qualifyingAsOf": "2026-12-30",
+        "verified": {"qualifying": True}, "qualifyingAsOf": "2027-01-02",
         "qualifying": [{"id": str(i)} for i in range(1, 129)],
     }
-    roster = new_commitment_lists([updated], rankings, date(2026, 12, 30), calendar, old)[key]["roster"]
+    roster = new_commitment_lists([updated], rankings, date(2027, 1, 2), calendar, old)[key]["roster"]
     assert "1" in roster and "329081" not in roster
     assert "313169" in roster and len(roster) == 239
     updated["qualifying"].pop()
-    assert new_commitment_lists([updated], rankings, date(2026, 12, 30), calendar, old) == lists
+    assert new_commitment_lists([updated], rankings, date(2027, 1, 2), calendar, old) == lists

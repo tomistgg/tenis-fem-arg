@@ -122,12 +122,17 @@ browser bundles are ignored by Git. For an offline build, point
 
 Website visits are sent by `assets/anonymous-analytics.js` to the spreadsheet-bound
 receiver in `google_apps_script_visit_tracker.gs`, which aggregates them in
-`Anonymous Page Views`. Both files must allow the same pages and filter keys.
+`Anonymous Page Views`. The site records the six main pages and the home page.
+Content ID includes each selected view, such as `view=schedule` under `calendar`
+or `view=archive&archive=wta-2026-2084&type=mds` under `tournaments`.
+Both files must allow the same pages and filter keys.
 After changing the receiver, copy the complete `.gs` file into the existing
 Apps Script project and deploy a new version of its web app, retaining the
 existing endpoint URL. Publishing the website alone does not update the receiver.
 
-The Tour Planner is available at `planner/`. It compares existing
+Calendar opens at `calendar/`, with Schedule at `calendar/?view=schedule` and
+Planner at `calendar/?view=planner`. The old `upcoming/` and `planner/` links
+still open their corresponding views. Planner compares existing
 singles entries and future events before their estimated entry deadlines, with
 field coverage, surface records, round-by-round point scenarios, and joint
 schedule calculations. Published lists restrict options to the player's recorded

@@ -225,6 +225,7 @@ export async function refreshOrderOfPlay(env, { now = Date.now(), fetcher = fetc
     const enrich = enrichSchedule(env, now, fetcher);
     let checked = 0, failed = 0;
     for (const event of targets) {
+        if (event.grouped) continue;
         const wta = WTA_KEY.exec(event.key), timeZone = TIME_ZONES[event.country] || "UTC";
         const { day: today, open } = localWindow(now, timeZone);
         if (!wta || !open || today < event.start_date || today > event.end_date) continue;

@@ -335,7 +335,8 @@ ITF_CONSECUTIVE_BLOCKED_THRESHOLD = 3
 
 ITF_BLOCKED_RESPONSES_FILE = os.path.join(DATA_DIR, "itf_blocked_responses.json")
 EXCLUDED_ENTRY_LIST_TOURNAMENT_IDS = {"903", "905"}  # Roland Garros, US Open
-EXCLUDED_DRAWS_TOURNAMENT_IDS = {"903", "904", "905"}  # Roland Garros, Wimbledon, US Open
+# United Cup is served by the live team schedule, outside the legacy bracket cache.
+EXCLUDED_DRAWS_TOURNAMENT_IDS = {"903", "904", "905", "2084"}
 # Entry lists maintained manually by the project owner. These tournaments stay
 # visible, but their cached player lists must not be replaced or merged with
 # live WTA data during a refresh.
@@ -2008,7 +2009,7 @@ def _refresh_wta_draws(draws_tournaments, draws_store, active_draw_keys, *, cach
             store_key = _canonical_draw_store_key(t_key)
             if not wta_draw_polling_open(t_info.get("startDate"), today=today.date()):
                 logger.debug(
-                    f"  Skipping WTA draw until two days before start: {t_info.get('name', '')} "
+                    f"  WTA draw outside the polling window: {t_info.get('name', '')} "
                     f"({t_info.get('startDate', '')})"
                 )
                 continue

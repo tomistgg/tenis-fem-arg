@@ -47,41 +47,29 @@ const ANALYTICS_EVENT_FIELDS_ = new Set([
   'content_id'
 ]);
 
-const ALLOWED_ANALYTICS_PAGES_ = new Set([
-  'home',
-  'upcoming',
-  'entrylists',
-  'draws',
-  'calendar',
-  'rankings',
-  'roadtogs',
-  'history',
-  'player',
-  'fedbcup',
-  'tstrength',
-  'information',
-  'planner'
-]);
-
 const ANALYTICS_FILTER_PARAMS_ = {
   home: [],
-  player: ['player', 'id', 'view'],
+  player: ['player', 'id', 'view', 'cutoff', 'metric', 'surface', 'round', 'result', 'year',
+    't', 'category', 'opp', 'oppcountry', 'entry', 'seed', 'asrank', 'asmode', 'vsrank', 'vsmode'],
+  entrylists: ['t', 'prio', 'view', 'wtn'],
+  tournaments: ['view', 'archive', 't', 'type', 'round', 'wtn', 'year', 'level', 'surface', 'region', 'sort', 'page'],
+  calendar: ['view', 'level', 'continent', 'surface', 'changes', 'q', 'scope', 'page',
+    'player', 'starting', 'ending', 'compare', 'schedule', 'target', 'results'],
+  rankings: ['q', 'scope', 'mode', 'date'],
+  fedbcup: ['view', 'player', 'captain', 'oppcountry', 'surface'],
+  // Cached clients may still post the old page names during a rollout.
   information: [],
   planner: ['player', 'starting', 'ending', 'compare', 'schedule', 'target', 'results'],
   upcoming: ['q'],
-  entrylists: ['t', 'prio', 'view', 'wtn'],
   draws: ['t', 'type', 'round', 'wtn'],
-  calendar: ['level', 'continent', 'surface', 'changes'],
-  rankings: ['q', 'scope', 'date'],
   roadtogs: ['player', 'cutoff'],
   history: [
     'page', 'mcat', 'qualy', 'player', 'surface', 'round', 'result',
     'year', 't', 'category', 'opp', 'oppcountry', 'entry', 'seed',
     'type', 'asrank', 'asmode', 'vsrank', 'vsmode'
-  ],
-  fedbcup: ['view', 'player'],
-  tstrength: ['mode', 'year', 'level', 'surface', 'region', 'draw', 'sort']
+  ]
 };
+const ALLOWED_ANALYTICS_PAGES_ = new Set(Object.keys(ANALYTICS_FILTER_PARAMS_));
 
 const SAFE_CONTENT_PART_RE_ = /^([a-z][a-z0-9]*)=([a-z0-9][a-z0-9,.~:-]{0,159})$/;
 const SAFE_LEGACY_PLAYER_SLUG_RE_ = /^[a-z0-9](?:[a-z0-9-]{0,79})?$/;
@@ -159,7 +147,7 @@ function normalizeAnalyticsPageType_(value, allowEmpty) {
 function normalizeAnalyticsContentId_(value, pageType) {
   const contentId = value == null ? '' : String(value).trim().toLowerCase();
   if (contentId === '') return '';
-  // Keep existing Road-to-GS aggregate keys stable across this rollout.
+  // Older Road-to-GS clients sent a bare player slug.
   if (pageType === 'roadtogs' && SAFE_LEGACY_PLAYER_SLUG_RE_.test(contentId)) {
     return contentId;
   }
@@ -197,12 +185,47 @@ function normalizeAnalyticsCountry_(value) {
 }
 
 function normalizeAggregateEvent_(data) {
-  const pageType = normalizeAnalyticsPageType_(data.page_type, false);
+  let pageType = normalizeAnalyticsPageType_(data.page_type, false);
+  let contentId = normalizeAnalyticsContentId_(data.content_id, pageType);
+  if (pageType === 'upcoming' || pageType === 'planner') {
+    const view = pageType === 'upcoming' ? 'schedule' : 'planner';
+    pageType = 'calendar';
+    contentId = 'view=' + view + (contentId ? '&' + contentId : '');
+  } else if (pageType === 'draws') {
+    pageType = 'tournaments';
+  } else if (pageType === 'information') {
+    pageType = 'player';
+    contentId = 'player=all-argentine-players&id=all&view=firsts';
+  } else if (pageType === 'history' || pageType === 'roadtogs') {
+    const points = pageType === 'roadtogs';
+    const fields = Object.fromEntries(contentId.split('&').map(part => part.split('=')));
+    const player = fields.player || (points && SAFE_LEGACY_PLAYER_SLUG_RE_.test(contentId) ? contentId : '');
+    const all = !points && (!player || player === 'all');
+    const profile = [];
+    if (all) profile.push('player=all-argentine-players', 'id=all');
+    else if (player) profile.push('player=' + player);
+    const view = points ? 'points' : 'history';
+    profile.push('view=' + (player || all ? view : 'select'));
+    for (const key of ANALYTICS_FILTER_PARAMS_.player.slice(3)) {
+      if (fields[key]) profile.push(key + '=' + fields[key]);
+    }
+    pageType = 'player';
+    contentId = profile.join('&');
+  }
+  if (pageType === 'calendar' && !contentId.startsWith('view=')) {
+    contentId = 'view=calendar' + (contentId ? '&' + contentId : '');
+  }
+  if (pageType === 'tournaments' && !contentId.startsWith('view=')) {
+    contentId = 'view=current' + (contentId ? '&' + contentId : '');
+  }
+  if (pageType === 'player' && !contentId.includes('view=')) {
+    contentId = contentId ? contentId + '&view=history' : 'view=select';
+  }
   return {
     day: Utilities.formatDate(new Date(), 'UTC', 'yyyy-MM-dd'),
     country: normalizeAnalyticsCountry_(data.country),
     pageType: pageType,
-    contentId: normalizeAnalyticsContentId_(data.content_id, pageType)
+    contentId: normalizeAnalyticsContentId_(contentId, pageType)
   };
 }
 

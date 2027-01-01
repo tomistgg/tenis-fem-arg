@@ -35,7 +35,9 @@ def _manual_slam_lists(today, ranking_weeks, updates, models):
         if not direct:
             continue
         original = updates.get(key, {})
-        cutoff = original["cutoff"] if original.get("deadline") == deadline else max(direct)
+        # Promotions from qualifying can move the last entrant beyond the original acceptance cutoff.
+        initial_cutoff = entry.get("directAcceptanceCutoff", max(direct))
+        cutoff = original["cutoff"] if original.get("deadline") == deadline else initial_cutoff
         qualifying = entries.get(url + "#qual", {})
         roster = {row[4] for row in entry["main"]}
         live = next((

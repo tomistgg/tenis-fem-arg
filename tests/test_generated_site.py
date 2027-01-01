@@ -32,7 +32,6 @@ AUTHORING_FRONTEND_FILES = (
     "web/js/router.js",
     "web/js/tabs/draws.js",
     "web/js/tabs/roadtogs.js",
-    "web/js/tabs/tstrength.js",
 )
 GENERATED_FRONTEND_FILES = (
     "app.html",
@@ -43,7 +42,6 @@ GENERATED_FRONTEND_FILES = (
     "assets/js/router.js",
     "assets/js/tabs/draws.js",
     "assets/js/tabs/roadtogs.js",
-    "assets/js/tabs/tstrength.js",
 )
 
 
@@ -417,6 +415,46 @@ class GeneratedSiteTests(unittest.TestCase):
         self.assertIn("Yleymi Muelle Valdez", source)
         self.assertNotIn("Mell Elizabeth Reasco Gonzalez", source)
         self.assertNotIn("Yleymi Lugiana Muelle Valdez", source)
+
+    def test_bjkc_captain_changes_and_walkovers_are_tie_level_results(self):
+        document = BeautifulSoup((GENERATED_SITE_DIR / "app.html").read_text(encoding="utf-8-sig"), "html.parser")
+        ties = {tie["data-tie-key"]: tie for tie in document.select("#fedbcup-view-series .bjkc-series-block")}
+        played = [tie for tie in ties.values() if tie.name == "details"]
+        self.assertEqual(
+            sorted(tie.select_one(".bjkc-tie-number").text for tie in played),
+            [f"#{number:03d}" for number in range(1, len(played) + 1)],
+        )
+        self.assertEqual(
+            [
+                tie.select_one(".bjkc-header-title img")["alt"]
+                for key, tie in ties.items()
+                if key.startswith("W-FC-2017-")
+            ],
+            ["CHI", "COL", "MEX", "BRA", "PAR"],
+        )
+        for key, captain in (
+            ("W-FC-1964-WG-M-BEL-ARG-01", "Norma Baylon"),
+            ("W-FC-1982-WG-M-PER-ARG-01", "Raquel Giscafré"),
+            ("W-FC-1995-WG2-M-ARG-INA-01", "Ricardo Rivera"),
+            ("W-FC-1995-WG1-PO-ARG-AUS-01", "Jorge Todero"),
+            ("W-FC-2010-WG2-M-EST-ARG-01", "Modesto Vázquez"),
+            ("W-FC-2010-WG2-PO-ARG-CAN-01", "Ricardo Rivera"),
+            ("W-FC-2016-G1-AM-B-M-ARG-ECU-01", "Marcelo Gómez"),
+            ("W-FC-2016-WG2-PO-ARG-UKR-01", "María José Gaidano"),
+            ("W-FC-2017-G1-AM-B-M-ARG-CHI-01", "Marcelo Gómez"),
+        ):
+            self.assertEqual(ties[key].select_one("tfoot").get_text(strip=True, separator=" "), f"Captain: {captain}")
+        for key, result in (
+            ("W-FC-1975-WG-CR-ARG-ISR-01", "Win"),
+            ("W-FC-1975-WG-CR-ARG-NED-01", "Loss"),
+            ("W-FC-1984-WG-CR-JPN-ARG-01", "Loss"),
+        ):
+            tie = ties[key]
+            self.assertIsNone(tie.select_one("tbody, .bjkc-header-arrow"))
+            self.assertEqual(tie.select_one(".bjkc-tie-number").text, "#---")
+            badge = tie.select_one(".bjkc-tie-score")
+            self.assertEqual(badge["data-tie-result"], "")
+            self.assertEqual((badge.text, badge["title"]), ("W/O", result))
 
 if __name__ == "__main__":
     unittest.main()

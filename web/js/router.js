@@ -3,12 +3,11 @@
                 'home',
                 'upcoming',
                 'entrylists',
-                'draws',
+                'tournaments',
                 'calendar',
                 'rankings',
                 'player',
                 'fedbcup',
-                'tstrength',
                 'planner',
             ]);
 
@@ -41,26 +40,34 @@
                 baseEl.setAttribute('href', BASE_PATH);
             }
 
-            function tabToPath(tabName) {
-                if (!VALID_TABS.has(tabName)) return '';
-                if (tabName === 'home') return BASE_PATH;
-                return normalizePath(BASE_PATH + tabName + '/');
-            }
-
             const originalSwitchTab = window.switchTab;
             if (typeof originalSwitchTab !== 'function') return;
 
             window.switchTab = function(tabName, fromRoute = false) {
                 let tab = (tabName || '').trim().toLowerCase();
+                if (tab === 'draws') tab = 'tournaments';
                 if (!VALID_TABS.has(tab)) {
                     originalSwitchTab(tabName);
                     return;
                 }
+                _urlStateSwitching = true;
+                if (!fromRoute && pageForTab(tab) === 'calendar') {
+                    // Keep each view's filters and planner selections when switching within Calendar.
+                    writeUrlStateForTab(tab, collectUrlStateForTab(tab), { track: false });
+                    originalSwitchTab(tab);
+                    return;
+                }
                 try {
-                    let desired = tabToPath(tab);
+                    let desired = tabPathForUrlState(tab);
                     const current = normalizePath(location.pathname || '/');
                     if (tab === 'player' && fromRoute && playerRoute(current)) desired = current;
-                    let suffix = (current === desired || location.hash) ? (location.search || '') : '';
+                    let suffix = fromRoute || current === desired ? location.search : '';
+                    if (pageForTab(tab) === 'calendar') {
+                        const params = new URLSearchParams(suffix);
+                        if (tab === 'calendar') params.delete('view');
+                        else params.set('view', CALENDAR_VIEWS[tab]);
+                        suffix = params.size ? '?' + params : '';
+                    }
                     if (tab === 'player' && suffix && !playerRoute(desired)) {
                         const params = new URLSearchParams(suffix);
                         const profile = params.get('id') === 'all' ? null : profileIdentity(params);
@@ -71,10 +78,8 @@
                             suffix = params.size ? '?' + params : '';
                         }
                     }
-                    if (desired && current !== desired) {
+                    if (desired + suffix !== current + location.search || location.hash) {
                         history.replaceState(null, '', desired + suffix);
-                    } else if (location.hash) {
-                        history.replaceState(null, '', (desired || current) + suffix);
                     }
                 } catch (e) {}
                 originalSwitchTab(tab);
@@ -98,8 +103,18 @@
             }
 
             function applyRoute() {
+                _urlStateSwitching = true;
                 const hash = location.hash.toLowerCase();
-                if (hash === '#information') {
+                if (hash === '#draws') {
+                    history.replaceState(null, '', location.search + '#tournaments');
+                } else if (hash === '#tstrength') {
+                    const params = new URLSearchParams(location.search);
+                    params.set('archive', 'list');
+                    if (params.get('sort') === 'date') params.delete('sort');
+                    params.delete('mode');
+                    params.delete('draw');
+                    history.replaceState(null, '', '?' + params + '#tournaments');
+                } else if (hash === '#information') {
                     history.replaceState(null, '', '?id=all&view=firsts#player');
                 } else if (hash === '#history' || hash === '#roadtogs') {
                     const params = new URLSearchParams(location.search);
@@ -117,7 +132,11 @@
                     }
                     history.replaceState(null, '', '?' + params + '#player');
                 }
-                const tab = tabFromHash() || tabFromPath();
+                let tab = tabFromHash() || tabFromPath();
+                if (tab === 'calendar') {
+                    const view = new URLSearchParams(location.search).get('view');
+                    tab = Object.keys(CALENDAR_VIEWS).find(key => CALENDAR_VIEWS[key] === view) || 'calendar';
+                }
                 if (tab && tab !== 'home') {
                     window.switchTab(tab, true);
                     return;
@@ -125,11 +144,12 @@
                 try {
                     const saved = localStorage.getItem('lastTab');
                     if (saved && VALID_TABS.has(saved) && saved !== 'home') {
-                        window.switchTab(saved);
+                        window.switchTab(pageForTab(saved));
                         return;
                     }
                 } catch(e) {}
                 if (tab) window.switchTab(tab);
+                else _urlStateSwitching = false;
             }
 
             if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', applyRoute);

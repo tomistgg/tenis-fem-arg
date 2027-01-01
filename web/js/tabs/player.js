@@ -17,19 +17,6 @@ function linkSavedPlayerNames() {
         cell.innerHTML = names.map(name => playerLink(name, identity)).join(
             separator && lineBreak ? separator.outerHTML + lineBreak.outerHTML : ' / ');
     }
-    for (const row of document.querySelectorAll('#national-body tr')) {
-        for (const cell of [row.cells[1], row.cells[6]]) {
-            const name = cell?.querySelector('.desktop-only')?.textContent.trim();
-            if (name) for (const part of cell.children) linkPlayerNode(part, name, {country: 'ARG'});
-        }
-        for (const node of row.querySelectorAll('.national-opponent-name')) {
-            if (node.children.length) {
-                for (const part of node.children) linkPlayerNode(part, part.textContent);
-            } else {
-                node.innerHTML = node.textContent.split('/').map(name => playerLink(name.trim())).join(' / ');
-            }
-        }
-    }
 }
 
 linkSavedPlayerNames();
@@ -323,15 +310,20 @@ function initProfileSearch(directory) {
         input.setAttribute('aria-label', input.placeholder);
         requestAnimationFrame(() => input.focus({preventScroll: true}));
     });
-    select.on('select2:select.profile', event => {
-        const target = new URL(event.params.data.id, document.baseURI);
+    select.on('select2:selecting.profile', event => {
+        // Leave the heading intact when the browser restores this page from its Back cache.
+        event.preventDefault();
+        select.select2('close');
+        const id = event.params.args.data.id;
+        const target = new URL(id, document.baseURI);
         const current = new URLSearchParams(location.search);
-        if (event.params.data.id !== argentineHistory.id && current.get('view') !== 'firsts') {
+        if (id !== argentineHistory.id && current.get('view') !== 'firsts') {
             for (const key of ['view', 'cutoff']) {
                 if (current.has(key)) target.searchParams.set(key, current.get(key));
             }
         }
-        location.assign(target);
+        if (select.val()) location.assign(target);
+        else location.replace(target);
     });
     $(window).off('wtarg-language-change.profile').on('wtarg-language-change.profile', () => {
         if (select.val() && select.val() !== argentineHistory.id) return;
@@ -457,12 +449,14 @@ async function showPlayerProfile(params) {
         button.hidden = panel !== 'history' && panel !== secondary;
         button.disabled = empty && panel !== 'history';
         button.onclick = () => {
-            const url = new URL(location.href);
-            if (panel !== 'history') url.searchParams.set('view', panel);
-            else url.searchParams.delete('view');
-            history.replaceState(history.state, '', url);
             showProfilePanel(panel);
+            syncUrlStateForTab('player');
         };
+    }
+    if (allPlayers) {
+        const metric = document.getElementById('milestones-historical-metric');
+        metric.value = params.get('metric') || 'ranked';
+        if (!metric.value) metric.value = 'ranked';
     }
     showProfilePanel(!empty && params.get('view') === secondary ? secondary : 'history');
     if (empty) {
@@ -489,7 +483,7 @@ async function showPlayerProfile(params) {
     if (allPlayers) {
         if (historyRows) {
             renderProfileHistory('__ALL__', historyRows.filter(row => !isDoublesHistoryRow(row)));
-            if (params.size > 1) applyHistoryUrlFilters(params);
+            if (params.get('view') !== 'firsts' && params.size > 1) applyHistoryUrlFilters(params);
         } else {
             view.querySelector('#profile-history .profile-status').textContent = 'Match history is unavailable.';
         }
@@ -515,7 +509,6 @@ async function showPlayerProfile(params) {
     }
     await renderProfilePoints(resolved, matches, params);
     if (!current()) return;
-    trackCurrentUrlState();
     if (resolved.country === 'ARG' && !ranking?.r) {
         const career = await window.getProfileCareer(resolved, historyRows);
         if (current()) renderMilestonesCareer(career);

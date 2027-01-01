@@ -123,8 +123,11 @@
                 .map(player => nameKey(drawName('wta', player.wta_id, player.name))).filter(Boolean));
             const main = published('MDS'), qual = published('QS');
             const replacements = [];
+            // The main draw in Entry Lists takes precedence over an older shared roster.
+            const manualMain = window.WTARG_DATA.manualTournaments?.entryLists?.[key]?.main;
             for (const [type, field] of [['MAIN', 'main'], ['QUAL', 'qualifying']]) {
-                const list = model[field];
+                const manual = field === 'main' && manualMain?.length;
+                const list = manual ? manualMain.map(([name, country, , , id]) => ({ name, country, id })) : model[field];
                 if (!Array.isArray(list) || !list.length ||
                     list.some(player => !/^\d+$/.test(player?.id) || typeof player.name !== 'string' || !player.name.trim())) continue;
                 const known = row => row.key === key && row.type === type;
@@ -140,7 +143,7 @@
                     return [row];
                 });
                 const names = new Set(replacementsForType.map(row => row.player));
-                const complete = model.verified?.[field] === true && list.every(player => /^[a-z]{3}$/i.test(player.country));
+                const complete = manual || model.verified?.[field] === true && list.every(player => /^[a-z]{3}$/i.test(player.country));
                 rows = rows.filter(row => !known(row) || row.confirmed || !complete && !names.has(row.player));
                 replacements.push(...replacementsForType);
             }
@@ -353,7 +356,7 @@
         const edition = `${result.matchType}:${result.tournamentId}:${result.date.slice(0, 4)}`;
         tournament.innerHTML = profileFlag(result.country || historyHosts.get(edition));
         tournament.append(_rtgsTournamentName(result));
-        label.append(amount, ' ', tournament, ' ', result.roundDisplay);
+        label.append(amount, ' ', tournament, ' ', result.roundCode || result.roundDisplay);
         return label;
     }
 
@@ -369,7 +372,11 @@
         // Match last year's tournament week to this season's Monday, before ranking publication delays.
         let played = result.date;
         if (result.isGS && !result.bestMainRound) played = _rtgsShiftDays(played, -7);
-        if (result.isUnitedCup && result.archiveEvent) played = _rtgs_monday(result.archiveEvent.end);
+        if (result.isUnitedCup) {
+            // Match history alone may start in December and has no tournament end date.
+            if (!result.archiveEvent) return result.dropDate;
+            played = _rtgs_monday(result.archiveEvent.end);
+        }
         return _rtgsShiftDays(played, 52 * 7);
     }
 
@@ -459,7 +466,7 @@
             renderPagination(pager, total, currentPage, PAGE_SIZE, page => {
                 window.setSchedulePage(page);
                 syncUrlStateForTab('upcoming');
-                document.getElementById('view-upcoming').scrollIntoView({block: 'start'});
+                document.getElementById('calendar-page').scrollIntoView({block: 'start'});
             });
         }
     }

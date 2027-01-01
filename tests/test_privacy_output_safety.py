@@ -25,12 +25,11 @@ def test_all_site_routes_and_filter_visits_are_accepted_by_analytics_receiver():
         }
         function browser(path, navigator = {}) {
             const events = [], listeners = {};
-            const players = [{value: 'Solana Sierra', text: 'Solana Sierra'}];
             const sierra = {player_key: 'wta:329081', wta_id: '329081', display_name: 'Solana Sierra'};
             const context = {URL, URLSearchParams, Intl, console, location: new URL(path, 'https://wtarg.com/'),
                 playerMapping: [sierra], normalizeSearchText: value => String(value).toLowerCase(),
                 navigator: {userAgent: 'Mozilla/5.0', ...navigator},
-                document: {querySelectorAll: () => players},
+                document: {querySelectorAll: () => []},
                 setTimeout: () => 1, clearTimeout() {},
                 addEventListener: (name, callback) => { listeners[name] = callback; },
                 fetch: (url, options) => {
@@ -50,7 +49,7 @@ def test_all_site_routes_and_filter_visits_are_accepted_by_analytics_receiver():
             context.window = context;
             vm.runInNewContext(input.links, context);
             vm.runInNewContext(input.browser, context);
-            return {context, events, listeners, players};
+            return {context, events, listeners};
         }
         const flush = () => new Promise(resolve => setImmediate(resolve));
         (async () => {
@@ -62,66 +61,64 @@ def test_all_site_routes_and_filter_visits_are_accepted_by_analytics_receiver():
                     const page = browser(path);
                     await flush();
                     assert.equal(page.events.length, 1, path);
-                    assert.equal(page.events[0].page_type, tab, path);
+                    const expected = ['upcoming', 'planner'].includes(tab) ? 'calendar' : tab;
+                    assert.equal(page.events[0].page_type, expected, path);
                 }
             }
             for (const [path, expected] of [
                 ['/entrylists/?t=curitiba&prio=1&view=withdrawals&wtn',
                     't=curitiba&prio=1&view=withdrawals&wtn=1'],
-                ['/draws/?t=curitiba&type=QS&round=2&wtn', 't=curitiba&type=qs&round=2&wtn=1'],
-                ['/draws/?t=w-itf-per-2026-003&type=OP', 't=w-itf-per-2026-003&type=op'],
-                ['/draws/?t=1072-limoges-125-2026&type=OP', 't=1072-limoges-125-2026&type=op'],
-                ['/calendar/?level=w35&changes=0', 'level=w35&changes=0'],
-                ['/tstrength/?mode=wtn&year=2026', 'mode=wtn&year=2026'],
-                ['/roadtogs/?player=solana-sierra', 'solana-sierra'],
-                ['/roadtogs/?player=Solana%20Sierra&cutoff=ao-2027',
-                    'player=solana-sierra&cutoff=ao-2027'],
-                ['/planner/?player=solana-sierra&starting=2026-10-26&ending=2026-11-09'
+                ['/draws/?t=curitiba&type=QS&round=2&wtn', 'view=current&t=curitiba&type=qs&round=2&wtn=1'],
+                ['/draws/?t=w-itf-per-2026-003&type=OP', 'view=current&t=w-itf-per-2026-003&type=op'],
+                ['/calendar/?level=w35&changes=0', 'view=calendar&level=w35&changes=0'],
+                ['/calendar/?view=schedule&scope=all&page=2', 'view=schedule&scope=all&page=2'],
+                ['/upcoming/?scope=all', 'view=schedule&scope=all'],
+                ['/tournaments/?t=curitiba&type=QS&round=2&wtn', 'view=current&t=curitiba&type=qs&round=2&wtn=1'],
+                ['/tournaments/?archive=list&year=2026&level=wta-500&sort=weakest&q=private%40example.com',
+                    'view=archive&archive=list&year=2026&level=wta-500&sort=weakest'],
+                ['/tournaments/?archive=wta-2026-2084&type=MDS', 'view=archive&archive=wta-2026-2084&type=mds'],
+                ['/rankings/?mode=old&date=2026-11-16', 'mode=old&date=2026-11-16'],
+                ['/player/solana-sierra-329081/?view=points&cutoff=ao-md',
+                    'player=solana-sierra&id=wta:329081&view=points&cutoff=ao-md'],
+                ['/player/?id=all&view=firsts&metric=proWin',
+                    'player=all-argentine-players&id=all&view=firsts&metric=prowin'],
+                ['/calendar/?view=planner&player=solana-sierra&starting=2026-10-26&ending=2026-11-09'
                     + '&schedule=wta%3A111%3A2026&results=wta%3A111%3A2026~R32~MAIN',
-                    'player=solana-sierra&starting=2026-10-26&ending=2026-11-09'
+                    'view=planner&player=solana-sierra&starting=2026-10-26&ending=2026-11-09'
                     + '&schedule=wta:111:2026&results=wta:111:2026~r32~main']
             ]) {
                 const page = browser(path);
                 await flush();
                 assert.equal(page.events[0].content_id, expected, path);
             }
-            const draw = browser('/draws/?t=w-itf-per-2026-003&type=MDS');
+            const draw = browser('/tournaments/?t=w-itf-per-2026-003&type=MDS');
             await flush();
-            draw.context.history.replaceState(null, '', '/draws/?t=w-itf-per-2026-003&type=OP');
+            draw.context.history.replaceState(null, '', '/tournaments/?t=w-itf-per-2026-003&type=OP');
             draw.context.trackVisit();
             await flush();
             assert.deepEqual(draw.events.map(event => [event.page_type, event.content_id]), [
-                ['draws', 't=w-itf-per-2026-003&type=mds'],
-                ['draws', 't=w-itf-per-2026-003&type=op']
+                ['tournaments', 'view=current&t=w-itf-per-2026-003&type=mds'],
+                ['tournaments', 'view=current&t=w-itf-per-2026-003&type=op']
             ]);
-            const archivePlayer = {value: 'wta:334280', text: 'Carlota Luj\u00e1n Jecalo'};
-            const points = browser('/roadtogs/');
-            points.players.push(archivePlayer);
-            points.context.history.replaceState(null, '', '/roadtogs/?player=wta-334280');
-            points.context.trackVisit();
-            points.context.history.replaceState(null, '', '/roadtogs/?player=wta-334280&cutoff=ao-2027');
-            await flush();
-            assert.deepEqual(points.events.map(event => event.content_id), [
-                '', 'carlota-lujan-jecalo', 'player=carlota-lujan-jecalo&cutoff=ao-2027'
-            ]);
-            const deepLink = browser('/roadtogs/?player=wta-334280');
-            await flush();
-            assert.equal(deepLink.events.length, 0);
-            deepLink.players.push(archivePlayer);
-            deepLink.context.trackVisit();
-            deepLink.context.trackVisit();
-            await flush();
-            assert.deepEqual(deepLink.events.map(event => event.content_id), ['carlota-lujan-jecalo']);
-            const invalidPlayer = browser('/roadtogs/?player=private%40example.com&cutoff=ao-2027');
-            invalidPlayer.context.history.replaceState(null, '', '/roadtogs/?cutoff=ao-2027');
-            await flush();
-            assert.deepEqual(invalidPlayer.events.map(event => event.content_id), ['cutoff=ao-2027']);
+            const cached = accepted({country: 'Argentina', page_type: 'planner', content_id: 'player=solana-sierra'});
+            assert.equal(cached.pageType, 'calendar');
+            assert.equal(cached.contentId, 'view=planner&player=solana-sierra');
+            const oldDraw = accepted({country: 'Argentina', page_type: 'draws', content_id: 't=curitiba&type=mds'});
+            assert.equal(oldDraw.pageType, 'tournaments');
+            assert.equal(oldDraw.contentId, 'view=current&t=curitiba&type=mds');
+            const legacyPoints = accepted({country: 'Argentina', page_type: 'roadtogs', content_id: 'solana-sierra'});
+            assert.equal(legacyPoints.pageType, 'player');
+            assert.equal(legacyPoints.contentId, 'player=solana-sierra&view=points');
+            const oldHistory = accepted({country: 'Argentina', page_type: 'history', content_id: 'year=2026'});
+            assert.equal(oldHistory.pageType, 'player');
+            assert.equal(oldHistory.contentId, 'player=all-argentine-players&id=all&view=history&year=2026');
             const page = browser('/calendar/');
             await flush();
-            page.context.history.pushState(null, '', '/planner/?player=solana-sierra');
+            page.context.history.pushState(null, '', '/calendar/?view=planner&player=solana-sierra');
             page.context.trackVisit(); // App and history hooks must not double-count.
             await flush();
-            page.context.history.replaceState(null, '', '/planner/?player=solana-sierra&ending=2026-11-09');
+            page.context.history.replaceState(null, '',
+                '/calendar/?view=planner&player=solana-sierra&ending=2026-11-09');
             await flush();
             page.context.location = new URL('https://wtarg.com/calendar/');
             page.listeners.popstate();
@@ -129,22 +126,25 @@ def test_all_site_routes_and_filter_visits_are_accepted_by_analytics_receiver():
             page.context.location.hash = '#player';
             page.listeners.hashchange();
             await flush();
-            assert.deepEqual(page.events.map(event => event.page_type),
-                ['calendar', 'planner', 'planner', 'calendar', 'player']);
+            assert.deepEqual(page.events.map(event => [event.page_type, event.content_id]), [
+                ['calendar', 'view=calendar'], ['calendar', 'view=planner&player=solana-sierra'],
+                ['calendar', 'view=planner&player=solana-sierra&ending=2026-11-09'],
+                ['calendar', 'view=calendar'], ['player', 'view=select']
+            ]);
             const profile = browser('/player/?id=wta%3A329081');
             profile.context.history.replaceState(null, '', '/player/solana-sierra-329081/');
             profile.context.history.replaceState(null, '', '/player/solana-sierra-329081/?view=points');
             await flush();
             assert.deepEqual(profile.events.map(event => event.content_id), [
-                'player=solana-sierra&id=wta:329081', 'player=solana-sierra&id=wta:329081&view=points'
+                'player=solana-sierra&id=wta:329081&view=history', 'player=solana-sierra&id=wta:329081&view=points'
             ]);
             const legacy = browser('/app.html?id=wta%3A329081&name=private%40example.com&dob=2004-06-17#player');
             const group = browser('/player/?id=all&view=firsts');
             const unknown = browser('/player/?id=private%40example.com&name=private%40example.com');
             await flush();
-            assert.equal(legacy.events[0].content_id, 'player=solana-sierra&id=wta:329081');
+            assert.equal(legacy.events[0].content_id, 'player=solana-sierra&id=wta:329081&view=history');
             assert.equal(group.events[0].content_id, 'player=all-argentine-players&id=all&view=firsts');
-            assert.equal(unknown.events[0].content_id, '');
+            assert.equal(unknown.events[0].content_id, 'view=select');
             const privatePage = browser('/rankings/?scope=arg&email=secret%40example.com');
             await flush();
             assert.equal(privatePage.events[0].content_id, 'scope=arg');
@@ -206,7 +206,7 @@ def test_browser_analytics_sends_country_and_allowlisted_aggregate_dimensions():
         "ANALYTICS_FILTER_PARAMS",
         "canonicalFilterContentId",
         "entrylists: ['t', 'prio', 'view', 'wtn']",
-        "rankings: ['q', 'scope', 'date']",
+        "rankings: ['q', 'scope', 'mode', 'date']",
     ):
         assert required in source
 
@@ -255,7 +255,7 @@ def test_apps_script_aggregates_country_without_raw_ip_or_precise_location():
     assert "SAFE_CONTENT_PART_RE_" in source
     assert "SAFE_LEGACY_PLAYER_SLUG_RE_" in source
     assert "entrylists: ['t', 'prio', 'view', 'wtn']" in source
-    assert "rankings: ['q', 'scope', 'date']" in source
+    assert "rankings: ['q', 'scope', 'mode', 'date']" in source
     assert "migrateLegacyPageViews_" in source
     assert "'Anonymous Page Views'" in source
     assert "'Country'" in source

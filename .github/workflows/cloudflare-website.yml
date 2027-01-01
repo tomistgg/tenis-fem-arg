@@ -2,6 +2,7 @@ name: Publish Cloudflare-backed Website
 
 on:
   workflow_dispatch:
+  workflow_call:
 
 permissions:
   contents: read
@@ -28,6 +29,15 @@ jobs:
           python-version-file: .python-version
           cache: pip
           cache-dependency-path: requirements.lock
+
+      - name: Read the latest archived draws
+        run: |
+          branch=$(git ls-remote --heads origin refs/heads/draw-archive)
+          if [[ -n "$branch" ]]; then
+            git fetch --depth=1 origin refs/heads/draw-archive
+            git worktree add --detach "$RUNNER_TEMP/archived-draws" FETCH_HEAD
+            echo "WTARG_DRAW_ARCHIVE=$RUNNER_TEMP/archived-draws/draw_archive" >> "$GITHUB_ENV"
+          fi
 
       - name: Install locked dependencies
         run: |

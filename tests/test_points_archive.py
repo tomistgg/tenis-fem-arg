@@ -120,6 +120,23 @@ def test_profile_details_preserve_winner_order_and_keep_scoring_dates_separate()
     assert event["ranks"] == {match[4]: 180}
 
 
+def test_profile_preserves_retirements_stored_separately_from_the_score():
+    winner, loser = (["800301000", "Winner", "CAN"], ["800301001", "Loser", "ITA"])
+    row = singles_row("itf", "MDS", "2nd Round", winner, loser)
+    db = Mock()
+    for status, score, expected in (
+        ("retired", "7-6(5) 2-6 4-2", "7-6(5) 2-6 4-2 ret."),
+        ("retired", "6-3 ret.", "6-3 ret."),
+        ("retired", "", "ret."),
+        ("defaulted", "3-6 3-4", "3-6 3-4 def."),
+        ("walkover", "", "W/O"),
+    ):
+        db.execute.return_value = [{**row, "status": status, "score": score}]
+        result = preview_payload(db, [])
+        assert result["matchDetails"][0][1] == expected
+        assert result["matches"][0][6] is (status == "walkover")
+
+
 def test_itf_daily_results_only_date_confirmed_singles_and_preserve_the_scoring_ledger():
     winner, loser = (["800301000", "Winner", "CAN"], ["800301001", "Loser", "ITA"])
     row = singles_row("itf", "QS", "1st Round", winner, loser)

@@ -11,24 +11,16 @@
     const levelOrder = ['grandslam', 'wta1000', 'wta500', 'wta250', 'wta125', 'finals', 'wtafinals'];
     const levelKey = level => normalize(level).replace(/ /g, '');
     const editionKey = key => /^wta:\d+:\d{4}(\|qualifying)?$/.test(key) ? key.replace(/\|qualifying$/, '') : null;
-    const displayName = name => String(name || '').replace(/\s+-\s+(?:Carribean|Caribbean) Islands(?=\))/gi, '')
-        .replace(/\s*\(\s*moved\s+from\b[^)]*\)/gi, '').trim();
-    const compactName = (name, replacements) => Object.entries(replacements).reduce(
-        (text, [from, to]) => text.replaceAll(from, to), displayName(name).replace(/\s+\d+\s*$/, '')
-    ).trim();
-    const calendarCountry = (name, country, presentation) => Object.entries(presentation.territories)
-        .find(([territory]) => name.includes(territory))?.[1] || country;
 
     function eventName(event, presentation) {
-        if (event.key?.startsWith('itf:')) return displayName(presentation.names[event.name] || event.name);
+        if (event.key?.startsWith('itf:')) return calendarDisplayName(event.name, presentation);
         const level = levelKey(event.level);
         if (level === 'finals' || level === 'wtafinals') return 'WTA Finals';
         const city = String(event.city || event.group || '').trim().toLowerCase()
             .replace(/(^|[\s'-])(\p{L})/gu, (_, separator, letter) => separator + letter.toUpperCase());
         const edition = /#\s*(\S+)/.exec(event.group)?.[1];
         const name = `${level === 'grandslam' ? 'Grand Slam' : event.level} ${city}${edition ? ' ' + edition : ''}`.trim();
-        return Object.entries(presentation.cities).reduce((text, [from, to]) => text.replaceAll(from, to),
-            presentation.names[name] || name);
+        return calendarDisplayName(name, presentation);
     }
 
     function calendarItems(source, presentation, knownCountries) {
@@ -40,9 +32,10 @@
             const start = dateNumber(item.startDate), end = dateNumber(item.endDate);
             if (!Number.isFinite(start) || !Number.isFinite(end) || end < start || end - start > 42 * DAY) return [];
             const key = `wta:${group.id}:${item.year}`;
-            const country = (item.countryCode || /,\s*([A-Z]{3})$/.exec(item.title)?.[1] ||
+            const host = (item.countryCode || /,\s*([A-Z]{3})$/.exec(item.title)?.[1] ||
                 (/^[A-Z]{3}$/.test(item.country) ? item.country : knownCountries.get(key)) || '').toUpperCase();
             const name = eventName({...item, group: group.name}, presentation);
+            const country = calendarCountry(name, host, presentation);
             const tournament = { key, start, end, country, name, level: item.level, surface: item.surface };
             const qualifying = levelKey(item.level) === 'grandslam' ? [{...tournament, key: key + '|qualifying',
                 name: name + ' Qualifying', start: start - 7 * DAY, end: start - DAY}] : [];
@@ -60,7 +53,7 @@
         badge.dataset.calContinent = continent;
         badge.dataset.calSurface = surface;
         if (item.country) badge.innerHTML = countryFlag(item.country, false) + ' ';
-        badge.append(compactName(item.name, presentation.compactNames));
+        badge.append(compactCalendarName(item.name, presentation));
         return badge;
     }
 

@@ -228,6 +228,7 @@
                     if (!['MDS', 'QS'].includes(type)) continue;
                     const id = rankingDrawEditionId(key);
                     const info = published.get(key);
+                    if (info?.grouped) continue;
                     const calendar = plannerEvents.get(id);
                     const existing = events.get(id);
                     const name = existing?.name || calendar?.displayName || calendar?.name || info?.name;

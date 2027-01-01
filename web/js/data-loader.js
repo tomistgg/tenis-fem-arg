@@ -160,6 +160,7 @@
     }
 
     async function readPublicSnapshot(config, path, limit, valid, saved = null) {
+        if (!config) return saved ?? readSavedSnapshot(path, limit, valid);
         const live = await Promise.resolve().then(() => fetchJson(`${apiOrigin(config)}${path}`, limit, 6000))
             .then(response => response?.snapshot).catch(() => null);
         if (!valid(live)) return saved ?? readSavedSnapshot(path, limit, valid);
@@ -224,7 +225,7 @@
 
     global.readLiveOrderOfPlay = async function readLiveOrderOfPlay(tournament) {
         const config = meta('wtarg-api');
-        if (!config || tournament && !/^w-itf-[a-z]{3}-\d{4}-\d{1,6}$/.test(tournament)) return null;
+        if (tournament && !/^w-itf-[a-z]{3}-\d{4}-\d{1,6}$/.test(tournament)) return null;
         const path = '/wtarg/v1/order-of-play' + (tournament ? '/' + tournament : '');
         return readPublicSnapshot(config, path, 2 * 1024 * 1024, value => record(value));
     };
@@ -232,7 +233,6 @@
     global.readLiveDrawResults = async function readLiveDrawResults(tournament, type, hasLiveWtaDraw = false,
         { forRankings = false } = {}) {
         const config = meta('wtarg-api');
-        if (!config) return null;
         let path;
         const itf = /^w-itf-[a-z]{3}-\d{4}-\d{1,6}$/.test(tournament);
         if (itf && ['MDS', 'QS'].includes(type)) {
@@ -253,7 +253,7 @@
 
     global.readLiveDrawCatalogue = async function readLiveDrawCatalogue(source, { forRankings = false } = {}) {
         const config = meta('wtarg-api');
-        if (!config || !['itf', 'wta'].includes(source)) return null;
+        if (!['itf', 'wta'].includes(source)) return null;
         const rankings = forRankings && source === 'itf';
         const base = `/wtarg/v1/${source}-draws`;
         const valid = value => Array.isArray(value?.tournaments);
@@ -263,13 +263,14 @@
             const key = source === 'itf' ? /^w-itf-[a-z]{3}-\d{4}-\d{1,6}$/ :
                 /^https:\/\/www\.wtatennis\.com\/tournaments\/[1-9]\d{0,9}\/[a-z\d-]+\/\d{4}\/player-list$/;
             const types = source === 'itf' ? ['QS', 'MDS'] : ['QS', 'MDS', 'MDD'];
+            const lookaheadDays = source === 'wta' ? 4 : 2;
             const today = Date.parse(new Intl.DateTimeFormat('en-CA', {timeZone: 'Europe/Madrid',
                 year: 'numeric', month: '2-digit', day: '2-digit'}).format(new Date()) + 'T00:00:00Z');
             return snapshot.tournaments.filter(event => record(event) && key.test(event.key) &&
                 typeof event.name === 'string' && typeof event.country === 'string' &&
                 /^\d{4}-\d{2}-\d{2}$/.test(event.start_date) && Number.isFinite(Date.parse(event.start_date)) &&
                 Date.parse(event.end_date) >= today - (rankings ? 14 : 1) * 86400000 &&
-                Date.parse(event.start_date) <= today + 2 * 86400000 &&
+                Date.parse(event.start_date) <= today + lookaheadDays * 86400000 &&
                 Array.isArray(event.types) && (event.types.length || source === 'itf' && event.has_order_of_play === true) &&
                 event.types.every(type => types.includes(type)));
         }

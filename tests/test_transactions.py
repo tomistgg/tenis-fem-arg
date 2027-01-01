@@ -1135,7 +1135,15 @@ def test_staging_cleanup_retries_transient_lock(tmp_path, monkeypatch):
 
 def test_all_ci_jobs_have_timeouts():
     workflow_dir = PROJECT_DIR / ".github" / "workflows"
-    for workflow in workflow_dir.glob("*.yml"):
-        payload = yaml.safe_load(workflow.read_text(encoding="utf-8"))
-        for name, job in payload["jobs"].items():
+    workflows = {
+        path: yaml.safe_load(path.read_text(encoding="utf-8"))["jobs"]
+        for path in workflow_dir.glob("*.yml")
+    }
+    for workflow, jobs in workflows.items():
+        for name, job in jobs.items():
+            if "uses" in job:
+                # GitHub applies timeouts to the jobs in the called workflow.
+                target = PROJECT_DIR / job["uses"]
+                assert target in workflows and workflows[target], f"{workflow.name}: {name}"
+                continue
             assert "timeout-minutes" in job, f"{workflow.name}: {name}"

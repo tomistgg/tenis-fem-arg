@@ -398,10 +398,12 @@ def test_generated_site_loads_rankings_bundle_offline(offline_generated_site):
         assert not changes_panel.is_displayed()
         wait.until(lambda _current: changes_arrow.value_of_css_property("transform") != changes_open_transform)
 
-        planner_button = driver.find_element(By.ID, "calendar-planner-btn")
+        planner_button = driver.find_element(By.ID, "calendar-view-planner")
         planner_button.click()
         wait.until(expected_conditions.visibility_of_element_located((By.ID, "planner-root")))
-        driver.execute_script("switchTab('calendar')")
+        driver.find_element(By.ID, "calendar-view-schedule").click()
+        wait.until(expected_conditions.visibility_of_element_located((By.ID, "schedule-table")))
+        driver.find_element(By.ID, "calendar-view-calendar").click()
 
         categories_toggle = driver.find_element(
             By.CSS_SELECTOR,
@@ -425,7 +427,7 @@ def test_generated_site_loads_rankings_bundle_offline(offline_generated_site):
         language_button.click()
         wait.until(lambda current: current.find_element(By.TAG_NAME, 'html').get_attribute('lang') == 'es')
         assert language_button.text == 'EN'
-        assert language_button.find_element(By.TAG_NAME, 'img').get_attribute('src').endswith('/flags/gb.svg')
+        assert not language_button.find_elements(By.TAG_NAME, 'img')
         assert driver.find_element(By.ID, 'home-dark-label').text == 'Modo oscuro'
         theme_button.click()
         wait.until(lambda current: current.find_element(By.ID, 'home-dark-label').text == 'Modo claro')
@@ -476,14 +478,11 @@ def test_generated_site_loads_rankings_bundle_offline(offline_generated_site):
             ('Draw', 'DRAW'), ('Drop Date', 'Vence'), ('Seed', 'Seed'),
             ('Cut Off', 'CORTE'), ('Acc. Pts', 'PTS ACU.'), ('Est. Need', 'EST. NEC.'),
             ('ACC. PTS', 'PTS ACU.'),
-            ('Tournament Strength', 'Nivel de torneos'), ('Yes', 'Si'), ('No', 'No'),
+            ('Tournaments', 'Torneos'), ('Yes', 'Si'), ('No', 'No'),
             ("Draw quality measured by player's WTN.",
              'Calidad del cuadro medida por el WTN de las jugadoras.'),
         ]:
             assert driver.execute_script('return WTARG_I18N.translate(arguments[0])', source) == translated
-        assert driver.execute_script(
-            "return parseFloat(getComputedStyle(document.getElementById('ts-filter-surface')).width)"
-        ) >= 125
         driver.execute_script("WTARG_I18N.setLanguage('en')")
         assert driver.find_element(By.ID, 'dynamic-ui').text == 'Points: 456'
         assert driver.find_element(By.CSS_SELECTOR, '#language-options option').text == 'Grass'
@@ -501,16 +500,12 @@ def test_generated_site_loads_rankings_bundle_offline(offline_generated_site):
         wait.until(lambda current: current.find_element(By.TAG_NAME, 'html').get_attribute('lang') == 'es')
         driver.set_window_size(390, 844)
         assert driver.execute_script("""
-            const filters = document.querySelector('#view-tstrength .ts-row2');
-            const strengthHeaders = [...document.querySelectorAll('#tstrength-table th')]
-                .map(head => head.textContent.trim());
+            const filters = document.querySelector('#view-tournaments .draw-archive-filters');
             const historyTable = document.getElementById('history-table');
             return getComputedStyle(filters).display === 'grid'
-                && strengthHeaders.length === 6
-                && strengthHeaders[1] === 'WTN GM'
-                && !strengthHeaders.includes('SUPERFICIE')
-                && !document.getElementById('ts-mode-wta')
-                && !document.getElementById('ts-mode-wtn')
+                && document.getElementById('btn-tournaments').textContent.trim() === 'Torneos'
+                && !document.getElementById('view-tstrength')
+                && !document.getElementById('btn-tstrength')
                 && !historyTable.tHead;
         """)
         mobile_language = wait.until(expected_conditions.visibility_of_element_located(
@@ -528,12 +523,27 @@ def test_generated_site_loads_rankings_bundle_offline(offline_generated_site):
         home_language.click()
         wait.until(lambda current: current.find_element(By.TAG_NAME, 'html').get_attribute('lang') == 'es')
         wait.until(lambda current: current.find_element(
-            By.CSS_SELECTOR, '.home-btn[href*="#calendar"] .home-label'
+            By.CSS_SELECTOR, '.home-btn[href="calendar/"] .home-label'
         ).text == 'Calendario')
-        profile_card = driver.find_element(By.CSS_SELECTOR, '.home-btn[href$="#player"]')
+        profile_card = driver.find_element(By.CSS_SELECTOR, '.home-btn[href="player/"]')
         assert profile_card.text == "Perfil de Jugadora"
         assert profile_card.find_element(By.TAG_NAME, 'img').get_attribute('src').endswith('/assets/player.png')
-        assert not driver.find_elements(By.CSS_SELECTOR, '.home-btn[href$="#history"], .home-btn[href$="#roadtogs"]')
+        assert not driver.find_elements(By.CSS_SELECTOR, '.home-btn[href="history/"], .home-btn[href="roadtogs/"]')
+        home_url = driver.current_url
+        profile_card.click()
+        picker = (By.CSS_SELECTOR, '#profile-name .select2-selection')
+        wait.until(expected_conditions.element_to_be_clickable(picker)).click()
+        search = wait.until(expected_conditions.visibility_of_element_located(
+            (By.CSS_SELECTOR, '.profile-player-dropdown .select2-search__field')
+        ))
+        search.send_keys('Fixture Player')
+        wait.until(expected_conditions.element_to_be_clickable((
+            By.XPATH, '//*[contains(@class, "profile-player-result") and normalize-space(.)="Fixture Player"]'
+        ))).click()
+        wait.until(expected_conditions.url_contains('/player/fixture-player-1/'))
+        wait.until(expected_conditions.element_to_be_clickable((By.CSS_SELECTOR, '.profile-back'))).click()
+        wait.until(expected_conditions.url_to_be(home_url))
+        wait.until(expected_conditions.visibility_of_element_located((By.CSS_SELECTOR, '.home-grid')))
         driver.find_element(By.CSS_SELECTOR, '.home-btn').click()
         wait.until(lambda current: current.find_element(By.TAG_NAME, 'html').get_attribute('lang') == 'es')
 
@@ -661,6 +671,19 @@ def test_generated_site_loads_rankings_bundle_offline(offline_generated_site):
             })().then(done).catch(error => done({error: String(error)}));
         ''')
         assert race_results is True, race_results
+
+        # A BJK Cup winner ID alone does not establish that the rubber was played.
+        assert driver.execute_script("""
+            const tie = {MATCH_TYPE: 'Fed/BJK Cup', TOURNAMENT_ID: 'W-FC-2026-POS-M-JPN-ARG-01',
+                _winnerName: 'Florencia Urrutia', _winnerId: 'side-a', _loserId: 'side-b'};
+            const rows = normalizeHistoryData([{...tie, rows: [
+                {_matchId: 'unplayed', _loserName: 'Mai Hontama', SCORE: '', _resultStatusDesc: ''},
+                {_matchId: 'cancelled', SCORE: '', _resultStatusDesc: 'Not played'},
+                {_matchId: 'played', SCORE: '6-0 6-4'},
+                {_matchId: 'walkover', SCORE: '', _resultStatusDesc: 'Walkover'},
+            ]}]);
+            return rows.map(row => row._matchId);
+        """) == ["played", "walkover"]
 
         live_history = driver.execute_async_script('''
             const done = arguments[arguments.length - 1];
@@ -1045,7 +1068,7 @@ def test_generated_site_loads_rankings_bundle_offline(offline_generated_site):
             },
         }
 
-        driver.execute_script("switchTab('draws')")
+        driver.execute_script("switchTab('tournaments')")
         live_draw = driver.execute_async_script('''
             const done = arguments[arguments.length - 1];
             (async () => {
@@ -1121,9 +1144,10 @@ def test_generated_site_loads_rankings_bundle_offline(offline_generated_site):
         }
 
         acceptance = driver.execute_script(r'''
-            const key = 'w-itf-arg-2026-123';
+            const key = 'w-itf-fra-2027-011';
             applySharedItfEntries({schema_version: 1, saved_at: new Date().toISOString(), models: [{
-                key, name: 'W35 Live ITF Event', level: 'W35', country: 'ARG', startDate: '2026-12-14',
+                key, name: 'W35 Petit-Bourg (Guadeloupe - Carribean Islands)', level: 'W35', country: 'FRA',
+                startDate: '2027-01-18',
                 deadline: '2026-12-02',
                 players: [{name: 'Fixture Entrant', type: 'MAIN', player_id: '98901', country: 'ARG', wtn: '12.30'}],
                 withdrawals: [{name: 'Fixture Withdrawal', player_id: '98902', country: 'ITA', type: 'QUAL',
@@ -1132,10 +1156,15 @@ def test_generated_site_loads_rankings_bundle_offline(offline_generated_site):
             const menu = document.querySelector(`.entry-menu-item[data-key="${key}"]`);
             const table = document.createElement('tbody');
             renderEntryWithdrawals(key, table);
-            return {listed: Boolean(menu), wtn: entryPlayers(key)[0].wtn,
+            return {name: entryMenuNameForItem(menu),
+                flag: menu.querySelector('.entry-menu-flag img')?.getAttribute('src'),
+                country: menu.dataset.country, wtn: entryPlayers(key)[0].wtn,
                 withdrawal: table.rows[0].cells[0].textContent};
         ''')
-        assert acceptance == {"listed": True, "wtn": "12.30", "withdrawal": "2-Q"}
+        assert acceptance == {
+            "name": "W35 Petit-Bourg", "flag": "data/flags/glp.svg", "country": "GLP",
+            "wtn": "12.30", "withdrawal": "2-Q",
+        }
 
         live_views = driver.execute_async_script(r'''
             const done = arguments[arguments.length - 1];
@@ -1251,6 +1280,29 @@ def test_generated_site_loads_rankings_bundle_offline(offline_generated_site):
             "rankings": "Saved Ranked Player", "calendar": "Saved Calendar City", "catalogue": "w-itf-per-2026-003",
             "history": "outage-history", "rememberedDraw": True,
         }
+
+        # Check a two-week United Cup with only match history, without an archive end date.
+        driver.get(profile_url)
+        wait.until(expected_conditions.visibility_of_element_located((By.ID, "profile-history-results")))
+        united_cup_drop = driver.execute_script('''
+            const firstWeek = _rtgsShiftDays(_rtgs_monday(madridToday.format(new Date())), 7);
+            const cup = {MATCH_TYPE: 'WTA', TOURNAMENT: 'United Cup', TOURNAMENT_ID: '9999',
+                CATEGORY: 'WTA 500', TOURNAMENT_COUNTRY: 'AUS', DRAW: 'M', ROUND: 'Round Robin'};
+            pointsDistribution.push({Description: 'United Cup', '1W_RR': 32});
+            _rtgs_pointsLookup = null;
+            profilePointsSelection = {key: 'POINTS FIXTURE', matches: [
+                {...cup, DATE: _rtgsShiftDays(firstWeek, -367), _winnerKey: 'POINTS FIXTURE'},
+                {...cup, DATE: _rtgsShiftDays(firstWeek, -366), _loserKey: 'POINTS FIXTURE'},
+                {...cup, DATE: _rtgsShiftDays(firstWeek, -362), _loserKey: 'POINTS FIXTURE',
+                    ROUND: 'Quarter-finals'},
+            ]};
+            const schedule = {...window.WTARG_DATA.schedule, weeks: [firstWeek], rows: []};
+            window.WTARG_DATA = {...window.WTARG_DATA, schedule};
+            window.setProfileSchedule({name: 'Points Fixture', country: 'ARG', aliases: []});
+            const drop = document.querySelector('#profile-schedule tbody td .profile-schedule-drop');
+            return drop?.textContent;
+        ''')
+        assert united_cup_drop == "-32 WTA 500 United Cup 1W-2L"
 
         messages = "\n".join(entry["message"] for entry in driver.get_log("browser"))
         assert "Uncaught" not in messages

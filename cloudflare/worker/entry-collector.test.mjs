@@ -166,7 +166,7 @@ test("a missing player or an expired, unbounded or unconfirmed SR cannot reorder
 test("the Australian Open uses the two official PDFs without fetching the WTA page or replacing PDF ranks", async () => {
     const ao = { ...tournament, tournamentGroup: { id: 901, name: "AUSTRALIAN OPEN" }, year: 2027,
         startDate: "2027-01-17", level: "Grand Slam", city: "MELBOURNE" };
-    const result = await run({ job: createEntryJob(Date.parse("2026-12-25T12:00:00Z")), calendarPages: [page([ao])],
+    const result = await run({ job: createEntryJob(Date.parse("2027-01-01T12:00:00Z")), calendarPages: [page([ao])],
         html: "<html>Broken WTA page</html>" });
     assert.equal(result.done, true);
     assert.deepEqual(result.calls.map(call => call.path), ["/api/tennis/tournaments/"]);
@@ -174,20 +174,23 @@ test("the Australian Open uses the two official PDFs without fetching the WTA pa
     assert.match(model.sources.main, /Womens-Singles\.pdf$/);
     assert.match(model.sources.qualifying, /Womens-Qualifying\.pdf$/);
     assert.deepEqual(model.complete, { main: true, qualifying: true, alternates: true });
-    assert.deepEqual([model.main.length, model.qualifying.length, model.alternates.length], [111, 128, 7]);
+    assert.deepEqual([model.main.length, model.qualifying.length, model.alternates.length], [111, 128, 4]);
     assert.deepEqual(model.main.filter(player => player.special_ranking === "official").map(player => player.entry_rank),
         [38, 38, 71, 82, 89]);
     assert.equal(model.qualifying.filter(player => player.rank === "SR").length, 8);
-    assert.equal(model.qualifying[2].name, "Solana Sierra");
-    assert.equal(model.qualifying[2].rank, 105);
+    assert.deepEqual(model.main.slice(102, 104).map(player => player.id), ["324261", "328139"]);
+    assert.equal(model.qualifying[0].name, "Solana Sierra");
+    assert.equal(model.qualifying[0].rank, 105);
     assert.equal(model.qualifying.at(-1).name, "Renee Alame");
     assert.deepEqual(model.qualifying.slice(117, 120).map(player => [player.id, player.rank]),
-        [["330151", 227], ["320190", 228], ["320013", 300]]);
-    assert.deepEqual(model.alternates.map(player => player.rank), [229, 230, 231, 232, 233, 234, 236]);
+        [["316009", 230], ["320759", 231], ["320013", 300]]);
+    assert.equal(model.qualifying[116].id, "323677");
+    assert.deepEqual(model.alternates.map(player => player.rank), [232, 233, 234, 236]);
     const active = new Set([...model.main, ...model.qualifying, ...model.alternates].map(player => player.id));
-    assert.equal(active.size, 246);
-    assert.deepEqual(model.withdrawals.map(player => player.player_id), ["324361", "330147"]);
-    assert.ok(model.withdrawals.every(player => !active.has(player.player_id)));
+    assert.equal(active.size, 243);
+    assert.deepEqual(model.mainWithdrawals.map(player => player.player_id), ["320319", "330799"]);
+    assert.deepEqual(model.withdrawals.map(player => player.player_id), ["324361", "330147", "325826"]);
+    assert.ok([...model.mainWithdrawals, ...model.withdrawals].every(player => !active.has(player.player_id)));
 });
 
 function qualifyingPdf(rows, date) {
@@ -212,24 +215,24 @@ function qualifyingPdf(rows, date) {
 test("the qualifying PDF drives withdrawals, promotions and order, and a partial PDF keeps the last field", async () => {
     const ao = { ...tournament, tournamentGroup: { id: 901, name: "AUSTRALIAN OPEN" }, year: 2027,
         startDate: "2027-01-17", level: "Grand Slam", city: "MELBOURNE" };
-    const input = { job: createEntryJob(Date.parse("2026-12-30T12:00:00Z")), calendarPages: [page([ao])] };
+    const input = { job: createEntryJob(Date.parse("2027-01-02T12:00:00Z")), calendarPages: [page([ao])] };
     const rows = qualifyingSnapshot.qualifying.map(row => row.slice(0, 3));
     rows[0].push(true);
-    rows.splice(119, 0, ["Justina Mikulskyte", "LTU", "229"]);
-    const result = await run({ ...input, pdf: qualifyingPdf(rows, "Wednesday 30 December 2026") });
+    rows.splice(119, 0, ["Xinyu Gao", "CHN", "232"]);
+    const result = await run({ ...input, pdf: qualifyingPdf(rows, "Saturday 2 January 2027") });
     assert.equal(result.done, true);
     const [model] = result.models;
     assert.equal(result.calls[1].path, model.sources.qualifying);
-    assert.equal(model.qualifyingAsOf, "2026-12-30");
+    assert.equal(model.qualifyingAsOf, "2027-01-02");
     assert.equal(model.qualifying.length, 128);
-    assert.equal(model.qualifying[0].id, "328139");
-    assert.equal(model.qualifying[118].id, "323677");
-    assert.equal(model.alternates.length, 6);
-    assert.deepEqual(model.withdrawals.at(-1), { player_id: "324261", name: "Dayana Yastremska",
-        country: "UKR", rank: "103", pos: 1, date: "2026-12-30" });
+    assert.equal(model.qualifying[0].id, "335303");
+    assert.equal(model.qualifying[118].id, "322925");
+    assert.equal(model.alternates.length, 3);
+    assert.deepEqual(model.withdrawals.at(-1), { player_id: "329081", name: "Solana Sierra",
+        country: "ARG", rank: "105", pos: 1, date: "2027-01-02" });
     assert.equal(model.withdrawals[0].date, "2026-12-28");
-    for (const pdf of [qualifyingPdf(rows.slice(1, -1), "Thursday 31 December 2026"),
-        qualifyingPdf(rows, "Tuesday 29 December 2026")]) {
+    for (const pdf of [qualifyingPdf(rows.slice(1, -1), "Sunday 3 January 2027"),
+        qualifyingPdf(rows, "Friday 1 January 2027")]) {
         const failed = await run({ ...input, pdf, previousModels: [model] });
         assert.equal(failed.job.models[0].retained, true);
         assert.deepEqual(failed.job.models[0].qualifying, model.qualifying);
@@ -398,7 +401,7 @@ test("the season opening uses one post-Finals ranking through the Australian Ope
             assert.equal(model.dates.qualifying, frozen);
             if (model.wta_id === "901") {
                 assert.equal(model.main[0].rank, 1);
-                assert.equal(model.qualifying[0].rank, 103);
+                assert.equal(model.qualifying[0].rank, 105);
                 continue;
             }
             assert.equal(model.qualifying[0].rank, 20);

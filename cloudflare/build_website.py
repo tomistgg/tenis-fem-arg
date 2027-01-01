@@ -50,6 +50,8 @@ def _renderer_env(data: Path, site: Path, api: str) -> dict:
     environment.update(WTARG_DATA_DIR=str(data), WTARG_SITE_ROOT=str(site), WTARG_READ_API=api,
                        WTARG_RUN_STATUS_PATH=str(site.parent / "render-status.json"),
                        PYTHONDONTWRITEBYTECODE="1", PYTHONHASHSEED="0", PYTHONUTF8="1", PYTHONIOENCODING="utf-8")
+    if os.environ.get("WTARG_DRAW_ARCHIVE"):
+        environment["WTARG_DRAW_ARCHIVE"] = os.environ["WTARG_DRAW_ARCHIVE"]
     return environment
 
 
@@ -82,7 +84,7 @@ def _public(client, application_version: str) -> dict:
     return manifest
 
 
-def _saved_draw_paths(feeds: dict, draw_info: dict) -> list[str]:
+def saved_draw_paths(feeds: dict, draw_info: dict) -> list[str]:
     paths = set()
     for source in ("itf", "wta"):
         catalogue = feeds.get(f"/wtarg/v1/{source}-draws") or {}
@@ -130,9 +132,13 @@ def _saved_match_history(client) -> dict:
 def _copy_saved_feeds(client, site: Path, bootstrap: dict) -> None:
     feeds = {path: client.call("GET", path, public=True).get("snapshot") for path in SAVED_FEEDS}
     feeds["/wtarg/v1/order-of-play"] = client.call("GET", "/order-of-play", fenced=False).get("snapshot")
-    for path in _saved_draw_paths(feeds, bootstrap["data"].get("drawsTournamentInfo", {})):
+    for path in saved_draw_paths(feeds, bootstrap["data"].get("drawsTournamentInfo", {})):
         feeds[path] = client.call("GET", path, public=True).get("snapshot")
     feeds[HISTORY_PATH] = _saved_match_history(client)
+    write_saved_feeds(site, feeds)
+
+
+def write_saved_feeds(site: Path, feeds: dict) -> None:
     saved_at = utc_timestamp()
     for path, snapshot in feeds.items():
         if snapshot is None:

@@ -7,7 +7,7 @@
     color: var(--c-focus-ring);
 }
 
-.player-link:focus-visible, .selected-profile-link:focus-visible, .profile-tabs button:focus-visible, .profile-back:focus-visible {
+.player-link:focus-visible, .selected-profile-link:focus-visible, .profile-back:focus-visible {
     outline: 2px solid var(--c-focus-ring);
     outline-offset: 2px;
 }
@@ -55,7 +55,7 @@
     container-type: inline-size;
 }
 
-#view-player > :is(.profile-header, #profile-schedule, .profile-tabs, #profile-points) {
+#view-player > :is(.profile-header, #profile-schedule, #profile-points) {
     width: min(100%, 1020px);
     margin-inline: auto;
     box-sizing: border-box;
@@ -170,7 +170,7 @@
 
 .profile-player-dropdown .select2-search--dropdown {
     position: relative;
-    padding: 12px 12px 8px;
+    padding: 10px 12px 6px;
     color: var(--c-text-muted);
 }
 
@@ -183,17 +183,17 @@
 }
 
 .profile-player-dropdown .select2-search--dropdown::before {
-    left: 26px;
-    width: 11px;
-    height: 11px;
+    left: 23px;
+    width: 10px;
+    height: 10px;
     border: 2px solid currentColor;
     border-radius: 50%;
     transform: translateY(-60%);
 }
 
 .profile-player-dropdown .select2-search--dropdown::after {
-    left: 39px;
-    height: 7px;
+    left: 35px;
+    height: 6px;
     width: 2px;
     background: currentColor;
     border-radius: 2px;
@@ -202,9 +202,9 @@
 
 .profile-player-dropdown .select2-search--dropdown .select2-search__field {
     display: block;
-    height: 42px;
-    padding: 0 12px 0 42px;
-    font-size: 15px;
+    height: 36px;
+    padding: 0 10px 0 36px;
+    font-size: 13px;
     font-weight: 600;
     background-color: var(--c-surface-alt) !important;
 }
@@ -376,33 +376,7 @@
     margin-right: 3px;
 }
 
-.profile-tabs {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 4px;
-    background: var(--c-surface-sunk);
-    border-radius: 10px;
-    padding: 4px;
-    margin-top: 16px;
-}
-
-.profile-tabs button {
-    background: transparent;
-    color: var(--c-text-secondary);
-    border: 0;
-    border-radius: 7px;
-    font: inherit;
-    font-size: 14px;
-    font-weight: 800;
-    min-height: 44px;
-    cursor: pointer;
-}
-
-.profile-tabs button[aria-pressed="true"] {
-    background: var(--c-chrome-bg);
-    color: white;
-    box-shadow: var(--shadow-sm);
-}
+.profile-tabs { margin-top: 16px; }
 
 .profile-tabs button:disabled {
     opacity: .65;
@@ -410,25 +384,6 @@
 }
 
 #history-filter-panel [inert] { opacity: .72; }
-
-@media (min-width: 769px) {
-    .profile-tabs {
-        background: transparent;
-        padding: 0;
-        gap: 8px;
-    }
-
-    .profile-tabs button[aria-pressed="false"] {
-        background: var(--c-surface);
-        color: var(--c-text-primary);
-        border: 1px solid var(--c-primary);
-        box-shadow: var(--shadow-sm);
-    }
-
-    .profile-tabs button[aria-pressed="false"]:enabled:hover {
-        background: var(--c-primary-softer);
-    }
-}
 
 .profile-status {
     color: var(--c-text-secondary);
@@ -520,9 +475,9 @@
 
 @media (max-width: 768px) {
     #view-player { padding: 10px 0 24px; }
-    .profile-tabs button { min-height: 34px; }
+    #profile-schedule th { box-sizing: border-box; height: 23px; padding-block: 4px 0; }
 
-    .profile-player-dropdown .select2-search--dropdown .select2-search__field { font-size: 16px; }
+    .profile-player-dropdown .select2-search--dropdown .select2-search__field { font-size: 14px; }
     #view-player .profile-player-dropdown .select2-results__option { padding-block: 12px; }
     .profile-player-dropdown .select2-results__options { max-height: min(45vh, 306px) !important; }
 

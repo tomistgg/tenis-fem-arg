@@ -61,6 +61,7 @@ async function australianOpenEntries(tournament, path, io, old) {
     const model = { name: (main || qualifying).name, start: tournament.startDate, sources, verified: complete, complete,
         main: players(main, "main"), qualifying: players(qualifying, "qualifying") };
     if (qualifying?.alternates?.length) model.alternates = players(qualifying, "alternates");
+    if (main?.withdrawals?.length) model.mainWithdrawals = main.withdrawals;
     if (qualifying?.withdrawals?.length) model.withdrawals = qualifying.withdrawals;
     if (qualifying) model.qualifyingAsOf = qualifying.asOf;
     return model;
@@ -361,6 +362,7 @@ export async function advanceEntryJob(job, io, previousModels = []) {
                 player_list_path: path, verified: parsed.verified, complete: parsed.complete,
                 ...(parsed.sources ? { sources: parsed.sources } : {}),
                 ...(parsed.alternates ? { alternates: parsed.alternates } : {}),
+                ...(parsed.mainWithdrawals ? { mainWithdrawals: parsed.mainWithdrawals } : {}),
                 ...(parsed.withdrawals ? { withdrawals: parsed.withdrawals } : {}),
                 ...(parsed.qualifyingAsOf ? { qualifyingAsOf: parsed.qualifyingAsOf } : {}),
                 dates: rankingDates(parsed.start, job.today, openingRank), main: parsed.main, qualifying: parsed.qualifying,

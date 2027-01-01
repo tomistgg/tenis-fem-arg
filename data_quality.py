@@ -42,19 +42,18 @@ GENERATED_SITE_FILES = (
     "assets/js/router.js",
     "assets/js/tabs/draws.js",
     "assets/js/tabs/roadtogs.js",
-    "assets/js/tabs/tstrength.js",
     "assets/js/tabs/planner.js",
     "assets/js/tabs/planner-points.js",
     "assets/planner.css",
     "planner/index.html",
     "upcoming/index.html",
     "entrylists/index.html",
+    "tournaments/index.html",
     "draws/index.html",
     "calendar/index.html",
     "rankings/index.html",
     "player/index.html",
     "fedbcup/index.html",
-    "tstrength/index.html",
 )
 
 _PLAYER_TEXT_FIELDS = (

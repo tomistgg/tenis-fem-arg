@@ -15,6 +15,7 @@ from time_utils import madrid_today, utc_now
 from utils import normalize_player_name
 
 logger = get_logger("draws")
+WTA_DRAW_LOOKAHEAD_DAYS = 4
 _DRAW_TYPES = [
     ("MDS", "Main Draw"),
     ("QS", "Qualifying"),
@@ -894,12 +895,12 @@ def _wta_tournament_has_started(start_date, *, today=None):
 
 
 def wta_draw_polling_open(start_date, *, today=None):
-    """Return whether WTA draw PDFs should be polled (start date is within two days)."""
+    """Include qualifying draws published ahead of the scheduled tournament start."""
     try:
         tournament_start = date.fromisoformat(str(start_date or "")[:10])
     except (TypeError, ValueError):
         return False
-    return (tournament_start - (today or madrid_today())).days <= 2
+    return (tournament_start - (today or madrid_today())).days <= WTA_DRAW_LOOKAHEAD_DAYS
 
 
 def fetch_cloudflare_wta_draw(tournament_id, year, start_date, draw_type, *, roster=False):
@@ -913,7 +914,8 @@ def fetch_cloudflare_wta_draw(tournament_id, year, start_date, draw_type, *, ros
         response.raise_for_status()
         snapshot = response.json().get("snapshot") or {}
         draw = snapshot.get("draw")
-        if snapshot.get("start_date") == str(start_date)[:10] and isinstance(draw, dict) and draw.get("players"):
+        if (snapshot.get("start_date") == str(start_date)[:10] and isinstance(draw, dict)
+                and draw.get("players") and not draw.get("extra")):
             return draw
     except (requests.RequestException, ValueError, AttributeError):
         logger.debug(f"  [WTA draw] No verified Cloudflare bracket for {tournament_id} {draw_type}")
@@ -933,7 +935,7 @@ def fetch_tournament_draws(
     if not tid:
         return {}
     if not poll_early and not wta_draw_polling_open(start_date):
-        logger.debug(f"  [WTA PDF] Skipping draw polling for {tid} until two days before start ({start_date})")
+        logger.debug(f"  [WTA PDF] {tid} starts outside the draw polling window ({start_date})")
         return {}
 
     draws = {}
@@ -1056,12 +1058,10 @@ def _fetch_itf_drawsheet(tournament_id, classification, week_number=0):
 def _parse_itf_score(teams, winner_idx):
     """Build a WTA-style score string from ITF score data.
 
-    WTA format combines winner+loser games per set: "64 75(3) 62"
-    means winner won 6-4, 7-5(3), 6-2.
+    WTA format combines winner+loser games per set: "64 67(3) 62"
+    means winner won 6-4, lost 6-7(3), and won 6-2.
 
-    The losingScore field on the LOSER's side contains the tiebreak points
-    they scored (e.g., loser has score=6, losingScore=4 means they lost the
-    tiebreak 4, so the set was 7-6(4) from the winner's perspective).
+    The player who lost the set has the tiebreak points in losingScore.
     """
     if winner_idx is None:
         return ""
@@ -1086,8 +1086,9 @@ def _parse_itf_score(teams, winner_idx):
         if w_val >= 10 or l_val >= 10:
             parts.append(f"{w_val}-{l_val}")
             continue
-        tb = ls.get("losingScore")
-        if tb is not None and tb > 0:
+        # ITF stores the tiebreak points on the player who lost this set.
+        tb = (ws if w_val < l_val else ls).get("losingScore")
+        if tb is not None and (tb > 0 or {w_val, l_val} == {6, 7}):
             parts.append(f"{w_val}{l_val}({tb})")
         else:
             parts.append(f"{w_val}{l_val}")

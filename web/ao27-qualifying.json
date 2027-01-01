@@ -1,8 +1,6 @@
 {
-  "asOf": "2026-12-29",
+  "asOf": "2027-01-01",
   "qualifying": [
-    ["Dayana Yastremska","UKR","103",9.28,"324261"],
-    ["Jessica Bouzas Maneiro","ESP","104",9.04,"328139"],
     ["Solana Sierra","ARG","105",10.08,"329081"],
     ["Kristina Liutova","RUS","106",8.14,"335303"],
     ["Laura Samson","CZE","107",10.28,"333944"],
@@ -70,7 +68,6 @@
     ["Emiliana Arango","COL","174",11.51,"324789"],
     ["Caroline Dolehide","USA","175",9.07,"322052"],
     ["Darja Semenistaja","LAT","176",10.62,"329457"],
-    ["Eva Lys","GER","177",10.01,"325826"],
     ["Astra Sharma","AUS","177 (SR)",10.32,"319696"],
     ["Darya Astakhova","RUS","178",9.9,"328578"],
     ["Polona Hercog","SLO","179",10.5,"313968"],
@@ -120,6 +117,9 @@
     ["Camilla Rosatello","ITA","226 (SR)",11.34,"318201"],
     ["Erika Andreeva","RUS","227",10.33,"330151"],
     ["Kajsa Rinaldo Persson","SWE","228",10.72,"320190"],
+    ["Justina Mikulskyte","LTU","229",12.48,"323677"],
+    ["Despina Papamichail","GRE","230",12.35,"316009"],
+    ["Iryna Shymanovich","BLR","231",10.48,"320759"],
     ["Lizette Cabrera","AUS","300 (WC)",12.79,"320013"],
     ["Tahlia Kokkinis","AUS","474 (WC)",11.97,"332661"],
     ["Alana Subasic","AUS","491 (WC)",14.51,"333011"],
@@ -132,6 +132,7 @@
   ],
   "withdrawals": [
     {"player_id":"324361","name":"Carson Branstine","country":"CAN","rank":"192 (SR)","pos":85,"date":"2026-12-28"},
-    {"player_id":"330147","name":"Lucie Havlickova","country":"CZE","rank":"192","pos":84,"date":"2026-12-28"}
+    {"player_id":"330147","name":"Lucie Havlickova","country":"CZE","rank":"192","pos":84,"date":"2026-12-28"},
+    {"player_id":"325826","name":"Eva Lys","country":"GER","rank":"177","pos":70,"date":"2027-01-01"}
   ]
 }

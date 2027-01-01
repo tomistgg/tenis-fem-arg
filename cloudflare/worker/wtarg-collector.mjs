@@ -111,6 +111,7 @@ export function getWtargCollectorRoute(pathname) {
     if (pathname === "/wtarg/internal/v1/itf-player-details") return { operation: "itf-player-details", method: "GET", public: false };
     if (pathname === "/wtarg/internal/v1/wta-directory") return { operation: "wta-directory", method: "POST", public: false };
     if (pathname === "/wtarg/internal/v1/update-email") return { operation: "update-email", method: "GET, POST", public: false };
+    if (pathname === "/wtarg/internal/v1/archive-draws") return { operation: "archive-draws", method: "GET", public: false };
     if (pathname === "/wtarg/internal/v1/order-of-play") return { operation: "order-of-play", method: "GET, POST", public: false };
     if (pathname === "/wtarg/internal/v1/tournament-source-baselines") {
         return { operation: "tournament-source-baselines", method: "POST", public: false };
@@ -695,6 +696,33 @@ async function directoryPage(db, body, now) {
     }
 }
 
+async function retiredDraws(db, now) {
+    // The public catalogue retains yesterday's editions. Include the preceding seven
+    // days of retirements while the original singles sheets are still available.
+    const today = new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Madrid",
+        year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date(now));
+    const date = days => new Date(Date.parse(today) - days * 86400000).toISOString().slice(0, 10);
+    const from = date(8), through = date(2);
+    const { results } = await db.prepare(`SELECT kind,scope,
+        CASE WHEN kind='wtarg:wta_bracket' THEN json_remove(payload_json,'$.draws.MDD')
+             ELSE payload_json END AS data
+        FROM wta_snapshots WHERE kind IN ('wtarg:wta_bracket','wtarg:itf_draw_index') AND expires_at>?
+        AND json_extract(payload_json,'$.end_date') BETWEEN ? AND ?
+        AND (kind='wtarg:wta_bracket' OR json_extract(payload_json,'$.type') IN ('MDS','QS'))
+        ORDER BY kind,scope`).bind(now, from, through).all();
+    const wta = [], itf = [];
+    for (const { kind, scope, data } of results) {
+        const event = JSON.parse(data);
+        if (kind === "wtarg:wta_bracket") {
+            if (scope.startsWith("2084:") || event.level === "Grand Slam" || event.level === "Finals") continue;
+            wta.push({ scope, event });
+        } else {
+            itf.push({ scope, event });
+        }
+    }
+    return { from, through, wta, itf };
+}
+
 async function verifiedWtn(db, env, body, now) {
     await activeJob(db, body, now);
     if (!Array.isArray(body.observations) || body.observations.length > 12) fail("At most 12 singles observations are accepted.");
@@ -1137,6 +1165,7 @@ export async function wtargCollectorResponse(request, env, headers = {}, now = D
         }
         if (route.operation === "storage") return reply(await wtargStorage(db, env));
         if (route.operation === "write-budget") return reply(await writeBudgetStatus(db, env, now));
+        if (route.operation === "archive-draws") return reply(await retiredDraws(db, now));
         if (route.operation === "itf-drawsheet") return reply(await readItfDrawSource(db, env, route.key, now));
         if (route.operation === "draw-identities") return reply(await drawIdentityPage(db, route, now));
         if (route.operation === "itf-player-details") return reply(await readCollectedItfProfiles(db));

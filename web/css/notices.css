@@ -15,7 +15,7 @@
 }
 
 .ranking-notice > span + span { margin-top: 5px; }
-.ranking-notice > span::before { content: "!"; margin-inline-end: 0.45em; }
+.ranking-notice:not(.home-note) > span::before { content: "!"; margin-inline-end: 0.45em; }
 .ranking-notice > span::before,
 .rtgs-ranking-flag { color: var(--c-error-strong, #b91c1c); font-weight: 800; }
 [data-theme="dark"] .ranking-notice > span::before,

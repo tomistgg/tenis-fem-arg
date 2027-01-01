@@ -1309,7 +1309,8 @@ def test_shared_url_writer_preserves_planner_identifiers_and_round_choices():
         context.writeUrlStateForTab('planner', {player: 'Test Player',
             compare: [first], schedule: [first, second], results}, {track: false});
         const params = new URLSearchParams(location.search);
-        assert.equal(location.pathname, '/planner/');
+        assert.equal(location.pathname, '/calendar/');
+        assert.equal(params.get('view'), 'planner');
         assert.equal(params.get('player'), 'test-player');
         assert.equal(params.get('compare'), first);
         assert.equal(params.get('schedule'), [first, second].join(','));

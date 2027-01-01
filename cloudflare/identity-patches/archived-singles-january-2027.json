@@ -1,0 +1,324 @@
+{
+  "schemaVersion": 2,
+  "gitRegistrySha256": "173ab5b66b4a0257a00c48dbce2268a9e11ad3683448cf39d773b19271f0be9a",
+  "registrySha256": "bccae34e6eaaf659ba10f529e1bb25dfc6ca00a805176b1d1c9bb1720fe736dc",
+  "updates": [
+    {
+      "canonicalName": "Viviana Segal",
+      "beforeSha256": "f3849c8c0549a76e9c262859e86ee36c89e4810f82bae0be22b44e6a89ca8556",
+      "record": {
+        "player_key": "itf:800176273",
+        "display_name": "Viviana Segal",
+        "country": "ARG",
+        "dob": "",
+        "wta_id": "",
+        "wta_name": "",
+        "itf_id": "800176273",
+        "itf_name": "Viviana Segal",
+        "bjkc_id": "",
+        "bjkc_name": "Viviana Segal",
+        "aliases": [
+          "Viviana González Locicero"
+        ],
+        "additional_wta_ids": [],
+        "additional_itf_ids": [],
+        "additional_bjkc_ids": []
+      }
+    },
+    {
+      "canonicalName": "Svetlana Komleva",
+      "beforeSha256": "2445dbaf54946e424357be3b9b0b39ad98381c6b7ae7817c788d5854481bff1f",
+      "record": {
+        "player_key": "wta:110138",
+        "display_name": "Svetlana Komleva",
+        "country": "MDA",
+        "dob": "1973-12-15",
+        "wta_id": "110138",
+        "wta_name": "Svetlana Komleva",
+        "itf_id": "800180507",
+        "itf_name": "Svetlana Kaefer",
+        "bjkc_id": "",
+        "bjkc_name": "",
+        "aliases": [
+          "S. Komleva",
+          "Svetlana Kaefer"
+        ],
+        "additional_wta_ids": [],
+        "additional_itf_ids": [],
+        "additional_bjkc_ids": []
+      }
+    },
+    {
+      "canonicalName": "Siobhan Nicholson",
+      "beforeSha256": "0c77ad1f8590f2f1f53957a42a161b5b53e2dd34f1f46abe40d24c05e57e9e35",
+      "record": {
+        "player_key": "wta:140048",
+        "display_name": "Siobhan Nicholson",
+        "country": "IRL",
+        "dob": "1966-06-11",
+        "wta_id": "140048",
+        "wta_name": "Siobhan Nicholson",
+        "itf_id": "800178325",
+        "itf_name": "Siobhan Nicholson",
+        "bjkc_id": "",
+        "bjkc_name": "",
+        "aliases": [],
+        "additional_wta_ids": [],
+        "additional_itf_ids": [],
+        "additional_bjkc_ids": []
+      }
+    },
+    {
+      "canonicalName": "Pam Nelson",
+      "beforeSha256": "c67ca4bb97d6814f400c38c4fd3efad77eb61b19887f0f1052c7e88a69205303",
+      "record": {
+        "player_key": "wta:140074",
+        "display_name": "Pam Nelson",
+        "country": "USA",
+        "dob": "1975-07-01",
+        "wta_id": "140074",
+        "wta_name": "Pam Nelson",
+        "itf_id": "800180926",
+        "itf_name": "Pam Nelson",
+        "bjkc_id": "",
+        "bjkc_name": "",
+        "aliases": [
+          "P. Nelson"
+        ],
+        "additional_wta_ids": [],
+        "additional_itf_ids": [],
+        "additional_bjkc_ids": []
+      }
+    },
+    {
+      "canonicalName": "Mercedes Paz",
+      "beforeSha256": "10aa4ef58bb15cc792d07c162c982d7bb9ff131df1bff0cd9183e6e2bd80f7ff",
+      "record": {
+        "player_key": "wta:160015",
+        "display_name": "Mercedes Paz",
+        "country": "ARG",
+        "dob": "1966-06-27",
+        "wta_id": "160015",
+        "wta_name": "Mercedes Paz",
+        "itf_id": "800178275",
+        "itf_name": "Mercedes Paz",
+        "bjkc_id": "",
+        "bjkc_name": "Mercedes Paz",
+        "aliases": [
+          "Mercedez Paz"
+        ],
+        "additional_wta_ids": [],
+        "additional_itf_ids": [],
+        "additional_bjkc_ids": []
+      }
+    },
+    {
+      "canonicalName": "Louise Pleming",
+      "beforeSha256": "5df92111d726d41931708e0518ccb4ba1d9453114b1a1288d4b627026b4bd0ed",
+      "record": {
+        "player_key": "wta:160039",
+        "display_name": "Louise Pleming",
+        "country": "AUS",
+        "dob": "1967-06-22",
+        "wta_id": "160039",
+        "wta_name": "Louise Pleming",
+        "itf_id": "800178749",
+        "itf_name": "Louise Pleming",
+        "bjkc_id": "",
+        "bjkc_name": "",
+        "aliases": [],
+        "additional_wta_ids": [],
+        "additional_itf_ids": [],
+        "additional_bjkc_ids": []
+      }
+    },
+    {
+      "canonicalName": "Emilse Raponi Longo",
+      "beforeSha256": "739e3fb62f0aa57ee3da39a5105bf1ee74f2699846c75e96633925b78b288233",
+      "record": {
+        "player_key": "wta:180013",
+        "display_name": "Emilse Raponi Longo",
+        "country": "ARG",
+        "dob": "1957-12-19",
+        "wta_id": "180013",
+        "wta_name": "Emilse Raponi Longo",
+        "itf_id": "800176683",
+        "itf_name": "Emilse Rapponi-Longo",
+        "bjkc_id": "",
+        "bjkc_name": "Emilse Rapponi-Longo",
+        "aliases": [
+          "Emilse Rapponi-Longo",
+          "Emilse Rapponi",
+          "Emilse Raponi de Longo"
+        ],
+        "additional_wta_ids": [],
+        "additional_itf_ids": [],
+        "additional_bjkc_ids": []
+      }
+    },
+    {
+      "canonicalName": "Jodie Richardson",
+      "beforeSha256": "6c3ba67bb8f865919e74e7b1168c8a4cec0d66571003fd9194f6a183db1fe8f7",
+      "record": {
+        "player_key": "wta:180262",
+        "display_name": "Jodie Richardson",
+        "country": "AUS",
+        "dob": "1977-08-12",
+        "wta_id": "180262",
+        "wta_name": "Jodie Richardson",
+        "itf_id": "800179399",
+        "itf_name": "Jodi Richardson",
+        "bjkc_id": "",
+        "bjkc_name": "",
+        "aliases": [],
+        "additional_wta_ids": [],
+        "additional_itf_ids": [],
+        "additional_bjkc_ids": []
+      }
+    },
+    {
+      "canonicalName": "Maria Strandlund-Tomsvik",
+      "beforeSha256": "9bc5aea33102dc8b4e655a2a57f23fc3bd3d9f602fda5b82434b893e7a214bd5",
+      "record": {
+        "player_key": "wta:190104",
+        "display_name": "Maria Strandlund-Tomsvik",
+        "country": "SWE",
+        "dob": "1969-08-17",
+        "wta_id": "190104",
+        "wta_name": "Maria Strandlund-Tomsvik",
+        "itf_id": "800179017",
+        "itf_name": "Maria Strandlund-Tomsvik",
+        "bjkc_id": "",
+        "bjkc_name": "",
+        "aliases": [
+          "Maria Strandlund"
+        ],
+        "additional_wta_ids": [],
+        "additional_itf_ids": [],
+        "additional_bjkc_ids": []
+      }
+    },
+    {
+      "canonicalName": "Dinky Van Rensburg",
+      "beforeSha256": "bb8a3b74eaf676b0214782cbdfee0ecaace0041015f9e81fdb04d4a18f822f19",
+      "record": {
+        "player_key": "wta:220012",
+        "display_name": "Dinky Van Rensburg",
+        "country": "RSA",
+        "dob": "1968-03-04",
+        "wta_id": "220012",
+        "wta_name": "Dinky Van Rensburg",
+        "itf_id": "800178816",
+        "itf_name": "Dianne Van Rensburg",
+        "bjkc_id": "",
+        "bjkc_name": "",
+        "aliases": [
+          "Dianne Van Rensburg"
+        ],
+        "additional_wta_ids": [],
+        "additional_itf_ids": [],
+        "additional_bjkc_ids": []
+      },
+      "mergeFrom": {
+        "canonicalName": "Dianne Van Rensburg",
+        "beforeSha256": "0ec65cd53304c10d63760677c75f951a1bba405782e724ac1cddb6dc04a1171c"
+      }
+    },
+    {
+      "canonicalName": "Suzanna Wibowo",
+      "beforeSha256": "326f81ef269c85d42987d2231c14e692b901e886a1b24cd5ea2f78581e6e1499",
+      "record": {
+        "player_key": "wta:230099",
+        "display_name": "Suzanna Wibowo",
+        "country": "INA",
+        "dob": "1963-11-25",
+        "wta_id": "230099",
+        "wta_name": "Suzanna Wibowo",
+        "itf_id": "800177876",
+        "itf_name": "Suzanna Anggarkusuma",
+        "bjkc_id": "",
+        "bjkc_name": "",
+        "aliases": [
+          "Suzanna Anggarkusuma",
+          "Susanna Kusuma",
+          "Suzanna Anggar Kusuma"
+        ],
+        "additional_wta_ids": [
+          "311889"
+        ],
+        "additional_itf_ids": [],
+        "additional_bjkc_ids": []
+      },
+      "mergeFrom": {
+        "canonicalName": "Suzanna Anggarkusuma",
+        "beforeSha256": "06805b9deaa7c9db77bcb7776070cd7ca85b3291f496e3a0761948468855500c"
+      }
+    },
+    {
+      "canonicalName": "Irina-Camelia Begu",
+      "beforeSha256": "339f638a533676e6703959af36676eb349bbbadac7f257ec8e81090c2e70af8a",
+      "record": {
+        "player_key": "wta:313169",
+        "display_name": "Irina-Camelia Begu",
+        "country": "ROU",
+        "dob": "1990-08-26",
+        "wta_id": "313169",
+        "wta_name": "Irina-Camelia Begu",
+        "itf_id": "800266692",
+        "itf_name": "Irina-Camelia Begu-Crivoi",
+        "bjkc_id": "",
+        "bjkc_name": "",
+        "aliases": [
+          "Irina-Camelia Begu-Crivoi"
+        ],
+        "additional_wta_ids": [],
+        "additional_itf_ids": [],
+        "additional_bjkc_ids": []
+      }
+    },
+    {
+      "canonicalName": "Ayla Aksu",
+      "beforeSha256": "491e106363348c120e38c8d3581fe41dc0cee9f82b97900045290a60a6f4ad14",
+      "record": {
+        "player_key": "wta:319641",
+        "display_name": "Ayla Aksu",
+        "country": "TUR",
+        "dob": "1996-07-15",
+        "wta_id": "319641",
+        "wta_name": "Ayla Aksu",
+        "itf_id": "800330563",
+        "itf_name": "Ayla Aksu",
+        "bjkc_id": "",
+        "bjkc_name": "",
+        "aliases": [
+          "Ayla Aksu Kahraman"
+        ],
+        "additional_wta_ids": [],
+        "additional_itf_ids": [],
+        "additional_bjkc_ids": []
+      }
+    },
+    {
+      "canonicalName": "Amanda Grunfeld",
+      "beforeSha256": "78861f4cb8e463981a6eb6dfb3d7d9482792e13ce12bbf522ea3802660c8527b",
+      "record": {
+        "player_key": "wta:70055",
+        "display_name": "Amanda Grunfeld",
+        "country": "GBR",
+        "dob": "1967-03-01",
+        "wta_id": "70055",
+        "wta_name": "Amanda Grunfeld",
+        "itf_id": "800179729",
+        "itf_name": "Amanda Rosenfield",
+        "bjkc_id": "",
+        "bjkc_name": "",
+        "aliases": [
+          "Amanda Grunfeld Rosenfield"
+        ],
+        "additional_wta_ids": [],
+        "additional_itf_ids": [],
+        "additional_bjkc_ids": []
+      }
+    }
+  ]
+}

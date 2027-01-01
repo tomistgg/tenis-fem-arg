@@ -203,6 +203,29 @@ test("tournament baselines read only the requested aliases or exact tournament k
     assert.deepEqual(await f.db.prepare("SELECT * FROM wtarg_tournaments WHERE tournament_key=?").bind(unaliased).first(), before);
 });
 
+test("the archive export is authenticated and excludes live draws and doubles", async t => {
+    const { call, save, db } = await setup(t);
+    const time = Date.parse("2026-11-17T06:00:00Z");
+    const event = { start_date: "2026-11-09", end_date: "2026-11-15" };
+    await save("wtarg:wta_bracket", "100:2026", { ...event, draws: { MDS: {}, QS: {}, MDD: {} } });
+    await save("wtarg:wta_bracket", "101:2026", { ...event, end_date: "2026-11-16", draws: { MDS: {} } });
+    await save("wtarg:wta_bracket", "2084:2026", { ...event, name: "United Cup", draws: {} });
+    await save("wtarg:itf_draw_index", "20_M_0", { ...event, type: "MDS" });
+    await save("wtarg:itf_draw_index", "20_Q_0", { ...event, type: "QS" });
+    await save("wtarg:itf_draw_index", "21_M_0", { ...event, type: "MDS" });
+    await db.prepare("UPDATE wta_snapshots SET expires_at=? WHERE kind IN ('wtarg:itf_draw_index','wtarg:wta_bracket')")
+        .bind(time + 1).run();
+    await db.prepare("UPDATE wta_snapshots SET expires_at=? WHERE scope='21_M_0'").bind(time - 1).run();
+    const denied = await call("archive-draws", undefined, time, { headers: { Authorization: "" } });
+    assert.ok([401, 403].includes(denied.status));
+    const { status, data } = await call("archive-draws", undefined, time);
+    assert.equal(status, 200);
+    assert.deepEqual([data.from, data.through], ["2026-11-09", "2026-11-15"]);
+    assert.deepEqual(data.wta.map(row => row.scope), ["100:2026"]);
+    assert.deepEqual(Object.keys(data.wta[0].event.draws), ["MDS", "QS"]);
+    assert.deepEqual(data.itf.map(row => row.scope), ["20_M_0", "20_Q_0"]);
+});
+
 test("a collector cannot discard the accepted ITF entry summary metadata", async t => {
     const f = await setup(t);
     await f.save("wtarg:source_manifest", f.source.sourceVersion, {

@@ -1,9 +1,7 @@
 #view-planner { overflow-y: auto; }
 #planner-root { color: var(--c-text-primary); padding: 14px 18px 25px; width: 100%; box-sizing: border-box; }
 #planner-root * { box-sizing: border-box; }
-.op-hero, .op-workspace { max-width: 680px; margin: 0 auto; }
-.op-hero { text-align: center; }
-.op-hero h1 { font-size: 23px; letter-spacing: -.5px; margin: 0 0 12px; font-weight: 800; }
+.op-workspace { max-width: 680px; margin: 0 auto; }
 .op-panel { background: var(--c-surface); border: 1px solid var(--c-border-soft); border-radius: 8px; box-shadow: var(--shadow-sm); }
 .op-controls { display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; margin-bottom: 12px; }
 .op-primary-filters { display: grid; grid-template-columns: minmax(130px, 180px) repeat(2, minmax(105px, 155px)); justify-content: center; gap: 10px; }
@@ -146,7 +144,6 @@
 @media (max-width: 768px) {
     #op-breakdown-toggle { padding-top: 6px; padding-bottom: 6px; }
     .op-breakdown[data-expanded="false"] #op-breakdown-content { display: none; }
-    .op-hero { display: none; }
     .op-workspace { display: flex; flex-direction: column; }
     .op-toolbar { display: contents; }
     .op-controls { order: 0; margin-bottom: 6px; }

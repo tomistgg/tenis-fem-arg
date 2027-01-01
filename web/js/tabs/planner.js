@@ -640,7 +640,7 @@
         if (window.jQuery) window.jQuery('#op-starting, #op-ending').each(function () {
             if (window.jQuery(this).data('select2')) window.jQuery(this).select2('destroy');
         });
-        root.innerHTML = '<header class="op-hero"><h1>' + text('Tour Planner') + '</h1></header><div class="op-workspace"><div class="op-toolbar">'
+        root.innerHTML = '<div class="op-workspace"><div class="op-toolbar">'
             + '<section class="op-panel op-controls" aria-label="Planner filters">'
             + '<div class="op-primary-filters">' + filterSelect('player', 'Player', players.map(item => ({value:item.id, label:item.name})), state.player, 'Select Player')
             + filterSelect('starting', 'Starting week', weeks, state.starting)

@@ -598,6 +598,7 @@
                             else t.points=uc['0W']; }
                     } else {
                         const { description, drawSize } = _rtgsDrawInfo(t);
+                        const playedRound = _rtgs_mdKey(t.bestMainRound, t.bestMainResult, drawSize);
                         const pt=_rtgs_pointsLookup[description]; t.points=0;
                         const finalQualRound = pt ? (pt.QR3 != null ? 'QR3' : pt.QR2 != null ? 'QR2' : 'QR1') : null;
                         // Live WTA main draws may omit the qualifier entry code.
@@ -608,7 +609,7 @@
                             const qualKey = _rtgsQualPointsKey(t, pt);
                             const mainKey = _rtgsMainPointsKey(t, drawSize, !!qualKey);
                             t.points = (pt[qualKey] ?? 0) + (pt[mainKey] ?? 0);
-                            const mainBefore = pt[_rtgs_mdKey(t.bestMainRound, t.bestMainResult, drawSize)] ?? 0;
+                            const mainBefore = pt[playedRound] ?? 0;
                             const mainAfter = pt[mainKey] ?? 0;
                             if (mainBefore > mainAfter && !t.playedMainWins) {
                                 const reason = t.bestMainWalkover ? 'Withdrawal before a played main-draw match'
@@ -628,6 +629,7 @@
                         const advancedQual=!!t.bestQualRound&&t.bestQualResult==='W'&&!t.bestMainRound&&!wonFinalQualRound;
                         const qualDisplay = t.wtaDirectEntry ? '' : (qualified ? 'QLFR'
                             : advancedQual ? nextQualRound[t.bestQualRound] || t.bestQualRound : t.bestQualRound);
+                        if (playedRound) t.roundCode = qualDisplay ? playedRound + ' + ' + qualDisplay : playedRound;
                         let mainDisplay=t.bestMainRound;
                         if(t.bestMainRound==='Final'&&t.bestMainResult==='W') mainDisplay='WINNER';
                         t.roundDisplay=t.bestMainRound&&qualDisplay

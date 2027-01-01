@@ -1,13 +1,16 @@
 import { decodeHTML } from "entities";
 import { addDays, slug } from "./entry-utils.mjs";
+import { createSharedIO } from "./shared-io.mjs";
 import { deferTournamentScan, tournamentScanDeferred } from "./tournament-scan.mjs";
 import { payloadBytes, requireWtargStorage, storageCharge } from "./wtarg-storage.mjs";
 import { drawAlert, drawLabels, drawScoreAlerts, sourceEmail } from "./update-email.mjs";
+import { unitedCupDraw } from "./united-cup.mjs";
 
 const TYPES = { LS: "MDS", RS: "QS", LD: "MDD" };
 const KIND = "wtarg:wta_bracket";
 const SCAN = "wtarg:wta_bracket_scan";
 const DAY = 86400000;
+export const WTA_DRAW_LOOKAHEAD_DAYS = 4;
 const INTERVAL = 30 * 60000;
 const MAX_HTML_BYTES = 3 * 1024 * 1024;
 const madrid = new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Madrid",
@@ -38,14 +41,18 @@ function drawScore(winner, loser) {
 
 function projectDraw(type, rounds) {
     const first = rounds[0]?.matches;
-    if (!first?.length || first.length > 64 || (first.length & (first.length - 1)) !== 0 ||
-        rounds.length > Math.log2(first.length) + 1 ||
-        type !== "QS" && rounds.length !== Math.log2(first.length) + 1) return null;
+    if (!first?.length || first.length > 64) return null;
+    // Qualifying ends with several winners. A 24-player draw has 12 matches followed by six.
+    if (type !== "QS" && first.length !== 2 ** (rounds.length - 1)) return null;
+    if (type === "QS" && !Number.isInteger(Math.log2(first.length)) &&
+        !(rounds.length === 2 && [12, 24, 48].includes(first.length))) return null;
     const players = [], byes = [], qualifiers = [], matches = [], positions = new Map(), ids = new Set();
     for (const [index, round] of rounds.entries()) {
         if (!round || round.matches.length !== first.length / (2 ** index)) return null;
         for (const [slot, match] of round.matches.entries()) {
-            if (!match.id || ids.has(match.id) || match.teams.length !== 2) return null;
+            // The matches API only lists qualifying finals as they are scheduled.
+            if (type === "QS" && index > 0 && !match) continue;
+            if (!match?.id || ids.has(match.id) || match.teams.length !== 2) return null;
             ids.add(match.id);
             const teams = match.teams.map(team => {
                 const members = team.members.map(({ id, name, country }) => ({ id, name: displayName(name), country }));
@@ -92,7 +99,7 @@ export async function parseWtaBrackets(response, event) {
     if (!response.ok || !response.headers.get("content-type")?.includes("text/html") ||
         Number(response.headers.get("content-length")) > MAX_HTML_BYTES || !response.body) return {};
     const sections = new Map();
-    const identifier = new RegExp(`^js-match-${event.id}-${event.year}-((?:LS|RS|LD)\\d+)$`);
+    const identifier = new RegExp(`^js-match-0*${event.id}-${event.year}-((?:LS|RS|LD)\\d+)$`);
     let active = false, rounds, round, match, team, player, set, total = 0;
     const bounded = response.body.pipeThrough(new TransformStream({ transform(chunk, controller) {
         total += chunk.byteLength;
@@ -173,6 +180,60 @@ export async function parseWtaBrackets(response, event) {
     }));
 }
 
+function qualifyingTeam(row, side) {
+    const id = String(row["PlayerID" + side] || "");
+    const first = String(row["PlayerNameFirst" + side] || "").trim();
+    const last = String(row["PlayerNameLast" + side] || "").trim();
+    const country = row["PlayerCountry" + side];
+    if (!/^[1-9]\d*$/.test(id) || !first || !last || !/^[A-Z]{3}$/.test(country)) return null;
+    return {
+        members: [{ id, name: `${last}, ${first}`, country }],
+        seed: String(row["Seed" + side] || ""),
+        entry: String(row["EntryType" + side] || "").toUpperCase(),
+        sets: [1, 2, 3].map(set => ({ games: String(row[`ScoreSet${set}${side}`] ?? ""),
+            tiebreak: String(row[`ScoreTbSet${set}`] ?? "") })),
+    };
+}
+
+// The matches feed can publish the opening pairs before the draw page contains a bracket.
+// WTA numbers the two qualifying rounds from RS016 and RS008 for a 24-player field.
+function qualifyingFromMatches(data, event) {
+    const { tournament, matches } = data;
+    const id = Number(event.tournamentGroup.id), year = Number(event.year);
+    if (Number(tournament?.tournamentGroup?.id) !== id || Number(tournament.year) !== year ||
+        tournament.startDate !== event.startDate) return null;
+    const qualifying = matches.filter(row => row.DrawMatchType === "S" && row.DrawLevelType === "Q");
+    const opening = qualifying.filter(row => [1, 11].includes(Number(row.RoundID)));
+    const final = qualifying.filter(row => [2, 12].includes(Number(row.RoundID)));
+    if (![4, 8, 12, 16, 24, 32].includes(opening.length) || qualifying.length !== opening.length + final.length ||
+        final.length > opening.length / 2) return null;
+
+    const base = 2 ** Math.ceil(Math.log2(opening.length));
+    const rounds = [
+        { label: "Round 1", matches: new Array(opening.length) },
+        { label: "Round 2", matches: new Array(opening.length / 2) },
+    ];
+    for (const [index, rows] of [opening, final].entries()) {
+        const start = base / 2 ** index;
+        const slots = rounds[index].matches;
+        for (const row of rows) {
+            const node = /^RS(\d{3})$/.exec(row.MatchID);
+            if (!node || Number(row.EventID) !== id || Number(row.EventYear) !== year) return null;
+            const slot = Number(node[1]) - start;
+            if (slot < 0 || slot >= slots.length || slots[slot]) return null;
+            const teams = ["A", "B"].map(side => qualifyingTeam(row, side));
+            if (teams.includes(null)) return null;
+            const winner = String(row.Winner);
+            const side = ["2", "4", "6"].includes(winner) ? 0 : ["3", "5", "7"].includes(winner) ? 1 : -1;
+            const result = /def/i.test(row.ScoreString) ? "DEF" : ["4", "5"].includes(winner) ? "RET" :
+                ["6", "7"].includes(winner) ? "W/O" : "";
+            slots[slot] = { id: row.MatchID, teams, status: row.MatchState, winnerId: teams[side]?.members[0].id, result };
+        }
+    }
+    const draw = projectDraw("QS", rounds);
+    return draw && { ...draw, source: "matches" };
+}
+
 async function fetchBrackets(fetcher, path, id, year) {
     try {
         const response = await fetcher(`https://www.wtatennis.com${path}/draws/`, {
@@ -225,7 +286,7 @@ export async function scheduledWtaDrawSource(env, { now = Date.now(), fetcher = 
             WHERE instr(CAST(value AS TEXT), CAST(json_extract(t.value,'$.year') AS TEXT))>0)
         AND (d.fetched_at IS NULL OR d.fetched_at<?)
         AND (d.payload_json IS NULL OR json_extract(d.payload_json,'$.complete') IS NOT 1)
-        ORDER BY d.fetched_at LIMIT 1`).bind(KIND, calendar.kind, calendar.fetched_at, addDays(today, 2),
+        ORDER BY d.fetched_at LIMIT 1`).bind(KIND, calendar.kind, calendar.fetched_at, addDays(today, WTA_DRAW_LOOKAHEAD_DAYS),
         addDays(today, -1), new Date(slot).toISOString()).first("event");
     if (!eligible) {
         await deferTournamentScan(db, SCAN, scanScope, now, slot + INTERVAL);
@@ -239,16 +300,37 @@ export async function scheduledWtaDrawSource(env, { now = Date.now(), fetcher = 
         !/^\/tournaments\/\d+\/[a-z\d-]+\/\d{4}$/.test(path) || /finals/i.test(item.level) ||
         String(item.tournamentGroup.metadata?.cancelledSeasons || "").split(/\D+/).includes(year)) return;
     const country = item.countryCode || /,\s*([A-Z]{3})$/.exec(item.title)?.[1] || item.country || "";
-    const key = `${id}:${year}`, fetchedAt = new Date(now).toISOString(), expires = Date.parse(end) + 3 * DAY;
-    const initial = { key: `https://www.wtatennis.com${path}/player-list`, name: `${item.level} ${name}`,
+    // Keep the private source through the next Tuesday export. The public draw
+    // catalogue independently stops showing the event after its last live day.
+    const key = `${id}:${year}`, fetchedAt = new Date(now).toISOString(), expires = Date.parse(end) + 9 * DAY;
+    const initial = { key: `https://www.wtatennis.com${path}/player-list`, name: id === "2084" ? "United Cup" : `${item.level} ${name}`,
         level: item.level, surface: item.surface || "",
         country: /^[A-Z]{3}$/.test(country) ? country : "", start_date: start, end_date: end, draws: {} };
     const row = await db.prepare(`INSERT INTO wta_snapshots(kind,scope,payload_json,fetched_at,expires_at) VALUES (?,?,?,?,?)
         ON CONFLICT(kind,scope) DO UPDATE SET fetched_at=excluded.fetched_at WHERE fetched_at<? RETURNING payload_json`)
         .bind(KIND, key, JSON.stringify(initial), fetchedAt, expires, new Date(slot).toISOString()).first("payload_json");
     if (!row) return;
-    const { draws, reason } = await fetchBrackets(fetcher, path, id, year);
     const saved = JSON.parse(row);
+    if (id === "2084") {
+        const draw = await unitedCupDraw(fetcher, initial, saved.draws.MDS, now);
+        if (!draw) return;
+        const payload = JSON.stringify({ ...initial, grouped: true, draws: { MDS: draw }, saved_at: fetchedAt,
+            complete: draw.extra.some(([label, , , score, live]) => label === "Final" && score && !live) });
+        await requireWtargStorage(db, env, storageCharge(Math.max(0, payloadBytes(payload) - payloadBytes(row)), 1));
+        await db.prepare("UPDATE wta_snapshots SET payload_json=?,expires_at=? WHERE kind=? AND scope=? AND fetched_at=?")
+            .bind(payload, expires, KIND, key, fetchedAt).run();
+        return;
+    }
+    const { draws, reason } = await fetchBrackets(fetcher, path, id, year);
+    const previous = saved.draws.QS;
+    const needsQualifying = previous ? previous.source === "matches" && !previous.complete : today < start;
+    if (!draws.QS && needsQualifying) {
+        const io = createSharedIO(db, { now: () => now, fetch: fetcher });
+        const data = await io.fetchJSON(`/api/tennis/tournaments/${id}/${year}/matches`, {}, { saveSource: false })
+            .catch(() => null);
+        const qualifying = data && qualifyingFromMatches(data, item);
+        if (qualifying) draws.QS = qualifying;
+    }
     const first_seen_at = saved.first_seen_at || {};
     const alerts = [];
     const failures = refreshFailures(saved, draws, today, fetchedAt, reason, alerts);

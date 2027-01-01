@@ -8,7 +8,13 @@ from config import (
     CONTINENT_KEYS,
 )
 from time_utils import madrid_today
-from utils import display_tournament_name, get_calendar_column, get_continent, get_tournament_sort_order
+from utils import (
+    display_tournament_name,
+    fix_display_name,
+    get_calendar_column,
+    get_continent,
+    get_tournament_sort_order,
+)
 
 
 def _collapse_calendar_text(value):
@@ -116,6 +122,15 @@ def generate_dynamic_monday_map(num_weeks=4):
     return monday_map
 
 
+def calendar_tournament_details(name, country):
+    """Resolve the host before compact labels remove the territory from the name."""
+    name = fix_display_name(display_tournament_name(name))
+    for territory, territory_country in CALENDAR_TERRITORY_COUNTRIES.items():
+        if territory in name:
+            return name, territory_country
+    return name, country
+
+
 def build_calendar_data(tournaments):
     """Build week-based calendar data with three columns.
 
@@ -133,12 +148,7 @@ def build_calendar_data(tournaments):
         start = pd.to_datetime(t.get("startDate"))
         end_str = CALENDAR_END_DATE_OVERRIDES.get(calendar_key, t.get("endDate"))
         end = pd.to_datetime(end_str) if end_str else start + timedelta(days=6)
-        name = display_tournament_name(t.get("name", ""))
-        country = t.get("country", "")
-        for territory, territory_country in CALENDAR_TERRITORY_COUNTRIES.items():
-            if territory in name:
-                country = territory_country
-                break
+        name, country = calendar_tournament_details(t.get("name", ""), t.get("country", ""))
         continent = get_continent(country)
         parsed.append(
             {

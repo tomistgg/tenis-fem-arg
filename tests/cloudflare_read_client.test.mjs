@@ -109,6 +109,35 @@ test('disabled read API leaves the complete static baseline and performs no fetc
     assert.equal(result.context.WTARG_READ_API, undefined);
 });
 
+test('a local preview can open saved current draws and schedules without a live API', async () => {
+    const {context} = await boot({configure: ''});
+    context.document.baseURI = 'http://127.0.0.1:8765/';
+    const key = 'w-itf-fra-2026-001';
+    const event = {key, name: 'W50 Example', country: 'FRA', start_date: '2026-11-18',
+        end_date: '2026-11-22', types: ['MDS']};
+    const draw = {fetched_at: '2026-11-18T12:00:00Z', matches: [], draw: {players: [{name: 'Example'}]}};
+    const snapshots = new Map([
+        ['/data/live/wtarg/v1/itf-draws.json', {tournaments: [event]}],
+        [`/data/live/wtarg/v1/draw-results/itf/${key}/MDS.json`, draw],
+        [`/data/live/wtarg/v1/order-of-play/${key}.json`, {name: event.name, days: [{date: event.start_date}]}],
+    ]);
+    context.Date = class extends Date {
+        constructor(...args) { super(...(args.length ? args : ['2026-11-18T12:00:00Z'])); }
+    };
+    context.fetch = async url => {
+        const path = new URL(url).pathname;
+        assert.ok(snapshots.has(path));
+        return Response.json({saved_at: draw.fetched_at, snapshot: snapshots.get(path)});
+    };
+    const [available] = await context.readLiveItfDraws();
+    assert.equal(available.key, key);
+    const result = await context.readLiveDrawResults(available.key, 'MDS');
+    assert.equal(result.fetched_at, draw.fetched_at);
+    assert.equal(result.draw.players[0].name, 'Example');
+    const schedule = await context.readLiveOrderOfPlay(available.key);
+    assert.equal(schedule.days[0].date, event.start_date);
+});
+
 test('ITF schedule-only editions appear in Draws and ranking reads include recent singles results', async () => {
     const {context} = await boot();
     const key = 'w-itf-fra-2026-001';

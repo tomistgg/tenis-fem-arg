@@ -7,6 +7,7 @@ from html.parser import HTMLParser
 
 import requests
 
+from cloudflare.build_website import saved_draw_paths, write_saved_feeds
 from cloudflare.prepare_read_release import MAX_RESOURCE_BYTES, PART_BYTES, RESOURCE_NAME, digest
 from cloudflare.ranking_assets import read_points_assets
 from html_generator import _write_js_bundle_file, ranking_career_highs, write_frontend_site, write_ranking_career_highs
@@ -88,6 +89,29 @@ def _write_resource(site, base, name, descriptor):
     return ranking_career_highs(payload) if name.startswith("rankings-") else {}
 
 
+def copy_public_draws(site, draw_info):
+    """Include current draws and schedules in a local public-release preview."""
+    def snapshot(path, limit):
+        try:
+            return _read_json(path, limit).get("snapshot")
+        except (requests.RequestException, ValueError) as exc:
+            print(f"Current draw backup unavailable for {path}: {exc}")
+            return None
+
+    feeds = {path: snapshot(path, 128 * 1024) for path in ("/wtarg/v1/itf-draws", "/wtarg/v1/wta-draws")}
+    for path in saved_draw_paths(feeds, draw_info):
+        feeds[path] = snapshot(path, 256 * 1024)
+    schedules = "/wtarg/v1/order-of-play"
+    feeds[schedules] = snapshot(schedules, 2 * 1024 * 1024)
+    # Current ITF schedules are stored separately from the shared catalogue.
+    for event in (feeds["/wtarg/v1/itf-draws"] or {}).get("tournaments", []):
+        key = event["key"]
+        if re.fullmatch(r"w-itf-[a-z]{3}-\d{4}-\d{1,6}", key):
+            path = f"{schedules}/{key}"
+            feeds[path] = snapshot(path, 2 * 1024 * 1024)
+    write_saved_feeds(site, feeds)
+
+
 def render_public_site(site):
     manifest = _read_json("/wtarg/v1/manifest", 256 * 1024)
     if not isinstance(manifest, dict) or manifest.get("schemaVersion") != 1:
@@ -118,6 +142,7 @@ def render_public_site(site):
         points_job = executor.submit(read_points_assets, reference, ["points-archive.json"]) if reference else None
         write_ranking_career_highs(site / "data", (job.result() for job in jobs))
     write_frontend_site(site, bootstrap["data"], bootstrap["fragments"])
+    copy_public_draws(site, bootstrap["data"].get("drawsTournamentInfo", {}))
     points = points_job.result() if points_job else None
     if points:
         install_points_archive(site, points["points-archive.json"], ranking_assets=reference)
