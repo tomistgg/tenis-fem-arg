@@ -406,6 +406,7 @@
             }
 
             function collectFedBjkUrlState() {
+                if (!fedBjkRecords.hidden) return {view: 'records'};
                 return {
                     player: fedBjkPlayerSelect.value,
                     captain: fedBjkCaptainSelect.value,
@@ -420,6 +421,7 @@
                 fedBjkCountrySelect.value = findSelectValueBySlug(fedBjkCountrySelect, params.get('oppcountry'));
                 fedBjkSurfaceSelect.value = findSelectValueBySlug(fedBjkSurfaceSelect, params.get('surface'));
                 filterFedBjk();
+                showFedBjkRecords(params.get('view') === 'records');
             }
 
             const HISTORY_URL_MULTI_FILTERS = [
@@ -1140,7 +1142,6 @@
                     void window.refreshCalendar?.();
                 }
                 if (tabName === 'fedbcup') {
-                    syncFedBjkSeriesWidths();
                     void refreshFedBjk();
                 }
 
@@ -1242,6 +1243,66 @@
                     if (!picker.contains(event.target)) setOpen(false);
                 });
                 return {sync, rebuild, close: () => setOpen(false)};
+            }
+
+            const fedBjkSeries = document.getElementById('fedbcup-series');
+            const fedBjkRecords = document.getElementById('fedbcup-records');
+            const fedBjkSeriesToggle = document.getElementById('fedbcup-series-toggle');
+            const fedBjkRecordsToggle = document.getElementById('fedbcup-records-toggle');
+            fedBjkSeriesToggle.onclick = () => showFedBjkRecords(false);
+            fedBjkRecordsToggle.onclick = () => showFedBjkRecords(true);
+
+            function showFedBjkRecords(show) {
+                fedBjkSeries.hidden = show;
+                fedBjkRecords.hidden = !show;
+                fedBjkSeriesToggle.setAttribute('aria-pressed', String(!show));
+                fedBjkRecordsToggle.setAttribute('aria-pressed', String(show));
+                if (show) renderFedBjkRecords();
+                else syncFedBjkSeriesWidths();
+                syncUrlStateForTab('fedbcup');
+            }
+
+            function renderFedBjkRecords() {
+                const players = new Map();
+                // Include completed matches even when the Series filters hide them.
+                for (const row of fedBjkSeries.querySelectorAll('tbody tr[data-result="W"], tbody tr[data-result="L"]')) {
+                    const tie = row.closest('.bjkc-series-block').dataset.tieKey;
+                    const discipline = row.dataset.type === 'S' ? 'singles' : 'doubles';
+                    const result = row.dataset.result === 'W' ? 'wins' : 'losses';
+                    for (const name of row.dataset.player.split('|')) {
+                        if (!name) continue;
+                        if (!players.has(name)) {
+                            players.set(name, {
+                                name, ties: new Set(),
+                                total: {wins: 0, losses: 0},
+                                singles: {wins: 0, losses: 0},
+                                doubles: {wins: 0, losses: 0}
+                            });
+                        }
+                        const player = players.get(name);
+                        player.ties.add(tie);
+                        player.total[result]++;
+                        player[discipline][result]++;
+                    }
+                }
+
+                for (const table of fedBjkRecords.querySelectorAll('table')) {
+                    const category = table.dataset.record;
+                    const ties = category === 'ties';
+                    const standings = [...players.values()].map(player => ({
+                        name: player.name,
+                        count: ties ? player.ties.size : player[category].wins,
+                        losses: ties ? 0 : player[category].losses
+                    })).filter(player => player.count || player.losses);
+                    standings.sort((a, b) => b.count - a.count || a.losses - b.losses || a.name.localeCompare(b.name));
+
+                    let rank = 0;
+                    table.tBodies[0].innerHTML = standings.map(({name, count, losses}, index) => {
+                        if (count !== standings[index - 1]?.count) rank = index + 1;
+                        const record = ties ? count : `${count}–${losses}`;
+                        return `<tr><td>${rank}</td><td>${playerLink(name, {country: 'ARG'})}</td><td>${record}</td></tr>`;
+                    }).join('') || '<tr><td colspan="3">No results found</td></tr>';
+                }
             }
 
             const fedBjkPlayerSelect = document.getElementById('fedbcup-player-filter');
@@ -1495,7 +1556,8 @@
                 fedBjkSavedAt = feed.saved_at;
                 _fedBjkSeriesWidth = 0;
                 filterFedBjk();
-                syncFedBjkSeriesWidths();
+                if (fedBjkRecords.hidden) syncFedBjkSeriesWidths();
+                else renderFedBjkRecords();
             }
 
             let _fedBjkSeriesWidth = 0;
