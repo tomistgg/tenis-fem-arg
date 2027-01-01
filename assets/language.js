@@ -25,11 +25,11 @@
         '.calendar-tournament:not(.op-tournament)', '.calendar-change-item strong', 'td.col-name', '#schedule-table tbody b',
         '.entry-menu-item', '#entry-title', '.entry-player-col:not(th)', '.history-player-name',
         '#rankings-body tr:not(.rankings-system-row) td:nth-child(2)',
-        '.ts-name', '.draw-player .name:not([data-ui-label])',
-        '.draws-tournament-option', '.draws-tournament-name', '.national-opponent-name',
+        '.draw-player .name:not([data-ui-label])',
+        '.draws-tournament-name', '.national-opponent-name',
         '.national-opponent-player', '.milestones-achiever', '#milestones-historical-body td',
         '#milestones-expired-body td:nth-child(2)',
-        '#roadtogs-body td:nth-child(2)', '.bjkc-series-table td:first-child', '.bjkc-series-table td:last-child'
+        '#roadtogs-body td:nth-child(2)', '.bjkc-series-table tbody td:first-child', '.bjkc-series-table tbody td:last-child'
     ].join(',');
     const nameSelect = /player|opponent|tournament/i;
     const placeholders = new Set(['', '__ALL__']);
@@ -156,12 +156,12 @@
     }
 
     function updateButtons() {
+        const target = language === 'en' ? 'es' : 'en';
+        const label = target === 'es' ? 'Cambiar a español' : 'Switch to English';
         document.querySelectorAll('.language-toggle').forEach(button => {
-            const target = language === 'en' ? 'es' : 'en';
-            button.querySelector('img').src = 'assets/flags/' + (target === 'es' ? 'es' : 'gb') + '.svg';
-            button.querySelector('span').textContent = target.toUpperCase();
-            button.setAttribute('aria-label', target === 'es' ? 'Cambiar a español' : 'Switch to English');
-            button.title = target === 'es' ? 'Cambiar a español' : 'Switch to English';
+            button.textContent = target.toUpperCase();
+            button.setAttribute('aria-label', label);
+            button.title = label;
         });
     }
 
@@ -170,7 +170,6 @@
         button.type = 'button';
         button.className = 'language-toggle';
         button.setAttribute('translate', 'no');
-        button.innerHTML = '<img alt="" aria-hidden="true"><span></span>';
         button.addEventListener('click', () => setLanguage(language === 'en' ? 'es' : 'en'));
         return button;
     }

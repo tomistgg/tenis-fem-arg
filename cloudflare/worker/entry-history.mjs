@@ -77,11 +77,11 @@ export function withEntryHistory(models, previous, detectedAt) {
                 const previousIds = new Set(before.map(player => player.id));
                 const currentIds = new Set(current.map(player => player.id));
                 const record = (player, action) => {
-                    const withdrawal = draw === "qualifying" && action === "removed" &&
-                        model.withdrawals?.find(row => row.player_id === player.id);
+                    const withdrawals = draw === "main" ? model.mainWithdrawals : model.withdrawals;
+                    const withdrawal = action === "removed" && withdrawals?.find(row => row.player_id === player.id);
                     changes.push({ id: `${at}:${draw}:${action}:${player.id}`,
                         at, date: withdrawal?.date || date, draw, action, player_id: player.id, name: player.name,
-                        country: player.country, rank: player.rank, pos: player.pos,
+                        country: player.country, rank: player.rank, pos: withdrawal?.pos ?? player.pos,
                         confirmed: model.verified?.[draw] === true });
                 };
                 for (const player of before) if (!currentIds.has(player.id)) record(player, "removed");

@@ -1,7 +1,7 @@
 import { ITF_DRAW_INDEX, ITF_RANKING_LOOKBACK_DAYS, itfDrawSourceEnabled, readItfDrawSource } from "./itf-draw-source.mjs";
 import { itfDrawRoster } from "./itf-draw-roster.mjs";
 import { ITF_ORDER_OF_PLAY } from "./order-of-play-store.mjs";
-import { readWtaBrackets, wtaDrawSourceEnabled } from "./wta-draw-source.mjs";
+import { readWtaBrackets, wtaDrawSourceEnabled, WTA_DRAW_LOOKAHEAD_DAYS } from "./wta-draw-source.mjs";
 import { parseMatch } from "./shared-models.mjs";
 
 const DAY = 86400000;
@@ -219,7 +219,7 @@ async function readWtaDraw(db, env, route, start, end, now) {
         if (route.schedule) return { rosters: brackets.flatMap(({ draws, saved_at, complete, ...event }) =>
             ["MDS", "QS"].flatMap(type => {
                 const draw = draws[type];
-                if (!draw) return [];
+                if (!draw || event.grouped) return [];
                 const players = draw.players.filter(player => player.country === "ARG")
                     .map(player => ({ id: player.wta_id, name: player.name }));
                 const fieldSize = draw.draw_size - draw.byes.length;
@@ -233,6 +233,7 @@ async function readWtaDraw(db, env, route, start, end, now) {
         const event = brackets[0];
         const draw = event?.draws[route.type];
         if (draw) {
+            if (event.grouped) return { fetched_at: event.saved_at, start_date: event.start_date, draw, matches: [] };
             const archive = route.type === "MDS" ? await readWtaResults(db, route, start, end, now, true).catch(() => null) : null;
             return { fetched_at: archive?.fetched_at > event.saved_at ? archive.fetched_at : event.saved_at,
                 start_date: event.start_date, draw: archive ? addWtaSinglesScores(draw, archive.matches) : draw, matches: [] };
@@ -254,12 +255,13 @@ export async function liveDrawResponse(request, env, headers, route, ctx) {
     if (cached) return new Response(cached.body, { headers: { ...headers, "Content-Type": "application/json" } });
     const now = Date.now(), today = Date.parse(madrid.format(new Date(now)) + "T00:00:00Z");
     const start = day(today - (forRankings || coverage ? ITF_RANKING_LOOKBACK_DAYS : 1) * DAY);
-    const end = day(today + 2 * DAY);
+    const end = day(today + (route.source === "wta" ? WTA_DRAW_LOOKAHEAD_DAYS : 2) * DAY);
     const db = env.ENTRY_LISTS_DB;
     let snapshot = route.source === "wta" ? await readWtaDraw(db, env, route, start, end, now)
         : route.index ? await readItfIndex(db, env, start, end, now, route.schedule, forRankings)
         : await readItfResults(db, env, route, start, end, now);
-    if (forRoster && !snapshot?.draw) snapshot = await readArchivedWtaRoster(db, route, day(today));
+    if (forRoster && snapshot?.draw?.extra) snapshot = null;
+    else if (forRoster && !snapshot?.draw) snapshot = await readArchivedWtaRoster(db, route, day(today));
     const response = Response.json({ snapshot, ...(coverage && { coverage_since: start }) }, { headers });
     if (cache && ctx) {
         const copy = new Response(response.clone().body, {

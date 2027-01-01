@@ -132,9 +132,15 @@ def archived_editions(rows, edition_additions):
 def _match_details(row, winner, loser, correction):
     """Keep the seven-field scoring record intact and export optional profile data alongside it."""
     score = row.get("score") or correction.get("score", "")
-    score = score.replace(",", " ").replace("Ret'd", "ret.").replace("ret'd", "ret.")
-    if row.get("status") == "walkover":
+    score = score.replace(",", " ").replace("Ret'd", "ret.").replace("ret'd", "ret.").strip()
+    status = row.get("status")
+    if status == "walkover":
         score = "W/O"
+    elif status in {"retired", "defaulted"}:
+        # Older ITF records store the interruption separately from the games played.
+        marker = "ret." if status == "retired" else "def."
+        if not score.lower().endswith(marker):
+            score = f"{score} {marker}".strip()
     entries = []
     for side in (winner, loser):
         entry = str(side[3] or "").upper() if len(side) > 3 else ""

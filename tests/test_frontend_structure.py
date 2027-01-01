@@ -19,7 +19,6 @@ STATIC_ASSET_PAIRS = (
     ("web/js/tabs/schedule.js", "assets/js/tabs/schedule.js"),
     ("web/js/tabs/calendar.js", "assets/js/tabs/calendar.js"),
     ("web/js/tabs/roadtogs.js", "assets/js/tabs/roadtogs.js"),
-    ("web/js/tabs/tstrength.js", "assets/js/tabs/tstrength.js"),
     ("web/js/tabs/planner.js", "assets/js/tabs/planner.js"),
     ("web/js/tabs/planner-points.js", "assets/js/tabs/planner-points.js"),
     ("web/css/planner.css", "assets/planner.css"),
@@ -78,7 +77,6 @@ def test_generated_app_loads_data_before_static_application_scripts(offline_gene
     expected_scripts = (
         "assets/js/generated-data.js",
         "assets/js/data-loader.js",
-        "assets/js/tabs/tstrength.js",
         "assets/js/app.js",
         "assets/js/tabs/roadtogs.js",
         "assets/js/tabs/planner-points.js",
@@ -162,6 +160,27 @@ def test_entry_rank_uses_acceptance_list_rank_even_with_profile_wtn():
     """
     result = subprocess.run([shutil.which("node"), "-e", script], input=source, text=True, capture_output=True)
     assert result.returncode == 0, result.stderr
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="Node.js unavailable")
+def test_wta_country_codes_render_the_same_flags_as_itf_codes():
+    from html_generator import country_flag_html
+
+    source = (PROJECT_ROOT / "web/js/app.js").read_text(encoding="utf-8")
+    flags = source[source.index("const _iocToIso2 ="):source.index("function _syncHomeDarkBtn(")]
+    aliases = {"DEU": "GER", "NLD": "NED", "BGR": "BUL", "DNK": "DEN", "IDN": "INA", "LVA": "LAT",
+               "PHL": "PHI", "SVN": "SLO"}
+    script = """
+        const source = require('fs').readFileSync(0, 'utf8');
+        const render = new Function('escapeHtml', source + '; return countryFlag;')(String);
+        console.log(JSON.stringify(process.argv.slice(1).map(code => render(code, false))));
+    """
+    result = subprocess.run([shutil.which("node"), "-e", script, *aliases], input=flags, text=True, capture_output=True)
+    assert result.returncode == 0, result.stderr
+    for html, (wta, itf) in zip(json.loads(result.stdout), aliases.items(), strict=True):
+        assert html == country_flag_html(wta, show_code=False)
+        assert html.partition(" alt=")[0] == country_flag_html(itf, show_code=False).partition(" alt=")[0]
+        assert html.startswith("<img ")
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="Node.js unavailable")
@@ -358,6 +377,14 @@ def test_draw_rejects_duplicate_players_and_contradictory_advancement():
         const retirement = render({draw_size: 4, players, matches: [result(1, 0, 1, '61 00')]});
         assert.equal(retirement.issues.length, 0);
         assert.match(round(retirement.html, 1), /ALFA, Ava/);
+
+        const partial = {draw_size: 4, players, matches: [result(1, 0, 1, '62 31'), result(1, 1, 3, '63 20 DEF')]};
+        assert.doesNotMatch(render(partial).html, /set-score won">6<\/span><span class="set-score">3</);
+        vm.runInContext('archiveMode = true;', context);
+        const saved = render(partial);
+        assert.equal(saved.issues.length, 0);
+        assert.match(saved.html, /set-score won">6<\/span><span class="set-score">3</);
+        assert.match(saved.html, /DELTA, Dina<\/a><span class="stoppage"> \(def\.\)<\/span>/);
     """
     result = subprocess.run([shutil.which("node"), "-e", script], input=source, text=True, capture_output=True)
     assert result.returncode == 0, result.stderr

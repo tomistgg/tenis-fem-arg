@@ -8,10 +8,11 @@ import re
 import unicodedata
 from datetime import datetime, timedelta
 from html import escape, unescape
+from itertools import groupby
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from calendar_builder import format_week_label
+from calendar_builder import calendar_tournament_details, format_week_label
 from config import (
     CALENDAR_TERRITORY_COUNTRIES,
     CITY_CASE_FIXES,
@@ -84,7 +85,6 @@ _FRONTEND_ASSETS = {
     "js/tabs/player.js": "assets/js/tabs/player.js",
     "js/tabs/roadtogs.js": "assets/js/tabs/roadtogs.js",
     "js/tabs/ranking-projections.js": "assets/js/tabs/ranking-projections.js",
-    "js/tabs/tstrength.js": "assets/js/tabs/tstrength.js",
     "js/tabs/planner.js": "assets/js/tabs/planner.js",
     "js/tabs/planner-points.js": "assets/js/tabs/planner-points.js",
     "css/planner.css": "assets/planner.css",
@@ -604,6 +604,7 @@ IOC_TO_ISO2 = {
     "BDI": "bi",
     "BEL": "be",
     "BEN": "bj",
+    "BGR": "bg",
     "BIH": "ba",
     "BLR": "by",
     "BOL": "bo",
@@ -629,6 +630,8 @@ IOC_TO_ISO2 = {
     "CZE": "cz",
     "CZS": "cz",
     "DEN": "dk",
+    "DEU": "de",
+    "DNK": "dk",
     "DOM": "do",
     "DZA": "dz",
     "ECU": "ec",
@@ -657,6 +660,7 @@ IOC_TO_ISO2 = {
     "HON": "hn",
     "HRV": "hr",
     "HUN": "hu",
+    "IDN": "id",
     "INA": "id",
     "IND": "in",
     "IRI": "ir",
@@ -679,6 +683,7 @@ IOC_TO_ISO2 = {
     "LIE": "li",
     "LTU": "lt",
     "LUX": "lu",
+    "LVA": "lv",
     "MAD": "mg",
     "MAR": "ma",
     "MAS": "my",
@@ -701,6 +706,7 @@ IOC_TO_ISO2 = {
     "NET": "nl",
     "NGA": "ng",
     "NGR": "ng",
+    "NLD": "nl",
     "NOR": "no",
     "NZL": "nz",
     "OMA": "om",
@@ -710,6 +716,7 @@ IOC_TO_ISO2 = {
     "PAR": "py",
     "PER": "pe",
     "PHI": "ph",
+    "PHL": "ph",
     "PLE": "ps",
     "PNG": "pg",
     "POL": "pl",
@@ -735,6 +742,7 @@ IOC_TO_ISO2 = {
     "SRI": "lk",
     "SUI": "ch",
     "SVK": "sk",
+    "SVN": "si",
     "SWE": "se",
     "SYR": "sy",
     "TCH": "cz",
@@ -996,6 +1004,131 @@ def _milestone_active_names(history, tournament_store, draws_data, today):
                 if name and "/" not in name:
                     names.append(_player_display_name(resolve_player_display_name("itf", player_id=player.get("itf_id"), name=name)))
     return names
+
+
+# The first tie of each stint, including returns during the same season.
+# Use the edition and opponent, since the archive can gain older ties.
+_BJKC_CAPTAIN_STARTS = {
+    "W-FC-1964-WG-M-BEL-ARG-01": "Norma Baylon",
+    "W-FC-1971-WG-M-ARG-NZL-01": "Raquel Giscafré",
+    "W-FC-1976-WG-M-ARG-NZL-01": "Beatriz Araujo",
+    "W-FC-1979-WG-M-ARG-NED-01": "Daniel Madruga",
+    "W-FC-1982-WG-M-PER-ARG-01": "Raquel Giscafré",
+    "W-FC-1983-WG-M-ARG-FRA-01": "Susana Villaverde",
+    "W-FC-1984-WG-M-ARG-AUS-01": "Adriana Korn",
+    "W-FC-1988-WG-M-ARG-GRE-01": "Alejandro Cerúndolo",
+    "W-FC-1990-WG-M-GER-ARG-01": "Gerardo Wortelboer",
+    "W-FC-1992-WG-M-ARG-MEX-01": "Jorge Todero",
+    "W-FC-1994-WG-M-CUB-ARG-01": "Enrique Caviglia",
+    "W-FC-1995-WG2-M-ARG-INA-01": "Ricardo Rivera",
+    "W-FC-1995-WG1-PO-ARG-AUS-01": "Jorge Todero",
+    "W-FC-1997-WG2-M-ARG-KOR-01": "Martín Jaite",
+    "W-FC-1998-WG2-PO-AUS-ARG-01": "Franco Davin",
+    "W-FC-1999-G1-AM-A-M-ARG-MEX-01": "Ricardo Rivera",
+    "W-FC-2010-WG2-M-EST-ARG-01": "Modesto Vázquez",
+    "W-FC-2010-WG2-PO-ARG-CAN-01": "Ricardo Rivera",
+    "W-FC-2011-G1-AM-A-M-ARG-BOL-01": "Bettina Fulco",
+    "W-FC-2014-WG2-M-ARG-JPN-01": "María José Gaidano",
+    "W-FC-2016-G1-AM-B-M-ARG-ECU-01": "Marcelo Gómez",
+    "W-FC-2016-WG2-PO-ARG-UKR-01": "María José Gaidano",
+    "W-FC-2017-G1-AM-B-M-ARG-CHI-01": "Marcelo Gómez",
+    "W-FC-2019-G1-AM-B-M-ARG-PUR-01": "Mercedes Paz",
+    "W-FC-2026-G1-AM-M-A-ARG-PER-01": "Paola Suárez",
+}
+
+# All four pool ties have the same date in the match export.
+_BJKC_2017_ORDER = (
+    "W-FC-2017-G1-AM-B-M-ARG-CHI-01",
+    "W-FC-2017-G1-AM-B-M-ARG-COL-01",
+    "W-FC-2017-G1-AM-B-M-ARG-MEX-01",
+    "W-FC-2017-G1-AM-B-M-ARG-BRA-01",
+    "W-FC-2017-G1-AM-PP3-4-PAR-ARG-01",
+)
+
+# Walkovers are tie results without any individual matches. The source dates
+# for these editions are the closing dates of the tournaments.
+_BJKC_WALKOVERS = {
+    "W-FC-1975-WG-CR-ARG-ISR-01": ("1975-05-11", "ISR", True),
+    "W-FC-1975-WG-CR-ARG-NED-01": ("1975-05-11", "NED", False),
+    "W-FC-1984-WG-CR-JPN-ARG-01": ("1984-07-22", "JPN", False),
+}
+
+
+def _bjkc_captain_options(captains_data):
+    """Use each captain's first number, skipping unnumbered returns."""
+    numbers = {
+        int(row["N"]): _bjkc_player_display_name(row["Captain"])
+        for row in captains_data or []
+        if str(row.get("N", "")).isdigit() and row.get("Captain")
+    }
+    if not numbers:
+        # Older saved releases only have the table, so use the first appointments.
+        names = dict.fromkeys(_BJKC_CAPTAIN_STARTS.values())
+        numbers = dict(enumerate(names, 1))
+    return "".join(
+        f'<option value="{escape(name)}" translate="no">#{number:02d} {escape(name)}</option>'
+        for number, name in sorted(numbers.items())
+    )
+
+
+def _upgrade_bjkc_captain_filters(fragments):
+    """Keep archived site releases filterable when rebuilding with the new template."""
+    fragments.pop("CAPTAINS_HEADER_HTML", None)
+    fragments.pop("CAPTAINS_ROWS")
+    fragments["CAPTAINS_OPTIONS"] = _bjkc_captain_options(None)
+    series = fragments["BJKC_SERIES_HTML"]
+    if "data-captain=" in series:
+        return
+    pattern = r'data-tie-key="([^"]+)"'
+    ties = _bjkc_ties_in_order(re.findall(pattern, series))
+    captains = {key: name for key, name, _ in ties}
+    fragments["BJKC_SERIES_HTML"] = re.sub(
+        pattern, lambda match: f'{match[0]} data-captain="{escape(captains[match[1]])}"', series
+    )
+
+
+def _bjkc_ties_in_order(tie_ids):
+    """Number played ties and assign captains chronologically, then show the newest editions first."""
+    editions = []
+    captain = ""
+    number = 0
+    for edition, keys in groupby(reversed(tie_ids), key=lambda key: key[:9]):
+        keys = list(keys)
+        # The walkovers followed the played ties in their respective editions.
+        keys.extend(key for key in _BJKC_WALKOVERS if key.startswith(edition) and key not in keys)
+        if edition == "W-FC-2017":
+            keys.sort(key=lambda key: _BJKC_2017_ORDER.index(key) if key in _BJKC_2017_ORDER else len(_BJKC_2017_ORDER))
+        ties = []
+        for key in keys:
+            captain = _BJKC_CAPTAIN_STARTS.get(key, captain)
+            if key in _BJKC_WALKOVERS:
+                ties.append((key, captain, None))
+                continue
+            number += 1
+            ties.append((key, captain, number))
+        editions.append(ties if edition == "W-FC-2017" else ties[::-1])
+    return [tie for edition in reversed(editions) for tie in edition]
+
+
+def _bjkc_header(number, date, title, flag, score, won, court):
+    background, color = ("#bbf7d0", "#166534") if won else ("#fecaca", "#991b1b")
+    number_label = f"#{number:03d}" if number is not None else "#---"
+    arrow = '<span class="bjkc-header-arrow" aria-hidden="true"></span>' if number is not None else ""
+    result = "Win" if won else "Loss"
+    tie_result = ("W" if won else "L") if number is not None else ""
+    surface = escape(str(court["surface"]))
+    setting = escape(str(court["inOrOutdoor"]))
+    return f"""
+        <span class="bjkc-header-meta" data-surface="{surface}" data-in-or-outdoor="{setting}">
+            <span class="bjkc-tie-number">{number_label}</span>
+            <span class="bjkc-header-date">{escape(date)}</span>
+        </span>
+        <span class="bjkc-header-title">{escape(title)} {flag}</span>
+        <span class="bjkc-header-side">
+            <span class="bjkc-tie-score" data-tie-result="{tie_result}" title="{result}"
+                  style="background:{background};color:{color};">{score}</span>
+        </span>
+        {arrow}"""
 
 
 def _bjkc_player_display_name(raw_name):
@@ -1545,10 +1678,9 @@ def generate_html(
             return ""
 
         for index, (t_key, t_info) in enumerate(visible_tourneys):
-            t_source_name = t_info["name"]
+            t_source_name, t_country = calendar_tournament_details(t_info["name"], _entry_country_from_key(t_key, t_info))
             t_name = compact_tournament_name(t_source_name)
             t_level = escape(str(t_info.get("level", "") or ""))
-            t_country = _entry_country_from_key(t_key, t_info)
             t_flag = country_flag_html(t_country, show_code=False) if t_country else ""
             t_flag_html = f'<span class="entry-menu-flag">{t_flag}</span>' if t_flag else ""
             t_dot = _entry_surface_dot(t_key, t_info)
@@ -2024,15 +2156,6 @@ def generate_html(
     national_columns = [col for col in source_national_columns if col not in ("Tie", "Result", "Round")]
 
     header_label_map = {"N": "#"}
-    header_style_map = {
-        "N": ' style="width:30px"',
-        "Player": ' style="width:140px"',
-        "Date": ' style="width:90px"',
-        "Event": ' style="width:190px"',
-        "Partner": ' style="width:160px"',
-        "Opponent": "",
-        "Score": ' style="width:110px"',
-    }
     national_header_html = "".join(
         f"<th>{escape(header_label_map.get(col, col.upper()))}</th>" for col in national_columns
     )
@@ -2100,29 +2223,6 @@ def generate_html(
             national_rows += f"<td{translation_guard}{cell_class}{cell_style}>{display_value}</td>"
         national_rows += "</tr>"
 
-    default_captains_columns = ["N", "Captain", "Year"]
-    captains_columns = list(captains_data[0]) if captains_data else default_captains_columns
-
-    captains_header_html = "".join(
-        f"<th{header_style_map.get(col, '')}>{escape(header_label_map.get(col, col.upper()))}</th>"
-        for col in captains_columns
-    )
-
-    captains_rows = ""
-    for row in captains_data or []:
-        captains_rows += "<tr>"
-        for col in captains_columns:
-            value = str(row.get(col, "") or "")
-            cell_style = ""
-
-            if col == "Captain":
-                value = _bjkc_player_display_name(value)
-                cell_style = ' style="font-weight:bold;"'
-
-            translation_guard = ' translate="no"' if col == "Captain" else ""
-            captains_rows += f"<td{translation_guard}{cell_style}>{escape(value)}</td>"
-        captains_rows += "</tr>"
-
     # Build BJK Cup Series HTML
     _bjkc_iso_to_name = {
         "ARG": "Argentina",
@@ -2154,6 +2254,7 @@ def generate_html(
         "GUA": "Guatemala",
         "HUN": "Hungary",
         "INA": "Indonesia",
+        "ISR": "Israel",
         "JPN": "Japan",
         "KAZ": "Kazakhstan",
         "KOR": "South Korea",
@@ -2182,6 +2283,13 @@ def generate_html(
         "YUG": "Yugoslavia",
     }
 
+    def _bjkc_tie_attrs(key, captain, opponent):
+        country_name = _bjkc_iso_to_name.get(opponent, opponent)
+        return (
+            f'data-tie-key="{escape(str(key))}" data-captain="{escape(captain)}" '
+            f'data-opponent="{escape(opponent)}" data-opponent-name="{escape(country_name)}"'
+        )
+
     def _bjkc_flip_score(s):
         if not s:
             return ""
@@ -2196,6 +2304,7 @@ def generate_html(
         return " ".join(out)
 
     bjkc_series_html = ""
+    _arg_flag = country_flag_html("ARG", show_code=False)
     _all_bjkc_players = set()
     try:
         import pandas as _pd
@@ -2252,7 +2361,24 @@ def generate_html(
             by=["tieDateDt", "drawRank", "roundRank", "tournamentId"], ascending=[False, False, False, True]
         )
 
-        for _tie_index, _tid in enumerate(_tie_meta["tournamentId"].tolist()):
+        _ties = _bjkc_ties_in_order(_tie_meta["tournamentId"].tolist())
+        for _tie_index, (_tid, _captain, _number) in enumerate(_ties):
+            if _tid in _BJKC_WALKOVERS:
+                _tie_date, _opp_iso, _won = _BJKC_WALKOVERS[_tid]
+                _tie_attrs = _bjkc_tie_attrs(_tid, _captain, _opp_iso)
+                _opp_flag = country_flag_html(_opp_iso, show_code=False)
+                _header_text = f"World Group vs {_bjkc_iso_to_name[_opp_iso]}"
+                # The walkovers share the venue of the other ties in their edition.
+                _court = _bjkc_df.loc[_bjkc_df["tournamentId"].str.startswith(_tid[:9])].iloc[0]
+                _header = _bjkc_header(_number, _tie_date, _header_text, _opp_flag, "W/O", _won, _court)
+                bjkc_series_html += f"""
+                    <div class="bjkc-series-block bjkc-walkover" {_tie_attrs}>
+                        <div class="bjkc-series-header">
+                            {_header}
+                        </div>
+                    </div>"""
+                continue
+
             _grp = _bjkc_df[_bjkc_df["tournamentId"] == _tid].copy()
             _first = _grp.iloc[0]
 
@@ -2266,6 +2392,7 @@ def generate_html(
                     _opp_iso = str(_mr["loserCountry"])
                     break
             _opp_name = _bjkc_iso_to_name.get(_opp_iso or "", _opp_iso or "?")
+            _tie_attrs = _bjkc_tie_attrs(_tid, _captain, _opp_iso or "")
 
             _t_name = display_tournament_name(_first.get("tournamentName", ""))
             _opp_flag = country_flag_html(_opp_iso or "", show_code=False)
@@ -2282,12 +2409,12 @@ def generate_html(
                     _arg_wins += 1
                 else:
                     _arg_losses += 1
-            _tie_won = _arg_wins > _arg_losses
-            _badge_bg = "#bbf7d0" if _tie_won else "#fecaca"
-            _badge_color = "#166534" if _tie_won else "#991b1b"
             _tie_res_label = f"{_arg_wins}-{_arg_losses}"
 
             _tie_date = str(_grp["date"].dropna().min()) if not _grp["date"].dropna().empty else ""
+            _header = _bjkc_header(
+                _number, _tie_date, _header_text, _opp_flag, _tie_res_label, _arg_wins > _arg_losses, _first
+            )
 
             _rows_html = ""
 
@@ -2351,20 +2478,24 @@ def generate_html(
                     </tr>"""
 
             _open_attr = " open" if _tie_index == 0 else ""
-            bjkc_series_html += f"""<details class="bjkc-series-block" data-tie-key="{escape(str(_tid), quote=True)}"{_open_attr}>
+            _captain_row = ""
+            if _captain:
+                _captain_row = (
+                    '<tfoot><tr><td colspan="3"><span>Captain:</span> '
+                    f'<span translate="no">{escape(_captain)}</span></td></tr></tfoot>'
+                )
+            bjkc_series_html += f"""<details class="bjkc-series-block" {_tie_attrs}{_open_attr}>
                 <summary class="bjkc-series-header">
-                    <span class="bjkc-header-date">{escape(_tie_date)}</span>
-                    <span class="bjkc-header-title">{escape(_header_text)} {_opp_flag}</span>
-                    <span class="bjkc-header-side"><span class="bjkc-tie-score" style="background:{_badge_bg};color:{_badge_color};">{_tie_res_label}</span></span>
-                    <span class="bjkc-header-arrow" aria-hidden="true"></span>
+                    {_header}
                 </summary>
                 <div class="content-card">
                     <div class="table-wrapper">
                         <table class="bjkc-series-table">
                             <thead><tr>
-                                <th>ARGENTINA</th><th>SCORE</th><th>OPPONENT</th>
+                                <th>{_arg_flag} Argentina</th><th>SCORE</th><th>{_opp_flag} {escape(_opp_name)}</th>
                             </tr></thead>
                             <tbody>{_rows_html}</tbody>
+                            {_captain_row}
                         </table>
                     </div>
                 </div>
@@ -2426,8 +2557,7 @@ def generate_html(
         "RANKINGS_ROWS": rankings_rows,
         "NATIONAL_HEADER_HTML": national_header_html,
         "NATIONAL_ROWS": national_rows,
-        "CAPTAINS_HEADER_HTML": captains_header_html,
-        "CAPTAINS_ROWS": captains_rows,
+        "CAPTAINS_OPTIONS": _bjkc_captain_options(captains_data),
         "BJKC_SERIES_HTML": bjkc_series_html,
         "CALENDAR_HTML": calendar_html,
         "CALENDAR_CHANGES_HTML": calendar_changes_html,
@@ -2530,10 +2660,15 @@ def _write_player_routes(site_root, route_html):
 
 def write_frontend_site(site_root, frontend_data, frontend_context):
     """Render the browser assets and templates from the public site data."""
+    from cloudflare.draw_archive import install_archive
+
+    install_archive(site_root)
     # Saved releases can still contain the retired standalone player selectors.
     frontend_context = dict(frontend_context)
     for key in ("MILESTONES_ACTIVE_PLAYER_OPTIONS", "HISTORY_PLAYER_OPTIONS", "ROADTOGS_PLAYER_OPTIONS"):
         frontend_context.pop(key, None)
+    if "CAPTAINS_ROWS" in frontend_context:
+        _upgrade_bjkc_captain_filters(frontend_context)
     output_data_dir = os.path.join(site_root, "data")
     application_version = frontend_application_version()
     frontend_data["manualTournaments"] = load_tournament_lists()
@@ -2647,16 +2782,16 @@ def write_frontend_site(site_root, frontend_data, frontend_context):
         "planner",
         "upcoming",
         "entrylists",
-        "draws",
+        "tournaments",
         "calendar",
         "rankings",
         "player",
         "fedbcup",
-        "tstrength",
     ]
     redirects = {tab: f"'../app.html' + (location.search || '') + '#{tab}'" for tab in route_tabs}
-    # The router converts old bookmarks to profile links, retaining their filters and cutoff.
-    for tab in ("history", "roadtogs"):
+    # Keep old draw links and route saved strength filters to the tournament archive.
+    redirects["draws"] = redirects["tournaments"]
+    for tab in ("history", "roadtogs", "tstrength"):
         redirects[tab] = f"'../app.html' + (location.search || '') + '#{tab}'"
     redirects["information"] = "'../app.html?id=all&view=firsts#player'"
     for tab, target in redirects.items():

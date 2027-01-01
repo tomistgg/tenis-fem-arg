@@ -35,14 +35,19 @@
             }
 
             const URL_STATE_TABS = new Set([
-                'home', 'upcoming', 'entrylists', 'draws', 'calendar', 'rankings',
-                'player', 'fedbcup', 'tstrength', 'planner'
+                'home', 'upcoming', 'entrylists', 'tournaments', 'calendar', 'rankings',
+                'player', 'fedbcup', 'planner'
             ]);
+            const CALENDAR_VIEWS = { calendar: 'calendar', upcoming: 'schedule', planner: 'planner' };
+
+            function pageForTab(tab) {
+                return Object.hasOwn(CALENDAR_VIEWS, tab) ? 'calendar' : tab;
+            }
+
             let _currentTabName = 'home';
             let _urlStateApplying = false;
             let _urlStateSwitching = false;
             let _urlStateRestoreSeq = 0;
-            let _urlStateLastTrackRequest = '';
             let _entryWtnVisible = readUrlParams().has('wtn');
             let _drawWtnVisible = readUrlParams().has('wtn');
 
@@ -71,7 +76,7 @@
                 const base = getUrlBasePath();
                 const tab = (tabName || 'home').toString().trim().toLowerCase();
                 if (!URL_STATE_TABS.has(tab) || tab === 'home') return base;
-                return normalizeUrlPath(base + tab + '/');
+                return normalizeUrlPath(base + pageForTab(tab) + '/');
             }
 
             function trackedFullUrl() {
@@ -140,18 +145,26 @@
 
             function writeUrlStateForTab(tabName, state, options = {}) {
                 const tab = (tabName || _currentTabName || 'home').toString().trim().toLowerCase();
-                if (!URL_STATE_TABS.has(tab) || (tab === 'player' && state?.id !== 'all')) return;
+                if (!URL_STATE_TABS.has(tab)) return;
                 const params = new URLSearchParams();
+                if (tab === 'player' && state?.id !== 'all') {
+                    // Keep the profile path and any fallback identity fields verbatim.
+                    const identity = readUrlParams();
+                    for (const field of ['id', 'name', 'country', 'dob', 'cutoff']) {
+                        if (identity.has(field)) params.set(field, identity.get(field));
+                    }
+                }
+                if (pageForTab(tab) === 'calendar' && tab !== 'calendar') params.set('view', CALENDAR_VIEWS[tab]);
                 Object.keys(state || {}).forEach(key => {
                     const value = state[key];
-                    const raw = key === 'q' || key === 'date' || key === 'asrank' || key === 'vsrank' || key === 'type' || key === 'draw'
+                    const raw = key === 'q' || key === 'date' || key === 'asrank' || key === 'vsrank' || key === 'type' || key === 'draw' || key === 'metric'
                         || (tab === 'planner' && ['compare', 'schedule', 'results'].includes(key));
                     setStateParam(params, key, value, { raw });
                 });
                 let query = params.toString().replace(/%2C/g, ',');
                 const wtnVisible = tab === 'entrylists'
                     ? _entryWtnVisible
-                    : (tab === 'draws' && state?.type !== 'OP' ? _drawWtnVisible : false);
+                    : (tab === 'tournaments' && !state?.archive && state?.type !== 'OP' ? _drawWtnVisible : false);
                 if (wtnVisible) query += (query ? '&' : '') + 'wtn';
                 const querySuffix = query ? ('?' + query) : '';
                 const isLocalFile = location.protocol === 'file:';
@@ -159,15 +172,16 @@
                 // file. Pointing it at /rankings/ raises a SecurityError after the
                 // rankings have rendered, which previously looked like a data-load
                 // failure. Keep local state on app.html and use the tab hash.
+                const profilePath = tab === 'player' && state?.id !== 'all' && playerRoute(location.pathname);
                 const target = isLocalFile
-                    ? location.href.split(/[?#]/)[0] + querySuffix + '#' + tab
-                    : tabPathForUrlState(tab) + querySuffix;
+                    ? location.href.split(/[?#]/)[0] + querySuffix + '#' + pageForTab(tab)
+                    : (profilePath ? location.pathname : tabPathForUrlState(tab)) + querySuffix;
                 const current = isLocalFile
                     ? location.href
                     : location.pathname + location.search;
                 if (current !== target) {
                     try {
-                        history.replaceState(null, '', target);
+                        history.replaceState(tab === 'tournaments' && state?.archive ? history.state : null, '', target);
                     } catch (err) {
                         // URL synchronization is optional and must never break data rendering.
                         console.warn('URL state update skipped:', err);
@@ -179,8 +193,6 @@
             function trackCurrentUrlState() {
                 if (_urlStateApplying) return;
                 const full = trackedFullUrl();
-                if (_urlStateLastTrackRequest === full) return;
-                _urlStateLastTrackRequest = full;
                 if (window.trackVisit) window.trackVisit(full);
             }
 
@@ -394,21 +406,20 @@
             }
 
             function collectFedBjkUrlState() {
-                const state = {};
-                const activeBtn = document.querySelector('#view-fedbcup .fedbcup-btn.active');
-                if (activeBtn && activeBtn.id) state.view = activeBtn.id.replace('fedbcup-btn-', '');
-                const select = document.getElementById('fedbcup-player-filter');
-                if (select && select.value) state.player = select.value;
-                return state;
+                return {
+                    player: fedBjkPlayerSelect.value,
+                    captain: fedBjkCaptainSelect.value,
+                    oppcountry: fedBjkCountrySelect.value,
+                    surface: fedBjkSurfaceSelect.value
+                };
             }
 
             function restoreFedBjkUrlState(params) {
-                const view = slugStateValue(params.get('view') || '');
-                if (['series', 'players', 'captains'].includes(view)) switchFedBjkTab(view);
-                const select = document.getElementById('fedbcup-player-filter');
-                if (select && params.has('player') && setSelectValueFromSlug(select, params.get('player'))) {
-                    filterFedBjkPlayer();
-                }
+                fedBjkPlayerSelect.value = findSelectValueBySlug(fedBjkPlayerSelect, params.get('player'));
+                fedBjkCaptainSelect.value = findSelectValueBySlug(fedBjkCaptainSelect, params.get('captain'));
+                fedBjkCountrySelect.value = findSelectValueBySlug(fedBjkCountrySelect, params.get('oppcountry'));
+                fedBjkSurfaceSelect.value = findSelectValueBySlug(fedBjkSurfaceSelect, params.get('surface'));
+                filterFedBjk();
             }
 
             const HISTORY_URL_MULTI_FILTERS = [
@@ -454,8 +465,14 @@
             }
 
             function collectHistoryUrlState() {
-                const state = {id: 'all'};
-                if (!document.getElementById('profile-firsts').hidden) state.view = 'firsts';
+                const state = profileHistoryPlayer === '__ALL__' ? {id: 'all'} : {};
+                if (!document.getElementById('profile-firsts').hidden) {
+                    state.view = 'firsts';
+                    const metric = document.getElementById('milestones-historical-metric').value;
+                    if (metric !== 'ranked') state.metric = metric;
+                    return state;
+                }
+                if (!document.getElementById('profile-points').hidden) state.view = 'points';
                 const filters = getHistoryFilterSelectionState();
                 if (filters.surfaces.length) state.surface = filters.surfaces;
                 if (filters.rounds.length) state.round = filters.rounds;
@@ -508,6 +525,7 @@
             }
 
             function collectDrawsUrlState() {
+                if (archiveMode) return archiveState();
                 const state = {};
                 const select = document.getElementById('draws-tournament-select');
                 const key = currentDrawTKey || (select ? select.value : '');
@@ -521,6 +539,11 @@
 
             async function restoreDrawsUrlState(params) {
                 _drawWtnVisible = params.has('wtn');
+                if (params.has('archive')) {
+                    await showArchivedDraw(params);
+                    return;
+                }
+                if (archiveMode) closeDrawArchive();
                 const select = document.getElementById('draws-tournament-select');
                 const tournament = params.get('t');
                 const requestedType = (params.get('type') || '').toUpperCase();
@@ -528,10 +551,12 @@
                     entryTournamentStateSlugFromKey(option.value) === slugStateValue(tournament))?.value
                     || findSelectValueBySlug(select, tournament);
                 const seq = _urlStateRestoreSeq;
-                const stale = () => _currentTabName !== 'draws' || seq !== _urlStateRestoreSeq;
+                const stale = () => _currentTabName !== 'tournaments' || seq !== _urlStateRestoreSeq;
                 let key = resolveKey();
-                if (tournament && (!key || requestedType && requestedType !== 'OP' &&
-                    !drawTypesFor(key).includes(requestedType))) {
+                // The live catalogue can supply the first tournament on an empty page.
+                // Resolve it before recording a visit with only the default draw type.
+                if ((!key && !select?.value) || (tournament && (!key || requestedType && requestedType !== 'OP' &&
+                    !drawTypesFor(key).includes(requestedType)))) {
                     await refreshLiveItfCatalogue();
                     if (stale()) return;
                     key = resolveKey();
@@ -550,35 +575,15 @@
                 if (requestedType !== 'OP' && Number.isInteger(round) && round > 1) filterDrawFromRound(round - 1);
             }
 
-            function collectTStrengthUrlState() {
-                const state = {};
-                const year = document.getElementById('ts-filter-year');
-                const level = document.getElementById('ts-filter-level');
-                const surface = document.getElementById('ts-filter-surface');
-                const region = document.getElementById('ts-filter-region');
-                if (year && year.value) state.year = year.value;
-                if (level && level.value) state.level = level.value;
-                if (surface && surface.value) state.surface = surface.value;
-                if (region && region.value) state.region = region.value;
-                if (window.__wtargTStrengthView && window.__wtargTStrengthView !== 'MD') state.draw = window.__wtargTStrengthView;
-                if (window.__wtargTStrengthSort && window.__wtargTStrengthSort !== 'date') state.sort = window.__wtargTStrengthSort;
-                return state;
-            }
-
-            function restoreTStrengthUrlState(params) {
-                if (window.__restoreTStrengthState) window.__restoreTStrengthState(params);
-            }
-
             function collectUrlStateForTab(tabName) {
                 switch (tabName) {
                     case 'upcoming': return collectUpcomingUrlState();
                     case 'entrylists': return collectEntryListUrlState();
-                    case 'draws': return collectDrawsUrlState();
+                    case 'tournaments': return collectDrawsUrlState();
                     case 'calendar': return collectCalendarUrlState();
                     case 'rankings': return collectRankingsUrlState();
-                    case 'player': return profileHistoryPlayer === '__ALL__' ? collectHistoryUrlState() : {};
+                    case 'player': return profileHistoryPlayer ? collectHistoryUrlState() : {};
                     case 'fedbcup': return collectFedBjkUrlState();
-                    case 'tstrength': return collectTStrengthUrlState();
                     case 'planner': return collectPlannerUrlState();
                     default: return {};
                 }
@@ -586,16 +591,16 @@
 
             async function restoreUrlStateForTab(tabName) {
                 const params = readUrlParams();
+                const seq = _urlStateRestoreSeq;
                 _urlStateApplying = true;
                 try {
                     switch (tabName) {
                         case 'upcoming': restoreUpcomingUrlState(params); break;
                         case 'entrylists': await restoreEntryListUrlState(params); break;
-                        case 'draws': await restoreDrawsUrlState(params); break;
+                        case 'tournaments': await restoreDrawsUrlState(params); break;
                         case 'calendar': restoreCalendarUrlState(params); break;
                         case 'rankings': await restoreRankingsUrlState(params); break;
                         case 'fedbcup': restoreFedBjkUrlState(params); break;
-                        case 'tstrength': restoreTStrengthUrlState(params); break;
                         case 'planner': await restorePlannerUrlState(params); break;
                         case 'player': {
                             const route = playerRoute(location.pathname);
@@ -608,7 +613,7 @@
                         }
                     }
                 } finally {
-                    _urlStateApplying = false;
+                    if (seq === _urlStateRestoreSeq) _urlStateApplying = false;
                 }
             }
             const playerMapping = window.__WTA_PLAYER_MAPPING__ || {};
@@ -676,7 +681,13 @@
 
             function normalizeHistoryData(rows) {
                 const expanded = expandHistoryData(rows);
-                return Array.isArray(expanded) ? expanded.map(normalizeHistoryRow) : expanded;
+                if (!Array.isArray(expanded)) return expanded;
+                // BJK Cup ties can list a winner for an unplayed rubber with no score or result.
+                return expanded.filter(row => {
+                    if (!isTeamEventRow(row)) return true;
+                    const status = (row._resultStatusDesc || '').trim().toLowerCase();
+                    return status !== 'not played' && Boolean((row.SCORE || '').trim() || status);
+                }).map(normalizeHistoryRow);
             }
 
             let historyData = window.__WTA_HISTORY_DATA__ || null;
@@ -772,7 +783,7 @@
             const gsCutoffs = window.WTARG_DATA.gsCutoffs;
             const drawsData = window.WTARG_DATA.draws;
             const drawsTournamentInfo = window.WTARG_DATA.drawsTournamentInfo;
-            const _iocToIso2 = {AFG:'af',ALB:'al',ALG:'dz',AND:'ad',ANG:'ao',ARG:'ar',ARM:'am',ASA:'as',AUS:'au',AUT:'at',AZE:'az',BAH:'bs',BAR:'bb',BDI:'bi',BEL:'be',BEN:'bj',BIH:'ba',BLR:'by',BOL:'bo',BOT:'bw',BRA:'br',BUL:'bg',CAL:'nc',CAM:'kh',CAN:'ca',CHE:'ch',CHI:'cl',CHL:'cl',CHN:'cn',CIV:'ci',CMR:'cm',COD:'cd',COL:'co',CRC:'cr',CRO:'hr',CUB:'cu',CUW:'cw',CYP:'cy',CZE:'cz',CZS:'cz',DEN:'dk',DOM:'do',DZA:'dz',ECU:'ec',EGY:'eg',ERI:'er',ESA:'sv',ESP:'es',EST:'ee',FIJ:'fj',FIN:'fi',FRA:'fr',FRG:'de',GAB:'ga',GBR:'gb',GEO:'ge',GER:'de',GHA:'gh',GLP:'gp',GRB:'gb',GRE:'gr',GRC:'gr',GUA:'gt',GUF:'gf',HAI:'ht',HKG:'hk',HON:'hn',HRV:'hr',HUN:'hu',INA:'id',IND:'in',IRI:'ir',IRL:'ie',IRN:'ir',ISR:'il',ITA:'it',JAM:'jm',JOR:'jo',JPN:'jp',KAZ:'kz',KEN:'ke',KGZ:'kg',KHM:'kh',KOR:'kr',KOS:'xk',KSA:'sa',LAO:'la',LAT:'lv',LIE:'li',LTU:'lt',LUX:'lu',MAD:'mg',MAR:'ma',MAS:'my',MDA:'md',MEX:'mx',MGL:'mn',MKD:'mk',MLI:'ml',MLT:'mt',MNE:'me',MON:'mc',MRI:'mu',MTQ:'mq',MOZ:'mz',NAM:'na',NCA:'ni',NCD:'nc',NED:'nl',NEP:'np',NET:'nl',NGA:'ng',NGR:'ng',NOR:'no',NZL:'nz',OMA:'om',OMN:'om',PAK:'pk',PAN:'pa',PAR:'py',PER:'pe',PHI:'ph',PLE:'ps',PNG:'pg',POL:'pl',POR:'pt',PRT:'pt',PRY:'py',PUR:'pr',PYF:'pf',QAT:'qa',ROC:'ru',ROM:'ro',ROU:'ro',RSA:'za',RUS:'ru',SAF:'za',SAM:'ws',SEN:'sn',SGP:'sg',SIN:'sg',SLO:'si',SMR:'sm',SRB:'rs',SRI:'lk',SUI:'ch',SVK:'sk',SWE:'se',SYR:'sy',TCH:'cz',THA:'th',TKM:'tm',TOG:'tg',TPE:'tw',TRI:'tt',TTO:'tt',TUN:'tn',TUR:'tr',UAE:'ae',UKR:'ua',URU:'uy',USA:'us',UZB:'uz',VEN:'ve',VIE:'vn',XKX:'xk',ZAM:'zm',ZIM:'zw'};
+            const _iocToIso2 = {AFG:'af',ALB:'al',ALG:'dz',AND:'ad',ANG:'ao',ARG:'ar',ARM:'am',ASA:'as',AUS:'au',AUT:'at',AZE:'az',BAH:'bs',BAR:'bb',BDI:'bi',BEL:'be',BEN:'bj',BGR:'bg',BIH:'ba',BLR:'by',BOL:'bo',BOT:'bw',BRA:'br',BUL:'bg',CAL:'nc',CAM:'kh',CAN:'ca',CHE:'ch',CHI:'cl',CHL:'cl',CHN:'cn',CIV:'ci',CMR:'cm',COD:'cd',COL:'co',CRC:'cr',CRO:'hr',CUB:'cu',CUW:'cw',CYP:'cy',CZE:'cz',CZS:'cz',DEN:'dk',DEU:'de',DNK:'dk',DOM:'do',DZA:'dz',ECU:'ec',EGY:'eg',ERI:'er',ESA:'sv',ESP:'es',EST:'ee',FIJ:'fj',FIN:'fi',FRA:'fr',FRG:'de',GAB:'ga',GBR:'gb',GEO:'ge',GER:'de',GHA:'gh',GLP:'gp',GRB:'gb',GRE:'gr',GRC:'gr',GUA:'gt',GUF:'gf',HAI:'ht',HKG:'hk',HON:'hn',HRV:'hr',HUN:'hu',IDN:'id',INA:'id',IND:'in',IRI:'ir',IRL:'ie',IRN:'ir',ISR:'il',ITA:'it',JAM:'jm',JOR:'jo',JPN:'jp',KAZ:'kz',KEN:'ke',KGZ:'kg',KHM:'kh',KOR:'kr',KOS:'xk',KSA:'sa',LAO:'la',LAT:'lv',LIE:'li',LTU:'lt',LUX:'lu',LVA:'lv',MAD:'mg',MAR:'ma',MAS:'my',MDA:'md',MEX:'mx',MGL:'mn',MKD:'mk',MLI:'ml',MLT:'mt',MNE:'me',MON:'mc',MRI:'mu',MTQ:'mq',MOZ:'mz',NAM:'na',NCA:'ni',NCD:'nc',NED:'nl',NEP:'np',NET:'nl',NGA:'ng',NGR:'ng',NLD:'nl',NOR:'no',NZL:'nz',OMA:'om',OMN:'om',PAK:'pk',PAN:'pa',PAR:'py',PER:'pe',PHI:'ph',PHL:'ph',PLE:'ps',PNG:'pg',POL:'pl',POR:'pt',PRT:'pt',PRY:'py',PUR:'pr',PYF:'pf',QAT:'qa',ROC:'ru',ROM:'ro',ROU:'ro',RSA:'za',RUS:'ru',SAF:'za',SAM:'ws',SEN:'sn',SGP:'sg',SIN:'sg',SLO:'si',SMR:'sm',SRB:'rs',SRI:'lk',SUI:'ch',SVK:'sk',SVN:'si',SWE:'se',SYR:'sy',TCH:'cz',THA:'th',TKM:'tm',TOG:'tg',TPE:'tw',TRI:'tt',TTO:'tt',TUN:'tn',TUR:'tr',UAE:'ae',UKR:'ua',URU:'uy',USA:'us',UZB:'uz',VEN:'ve',VIE:'vn',XKX:'xk',ZAM:'zm',ZIM:'zw'};
             const _localFlags = new Set(['AHO','YUG','SCG','CIS','URS','GLP']);
             function countryFlag(code, showCode) {
                 if (!code || code === '-') return escapeHtml(code || '');
@@ -824,6 +835,24 @@
                 }
             });
 
+            function calendarDisplayName(name, presentation) {
+                const cleaned = String(name || '').replace(/\s+-\s+(?:Carribean|Caribbean) Islands(?=\))/gi, '')
+                    .replace(/\s*\(\s*moved\s+from\b[^)]*\)/gi, '').trim().replace(/^GrandSlam /i, 'Grand Slam ');
+                const override = Object.hasOwn(presentation.names, cleaned) ? presentation.names[cleaned] : cleaned;
+                return Object.entries(presentation.cities).reduce((text, [from, to]) => text.replaceAll(from, to), override);
+            }
+
+            function calendarCountry(name, country, presentation) {
+                return Object.entries(presentation.territories)
+                    .find(([territory]) => name.includes(territory))?.[1] || country;
+            }
+
+            function compactCalendarName(name, presentation) {
+                return Object.entries(presentation.compactNames).reduce(
+                    (text, [from, to]) => text.replaceAll(from, to), name.replace(/\s+\d+\s*$/, '')
+                ).trim();
+            }
+
             // Close mobile menu when tab is clicked
             let homeLocked = false;
             let calendarFiltersInitialized = false;
@@ -843,6 +872,12 @@
                 toolbar.dataset.calDdInit = '1';
 
                 toolbar.addEventListener('click', function(e) {
+                    const all = e.target.closest('.cal-dd-all');
+                    if (all) {
+                        for (const option of all.parentElement.querySelectorAll('input')) option.checked = true;
+                        applyCalendarFilters();
+                        return;
+                    }
                     const btn = e.target.closest('[data-cal-dd-btn]');
                     if (!btn) return;
                     const dd = btn.closest('.cal-dd');
@@ -950,6 +985,10 @@
                 const surfaceToggles = document.querySelectorAll('[data-cal-surface-toggle]');
                 if (!levelToggles.length && !continentToggles.length && !surfaceToggles.length) return;
 
+                for (const all of document.querySelectorAll('.cal-dd-all')) {
+                    all.setAttribute('aria-pressed', String(!all.parentElement.querySelector('input:not(:checked)')));
+                }
+
                 const activeLevels = new Set();
                 levelToggles.forEach(cb => { if (cb.checked) activeLevels.add(cb.dataset.calFilterToggle); });
 
@@ -1024,7 +1063,10 @@
                 ).join('');
             }
             function switchTab(tabName) {
-                if (tabName === 'home' && homeLocked) return;
+                if (tabName === 'home' && homeLocked) {
+                    _urlStateSwitching = false;
+                    return;
+                }
                 closeHistoryFilters(false);
                 _currentTabName = (tabName || 'home').toString().trim().toLowerCase() || 'home';
                 _urlStateSwitching = true;
@@ -1032,7 +1074,8 @@
                     el.classList.remove('active');
                     el.removeAttribute('aria-current');
                 });
-                const btn = document.getElementById('btn-' + tabName);
+                const page = pageForTab(tabName);
+                const btn = document.getElementById('btn-' + page);
                 if (btn) {
                     btn.classList.add('active');
                     btn.setAttribute('aria-current', 'page');
@@ -1047,13 +1090,18 @@
                     document.body.classList.add('home-mode');
                 }
 
-                if (tabName === 'calendar') {
-                    document.body.classList.add('calendar-mode');
-                } else {
-                    document.body.classList.remove('calendar-mode');
+                document.body.classList.toggle('calendar-mode', page === 'calendar');
+                const calendar = document.getElementById('calendar-page');
+                calendar.hidden = page !== 'calendar';
+                if (!calendar.hidden) {
+                    for (const button of calendar.querySelectorAll('.calendar-views button')) {
+                        const panelId = button.getAttribute('aria-controls');
+                        const selected = panelId === 'view-' + tabName;
+                        button.setAttribute('aria-pressed', String(selected));
+                        document.getElementById(panelId).hidden = !selected;
+                    }
                 }
 
-                document.getElementById('view-upcoming').style.display = (tabName === 'upcoming') ? 'flex' : 'none';
                 document.getElementById('view-entrylists').style.display = (tabName === 'entrylists') ? 'flex' : 'none';
 
                 document.getElementById('view-rankings').style.display = (tabName === 'rankings') ? 'flex' : 'none';
@@ -1070,23 +1118,18 @@
                     document.getElementById('history-body').replaceChildren();
                 }
                 document.getElementById('view-fedbcup').style.display = (tabName === 'fedbcup') ? 'flex' : 'none';
-                document.getElementById('view-calendar').style.display = (tabName === 'calendar') ? 'flex' : 'none';
-                document.getElementById('view-draws').style.display = (tabName === 'draws') ? 'block' : 'none';
-                document.getElementById('view-tstrength').style.display = (tabName === 'tstrength') ? 'flex' : 'none';
-                document.getElementById('view-planner').style.display = (tabName === 'planner') ? 'flex' : 'none';
+                document.getElementById('view-tournaments').style.display = (tabName === 'tournaments') ? 'block' : 'none';
                 profile.style.display = (tabName === 'player') ? 'flex' : 'none';
                 if (tabName !== 'player') document.title = 'WTARG';
 
                 if (tabName === 'entrylists') {
                     setEntryMenuCollapsed(false);
                 }
-                if (tabName === 'draws') updateDraw();
-                if (tabName === 'tstrength') void window.refreshWtnScores?.();
+                if (tabName === 'tournaments') updateDraw();
                 if (tabName === 'calendar') {
                     initCalendarFilters();
                     void window.refreshCalendar?.();
                 }
-                if (tabName === 'planner') initPlanner();
                 if (tabName === 'fedbcup') {
                     syncFedBjkSeriesWidths();
                     void refreshFedBjk();
@@ -1096,7 +1139,7 @@
                 syncEntryMenuToggle();
 
                 if (tabName !== 'home' && tabName !== 'player') {
-                    try { localStorage.setItem('lastTab', tabName); } catch(e) {}
+                    try { localStorage.setItem('lastTab', page); } catch(e) {}
                 }
 
                 _urlStateSwitching = false;
@@ -1112,7 +1155,163 @@
             if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', initCalendarFilters);
             else initCalendarFilters();
 
-            const BJKC_PLAYERS = window.WTARG_DATA.bjkcPlayers;
+            function createOptionPicker(picker, renderLabel, onChoose) {
+                const toggle = picker.querySelector('.picker-toggle');
+                const current = picker.querySelector('.picker-current');
+                const menu = picker.querySelector('.picker-menu');
+                const select = picker.querySelector('select');
+
+                function sync() {
+                    renderLabel(current, select.selectedOptions[0]);
+                    for (const item of menu.querySelectorAll('.picker-option')) {
+                        const selected = item.value === select.value;
+                        item.classList.toggle('selected', selected);
+                        item.setAttribute('aria-selected', String(selected));
+                    }
+                }
+
+                function setOpen(open) {
+                    menu.hidden = !open;
+                    toggle.setAttribute('aria-expanded', String(open));
+                    if (open) (menu.querySelector('.selected') || menu.querySelector('.picker-option'))?.focus();
+                }
+
+                function addOption(option) {
+                    const item = document.createElement('button');
+                    item.type = 'button';
+                    item.className = 'picker-option';
+                    item.value = option.value;
+                    item.tabIndex = -1;
+                    item.setAttribute('role', 'option');
+                    renderLabel(item, option);
+                    item.addEventListener('click', () => {
+                        select.value = option.value;
+                        onChoose(option.value);
+                        setOpen(false);
+                        toggle.focus();
+                    });
+                    menu.appendChild(item);
+                }
+
+                function rebuild(buildOptions) {
+                    const focused = menu.contains(document.activeElement) ? document.activeElement.value : null;
+                    menu.replaceChildren();
+                    buildOptions(menu, addOption);
+                    sync();
+                    if (focused !== null) {
+                        const replacement = [...menu.querySelectorAll('.picker-option')].find(item => item.value === focused);
+                        (replacement || toggle).focus();
+                    }
+                }
+
+                toggle.addEventListener('click', () => setOpen(menu.hidden));
+                toggle.addEventListener('keydown', event => {
+                    if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
+                    event.preventDefault();
+                    setOpen(true);
+                });
+                menu.addEventListener('keydown', event => {
+                    const options = [...menu.querySelectorAll('.picker-option')];
+                    const index = options.indexOf(document.activeElement);
+                    if (event.key === 'Escape') {
+                        event.preventDefault();
+                        setOpen(false);
+                        toggle.focus();
+                    } else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+                        event.preventDefault();
+                        const offset = event.key === 'ArrowDown' ? 1 : -1;
+                        options[(index + offset + options.length) % options.length]?.focus();
+                    } else if (event.key === 'Home' || event.key === 'End') {
+                        event.preventDefault();
+                        options[event.key === 'Home' ? 0 : options.length - 1]?.focus();
+                    } else if (event.key === 'Tab') {
+                        setOpen(false);
+                        toggle.focus();
+                    }
+                });
+                document.addEventListener('click', event => {
+                    if (!picker.contains(event.target)) setOpen(false);
+                });
+                return {sync, rebuild, close: () => setOpen(false)};
+            }
+
+            const fedBjkPlayerSelect = document.getElementById('fedbcup-player-filter');
+            const fedBjkCaptainSelect = document.getElementById('fedbcup-captain-filter');
+            const fedBjkCountrySelect = document.getElementById('fedbcup-country-filter');
+            const fedBjkSurfaceSelect = document.getElementById('fedbcup-surface-filter');
+            function createFedBjkPicker(select, allLabel, translateOptions = false) {
+                const picker = createOptionPicker(select.parentElement, (label, option) => {
+                    label.translate = !option?.value || translateOptions;
+                    label.textContent = option?.value ? option.textContent : allLabel;
+                    if (select === fedBjkCountrySelect && option?.value) {
+                        label.insertAdjacentHTML('afterbegin', countryFlag(option.value, false));
+                        label.querySelector('img')?.setAttribute('aria-hidden', 'true');
+                    }
+                    if (option?.dataset.surface) {
+                        const dot = document.createElement('span');
+                        dot.className = 'archive-court';
+                        dot.dataset.surface = option.dataset.surface;
+                        label.prepend(dot);
+                    }
+                }, filterFedBjk);
+                picker.rebuild((menu, addOption) => [...select.options].forEach(addOption));
+                return picker;
+            }
+
+            const fedBjkPlayerPicker = createFedBjkPicker(fedBjkPlayerSelect, 'All Players');
+            const fedBjkCaptainPicker = createFedBjkPicker(fedBjkCaptainSelect, 'All Captains');
+            const fedBjkCountryPicker = createFedBjkPicker(fedBjkCountrySelect, 'All Countries', true);
+            const fedBjkSurfacePicker = createFedBjkPicker(fedBjkSurfaceSelect, 'All Surfaces', true);
+
+            function populateFedBjkCountries() {
+                const countries = new Map();
+                for (const block of document.querySelectorAll('.bjkc-series-block')) {
+                    // Older saved pages only have the flag and the opponent table heading.
+                    const code = block.dataset.opponent || block.querySelector('.bjkc-header-title img')?.alt;
+                    if (!code) continue;
+                    block.dataset.opponent = code;
+                    const name = block.dataset.opponentName || block.querySelector('thead th:last-child')?.textContent.trim();
+                    if (!countries.has(code)) countries.set(code, name || code);
+                }
+                const translate = window.WTARG_I18N?.translate || (name => name);
+                const ordered = [...countries].sort((a, b) => translate(a[1]).localeCompare(translate(b[1])));
+                const selected = fedBjkCountrySelect.value;
+                fedBjkCountrySelect.options.length = 1;
+                for (const [code, name] of ordered) fedBjkCountrySelect.add(new Option(name, code));
+                fedBjkCountrySelect.value = selected;
+                fedBjkCountryPicker.rebuild((menu, addOption) => [...fedBjkCountrySelect.options].forEach(addOption));
+            }
+
+            function fedBjkDebutName(row) {
+                return (row.cells[1].querySelector('.desktop-only, a') || row.cells[1]).textContent.trim();
+            }
+
+            function populateFedBjkPlayers(ties = []) {
+                const select = fedBjkPlayerSelect;
+                const selected = select.value;
+                const rows = [...document.getElementById('national-body').rows];
+                const number = row => Number(row.cells[0].textContent);
+                const digits = Math.max(2, String(Math.max(0, ...rows.map(number))).length);
+                const names = new Set(window.WTARG_DATA.bjkcPlayers);
+                for (const tie of ties) {
+                    for (const match of tie.matches) {
+                        for (const player of match.players || []) names.add(fedBjkName(player));
+                    }
+                }
+                select.options.length = 1;
+                for (const row of rows.sort((a, b) => number(a) - number(b))) {
+                    const name = fedBjkDebutName(row);
+                    const label = '#' + String(number(row)).padStart(digits, '0');
+                    names.delete(name);
+                    select.add(new Option(label + ' ' + name, name));
+                }
+                // A scheduled player can appear in a tie before playing her first match.
+                for (const name of names) {
+                    if (name) select.add(new Option(name, name));
+                }
+                if (selected) select.value = selected;
+                fedBjkPlayerPicker.rebuild((menu, addOption) => [...select.options].forEach(addOption));
+            }
 
             function fedBjkName(player) {
                 return getDisplayNameForIdentity('bjkc', player.id, player.name);
@@ -1127,9 +1326,7 @@
                 const table = document.getElementById('national-body');
                 if (!table) return;
                 const saved = [...table.rows].filter(row => !row.hasAttribute('data-live-debut'));
-                const key = name => String(name || '').normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().trim();
-                const seen = new Set(saved.map(row => key(fedBjkName({ name: row.cells[1]?.querySelector('span')?.textContent ||
-                    row.cells[1]?.textContent || '' }))));
+                const seen = new Set(saved.map(row => normalizeSearchText(fedBjkDebutName(row))));
                 const cutoff = saved.map(row => row.cells[2]?.textContent.trim()).filter(Boolean).sort().at(-1) || '';
                 let number = Math.max(0, ...saved.map(row => Number(row.cells[0]?.textContent) || 0));
                 for (const row of table.querySelectorAll('[data-live-debut]')) row.remove();
@@ -1138,10 +1335,10 @@
                     .sort((a, b) => a.date.localeCompare(b.date) || a.started.localeCompare(b.started) || a.order - b.order);
                 for (const match of matches) {
                     const players = match.players.map(player => ({ ...player, displayName: fedBjkName(player) }));
-                    const debuts = players.filter(player => player.displayName && !seen.has(key(player.displayName)))
+                    const debuts = players.filter(player => player.displayName && !seen.has(normalizeSearchText(player.displayName)))
                         .sort((a, b) => a.surname.localeCompare(b.surname) || a.displayName.localeCompare(b.displayName));
                     for (const player of debuts) {
-                        seen.add(key(player.displayName));
+                        seen.add(normalizeSearchText(player.displayName));
                         const row = table.insertRow();
                         row.dataset.liveDebut = '1';
                         row.insertCell().textContent = String(++number);
@@ -1167,6 +1364,54 @@
                 }
             }
 
+            function addFedBjkSurface(header, court) {
+                const info = courtSurfaceInfo(court.surface, court.inOrOutdoor);
+                const block = header.closest('.bjkc-series-block');
+                block.dataset.setting = info.setting.toLowerCase();
+                block.dataset.surface = info.surfaceClass;
+                header.insertAdjacentHTML('beforeend', courtSurfaceLabel(info, true));
+            }
+
+            for (const header of document.querySelectorAll('.bjkc-header-meta')) {
+                addFedBjkSurface(header, header.dataset);
+            }
+
+            function populateFedBjkSurfaces() {
+                const courts = new Map();
+                const settings = new Set();
+                for (const block of document.querySelectorAll('.bjkc-series-block')) {
+                    const {surface, setting} = block.dataset;
+                    if (!setting) continue;
+                    settings.add(setting);
+                    if (surface) courts.set(`${surface}-${setting}`, surface);
+                }
+                const selected = fedBjkSurfaceSelect.value;
+                fedBjkSurfaceSelect.options.length = 1;
+                for (const [key, surface] of [...courts].sort()) {
+                    const name = surface[0].toUpperCase() + surface.slice(1);
+                    const setting = key.endsWith('-indoor') ? 'Indoor' : 'Outdoor';
+                    const option = new Option(`${name} (${setting})`, key);
+                    option.dataset.surface = name;
+                    fedBjkSurfaceSelect.add(option);
+                }
+                if (settings.has('indoor')) fedBjkSurfaceSelect.add(new Option('Indoor', 'indoor'));
+                if (settings.has('outdoor')) fedBjkSurfaceSelect.add(new Option('Outdoor', 'outdoor'));
+                fedBjkSurfaceSelect.value = selected;
+                fedBjkSurfacePicker.rebuild((menu, addOption) => [...fedBjkSurfaceSelect.options].forEach(addOption));
+            }
+
+            function updateFedBjkTieScore(block) {
+                const wins = block.querySelectorAll('tbody [data-result="W"]').length;
+                const losses = block.querySelectorAll('tbody [data-result="L"]').length;
+                const badge = block.querySelector('.bjkc-tie-score');
+                badge.textContent = `${wins}-${losses}`;
+                // Older ties could have five matches. Count the team ahead, once it has at least two wins.
+                const decided = wins !== losses && Math.max(wins, losses) >= 2;
+                badge.dataset.tieResult = decided ? (wins > losses ? 'W' : 'L') : '';
+                badge.style.background = wins > losses ? '#bbf7d0' : '#fecaca';
+                badge.style.color = wins > losses ? '#166534' : '#991b1b';
+            }
+
             let fedBjkSavedAt = '';
             async function refreshFedBjk() {
                 const feed = await window.readSharedWtaSnapshot?.('bjkc');
@@ -1174,23 +1419,41 @@
                     feed.saved_at === fedBjkSavedAt) return;
                 const container = document.getElementById('fedbcup-view-series');
                 const blocks = new Map([...container.querySelectorAll('[data-tie-key]')].map(block => [block.dataset.tieKey, block]));
+                let playedCount = container.querySelectorAll('details.bjkc-series-block').length;
+                const currentCaptain = fedBjkCaptainSelect.options[fedBjkCaptainSelect.options.length - 1].value;
                 const ties = feed.ties.filter(tie => typeof tie.key === 'string' && Array.isArray(tie.matches));
                 for (const tie of ties.sort((a, b) => String(a.date).localeCompare(String(b.date)))) {
                     let block = blocks.get(tie.key);
+                    if (block?.classList.contains('bjkc-walkover')) continue;
                     if (!block) {
+                        const country = tie.country || tie.matches[0]?.opponents?.[0]?.country;
+                        const opponent = tie.opponent || country || '';
+                        const flag = countryFlag(country, false);
+                        const captain = tie.captain || currentCaptain;
+                        const footer = captain ? '<tfoot><tr><td colspan="3"><span>Captain:</span> ' +
+                            `<span translate="no">${escapeHtml(captain)}</span></td></tr></tfoot>` : '';
                         block = document.createElement('details');
                         block.className = 'bjkc-series-block';
                         block.dataset.tieKey = tie.key;
-                        block.innerHTML = '<summary class="bjkc-series-header"><span class="bjkc-header-date"></span>' +
+                        block.dataset.captain = captain;
+                        block.dataset.opponent = country || '';
+                        block.dataset.opponentName = opponent;
+                        const number = String(++playedCount).padStart(3, '0');
+                        block.innerHTML = '<summary class="bjkc-series-header"><span class="bjkc-header-meta">' +
+                            `<span class="bjkc-tie-number">#${number}</span><span class="bjkc-header-date"></span></span>` +
                             '<span class="bjkc-header-title"></span><span class="bjkc-header-side"><span class="bjkc-tie-score"></span>' +
                             '</span><span class="bjkc-header-arrow" aria-hidden="true"></span></summary>' +
                             '<div class="content-card"><div class="table-wrapper"><table class="bjkc-series-table">' +
-                            '<thead><tr><th>ARGENTINA</th><th>SCORE</th><th>OPPONENT</th></tr></thead><tbody></tbody></table></div></div>';
+                            '<thead><tr>' +
+                            `<th>${countryFlag('ARG', false)} Argentina</th><th>SCORE</th><th>${flag} ${escapeHtml(opponent)}</th>` +
+                            `</tr></thead><tbody></tbody>${footer}</table></div></div>`;
                         block.querySelector('.bjkc-header-date').textContent = tie.date;
+                        addFedBjkSurface(block.querySelector('.bjkc-header-meta'), tie);
                         const title = block.querySelector('.bjkc-header-title');
-                        title.textContent = /\bvs\b/i.test(tie.title) ? tie.title : `${tie.title} vs ${tie.opponent}`;
-                        title.insertAdjacentHTML('beforeend', ' ' + countryFlag(tie.country, false));
+                        title.textContent = /\bvs\b/i.test(tie.title) ? tie.title : `${tie.title} vs ${opponent}`;
+                        title.insertAdjacentHTML('beforeend', ' ' + flag);
                         container.prepend(block);
+                        blocks.set(tie.key, block);
                     }
                     const body = block.querySelector('tbody');
                     for (const row of body.querySelectorAll('[data-live-match]')) row.remove();
@@ -1214,22 +1477,15 @@
                         score.append(badge);
                         row.insertCell().innerHTML = fedBjkLinks(match.opponents);
                     }
-                    const wins = body.querySelectorAll('[data-result="W"]').length;
-                    const losses = body.querySelectorAll('[data-result="L"]').length;
-                    const badge = block.querySelector('.bjkc-tie-score');
-                    badge.textContent = `${wins}-${losses}`;
-                    badge.style.background = wins > losses ? '#bbf7d0' : '#fecaca';
-                    badge.style.color = wins > losses ? '#166534' : '#991b1b';
+                    updateFedBjkTieScore(block);
                 }
                 appendFedBjkDebuts(ties);
-                const filter = document.getElementById('fedbcup-player-filter');
-                const names = new Set([...filter.options].map(option => option.value));
-                for (const name of [...new Set(ties.flatMap(tie => tie.matches.flatMap(match => match.players.map(fedBjkName))))].sort()) {
-                    if (name && !names.has(name)) filter.add(new Option(name, name));
-                }
+                populateFedBjkPlayers(ties);
+                populateFedBjkCountries();
+                populateFedBjkSurfaces();
                 fedBjkSavedAt = feed.saved_at;
                 _fedBjkSeriesWidth = 0;
-                filterFedBjkPlayer();
+                filterFedBjk();
                 syncFedBjkSeriesWidths();
             }
 
@@ -1248,7 +1504,7 @@
                 }
                 if (getComputedStyle(view).display === 'none' || getComputedStyle(series).display === 'none') return;
 
-                const blocks = Array.from(series.querySelectorAll('.bjkc-series-block'));
+                const blocks = Array.from(series.querySelectorAll('details.bjkc-series-block'));
                 if (!blocks.length) return;
                 const openStates = blocks.map(function(block) { return block.open; });
                 view.style.removeProperty('--bjkc-series-width');
@@ -1271,79 +1527,58 @@
                 }
             }
 
-            (function() {
-                const sel = document.getElementById('fedbcup-player-filter');
-                if (sel) {
-                    BJKC_PLAYERS.forEach(function(p) {
-                        const o = document.createElement('option');
-                        o.value = p;
-                        o.textContent = p;
-                        sel.appendChild(o);
-                    });
-                }
-                updateFedBjkRecord('');
-            })();
+            populateFedBjkPlayers();
+            populateFedBjkCountries();
+            populateFedBjkSurfaces();
+            window.addEventListener('wtarg-language-change', populateFedBjkCountries);
+            filterFedBjk();
 
-            function switchFedBjkTab(subTab) {
-                document.getElementById('view-fedbcup').classList.toggle('fedbcup-series-active', subTab === 'series');
-                document.getElementById('fedbcup-view-players').style.display = (subTab === 'players') ? '' : 'none';
-                document.getElementById('fedbcup-view-captains').style.display = (subTab === 'captains') ? '' : 'none';
-                document.getElementById('fedbcup-view-series').style.display = (subTab === 'series') ? '' : 'none';
-                document.getElementById('fedbcup-btn-players').classList.toggle('active', subTab === 'players');
-                document.getElementById('fedbcup-btn-captains').classList.toggle('active', subTab === 'captains');
-                document.getElementById('fedbcup-btn-series').classList.toggle('active', subTab === 'series');
-                const filterLeft = document.getElementById('fedbcup-filter-left');
-                const recordRight = document.getElementById('fedbcup-record-right');
-                const vis = (subTab === 'series') ? 'visible' : 'hidden';
-                if (filterLeft) filterLeft.style.visibility = vis;
-                if (recordRight) recordRight.style.visibility = vis;
-                if (subTab === 'series') syncFedBjkSeriesWidths();
-                syncUrlStateForTab('fedbcup');
-            }
-
-            function filterFedBjkPlayer() {
-                const sel = document.getElementById('fedbcup-player-filter');
-                const player = sel ? sel.value : '';
-                setSelectedProfileLink(sel, player, {country: 'ARG'});
+            function filterFedBjk() {
+                const player = fedBjkPlayerSelect.value;
+                const captain = fedBjkCaptainSelect.value;
+                const country = fedBjkCountrySelect.value;
+                const surface = fedBjkSurfaceSelect.value;
+                fedBjkPlayerPicker.sync();
+                fedBjkCaptainPicker.sync();
+                fedBjkCountryPicker.sync();
+                fedBjkSurfacePicker.sync();
                 const visibleBlocks = [];
-                document.querySelectorAll('.bjkc-series-table tbody tr').forEach(function(tr) {
-                    if (!player) { tr.style.display = ''; return; }
-                    const players = (tr.getAttribute('data-player') || '').split('|');
-                    tr.style.display = players.includes(player) ? '' : 'none';
-                });
-                document.querySelectorAll('.bjkc-series-block').forEach(function(block) {
-                    if (!player) {
-                        block.style.display = '';
-                        visibleBlocks.push(block);
-                        return;
+                let sw = 0, sl = 0, dw = 0, dl = 0, seriesWins = 0, seriesLosses = 0;
+                let hasResults = false;
+                for (const block of document.querySelectorAll('.bjkc-series-block')) {
+                    const matchesSurface = !surface || surface === block.dataset.setting ||
+                        surface === `${block.dataset.surface}-${block.dataset.setting}`;
+                    const matchesTie = matchesSurface && (!captain || block.dataset.captain === captain) &&
+                        (!country || block.dataset.opponent === country);
+                    let visible = matchesTie && !player;
+                    for (const row of block.querySelectorAll('tbody tr')) {
+                        const matchesPlayer = !player || (row.dataset.player || '').split('|').includes(player);
+                        row.style.display = matchesPlayer ? '' : 'none';
+                        if (!matchesTie || !matchesPlayer) continue;
+                        visible = true;
+                        if (!row.dataset.result) continue;
+                        if (row.dataset.type === 'S') {
+                            if (row.dataset.result === 'W') sw++;
+                            else sl++;
+                        } else if (row.dataset.result === 'W') dw++;
+                        else dl++;
                     }
-                    const rows = block.querySelectorAll('.bjkc-series-table tbody tr');
-                    const visible = Array.from(rows).some(function(r) { return r.style.display !== 'none'; });
                     block.style.display = visible ? '' : 'none';
-                    if (visible) visibleBlocks.push(block);
-                });
-                visibleBlocks.forEach(function(block, index) { block.open = index === 0; });
-                updateFedBjkRecord(player);
-                syncUrlStateForTab('fedbcup');
-            }
-
-            function updateFedBjkRecord(player) {
-                let sw = 0, sl = 0, dw = 0, dl = 0;
-                document.querySelectorAll('.bjkc-series-table tbody tr').forEach(function(tr) {
-                    const result = tr.getAttribute('data-result');
-                    if (!result) return;
-                    const type = tr.getAttribute('data-type');
-                    const players = (tr.getAttribute('data-player') || '').split('|');
-                    if (player && !players.includes(player)) return;
-                    if (type === 'S') { if (result === 'W') sw++; else sl++; }
-                    else { if (result === 'W') dw++; else dl++; }
-                });
-                const rec = document.getElementById('fedbcup-record');
-                if (rec) {
-                    let text = 'S: ' + sw + '-' + sl;
-                    if (dw + dl > 0) text += ' | D: ' + dw + '-' + dl;
-                    rec.textContent = text;
+                    if (!visible) continue;
+                    hasResults = true;
+                    if (block.classList.contains('bjkc-walkover')) continue;
+                    const badge = block.querySelector('.bjkc-tie-score');
+                    if (!badge.hasAttribute('data-tie-result')) updateFedBjkTieScore(block);
+                    if (badge.dataset.tieResult === 'W') seriesWins++;
+                    if (badge.dataset.tieResult === 'L') seriesLosses++;
+                    visibleBlocks.push(block);
                 }
+                visibleBlocks.forEach(function(block, index) { block.open = index === 0; });
+                document.getElementById('fedbcup-empty').hidden = hasResults;
+                document.getElementById('fedbcup-singles-record').textContent = `${sw}-${sl}`;
+                document.getElementById('fedbcup-doubles-record').textContent = `${dw}-${dl}`;
+                document.getElementById('fedbcup-series-record').textContent = `${seriesWins}-${seriesLosses}`;
+                syncUrlStateForTab('fedbcup');
             }
 
             function applyMobileHistoryLayout() {
@@ -2144,13 +2379,6 @@
             document.addEventListener('click', dismissRankingPicker);
             document.addEventListener('focusin', dismissRankingPicker);
             _populateRankingMonths(window.WTARG_DATA.rankingsLatestYear, window.WTARG_DATA.rankingsLatestMonth, window.WTARG_DATA.rankingsLatestDay);
-            function filterNational() {
-                const q = normalizeSearchText(document.getElementById('national-search').value);
-                document.querySelectorAll('#national-body tr').forEach(row => {
-                    const text = normalizeSearchText(row.textContent);
-                    row.classList.toggle('hidden', !text.includes(q));
-                });
-            }
             function entryMenuNameForItem(el) {
                 if (!el) return '';
                 const nameEl = el.querySelector('.entry-menu-name');
@@ -2719,14 +2947,17 @@
                 item.className = 'entry-menu-item';
                 item.dataset.key = key;
                 item.dataset.level = model.level;
-                const country = typeof model.country === 'string' ? model.country : '';
+                const presentation = window.WTARG_DATA.calendarPresentation;
+                const name = calendarDisplayName(model.label || model.name, presentation);
+                const host = model.countryCode || model.country;
+                const country = calendarCountry(name, typeof host === 'string' ? host : '', presentation);
                 item.dataset.country = country;
                 const surfaceDot = '<span class="tournament-surface-dot entry-menu-dot" data-surface="" ' +
                     'role="img" title="Surface unconfirmed" aria-label="Surface unconfirmed"></span>';
                 const gmBadge = '<span class="entry-menu-gm" title="WTN geometric mean"><span class="entry-menu-gm-value">-</span></span>';
                 item.innerHTML = `<div class="entry-menu-top">${surfaceDot}<span class="entry-menu-level">${escapeHtml(model.level)}</span>` +
                     `<span class="entry-menu-flag">${countryFlag(country, false)}</span>${gmBadge}</div>` +
-                    `<div class="entry-menu-name">${escapeHtml(model.label || model.name)}</div>`;
+                    `<div class="entry-menu-name">${escapeHtml(compactCalendarName(name, presentation))}</div>`;
                 let last = heading;
                 while (last.nextElementSibling?.classList.contains('entry-menu-item')) last = last.nextElementSibling;
                 last.after(item);
@@ -2933,7 +3164,7 @@
                 const edition = qualifying ? key.slice(0, -5) : key;
                 const split = manualEntryLists.has(edition + '#qual');
                 const manual = manualEntryLists.get(key)?.withdrawals || [];
-                const rows = manual.map(row => ({ ...row, position: `${row.pos}-Q` }));
+                const rows = manual.map(row => ({ ...row, position: `${row.pos}-${qualifying ? 'Q' : 'MD'}` }));
                 const saved = window.WTARG_DATA?.entryWithdrawals?.[edition]?.rows || [];
                 for (const row of [...saved, ...(_sharedWithdrawals.get(edition) || [])]) {
                     if (split && row.position.endsWith('-Q') !== qualifying) continue;
@@ -3851,7 +4082,7 @@
 
                 populateFilters(currentPlayerData, filterState);
                 renderFilteredMatches(filtered, selectedPlayer);
-                if (selectedPlayer === '__ALL__') syncUrlStateForTab('player');
+                if (selectedPlayer) syncUrlStateForTab('player');
             }
 
             function clearHistoryFilters() {
@@ -3940,14 +4171,29 @@
                 return [category, city].filter(Boolean).join(' ');
             }
 
+            function courtSurfaceInfo(value, inOrOutdoor = '') {
+                const surface = (value || '').trim();
+                const surfaceClass = /\b(hard|clay|grass|carpet)\b/i.exec(surface)?.[0].toLowerCase() || '';
+                const indoor = inOrOutdoor === 'I' || /^(?:I|Ind)\.|\bindoor\b/i.test(surface);
+                const setting = surface || inOrOutdoor ? (indoor ? 'Indoor' : 'Outdoor') : '';
+                return {surface, surfaceClass, setting, inOrOutdoor};
+            }
+
+            function courtSurfaceLabel({surface, surfaceClass, setting, inOrOutdoor}, compact = false) {
+                const label = compact
+                    ? `<span class="desktop-only">${setting}</span>` +
+                      `<span class="mobile-only" data-i18n-key="Short ${setting}">${setting.slice(0, 3).toUpperCase()}</span>`
+                    : setting;
+                const title = compact && inOrOutdoor === 'I' && surfaceClass
+                    ? 'Ind. ' + surfaceClass[0].toUpperCase() + surfaceClass.slice(1) : surface;
+                return `<span class="history-surface" data-surface="${surfaceClass}" title="${escapeHtml(title)}">${label}</span>`;
+            }
+
             function historyTournamentHeader(row, type, country) {
                 const name = historyTournamentName(row, type);
-                const surface = (row.SURFACE || '').trim();
-                const surfaceClass = /\b(hard|clay|grass|carpet)\b/i.exec(surface)?.[0].toLowerCase() || '';
-                const setting = surface ? (/^(?:I|Ind)\.|\bindoor\b/i.test(surface) ? 'Indoor' : 'Outdoor') : '';
                 return `<tr class="history-tournament"><td>
                     <div class="history-tournament-header">
-                        <span class="history-surface" data-surface="${surfaceClass}" title="${escapeHtml(surface)}">${setting}</span>
+                        ${courtSurfaceLabel(courtSurfaceInfo(row.SURFACE))}
                         <strong class="history-tournament-name" translate="no">${countryFlag(country, false)}${escapeHtml(name)}</strong>
                     </div>
                 </td></tr>`;

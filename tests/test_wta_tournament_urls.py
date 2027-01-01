@@ -125,11 +125,14 @@ def test_local_australian_open_entries_use_the_pdf_lists_without_requesting_wta(
     assert observation["complete_sections"] == ["MAIN", "QUAL", "ALT"]
     assert len(observation["section_player_ids"]["MAIN"]) == 111
     assert len(observation["section_player_ids"]["QUAL"]) == 128
-    assert entries[113]["name"] == "Solana Sierra"
-    assert entries[113]["rank"] == "105"
-    assert entries[113]["pos_num"] == 3
+    assert [row["player_id"] for row in entries[102:104]] == ["324261", "328139"]
+    assert entries[111]["name"] == "Solana Sierra"
+    assert entries[111]["rank"] == "105"
+    assert entries[111]["pos_num"] == 1
+    assert [row["player_id"] for row in entries[227:230]] == ["323677", "316009", "320759"]
+    assert not {"320319", "330799", "325826"} & {row["player_id"] for row in entries}
     assert [(row["pos_num"], row["rank_num"]) for row in entries if row["type"] == "ALT"] == [
-        (1, 229), (2, 230), (3, 231), (4, 232), (5, 233), (6, 234), (7, 236),
+        (1, 232), (2, 233), (3, 234), (4, 236),
     ]
     assert wta.scrape_tournament_players(url.replace("2027", "2028"), [], []) == []
 

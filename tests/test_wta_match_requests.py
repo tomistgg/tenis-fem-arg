@@ -145,7 +145,7 @@ def test_wta_player_metadata_lookup_requests_completed_matches_only(monkeypatch)
     ]
 
 
-def test_wta_draw_more_than_two_days_away_skips_pdfs_and_matches_api(monkeypatch):
+def test_wta_draw_five_days_away_skips_pdfs_and_matches_api(monkeypatch):
     pdf_requests = []
     api_requests = []
     monkeypatch.setattr(
@@ -158,7 +158,7 @@ def test_wta_draw_more_than_two_days_away_skips_pdfs_and_matches_api(monkeypatch
         "_fetch_draw_from_wta_api",
         lambda tournament_id, year: api_requests.append((tournament_id, year)) or None,
     )
-    monkeypatch.setattr(draws, "madrid_today", lambda: date(2026, 8, 19))
+    monkeypatch.setattr(draws, "madrid_today", lambda: date(2026, 8, 18))
 
     result = draws.fetch_tournament_draws(
         "https://www.wtatennis.com/tournaments/1039/monterrey/2026/player-list",
@@ -171,7 +171,7 @@ def test_wta_draw_more_than_two_days_away_skips_pdfs_and_matches_api(monkeypatch
     assert api_requests == []
 
 
-def test_wta_draw_two_days_away_checks_pdfs_without_calling_matches_api(monkeypatch):
+def test_wta_draw_four_days_away_checks_pdfs_across_year_end(monkeypatch):
     pdf_requests = []
     api_requests = []
     monkeypatch.setattr(
@@ -184,16 +184,16 @@ def test_wta_draw_two_days_away_checks_pdfs_without_calling_matches_api(monkeypa
         "_fetch_draw_from_wta_api",
         lambda tournament_id, year: api_requests.append((tournament_id, year)) or None,
     )
-    monkeypatch.setattr(draws, "madrid_today", lambda: date(2026, 8, 21))
+    monkeypatch.setattr(draws, "madrid_today", lambda: date(2026, 12, 31))
 
     result = draws.fetch_tournament_draws(
-        "https://www.wtatennis.com/tournaments/1039/monterrey/2026/player-list",
-        2026,
-        start_date="2026-08-23",
+        "https://www.wtatennis.com/tournaments/1049/auckland/2027/player-list",
+        2027,
+        start_date="2027-01-04",
     )
 
     assert result == {}
-    assert pdf_requests == [("1039", 2026, "MDS"), ("1039", 2026, "QS"), ("1039", 2026, "MDD")]
+    assert pdf_requests == [("1049", 2027, "MDS"), ("1049", 2027, "QS"), ("1049", 2027, "MDD")]
     assert api_requests == []
 
 

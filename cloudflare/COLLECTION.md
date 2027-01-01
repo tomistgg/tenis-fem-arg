@@ -118,7 +118,7 @@ for its verification window and retains the prior verified cutoff when coverage 
 | --- | --- |
 | `WTARG_ITF_CALENDAR_ENABLED=true` | Collect the official ITF calendar at **07:00, 09:00, 11:00, and 19:00 Madrid**. The Worker reads one page per invocation through Browser Run and publishes the calendar and three days of changes together. Eligible new tournaments can resolve their event IDs and enter the existing ITF draw queue. |
 | `WTARG_ITF_ENTRIES_ENABLED=true` | Collect eligible ITF entries at **06:00, 08:00, and 10:00 Madrid**. Share the existing ITF pacing gate, stop at draw publication, and use the official dated withdrawals and existing Wednesday cutoff. |
-| `WTARG_WTA_DRAW_SOURCE_ENABLED=true` | Check official WTA draw pages every **30 minutes**. Serve qualifying, main singles and doubles brackets directly once the published draw structure validates. The saved PDF bracket is available when a live draw cannot be validated. |
+| `WTARG_WTA_DRAW_SOURCE_ENABLED=true` | Check official WTA draw pages every **30 minutes** starting **four days before** the tournament. If the qualifying bracket is missing before the start, the Worker can use the WTA matches feed for a verified two-round singles draw with all opening pairs. The collector also checks the official PDFs within this window. |
 
 The Worker warms up acceptance lists once when enabled. After it publishes a valid list and finishes
 the initial queue, GitHub imports the saved Worker observations for the native entry lists, withdrawals,

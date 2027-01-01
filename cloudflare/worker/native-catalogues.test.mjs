@@ -868,7 +868,7 @@ const team = (id, name, score, winning = false) => `<tr class="match-table__row 
     <td class="match-table__score-cell js-score-set-1a">${score}</td></tr>`;
 const draw = (type, participants) => `<div class="tournament-draw__tab" data-event-type="${type}">
     <div class="js-round-container" data-round-index="0"><h2 class="tournament-draw__round-title">Final</h2>
-    <div class="js-match-status js-match-10-2026-${type}001" data-status="F" data-winner-id="1"><table>${participants}</table></div>
+    <div class="js-match-status js-match-0010-2026-${type}001" data-status="F" data-winner-id="1"><table>${participants}</table></div>
     </div></div>`;
 
 test("the official WTA draw page supplies new qualifying and main brackets without a site release", async t => {
@@ -935,6 +935,122 @@ test("the official WTA draw page supplies new qualifying and main brackets witho
     // Use a separate hostname so this read bypasses the cached roster from the first request.
     const resized = await (await mf.dispatchFetch("https://fixture.example/wtarg/v1/wta-schedule")).json();
     assert.equal(resized.snapshot.rosters.find(draw => draw.type === 'MDS').draw_size, 2);
+});
+
+test("the WTA catalogue includes a 24-player qualifying draw four days before the new season", async t => {
+    const now = Date.parse("2026-12-31T12:00:00Z");
+    const event = { ...tournament, year: 2027, startDate: "2027-01-04", endDate: "2027-01-10" };
+    const matches = Array.from({ length: 12 }, (_, slot) => ({
+        EventID: "0010", EventYear: 2027, DrawLevelType: "Q", DrawMatchType: "S", RoundID: 11,
+        MatchID: `RS0${16 + slot}`, MatchState: "U", PlayerIDA: String(2 * slot + 1), PlayerIDB: String(2 * slot + 2),
+        PlayerNameFirstA: "Ana", PlayerNameLastA: `A${slot}`, PlayerNameFirstB: "Bea", PlayerNameLastB: `B${slot}`,
+        PlayerCountryA: "ARG", PlayerCountryB: "ITA",
+    })).reverse();
+    const bundle = await build({ bundle: true, format: "esm", platform: "browser", write: false,
+        stdin: { resolveDir: import.meta.dirname, contents: `
+            import { scheduledWtaDrawSource } from './wta-draw-source.mjs';
+            import worker from './worker-source.mjs';
+            export default { async fetch(request, env) {
+                Date.now = () => ${now};
+                if (request.method !== 'POST') return worker.fetch(request, env);
+                const data = await request.json();
+                await scheduledWtaDrawSource(env, { fetcher: async url => {
+                    if (String(url).endsWith('/10/example/2027/draws/')) {
+                        return new Response('<html></html>', { headers: { 'Content-Type': 'text/html' } });
+                    }
+                    if (String(url).endsWith('/10/2027/matches')) return Response.json(data);
+                    throw new Error('Unexpected draw request');
+                } });
+                return new Response(null, {status:204});
+            } };` } });
+    const { mf, db } = await setup(t, bundle.outputFiles[0].text);
+    const later = { ...event, tournamentGroup: { id: 11, name: "Later" }, startDate: "2027-01-05" };
+    await db.prepare("INSERT INTO wta_snapshots VALUES('calendar_source','global',?,?,NULL)")
+        .bind(JSON.stringify({ items: [event, later] }), new Date(now).toISOString()).run();
+    const poll = async rows => {
+        const response = await mf.dispatchFetch("https://relay.example/", {
+            method: "POST", body: JSON.stringify({ tournament: event, matches: rows }),
+        });
+        assert.equal(response.status, 204, await response.text());
+    };
+    await poll(matches.slice(1));
+    assert.equal(await db.prepare("SELECT json_extract(payload_json,'$.saved_at') AS saved FROM wta_snapshots " +
+        "WHERE kind='wtarg:wta_bracket' AND scope='10:2027'").first("saved"), null);
+    await db.prepare("UPDATE wta_snapshots SET fetched_at=? WHERE kind='wtarg:wta_bracket'")
+        .bind(new Date(now - 1800000).toISOString()).run();
+    await poll(matches);
+    await poll(matches);
+    const menu = await (await mf.dispatchFetch("https://relay.example/wtarg/v1/wta-draws")).json();
+    assert.deepEqual(menu.snapshot.tournaments.map(row => [row.start_date, row.types]), [["2027-01-04", ["QS"]]]);
+    const response = await mf.dispatchFetch("https://relay.example/wtarg/v1/draw-results/wta/10/2027/QS");
+    const { draw } = (await response.json()).snapshot;
+    assert.equal(draw.draw_size, 24);
+    assert.equal(draw.num_rounds, 2);
+    assert.equal(draw.complete, false);
+    assert.deepEqual(draw.players.map(player => Number(player.wta_id)), Array.from({ length: 24 }, (_, i) => i + 1));
+    assert.equal(await db.prepare("SELECT count(*) AS count FROM wta_snapshots WHERE kind='wtarg:wta_bracket'")
+        .first("count"), 1);
+});
+
+test("United Cup publishes women's singles by group and retains results when the feed goes quiet", async t => {
+    const bundle = await build({ bundle: true, format: "esm", platform: "browser", write: false,
+        stdin: { resolveDir: import.meta.dirname, contents: `
+            import { scheduledWtaDrawSource } from './wta-draw-source.mjs';
+            import { getLiveDrawRoute, liveDrawResponse } from './wtarg-live-draws.mjs';
+            export default { async fetch(request, env) {
+                const url = new URL(request.url);
+                if (url.pathname !== '/') return liveDrawResponse(request, env, {}, getLiveDrawRoute(url.pathname));
+                const { now, schedule, matches } = await request.json();
+                await scheduledWtaDrawSource(env, { now, fetcher: async url => {
+                    if (url.endsWith('UnitedCupLiveScores')) return Response.json({LiveMatchesTournamentsOrdered: [
+                        {Eventyear:new Date(now).getUTCFullYear(), EventId:9900, EventType:'UC', LiveTeamTieDetails:[{Matches:matches}]}
+                    ]});
+                    if (url.endsWith('schedule?day=1')) return new Response(schedule, {headers:{'Content-Type':'text/html'}});
+                    if (url.includes('unitedcup.com/en/scores/schedule?day=')) return new Response(null, {status:404});
+                    throw new Error('Unexpected bracket request');
+                } });
+                return new Response(null, {status:204});
+            } };
+        ` } });
+    const { mf, db } = await setup(t, bundle.outputFiles[0].text, {
+        bindings: { ...mailBindings, WTARG_WTA_DRAW_SOURCE_ENABLED: "true" },
+    });
+    const date = new Date().toISOString().slice(0, 10);
+    let now = Date.parse(date + "T01:00:00Z");
+    const cup = { ...tournament, tournamentGroup: { id: 2084, name: "UNITED CUP" }, year: Number(date.slice(0, 4)),
+        city: "PERTH + SYDNEY", countryCode: "AUS", level: "WTA 500", startDate: date, endDate: date };
+    await db.prepare("INSERT INTO wta_snapshots VALUES('calendar_source','global',?,?,NULL)")
+        .bind(JSON.stringify({ items: [cup] }), new Date(now).toISOString()).run();
+    const row = (id, name, country) => `<div class="player-info"><div class="country"><img src="/flags/${country}.svg"></div>
+        <div class="names"><a href="/en/players/${id}"><span>${name}</span></a></div></div>`;
+    const women = row("318516", "Donna Vekic", "cro") + row("317683", "Yulia Putintseva", "kaz");
+    const schedule = `<div class="atp_uc-scheduled" data-matchdate="${date}"><div class="match-group">
+        <div class="match-group-header"><div class="status"><span>Perth - Group A</span></div></div>
+        <div class="match-item"><div class="match-info"><a href="/singles/p0hw/s0h2">H2H</a></div>${women}</div>
+        <div class="match-item"><div class="match-info"><a href="/singles/318516/317683">H2H</a></div>${women}</div>
+        <div class="match-item">${women}</div></div></div>`;
+    const refresh = async (schedule, matches = []) => {
+        const response = await mf.dispatchFetch("https://relay.example/", {
+            method: "POST", body: JSON.stringify({ now, schedule, matches }),
+        });
+        assert.equal(response.status, 204, await response.text());
+        now += 1800000;
+        const result = await mf.dispatchFetch(`https://relay.example/wtarg/v1/draw-results/wta/2084/${cup.year}/MDS`);
+        return (await result.json()).snapshot.draw;
+    };
+    assert.deepEqual((await refresh(schedule)).extra, [["Group A", "318516", "317683", "", false, date]]);
+    const side = (id, country, name, scores) => ({ IsWTAPlayer: true,
+        Player: { PlayerId: id, PlayerCountry: country, PlayerLastName: name },
+        SetScores: scores.map(SetScore => ({ SetScore })) });
+    const match = { RoundName: "Round Robin", PlayerTeam: side("318516", "CRO", "Vekic", [6, 2]),
+        OpponentTeam: side("317683", "KAZ", "Putintseva", [7, 4]) };
+    match.PlayerTeam.SetScores[0].TieBreakScore = 3;
+    const active = await refresh(schedule, [{ ...match, MatchStatus: "P" }]);
+    assert.deepEqual(active.extra[0].slice(1, 5), ["318516", "317683", "6-7(3) 2-4", true]);
+    const finished = await refresh(schedule, [{ ...match, MatchStatus: "F", WinningPlayerId: "317683", ExtendedMessage: "Retired" }]);
+    assert.deepEqual(finished.extra[0].slice(1, 5), ["317683", "318516", "7-6(3) 4-2 RET", false]);
+    assert.deepEqual(await refresh("Unavailable"), finished);
+    assert.deepEqual((await recentSourceAlerts(db)).events, []);
 });
 
 test("WTA draw failures require a retry, preserve a good draw and reset after recovery", async t => {

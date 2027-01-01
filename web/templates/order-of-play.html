@@ -16,7 +16,7 @@
       if (language === 'en' || language === 'es') {
         try { localStorage.setItem('wtarg-language', language); } catch (_) {}
       }
-      const target = new URL('../draws/', location.href);
+      const target = new URL('../tournaments/', location.href);
       if (/^[a-z0-9-]{1,120}$/i.test(key)) target.searchParams.set('t', key.toLowerCase());
       target.searchParams.set('type', 'OP');
       location.replace(target);
@@ -24,6 +24,6 @@
   </script>
 </head>
 <body>
-  <a href="../draws/?type=OP">Open Order of Play in Draws</a>
+  <a href="../tournaments/?type=OP">Open Order of Play in Tournaments</a>
 </body>
 </html>

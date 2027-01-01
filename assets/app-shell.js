@@ -3,29 +3,23 @@
 (function () {
     'use strict';
 
-    var PRIMARY_TABS = ['entrylists', 'player', 'calendar', 'upcoming'];
-    var SECONDARY_TABS = ['draws', 'rankings', 'tstrength', 'fedbcup'];
+    var PRIMARY_TABS = ['entrylists', 'player', 'calendar', 'tournaments', 'rankings', 'fedbcup'];
     var TAB_LABELS = {
         home: 'Home',
-        planner: 'Tour Planner',
         entrylists: 'Entry Lists',
         player: 'Player Profile',
         calendar: 'Calendar',
-        upcoming: 'Schedule',
-        draws: 'Draws',
-        rankings: 'WTA Rankings',
-        tstrength: 'Tournament Strength',
-        fedbcup: 'Fed / BJK Cup',
+        tournaments: 'Tournaments',
+        rankings: 'Rankings',
+        fedbcup: 'BJKC',
     };
     var TAB_ICONS = {
         entrylists: 'assets/files.png',
         player: 'assets/player.png',
         calendar: 'assets/calendar.png',
-        upcoming: 'assets/trophy.png',
-        draws: 'assets/tournament.png',
+        tournaments: 'assets/tournament.png',
         rankings: 'assets/list.png',
-        tstrength: 'assets/score-board.png',
-        fedbcup: 'assets/argentina.png',
+        fedbcup: 'assets/bjkc.png',
     };
 
     function tabButton(tab) {
@@ -40,7 +34,7 @@
         while (button.firstChild) button.removeChild(button.firstChild);
 
         var icon = document.createElement('img');
-        icon.className = 'nav-icon' + (tab === 'fedbcup' ? ' no-invert' : '');
+        icon.className = 'nav-icon';
         icon.src = TAB_ICONS[tab];
         icon.alt = '';
         icon.setAttribute('aria-hidden', 'true');
@@ -49,58 +43,19 @@
         button.appendChild(label);
     }
 
-    function section(title, className) {
-        var element = document.createElement('div');
-        element.className = 'nav-section ' + className;
-        var heading = document.createElement('span');
-        heading.className = 'nav-section-title';
-        heading.textContent = title;
-        element.appendChild(heading);
-        return element;
-    }
-
     function buildNavigation() {
         var sidebar = document.getElementById('sidebar');
         if (!sidebar || sidebar.dataset.appShellReady === '1') return;
         sidebar.dataset.appShellReady = '1';
 
-        var primary = section('Top pages', 'nav-primary');
-        var secondary = section('Explore', 'nav-secondary');
-        secondary.id = 'nav-secondary';
-
+        var primary = document.createElement('div');
+        primary.className = 'nav-section nav-primary';
         PRIMARY_TABS.forEach(function (tab) {
             var button = tabButton(tab);
             decorateButton(button, tab);
             if (button) primary.appendChild(button);
         });
-
-        var more = document.createElement('button');
-        more.type = 'button';
-        more.className = 'nav-more-toggle';
-        more.id = 'nav-more-toggle';
-        more.setAttribute('aria-controls', 'nav-secondary');
-        more.setAttribute('aria-expanded', 'false');
-        more.innerHTML = '<span class="nav-more-icon" aria-hidden="true">&bull;&bull;&bull;</span><span>More</span>';
-        more.addEventListener('click', function () { toggleMobileMore(); });
-        primary.appendChild(more);
-
-        SECONDARY_TABS.forEach(function (tab) {
-            var button = tabButton(tab);
-            decorateButton(button, tab);
-            if (button) secondary.appendChild(button);
-        });
-
         sidebar.appendChild(primary);
-        sidebar.appendChild(secondary);
-
-        var backdrop = document.createElement('button');
-        backdrop.type = 'button';
-        backdrop.className = 'nav-sheet-backdrop';
-        backdrop.id = 'nav-more-backdrop';
-        backdrop.setAttribute('aria-label', 'Close navigation');
-        backdrop.tabIndex = -1;
-        backdrop.addEventListener('click', function () { closeMobileMore(true); });
-        document.body.appendChild(backdrop);
     }
 
     function buildMobileHeader() {
@@ -122,27 +77,8 @@
         main.insertBefore(header, main.firstChild);
     }
 
-    function reorderHome() {
-        var grid = document.querySelector('#view-home .home-grid');
-        if (!grid || grid.dataset.priorityReady === '1') return;
-        grid.dataset.priorityReady = '1';
-
-        var order = PRIMARY_TABS.concat(SECONDARY_TABS);
-        order.forEach(function (tab, index) {
-            var button = Array.prototype.find.call(grid.children, function (item) {
-                return item.dataset.tab === tab;
-            });
-            if (!button) return;
-            button.classList.toggle('home-priority', index < PRIMARY_TABS.length);
-            grid.appendChild(button);
-        });
-
-    }
-
     function currentTab() {
         if (document.getElementById('view-player')?.style.display === 'flex') return 'player';
-        var planner = document.getElementById('view-planner');
-        if (planner && planner.style.display !== 'none') return 'planner';
         var active = document.querySelector('.menu-item.active');
         if (active && active.id) return active.id.replace(/^btn-/, '');
         return 'home';
@@ -152,55 +88,16 @@
         var normalized = TAB_LABELS[tab] ? tab : currentTab();
         var title = document.getElementById('mobile-app-title');
         if (title) title.textContent = TAB_LABELS[normalized] || 'WTARG';
-
-        var more = document.getElementById('nav-more-toggle');
-        if (more) more.classList.toggle('active', SECONDARY_TABS.indexOf(normalized) !== -1);
         document.body.dataset.activeTab = normalized;
     }
-
-    function closeMobileMore(restoreFocus) {
-        var wasOpen = document.body.classList.contains('mobile-more-open');
-        document.body.classList.remove('mobile-more-open');
-        var sidebar = document.getElementById('sidebar');
-        var more = document.getElementById('nav-more-toggle');
-        if (sidebar) sidebar.classList.remove('more-open');
-        if (more) more.setAttribute('aria-expanded', 'false');
-        if (wasOpen && restoreFocus && more) more.focus();
-    }
-
-    function toggleMobileMore(forceOpen) {
-        var open = typeof forceOpen === 'boolean'
-            ? forceOpen
-            : !document.body.classList.contains('mobile-more-open');
-        if (!open) {
-            closeMobileMore(true);
-            return;
-        }
-        document.body.classList.toggle('mobile-more-open', open);
-        var sidebar = document.getElementById('sidebar');
-        var more = document.getElementById('nav-more-toggle');
-        if (sidebar) sidebar.classList.toggle('more-open', open);
-        if (more) more.setAttribute('aria-expanded', open ? 'true' : 'false');
-        var firstItem = sidebar && sidebar.querySelector('.nav-secondary .menu-item');
-        if (firstItem) firstItem.focus();
-    }
-
-    window.closeMobileMore = closeMobileMore;
-    window.toggleMobileMore = toggleMobileMore;
 
     function wrapTabSwitch() {
         if (typeof window.switchTab !== 'function' || window.switchTab.__appShellWrapped) return;
         var original = window.switchTab;
         var wrapped = function (tabName, fromRoute) {
             var tab = String(tabName || 'home').trim().toLowerCase();
-            var menuWasOpen = document.body.classList.contains('mobile-more-open');
             original(tab, fromRoute);
             updateShell(tab);
-            closeMobileMore();
-            if (menuWasOpen) {
-                var title = document.getElementById('mobile-app-title');
-                if (title) title.focus();
-            }
         };
         wrapped.__appShellWrapped = true;
         window.switchTab = wrapped;
@@ -209,7 +106,11 @@
     function init() {
         buildNavigation();
         buildMobileHeader();
-        reorderHome();
+        if (location.protocol === 'file:') {
+            document.querySelectorAll('a[data-tab]').forEach(function (link) {
+                link.href = 'app.html#' + link.dataset.tab;
+            });
+        }
         wrapTabSwitch();
         updateShell(currentTab());
 
@@ -224,37 +125,12 @@
             var link = event.target.closest('a[data-tab]');
             if (!link || (link.target && link.target !== '_self') || link.hasAttribute('download')) return;
             event.preventDefault();
-            if (['rankings', 'player'].includes(link.dataset.tab) && location.search) {
-                var url = new URL(location.href);
-                url.search = '';
-                history.replaceState(history.state, '', url);
+            if (['rankings', 'player', 'tournaments'].includes(link.dataset.tab) && location.search) {
+                _urlStateSwitching = true;
+                history.replaceState(history.state, '', location.pathname);
             }
             window.switchTab(link.dataset.tab);
         });
-
-        document.addEventListener('keydown', function (event) {
-            if (!document.body.classList.contains('mobile-more-open')) return;
-            if (event.key === 'Escape') {
-                event.preventDefault();
-                closeMobileMore(true);
-            } else if (event.key === 'Tab') {
-                var items = document.querySelectorAll('#nav-secondary .menu-item');
-                if (!items.length) return;
-                var first = items[0];
-                var last = items[items.length - 1];
-                if (event.shiftKey && document.activeElement === first) {
-                    event.preventDefault();
-                    last.focus();
-                } else if (!event.shiftKey && document.activeElement === last) {
-                    event.preventDefault();
-                    first.focus();
-                }
-            }
-        });
-        window.addEventListener('resize', function () {
-            if (window.innerWidth > 768) closeMobileMore();
-        });
-
     }
 
     function initAndReveal() {

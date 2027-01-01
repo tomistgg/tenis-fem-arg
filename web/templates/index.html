@@ -26,6 +26,7 @@
     .home-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; margin: 0 auto; justify-items: center; }
     .home-btn { padding: 18px 12px; border: 2px solid #75AADB; border-radius: 12px; background: #eaf3fb; font-family: inherit; font-size: 14px; font-weight: bold; color: #1e293b; cursor: pointer; min-height: 92px; display: flex; align-items: center; justify-content: flex-start; gap: 10px; white-space: normal; line-height: 1.2; overflow: hidden; width: 100%; text-decoration: none; box-sizing: border-box; transition: background 0.15s, transform 0.15s, box-shadow 0.15s; }
     .home-icon-img { width: 30px; height: 30px; object-fit: contain; margin-left: 6px; flex-shrink: 0; }
+    .home-btn[href="fedbcup/"] .home-icon-img { transform: scale(1.45); }
     .home-label { flex: 1; text-align: center; padding-right: 28px; word-break: break-word; }
     .home-btn:hover { background: #d9ecf8; transform: none; box-shadow: 0 6px 16px rgba(0,0,0,0.1); }
     .home-btn:active { background: #b8d9f0; transform: scale(0.97); box-shadow: none; }
@@ -42,7 +43,7 @@
     [data-theme="dark"] .home-btn:hover { background: #1e3a5c; box-shadow: 0 6px 16px rgba(0,0,0,0.4); }
     [data-theme="dark"] .home-dark-btn { background: #1a3350; border-color: #3b7ec4; color: #e2e8f0; }
     [data-theme="dark"] .home-dark-btn:hover { background: #1e3a5c; }
-    [data-theme="dark"] .home-icon-img:not(.no-invert) { filter: brightness(0) invert(1); }
+    [data-theme="dark"] .home-icon-img { filter: brightness(0) invert(1); }
 
     @media (max-width: 900px) {
       .home-hero { min-height: 0; padding: 12px 10px; gap: 10px; }
@@ -63,7 +64,7 @@
     .home-logo { width: min(210px, 52vw); filter: none; }
     .home-grid { display: flex; flex-wrap: wrap; justify-content: center; gap: 12px; }
     .home-btn {
-      flex: 0 1 calc((100% - 36px) / 4);
+      flex: 0 1 calc((100% - 24px) / 3);
       min-height: 88px;
       border: 1px solid rgba(255,255,255,.24);
       border-radius: 16px;
@@ -104,20 +105,29 @@
 <body>
   <div class="home-hero">
     <h1 class="home-title"><img class="home-logo" src="assets/wtarg-app-icon.png" alt="Women's Tennis Argentina"></h1>
-    <p class="home-note ranking-notice"><span>Points Breakdown, Match History and First &amp; Points are now in Player Profile.</span></p>
+    <p class="home-note ranking-notice">
+      <span>
+        <strong>Points Breakdown</strong>, <strong>Match History</strong> and <strong>First &amp; Points</strong> are now in <strong>Player Profile</strong>.<br>
+        <strong>Tournament Strength</strong> and <strong>Draws</strong> are now in <strong>Tournaments</strong>.<br>
+        <strong>Schedule</strong> is now in <strong>Calendar</strong>.
+      </span>
+    </p>
     <div class="home-grid">
-      <a class="home-btn" href="app.html#entrylists"><img class="home-icon-img" src="assets/files.png" alt="Files icon"><span class="home-label">Entry Lists</span></a>
-      <a class="home-btn" href="app.html#player"><img class="home-icon-img" src="assets/player.png" alt=""><span class="home-label">Player Profile</span></a>
-      <a class="home-btn" href="app.html#calendar"><img class="home-icon-img" src="assets/calendar.png" alt="Calendar icon"><span class="home-label">Calendar</span></a>
-      <a class="home-btn" href="app.html#upcoming"><img class="home-icon-img" src="assets/trophy.png" alt="Trophy icon"><span class="home-label">Schedule</span></a>
-      <a class="home-btn" href="app.html#draws"><img class="home-icon-img" src="assets/tournament.png" alt="Tournament icon"><span class="home-label">Draws</span></a>
-      <a class="home-btn" href="app.html#rankings"><img class="home-icon-img" src="assets/list.png" alt="List icon"><span class="home-label">WTA Rankings</span></a>
-      <a class="home-btn" href="app.html#tstrength"><img class="home-icon-img" src="assets/score-board.png" alt="Analytics icon"><span class="home-label">Tournament Strength</span></a>
-      <a class="home-btn" href="app.html#fedbcup"><img class="home-icon-img no-invert" src="assets/argentina.png" alt="Argentina flag icon"><span class="home-label">Fed/BJK Cup</span></a>
+      <a class="home-btn" href="entrylists/"><img class="home-icon-img" src="assets/files.png" alt="Files icon"><span class="home-label">Entry Lists</span></a>
+      <a class="home-btn" href="player/"><img class="home-icon-img" src="assets/player.png" alt=""><span class="home-label">Player Profile</span></a>
+      <a class="home-btn" href="calendar/"><img class="home-icon-img" src="assets/calendar.png" alt="Calendar icon"><span class="home-label">Calendar</span></a>
+      <a class="home-btn" href="tournaments/"><img class="home-icon-img" src="assets/tournament.png" alt="Tournament icon"><span class="home-label">Tournaments</span></a>
+      <a class="home-btn" href="rankings/"><img class="home-icon-img" src="assets/list.png" alt="List icon"><span class="home-label">Rankings</span></a>
+      <a class="home-btn" href="fedbcup/"><img class="home-icon-img" src="assets/bjkc.png" alt=""><span class="home-label">BJKC</span></a>
     </div>
     <button class="home-dark-btn" id="home-dark-btn" onclick="toggleDarkMode()"><svg class="dm-icon dm-icon-moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12.79A9 9 0 1 1 11.21 3a7 7 0 0 0 9.79 9.79z" fill="currentColor"/></svg><svg class="dm-icon dm-icon-sun" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="4" fill="currentColor"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/></svg><span id="home-dark-label">Dark Mode</span></button>
   </div>
   <script>
+    if (location.protocol === 'file:') {
+      for (const link of document.querySelectorAll('.home-btn')) {
+        link.href = 'app.html#' + link.getAttribute('href').replace(/\/$/, '');
+      }
+    }
     function toggleDarkMode() {
       var isDark = document.documentElement.getAttribute('data-theme') === 'dark';
       if (isDark) {
