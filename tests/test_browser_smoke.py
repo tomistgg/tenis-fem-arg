@@ -1104,6 +1104,12 @@ def test_generated_site_loads_rankings_bundle_offline(offline_generated_site):
                 select.appendChild(fallback);
                 const event = {key, name: 'W15 Live Lima', country: 'PER', start_date: '2026-12-07',
                     end_date: '2026-12-13', types: ['QS']};
+                window.WTARG_DATA = {...window.WTARG_DATA, itfSinglesWtn: {'800': 11.04}};
+                const readSnapshot = window.readSharedWtaSnapshot;
+                window.readSharedWtaSnapshot = resource => resource === 'itfEntries'
+                    ? Promise.resolve({schema_version: 1, saved_at: '2026-12-07', models: [{
+                        key, players: [{player_id: '801', wtn: '12.30'}],
+                    }]}) : readSnapshot(resource);
                 window.readLiveItfDraws = async () => [{...event}];
                 window.readLiveDrawResults = async () => ({fetched_at: '2026-12-07T08:00:00Z', matches: [],
                     draw: {draw_size: 2, num_rounds: 1, round_labels: ['Final'], matches: [],
@@ -1111,16 +1117,20 @@ def test_generated_site_loads_rankings_bundle_offline(offline_generated_site):
                                   {pos: 2, name: 'BETA, Bea', itf_id: '801', country: 'ITA'}]}});
                 const types = () => [...document.querySelectorAll('.draw-type-btn')].map(button => button.dataset.type);
                 liveItfCatalogueCheck = null;
-                await restoreDrawsUrlState(new URLSearchParams({t: key, type: 'QS'}));
+                await restoreDrawsUrlState(new URLSearchParams({t: key, type: 'QS', wtn: ''}));
+                const ratings = () => [...document.querySelectorAll('#draw-bracket .draw-player-wtn')]
+                    .map(el => el.textContent);
                 const qualifying = {selection: select.value, types: types()};
                 event.types = ['QS', 'MDS'];
                 liveItfCatalogueCheck = null;
                 await refreshLiveItfCatalogue();
                 document.querySelector('.draw-type-btn[data-type="MDS"]').click();
-                await Promise.resolve();
+                await new Promise(resolve => setTimeout(resolve, 0));
                 const main = {name: document.getElementById('draws-tournament-current').textContent,
-                    types: types(), players: [...document.querySelectorAll('#draw-bracket .draw-player .name')]
+                    types: types(), ratings: ratings(),
+                    players: [...document.querySelectorAll('#draw-bracket .draw-player .name')]
                         .map(player => player.textContent)};
+                window.readSharedWtaSnapshot = readSnapshot;
                 window.readLiveItfDraws = async () => [];
                 liveItfCatalogueCheck = null;
                 await refreshLiveItfCatalogue();
@@ -1137,7 +1147,8 @@ def test_generated_site_loads_rankings_bundle_offline(offline_generated_site):
         ''')
         assert catalogue == {
             "qualifying": {"selection": "w-itf-per-2026-101", "types": ["QS"]},
-            "main": {"name": "W15 Live Lima", "types": ["QS", "MDS"], "players": ["ALFA, Ana", "BETA, Bea"]},
+            "main": {"name": "W15 Live Lima", "types": ["QS", "MDS"], "players": ["ALFA, Ana", "BETA, Bea"],
+                     "ratings": ["11.04", "12.30"]},
             "expired": True,
             "fallback": True,
             "wta": {"selected": True, "types": ["QS", "MDS", "MDD"]},
@@ -1170,7 +1181,10 @@ def test_generated_site_loads_rankings_bundle_offline(offline_generated_site):
                 key, name: 'W35 Petit-Bourg (Guadeloupe - Carribean Islands)', level: 'W35', country: 'FRA',
                 startDate: '2027-01-18',
                 deadline: '2026-12-02',
-                players: [{name: 'Fixture Entrant', type: 'MAIN', player_id: '98901', country: 'ARG', wtn: '12.30'}],
+                players: [
+                    {name: 'Fixture Entrant', type: 'MAIN', player_id: '98901', country: 'ARG', wtn: '12.30'},
+                    {name: 'Fixture Saved', type: 'MAIN', player_id: '800', country: 'ARG', wtn: '-'},
+                ],
                 withdrawals: [{name: 'Fixture Withdrawal', player_id: '98902', country: 'ITA', type: 'QUAL',
                     pos: '2', date: '2026-12-03', rank: '333'}],
             }]});
@@ -1179,12 +1193,12 @@ def test_generated_site_loads_rankings_bundle_offline(offline_generated_site):
             renderEntryWithdrawals(key, table);
             return {name: entryMenuNameForItem(menu),
                 flag: menu.querySelector('.entry-menu-flag img')?.getAttribute('src'),
-                country: menu.dataset.country, wtn: entryPlayers(key)[0].wtn,
+                country: menu.dataset.country, wtn: entryPlayers(key).map(p => p.wtn),
                 withdrawal: table.rows[0].cells[0].textContent};
         ''')
         assert acceptance == {
             "name": "W35 Petit-Bourg", "flag": "data/flags/glp.svg", "country": "GLP",
-            "wtn": "12.30", "withdrawal": "2-Q",
+            "wtn": ["12.30", 11.04], "withdrawal": "2-Q",
         }
 
         live_views = driver.execute_async_script(r'''

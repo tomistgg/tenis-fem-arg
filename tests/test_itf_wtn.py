@@ -998,6 +998,32 @@ def test_combined_entry_queue_uses_current_lists_and_keeps_fresh_first_list_valu
     assert entries["w-itf-current#qual"][0]["wtn"] == "9"
 
 
+def test_missing_singles_entry_ratings_queue_first_profile_before_draw(tmp_path):
+    path = tmp_path / "cache.json"
+    path.write_text(json.dumps({"8003": {"wtn": 11.04, "source": "profile", "retrieved_at": "2026-11-29"}}))
+
+    def entrant(pid, kind, rating="-"):
+        return {"player_id": pid, "name": f"Player {pid}", "country": "ARG", "type": kind, "wtn": rating}
+
+    entries = {
+        "w-itf-first": [entrant("8001", "MAIN"), entrant("8002", "QUAL"), entrant("8003", "MAIN"),
+                        entrant("8004", "ALT"), entrant("8005", "QUAL", "15.1")],
+        "w-itf-second": [entrant("8001", "QUAL"), entrant("8005", "MAIN")],
+        "w-itf-old": [entrant("8006", "MAIN")],
+    }
+    calls = []
+    itf_wtn.refresh_draw_wtn(
+        None, {}, path, entry_cache=entries, include_entry_players=True, require_previous_week_draw=True,
+        today=date(2027, 1, 1), tournament_weeks={
+            "w-itf-first": "2027-01-11", "w-itf-second": "2027-01-18", "w-itf-old": "2026-12-21",
+        },
+        fetch_source=lambda url: calls.append(url) or 'var props = {"wtnSingles": 10.25};',
+    )
+    assert [url.split("/")[6] for url in calls] == ["8001", "8002"]
+    assert entries["w-itf-first"][0]["wtn"] == entries["w-itf-second"][0]["wtn"] == "10.25"
+    assert entries["w-itf-first"][2]["wtn"] == "11.04"
+
+
 def test_profile_refresh_requires_stale_wtn_and_previous_week_singles_draw(tmp_path):
     path = tmp_path / "cache.json"
     path.write_text(json.dumps({

@@ -701,9 +701,32 @@
                 void refreshLiveDraw();
             }
 
+            function withSinglesDrawWtn(data, liveEntries) {
+                const source = currentDrawTKey.startsWith('http') ? 'wta' : 'itf';
+                const entries = [
+                    ...(entryPlayers(currentDrawTKey) || []),
+                    ...(source === 'wta' ? entryPlayers(currentDrawTKey + '#qual') || [] : []),
+                    ...(liveEntries || []),
+                ];
+                const ratings = source === 'wta' ? manualWtaRatings() : new Map();
+                for (const player of entries) {
+                    if (player.player_id && entryWtnToNumber(player.wtn) !== null) {
+                        ratings.set(String(player.player_id), player.wtn);
+                    }
+                }
+                return {...data, players: data.players.map(player => {
+                    if (!player?.name || player.members || player.name.includes(' / ') ||
+                        entryWtnToNumber(player.wtn) !== null) return player;
+                    const id = player[source + '_id'] || player.id;
+                    const wtn = savedSinglesWtn(source, id) ?? ratings.get(String(id));
+                    return entryWtnToNumber(wtn) !== null ? {...player, wtn} : player;
+                })};
+            }
+
             function renderSelectedDraw() {
                 const key = currentDrawTKey + '|' + currentDrawType;
-                const snapshot = liveDraws.get(key)?.snapshot;
+                const live = liveDraws.get(key);
+                const snapshot = live?.snapshot;
                 const saved = drawsData[key];
                 const wta = liveWtaEvents.has(currentDrawTKey);
                 let data = wta && snapshot?.draw || (saved?.players?.length ? saved : snapshot?.draw);
@@ -711,14 +734,16 @@
                     const byPosition = new Map(saved.players.map(player => [player.pos, player]));
                     data = { ...data, players: data.players.map(player => {
                         const previous = byPosition.get(player.pos);
-                        const matches = previous && (String(previous.wta_id || '') === player.wta_id ||
-                            isMatchWinner(previous.name, player.name));
+                        const matches = previous && (previous.wta_id && player.wta_id
+                            ? String(previous.wta_id) === String(player.wta_id) : isMatchWinner(previous.name, player.name));
                         return matches ? { ...player, name: previous.name, entry: player.entry || previous.entry,
-                            wtn: previous.wtn } : player;
+                            wtn: entryWtnToNumber(previous.wtn) !== null ? previous.wtn : player.wtn } : player;
                     }) };
                 }
                 const bracket = document.getElementById('draw-bracket');
-                bracket.classList.toggle('draw-wtn', _drawWtnVisible && ['MDS', 'QS'].includes(currentDrawType));
+                const showWtn = _drawWtnVisible && ['MDS', 'QS'].includes(currentDrawType);
+                bracket.classList.toggle('draw-wtn', showWtn);
+                if (showWtn && data?.players?.length) data = withSinglesDrawWtn(data, live?.entries);
                 if (data?.extra?.length) {
                     bracket.replaceChildren();
                     showExtraMatches(data, bracket);
@@ -745,10 +770,17 @@
                 if (sameSource && Date.now() - previous.checked < 60000) return;
                 const state = { ...previous, wta, checked: Date.now() };
                 liveDraws.set(key, state);
-                const snapshot = await window.readLiveDrawResults(tournament, type, wta);
+                const needsEntries = _drawWtnVisible && tournament.startsWith('w-itf-') && ['MDS', 'QS'].includes(type);
+                const [snapshot, entries] = await Promise.all([
+                    window.readLiveDrawResults(tournament, type, wta),
+                    needsEntries && window.readSharedWtaSnapshot?.('itfEntries')
+                ]);
                 if (liveDraws.get(key) !== state || !snapshot || !snapshot.matches.length && !snapshot.draw?.players?.length ||
-                    sameSource && snapshot.fetched_at === previous.snapshot?.fetched_at) return;
+                    sameSource && snapshot.fetched_at === previous.snapshot?.fetched_at &&
+                    entries?.saved_at === previous.entriesVersion) return;
                 state.snapshot = snapshot;
+                state.entries = entries?.models?.find(model => model.key === tournament)?.players;
+                state.entriesVersion = entries?.saved_at;
                 if (archiveMode || _currentTabName !== 'tournaments' || tournament !== currentDrawTKey || type !== currentDrawType) return;
                 const round = currentDrawFilterRound;
                 renderSelectedDraw();

@@ -150,17 +150,23 @@ def _valid_wtn(value):
         return False
 
 
-def saved_wta_singles_wtn(cache_path):
+def saved_itf_singles_wtn(cache_path):
+    """Return the latest valid singles ratings by ITF player ID."""
+    cache = _normalize_cache(_load_cache(cache_path))
+    return {pid: float(record["wtn"]) for pid, record in cache.items() if _valid_wtn(record.get("wtn"))}
+
+
+def saved_wta_singles_wtn(cache_path, *, itf_ratings=None):
     """Map WTA singles player IDs to their latest saved singles WTN."""
     from config import PLAYER_IDENTITY_INDEX
 
-    cache = _normalize_cache(_load_cache(cache_path))
-    ratings = {}
-    for wta_id, player in PLAYER_IDENTITY_INDEX.by_wta_id.items():
-        value = cache.get(player.itf_id, {}).get("wtn")
-        if _valid_wtn(value):
-            ratings[wta_id] = float(value)
-    return ratings
+    if itf_ratings is None:
+        itf_ratings = saved_itf_singles_wtn(cache_path)
+    return {
+        wta_id: itf_ratings[player.itf_id]
+        for wta_id, player in PLAYER_IDENTITY_INDEX.by_wta_id.items()
+        if player.itf_id in itf_ratings
+    }
 
 
 def _observation_priority(observation):
@@ -647,7 +653,7 @@ def refresh_entry_list_wtn(
     eligible_ids = set(eligibility.players) if eligibility is not None else None
     draw_player_ids = {str(player["player_id"]) for player in draw_players or ()}
 
-    # A first lookup only requires a published singles draw. Refreshes also need prior participation.
+    # Check saved entry lists before requesting a first rating for a singles draw player.
     first_ids = {
         pid for pid in draw_player_ids | (eligible_ids or set()) if not _valid_wtn(cache.get(pid, {}).get("wtn"))
     }
@@ -709,6 +715,8 @@ def refresh_entry_list_wtn(
 
     players_by_id = {}
     player_entry_lists = {}
+    missing_entry_ids = set()
+    rated_entry_ids = set()
     for key, players in (entry_cache or {}).items():
         if not include_entry_players or (not str(key).startswith("http") and not include_itf_entry_players):
             continue
@@ -722,6 +730,10 @@ def refresh_entry_list_wtn(
                           else resolve_itf_player(player))
             if itf_player:
                 player_id = str(itf_player["player_id"])
+                if _valid_wtn(player.get("wtn")):
+                    rated_entry_ids.add(player_id)
+                elif player.get("type") in {"MAIN", "QUAL"}:
+                    missing_entry_ids.add(player_id)
                 player_entry_lists.setdefault(player_id, set()).add(str(key))
                 previous = players_by_id.get(player_id)
                 if previous is None or (previous.get("type") != "MAIN" and itf_player.get("type") == "MAIN"):
@@ -741,6 +753,8 @@ def refresh_entry_list_wtn(
         player_id: keys - set(cache.get(player_id, {}).get("entry_lists_checked", {}))
         for player_id, keys in player_entry_lists.items()
     } if check_new_entry_lists else {}
+    # A current main or qualifying entry with no known rating can also trigger a first lookup.
+    first_ids.update(missing_entry_ids - rated_entry_ids)
     profile_ids = None if eligible_ids is None else eligible_ids | {
         pid for pid in first_ids if not _valid_wtn(cache.get(pid, {}).get("wtn"))
     }
@@ -938,10 +952,10 @@ def refresh_draw_wtn(
                     "qualifier", "bye", "q", "tbd", "(available slot)", "(special exempt)"
                 }:
                     continue
-                if eligibility is not None and not eligibility.allows(player, str(key)):
-                    continue
                 resolved = _resolve_player(player, str(key), resolver)
                 pid = str(resolved["player_id"]) if resolved else ""
+                if eligibility is not None and pid not in failures and not eligibility.allows(player, str(key)):
+                    continue
                 if not pid:
                     unresolved.append({"name": name, "tournament": key, "draw": "entry",
                                        "reason": "ITF profile not identified: no unambiguous ITF player ID"})

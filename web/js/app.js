@@ -2528,6 +2528,15 @@
                 return entryWtnToNumber(player?.wtn) === null ? '-' : String(player.wtn);
             }
 
+            function savedSinglesWtn(source, id) {
+                if (!id) return;
+                const data = window.WTARG_DATA;
+                if (source === 'wta') return data.wtaSinglesWtn?.[id];
+                if (data.itfSinglesWtn?.[id] != null) return data.itfSinglesWtn[id];
+                const wtaId = playerDirectory.resolve('', {source: 'itf', id})?.wta_id;
+                return data.wtaSinglesWtn?.[wtaId];
+            }
+
             function entryDrawStrengthGM(players, key) {
                 const list = manualEntryLists.get(key);
                 const missingWtn = list ? null : 30;
@@ -2783,7 +2792,8 @@
                 const byId = new Map(previous.map(player => [player.player_id, player]));
                 return [['MAIN', list.main], ['QUAL', list.qualifying], ['ALT', list.alternates]].flatMap(([type, players]) =>
                     (players || []).map(([name, country, rank, wtn, player_id], index) => ({
-                        ...byId.get(player_id), name, country, rank, wtn, player_id, type,
+                        ...byId.get(player_id), name, country, rank, player_id, type,
+                        wtn: entryWtnToNumber(wtn) === null ? savedSinglesWtn('wta', player_id) ?? wtn : wtn,
                         pos: String(index + 1), pos_num: index + 1,
                     })));
             }
@@ -2792,17 +2802,22 @@
                 .filter(([, list]) => list.endDate >= madridToday.format(new Date()))
                 .map(([key, list]) => [key, { ...list, players: manualListPlayers(list) }]));
 
-            function teamRosterPlayers(players) {
-                const entryRatings = new Map();
+            function manualWtaRatings() {
+                const ratings = new Map();
                 for (const [key, list] of manualEntryLists) {
                     if (!key.startsWith('http')) continue;
                     for (const entry of list.players) {
-                        if (entryWtnToNumber(entry.wtn) !== null) entryRatings.set(entry.player_id, entry.wtn);
+                        if (entryWtnToNumber(entry.wtn) !== null) ratings.set(String(entry.player_id), entry.wtn);
                     }
                 }
-                const singlesWtn = window.WTARG_DATA.wtaSinglesWtn || {};
+                return ratings;
+            }
+
+            function teamRosterPlayers(players) {
+                const ratings = manualWtaRatings();
                 return players.map((player, index) => ({
-                    ...player, player_id: player.wta_id, wtn: singlesWtn[player.wta_id] ?? entryRatings.get(player.wta_id),
+                    ...player, player_id: player.wta_id,
+                    wtn: savedSinglesWtn('wta', player.wta_id) ?? ratings.get(String(player.wta_id)),
                     type: 'MAIN', pos: String(index + 1), pos_num: index + 1,
                 }));
             }
@@ -3050,7 +3065,7 @@
                     const edition = wtaTournamentEdition(key);
                     if (edition) keys.set(edition, key);
                 }
-                const singlesWtn = window.WTARG_DATA.wtaSinglesWtn || {};
+                const ratings = manualWtaRatings();
                 const visible = new Map([...menu.querySelectorAll('.entry-menu-item')].map(item => [item.dataset.key, item]));
                 const next = new Map();
                 const withdrawals = new Map();
@@ -3083,7 +3098,7 @@
                                     ? player.rank ?? '-' : previousPlayer?.rank ?? '-', type,
                                 special_ranking: player.special_ranking, entry_rank: player.entry_rank,
                                 entry_rank_inferred: player.entry_rank_inferred,
-                                wtn: singlesWtn[player.id] ?? previousPlayer?.wtn,
+                                wtn: savedSinglesWtn('wta', player.id) ?? ratings.get(player.id) ?? previousPlayer?.wtn,
                                 ...(Object.hasOwn(player, 'seed_rank') ? {seed_rank: player.seed_rank, seed: player.seed} : {}),
                                 pos: String(index + 1), pos_num: index + 1};
                         });
@@ -3144,11 +3159,12 @@
                         .filter(player => player.player_id).map(player => [String(player.player_id), player]));
                     const players = model.players.map(player => {
                         const previous = saved.get(player.player_id);
+                        const wtn = entryWtnToNumber(previous?.wtn) !== null ? previous.wtn : player.wtn;
                         return { ...player,
                             name: itfEntryPlaceholder(player.name) || getDisplayNameForIdentity('itf', player.player_id, player.name),
                             seed_rank: player.seed_rank ?? previous?.seed_rank,
                             seed: player.seed ?? previous?.seed,
-                            wtn: previous?.wtn && previous.wtn !== '-' ? previous.wtn : player.wtn };
+                            wtn: entryWtnToNumber(wtn) === null ? savedSinglesWtn('itf', player.player_id) ?? wtn : wtn };
                     });
                     entries.set(model.key, { ...model, players });
                     if (publishedMainDraws.has(model.key) || window.WTARG_DATA.schedule?.events?.[model.key]?.closed) continue;
