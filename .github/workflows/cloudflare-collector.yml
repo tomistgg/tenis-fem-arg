@@ -4,7 +4,12 @@ on:
   schedule:
     - cron: "15,45 * * * *"
       timezone: "Europe/Madrid"
-    - cron: "0 2 * * *"
+    # On January 1, allow the morning Worker calendar refreshes to finish first.
+    - cron: "0 2 2-31 * *"
+      timezone: "Europe/Madrid"
+    - cron: "0 2 1 2-12 *"
+      timezone: "Europe/Madrid"
+    - cron: "0 12 1 1 *"
       timezone: "Europe/Madrid"
     - cron: "0 13 * * 1"
       timezone: "Europe/Madrid"
@@ -22,6 +27,11 @@ on:
         description: "Retry importing the saved ITF calendar."
         type: boolean
         required: false
+      no_email:
+        description: "Keep alerts in the private run artifact without sending collector emails."
+        type: boolean
+        required: false
+        default: false
       refresh_draws:
         description: "Retry the scheduled draw and player alias check."
         type: boolean
@@ -51,7 +61,8 @@ jobs:
     if: >-
       vars.WTARG_CLOUDFLARE_ENABLED == 'true' &&
       github.ref == format('refs/heads/{0}', github.event.repository.default_branch) &&
-      (github.event.schedule != '0 2 * * *' || vars.WTARG_ITF_PROFILES_ENABLED != 'true')
+      (!startsWith(github.event.schedule, '0 2 ') && github.event.schedule != '0 12 1 1 *' ||
+       vars.WTARG_ITF_PROFILES_ENABLED != 'true')
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     outputs:
@@ -123,6 +134,7 @@ jobs:
           CATCH_UP_MATCH_HISTORY: ${{ inputs.catch_up_match_history }}
           CATCH_UP_ITF_GAPS: ${{ inputs.catch_up_itf_gaps }}
           REFRESH_ITF_CALENDAR: ${{ inputs.refresh_itf_calendar }}
+          NO_EMAIL: ${{ inputs.no_email }}
           REFRESH_DRAWS: ${{ inputs.refresh_draws }}
           RETRY_POINTS_COVERAGE: ${{ inputs.retry_points_coverage }}
           IDENTITY_PATCH: ${{ inputs.identity_patch }}
@@ -135,6 +147,7 @@ jobs:
             fi
           done
           args=()
+          if [[ "$NO_EMAIL" == "true" ]]; then args+=(--no-email); fi
           if [[ "$REPAIR_ITF_ENTRIES" != 'website' ]]; then
             args+=(--recovery-status .run_state/cloudflare-recovery.json)
           fi
@@ -156,7 +169,7 @@ jobs:
           fi
           case "$TRIGGER_SCHEDULE" in
             '15,45 * * * *') args+=(--scheduled-itf-job=auto) ;;
-            '0 2 * * *') args+=(--scheduled-itf-job=details) ;;
+            '0 2 2-31 * *'|'0 2 1 2-12 *'|'0 12 1 1 *') args+=(--scheduled-itf-job=details) ;;
             '0 13 * * 1') args+=(--retry-monday-points) ;;
             '')
               manual_jobs=()
@@ -292,7 +305,7 @@ jobs:
           retention-days: 7
 
   notify:
-    if: always() && needs.collect.outputs.notification_needed == 'true'
+    if: always() && !inputs.no_email && needs.collect.outputs.notification_needed == 'true'
     needs: collect
     runs-on: ubuntu-24.04
     timeout-minutes: 15

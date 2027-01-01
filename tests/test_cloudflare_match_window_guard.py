@@ -3,6 +3,7 @@
 from datetime import date, datetime
 from pathlib import Path
 from subprocess import TimeoutExpired
+from unittest.mock import Mock
 
 import pytest
 
@@ -15,6 +16,50 @@ from cloudflare.tournament_result_retries import RETRIES_ENV
 
 def clock(monkeypatch, value):
     monkeypatch.setattr(runner, "utc_now", lambda: datetime.fromisoformat(value))
+
+
+def test_new_year_poll_waits_for_both_calendars_before_claiming(monkeypatch, tmp_path):
+    clock(monkeypatch, "2026-12-31T23:15:00+00:00")
+    monkeypatch.setenv("WTARG_COLLECTOR_ENABLED", "1")
+    for name in ("SUMMARY", "PENDING", "EMAIL"):
+        monkeypatch.setattr(runner, name, tmp_path / name)
+    monkeypatch.setattr(runner, "source_revision", lambda: "a" * 40)
+    monkeypatch.setattr(runner, "verify_source_head", Mock())
+    cleanup = Mock(return_value={})
+    monkeypatch.setattr(runner, "cleanup", cleanup)
+    client = Mock()
+    client.claim.return_value = {"jobId": None}
+    coverage = {"/data/wta-calendar": "2027-12-31", "/wtarg/v1/itf-calendar": "2027-12-31"}
+    client.call.side_effect = lambda method, path, **kwargs: {"snapshot": {"to": coverage[path]}}
+
+    for waiting, refreshed in ((["WTA", "ITF"], "/data/wta-calendar"), (["ITF"], "/wtarg/v1/itf-calendar")):
+        result = runner.collect(client=client, scheduled_itf_job="auto")
+        assert result["status"] == "skipped" and result["pending_calendar_refresh"] == waiting
+        assert not result["notification_needed"]
+        client.claim.assert_not_called()
+        cleanup.assert_not_called()
+        coverage[refreshed] = "2028-12-31"
+
+    runner.collect(client=client, scheduled_itf_job="auto")
+    client.claim.assert_called_once_with()
+    assert not runner.pending_new_year_calendars(client, date(2027, 1, 2))
+    assert client.call.call_count == 6
+
+
+@pytest.mark.parametrize("verified_year,expected", [(2026, 1), (2027, 0)])
+def test_scoped_job_imports_new_calendar_only_when_coverage_year_changed(monkeypatch, verified_year, expected):
+    monkeypatch.setenv("WTARG_SHARED_CALENDARS_ONLY", "1")
+    monkeypatch.setenv("WTARG_ITF_CALENDAR_MODE", "")
+    monkeypatch.setattr(main.sys, "argv", ["main.py", "--scheduled-itf-job", "details"])
+    monkeypatch.setattr(main, "run_madrid_date", lambda: date(2027, 1, 1))
+    monkeypatch.setattr(main, "get_cache_file_meta", lambda path: {"year": verified_year})
+    refresh = Mock()
+    monkeypatch.setattr(main, "refresh_cloudflare_itf_calendar", refresh)
+    job = Mock()
+    monkeypatch.setattr(main, "_run_scheduled_itf_job", job)
+    main.main()
+    assert refresh.call_count == expected
+    job.assert_called_once_with("details")
 
 
 @pytest.mark.parametrize("now,since,wta_start,itf_start,catchup", [

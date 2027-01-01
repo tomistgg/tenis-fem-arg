@@ -880,6 +880,18 @@ def itf_history_report(client, data_dir):
     return reconcile_itf_history(read, accepted_itf_matches(data_dir), run_madrid_date())
 
 
+def pending_new_year_calendars(client: CollectorClient, today: date) -> list[str]:
+    """Wait for the first Worker refresh before taking the two-hour publication lease."""
+    if (today.month, today.day) != (1, 1):
+        return []
+    pending = []
+    for provider, path in (("WTA", "/data/wta-calendar"), ("ITF", "/wtarg/v1/itf-calendar")):
+        snapshot = client.call("GET", path, public=True).get("snapshot") or {}
+        if snapshot.get("to") == f"{today.year}-12-31":
+            pending.append(provider)
+    return pending
+
+
 def claim_collection(client: CollectorClient, scheduled_itf_job: str | None, *, website_only: bool,
                      retry_points_coverage: bool) -> tuple[dict, str | None]:
     # Scheduled runs try the full lease first, regardless of when GitHub started the workflow.
@@ -904,7 +916,7 @@ def collect(*, client: CollectorClient | None = None, pipeline=run_pipeline, ass
             recovery_status: Path | None = None, seed_data: Path | None = None,
             identity_patch: Path | None = None, repair_keys: list[str] | None = None,
             scheduled_itf_job: str | None = None, retry_points_coverage: bool = False,
-            retry_monday_points: bool = False) -> dict:
+            retry_monday_points: bool = False, no_email: bool = False) -> dict:
     summary = {"schemaVersion": 1, "started_at": timestamp(), "finished_at": None,
                "status": "failed", "claimed": False, "skipped": False, "published": False,
                "notification_needed": True, "pending_wtn_observations": {}}
@@ -936,6 +948,13 @@ def collect(*, client: CollectorClient | None = None, pipeline=run_pipeline, ass
                 return summary
         revision = source_revision()
         verify_source_head(revision, client.origin)
+        if scheduled_itf_job == "auto":
+            phase = "check New Year calendar coverage"
+            waiting = pending_new_year_calendars(client, run_madrid_date(summary))
+            if waiting:
+                summary.update(status="skipped", skipped=True, notification_needed=False,
+                               pending_calendar_refresh=waiting)
+                return summary
         phase = "claim collection and check storage"
         summary["cleanup_before"] = cleanup(client, website_only=website_only)
         claim, scheduled_itf_job = claim_collection(
@@ -948,6 +967,8 @@ def collect(*, client: CollectorClient | None = None, pipeline=run_pipeline, ass
             summary.update(status="skipped", skipped=True, notification_needed=False)
             return summary
         summary.update(claimed=True, job_id=claim["jobId"])
+        if no_email:
+            claim = {key: value for key, value in claim.items() if not key.endswith("EmailSupported")}
         needs_finish = True
         heartbeat = Heartbeat(client).start()
         summary["cleanup_claimed"] = cleanup(client, website_only=website_only)
@@ -1382,6 +1403,7 @@ def main() -> None:
                         help="Retry the current Monday's singles points audit if it is still missing.")
     parser.add_argument("--scheduled-itf-job", choices=("auto", "full", "draws", "entries06", "entries08", "entries10",
                                                        "calendar", "details", "history", "itf-gaps"))
+    parser.add_argument("--no-email", action="store_true", help="Keep collector diagnostics in the run artifact.")
     args = parser.parse_args()
     if args.repair_itf_entries is not None and (args.seed_data or args.identity_patch):
         parser.error("A limited repair cannot be combined with a source seed or identity patch.")
@@ -1396,8 +1418,11 @@ def main() -> None:
         repair_keys = [] if args.repair_itf_entries == "website" else args.repair_itf_entries.split()
     result = collect(recovery_status=args.recovery_status, seed_data=args.seed_data, identity_patch=args.identity_patch,
                      repair_keys=repair_keys, scheduled_itf_job=args.scheduled_itf_job,
-                     retry_points_coverage=args.retry_points_coverage, retry_monday_points=args.retry_monday_points)
+                     retry_points_coverage=args.retry_points_coverage, retry_monday_points=args.retry_monday_points,
+                     no_email=args.no_email)
     print(f"Cloudflare collector: {result['status']}; published={result['published']}. Private report: {SUMMARY}")
+    if waiting := result.get("pending_calendar_refresh"):
+        print(f"Waiting for the first {', '.join(waiting)} calendar refresh of the year.")
     if result["status"] in {"failed", "partial"}:
         message = f"Cloudflare collector could not {result['failure_phase']}. {result['failure_reason']}"
         job_id = result.get("job_id")
