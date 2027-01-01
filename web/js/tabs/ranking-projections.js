@@ -37,8 +37,8 @@
                 const events = rankingTwoWeekEvents();
                 const midweeks = rankingCalendarFreezes(events);
                 const nextMonday = _rtgsShiftDays(week, 7);
-                let live = nextMonday;
-                if (live <= officialDate) live = _rtgsShiftDays(_rtgs_monday(officialDate), 7);
+                // On Monday, keep projecting that day's update until the new ranking arrives.
+                let live = officialDate < week ? week : _rtgsShiftDays(_rtgs_monday(officialDate), 7);
                 while (midweeks.has(live)) live = _rtgsShiftDays(live, 7);
                 const future = Array.from({length: 52}, (_, index) => _rtgsShiftDays(live, (index + 1) * 7))
                     .filter(date => !midweeks.has(date));
@@ -164,7 +164,7 @@
                 for (const player of _rtgsArchive.players) {
                     for (const [index, draw, day, round, winner, , walkover] of player.matches) {
                         const event = _rtgsArchive.events[index];
-                        if (event.end < week || day > today) continue;
+                        if (event.id === '2084' || event.end < week || day > today) continue;
                         const qualifying = draw === 'Q';
                         const start = qualifying && event.type === 'GS' ? rankingQualifyingWeek(event.start) : event.start;
                         if (start > today) continue;
@@ -228,7 +228,7 @@
                     if (!['MDS', 'QS'].includes(type)) continue;
                     const id = rankingDrawEditionId(key);
                     const info = published.get(key);
-                    if (info?.grouped) continue;
+                    if (info?.grouped && !id.startsWith('wta:2084:')) continue;
                     const calendar = plannerEvents.get(id);
                     const existing = events.get(id);
                     const name = existing?.name || calendar?.displayName || calendar?.name || info?.name;
@@ -241,13 +241,16 @@
                         ? calendar?.endDate || existing?.end || info?.end_date
                         : info?.end_date || calendar?.endDate || existing?.end;
                     if (!category || !name || !start || !end) continue;
-                    const drawStart = category === 'GS' && type === 'QS' ? rankingQualifyingWeek(start) : start;
-                    if (drawStart > today ||
+                    // Published singles draws can be visible before their ranking week begins.
+                    const eventWeek = id.startsWith('wta:2084:') ? _rtgs_monday(end) : rankingMainDrawWeek(start);
+                    const drawWeek = category === 'GS' && type === 'QS' ? rankingQualifyingWeek(start) : eventWeek;
+                    if (drawWeek > _rtgsShiftDays(week, 7) ||
                         end < (rankingDelayed.includes(category) ? _rtgsShiftDays(week, -7) : week)) continue;
                     const event = existing || events.get(id) || {key: id, name, category, start, end,
                         type: category === 'GS' ? 'GS' : id.startsWith('itf:') ? 'ITF' : 'WTA',
                         id: String(calendar?.tournamentId || calendar?.sourceId || id.split(':')[1]),
-                        week: rankingMainDrawWeek(start), main: calendar?.drawSize};
+                        week: eventWeek,
+                        liveCup: info?.grouped, main: calendar?.drawSize};
                     events.set(id, event);
                     loads.push({event, type, saved: data[item], key, info});
                 }
@@ -265,6 +268,10 @@
                     const snapshot = snapshots[index];
                     const draw = snapshot?.draw || saved;
                     if (!draw?.players?.length) continue;
+                    if (event.id === '2084') {
+                        rankingCupProgress(event, draw, input);
+                        continue;
+                    }
                     const rows = rankingDrawRows(event, type, draw, snapshot?.matches || [], input, input.drawProgress, today);
                     for (const row of rows) {
                         const player = row._winnerKey || row._loserKey;
@@ -305,7 +312,7 @@
                 }
                 for (const event of all) {
                     const publish = rankingPublicationMonday(event.end, event.category, midweeks);
-                    let drop = _rtgsShiftDays(publish, 364);
+                    let drop = event.id === '2084' ? _rtgsUnitedCupDropDate(event) : _rtgsShiftDays(publish, 364);
                     if (event.category === 'Finals') {
                         const nextFinals = calendar.find(row => row.level === 'Finals'
                             && Number(row.year) === Number(event.start.slice(0, 4)) + 1);
@@ -321,8 +328,39 @@
                 return dates;
             }
 
+            function rankingCupProgress(event, draw, input) {
+                // Completed results already belong to the shared points ledger. Only scheduled
+                // singles remain here, and a group loss does not eliminate a player.
+                const rounds = ['Round Robin', 'Quarter-finals', 'Semi-finals', 'Final'];
+                const upcoming = new Map();
+                for (const [label, first, second, score, live] of draw.extra || []) {
+                    if (score && !live) continue;
+                    const round = label.startsWith('Group ') ? 'Round Robin' :
+                        {Quarterfinals: 'Quarter-finals', Semifinals: 'Semi-finals', Final: 'Final'}[label];
+                    if (!round) continue;
+                    for (const id of [first, second]) {
+                        if (!upcoming.has(id)) upcoming.set(id, []);
+                        upcoming.get(id).push(round);
+                    }
+                }
+                for (const raw of draw.players) {
+                    const pending = upcoming.get(raw.pos);
+                    if (!pending) continue;
+                    const player = rankingDrawPlayer(input, raw);
+                    if (!player) continue;
+                    const number = rounds.indexOf(pending[0]) + 1;
+                    const cupRounds = [...pending, ...rounds.slice(number)];
+                    input.progress.set(`${player.key}|${event.key}`, {player, event, number, cupRounds,
+                        translateRound: () => pending[0], done: false});
+                }
+            }
+
             function rankingPointsScenario(player, progress, final, today) {
                 const {event, qualifying, translateRound, number, entry} = progress;
+                if (progress.cupRounds) {
+                    const rounds = final ? progress.cupRounds : progress.cupRounds.slice(0, 1);
+                    return rounds.map(round => rankingMatchRow(event, {player: player.key, round, won: true}, today));
+                }
                 const rows = [];
                 const win = (round, qualifying) => rows.push(rankingMatchRow(event,
                     {player: player.key, round, qualifying, won: true, entry: qualifying ? entry
@@ -401,13 +439,17 @@
                         [birth, country].filter(Boolean).map(suffix => high[`${name.toLowerCase()}|${suffix}`] ?? Infinity)));
                     const remaining = live ? events.filter(({done, number, event}) =>
                         !done && number && event.end >= days.today) : [];
-                    const showGain = gain !== 0 || remaining.length > 0
-                        || events.some(({played, event}) => played && event.end >= officialDate)
-                        || player?.matches?.some(([, , day, , , , walkover]) =>
-                            !walkover && day >= officialDate && day <= days.today);
+                    const inWeek = event => event.week <= days.week && event.week < target;
+                    const current = remaining.filter(({event}) => inWeek(event));
+                    const played = events.some(({played, event}) => played && inWeek(event) && event.end >= officialDate);
+                    const hasResult = player?.matches?.some(([index, , day, , , , walkover]) =>
+                        !walkover && day >= officialDate && day <= days.today
+                        && inWeek(_rtgsArchive.events[index]));
+                    const showGain = current.length > 0 || played || hasResult || (!remaining.length && gain !== 0);
                     const slamQualifier = events.some(({qualifying, event}) =>
                         qualifying && event.type === 'GS' && rankingQualifyingWeek(event.start) === days.week);
-                    const active = !slamQualifier ? remaining.filter(({event}) => dates.get(event.key)?.publish <= target
+                    const active = !slamQualifier ? current.filter(({event}) =>
+                        dates.get(event.key)?.publish <= target
                         && (!rankingDelayed.includes(event.category) || days.firstFreezeWeek)) : [];
                     const totals = active
                         .map(progress => [false, true].map(final => {

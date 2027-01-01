@@ -7,14 +7,16 @@ import os
 import re
 import threading
 import time
+from datetime import datetime
 from urllib.parse import urlsplit
 
 import requests
 
 PRIVATE = "/wtarg/internal/v1"
+HISTORY_PATH = "/wtarg/v1/match-history"
 PUBLIC_READS = {
     "/wtarg/v1/manifest", "/data/rankings", "/data/wta-calendar", "/entry-lists",
-    "/wtarg/v1/itf-calendar", "/wtarg/v1/itf-entries", "/wtarg/v1/match-history", "/wtarg/v1/bjkc-results",
+    "/wtarg/v1/itf-calendar", "/wtarg/v1/itf-entries", HISTORY_PATH, "/wtarg/v1/bjkc-results",
     "/wtarg/v1/itf-draws", "/wtarg/v1/wta-draws", "/wtarg/v1/itf-schedule", "/wtarg/v1/wta-schedule",
 }
 PUBLIC_DRAW_READ = re.compile(
@@ -112,7 +114,7 @@ class CollectorClient:
         )):
             raise ValueError("The collector may only use its approved public read routes.")
         if params is not None:
-            history = path == "/wtarg/v1/match-history" and not params.keys() - {"updatedSince", "through", "after"}
+            history = path == HISTORY_PATH and not params.keys() - {"updatedSince", "through", "after"}
             coverage = path == "/wtarg/v1/itf-schedule" and params == {"coverage": "1"}
             if not public or not (history or coverage):
                 raise ValueError("Invalid public collector query parameters.")
@@ -257,3 +259,25 @@ class Heartbeat:
         self._stop.set()
         if self._thread.is_alive():
             self._thread.join(timeout=45)
+
+
+def read_match_history(client: CollectorClient, since: str = "1970-01-01T00:00:00.000Z") -> dict:
+    """Read one consistent update window, even if a Worker refreshes a draw during pagination."""
+    events, through, after = [], "", ""
+    for _ in range(512):
+        page = client.call("GET", HISTORY_PATH, public=True,
+                           params={"updatedSince": since, "through": through, "after": after})
+        chunk, stamp, cursor = page.get("events"), page.get("through"), page.get("next")
+        if (not isinstance(chunk, list) or not isinstance(stamp, str) or not stamp.endswith("Z")
+                or through and stamp != through
+                or cursor is not None and (not isinstance(cursor, str) or cursor <= after)
+                or any(not isinstance(event, dict) or not isinstance(event.get("scope"), str)
+                       or not isinstance(event.get("rows"), list) for event in chunk)):
+            raise ValueError("The public match history backup is incomplete.")
+        datetime.fromisoformat(stamp)
+        events.extend(chunk)
+        through = stamp
+        if cursor is None:
+            return {"through": through, "events": events}
+        after = cursor
+    raise ValueError("The public match history backup exceeded its page limit.")

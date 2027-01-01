@@ -4,6 +4,7 @@ from __future__ import annotations
 import argparse
 import json
 import re
+from collections import Counter
 from datetime import date
 from pathlib import Path
 
@@ -11,6 +12,32 @@ from cloudflare.build_draw_archive import itf_draw, itf_edition
 from cloudflare.collector_client import CollectorClient
 from cloudflare.draw_archive import ROOT, TYPES, check_draw, player_tuple, read_archive, write_archive
 from cloudflare.match_history import add_references, itf_references
+
+
+def united_cup_draw(info: dict) -> tuple[list, dict]:
+    """Keep the original group and knockout labels and the dates of the women's singles."""
+    draw = info["draws"]["MDS"]
+    roster = [player_tuple(player, "wta") for player in draw["players"]]
+    positions = {str(player[0]): index for index, player in enumerate(roster, 1)}
+    extra, dates = [], {}
+    stages = {"Quarterfinals": "Q", "Semifinals": "S", "Final": "F"}
+    for label, winner, loser, score, live, day in draw["extra"]:
+        stage = "RR" if re.fullmatch("Group [A-F]", label) else stages[label]
+        if live or not info["start_date"] <= day <= info["end_date"]:
+            raise ValueError("Unfinished or undated United Cup match")
+        pair = ("MDS", winner, loser, label)
+        if pair in dates:
+            raise ValueError("Repeated United Cup match")
+        extra.append([label, positions[winner], positions[loser], score])
+        countries = sorted(roster[positions[id_] - 1][2] for id_ in (winner, loser))
+        dates[pair] = (day, "-".join(("UC", stage, *countries)))
+    if Counter(row[0] for row in extra) != {
+        **{f"Group {letter}": 3 for letter in "ABCDEF"}, "Quarterfinals": 4, "Semifinals": 2, "Final": 1,
+    }:
+        raise ValueError("Incomplete United Cup draw")
+    result = [roster, [], extra]
+    check_draw(result, "MDS")
+    return result, dates
 
 
 def worker_draw(draw, code, *, source="wta", results=None):
@@ -101,7 +128,10 @@ def import_retired(client, root, seed=ROOT):
                 if code in events.get(key, {}).get("draws", {}):
                     continue
                 try:
-                    if source == "wta":
+                    if source == "wta" and tid == "2084":
+                        draw, dates = united_cup_draw(info)
+                        add_references(refs, key, tid, dates)
+                    elif source == "wta":
                         draw = worker_draw(info["draws"][code], code)
                     else:
                         if not info.get("finished"):

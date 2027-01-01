@@ -36,6 +36,8 @@
             const _rtgsArchivePlayers = new Map();
             const _rtgsArchiveSearch = new Map();
             let _rtgsArchive, _rtgsArchivePending;
+            const _rtgsCupMatches = new Map();
+            let _rtgsCupHistory;
 
             function roadToGSArchiveSelection(value, country) {
                 const term = slugStateValue(value);
@@ -55,7 +57,7 @@
                     const start = new Date(event.start);
                     if (start.getUTCDay() === 0) start.setUTCDate(start.getUTCDate() + 1);
                     event.index = index;
-                    event.week = _rtgs_monday(start);
+                    event.week = event.id === '2084' ? _rtgs_monday(event.end) : _rtgs_monday(start);
                     event.twoWeek = event.type === 'GS' || (event.category === 'WTA 1000'
                         && new Date(event.end) - start >= 7 * 86400000);
                 }
@@ -71,20 +73,87 @@
                         rankingAwards.set(player.key, new Map(note.events.map((key, i) => [key, note.projectionPoints[i]])));
                     }
                 });
+                _rtgsCupMatches.clear();
+                _rtgsCupHistory = null;
                 _rtgsArchive = { events: archive.events, players: archive.players, freezeWeeks,
                     rankingDate: archive.rankingDate, rankingAwards };
+            }
+
+            function _rtgsUpdateUnitedCup(rows) {
+                if (_rtgsCupHistory === rows) return;
+                _rtgsCupHistory = rows;
+                const results = rows.filter(row => row.MATCH_TYPE === 'WTA' && row.TOURNAMENT_ID === '2084' &&
+                    row.DRAW === 'M' && row._eventStartDate && row._eventEndDate && row._matchId &&
+                    row.DATE >= row._eventStartDate && row.DATE <= row._eventEndDate && row.SCORE &&
+                    row._winnerId && row._loserId && row._winnerId !== row._loserId);
+                if (!results.length) return;
+                const {events, players} = _rtgsArchive;
+                const ids = new Map();
+                players.forEach((player, index) => player.wtaIds.forEach(id => ids.set(id, index)));
+                const playerIndex = (id, name, country) => {
+                    if (ids.has(id)) return ids.get(id);
+                    const saved = playerDirectory.resolve(name, {source: 'wta', id, country});
+                    const key = saved?.player_key || 'wta:' + id;
+                    const existing = players.findIndex(player => player.key === key ||
+                        saved?.itf_id && player.itfIds.includes(saved.itf_id));
+                    if (existing >= 0) {
+                        players[existing].wtaIds.push(id);
+                        ids.set(id, existing);
+                        return existing;
+                    }
+                    const player = {key, name: saved?.display_name || name, country, wtaIds: [id],
+                        itfIds: saved?.itf_id ? [saved.itf_id] : [], aliases: saved?.aliases || [], matches: []};
+                    _rtgsArchivePlayers.set(key, player);
+                    ids.set(id, players.length);
+                    return players.push(player) - 1;
+                };
+                for (const row of results) {
+                    const start = row._eventStartDate, end = row._eventEndDate;
+                    const key = `wta:2084:${start.slice(0, 4)}:${start}`;
+                    let event = events.find(item => item.key === key);
+                    // The verified weekly archive supersedes live results for the entire edition.
+                    if (event && !event.liveCup) continue;
+                    if (!event) {
+                        event = {key, id: '2084', index: events.length, type: 'WTA', name: 'United Cup',
+                            category: 'WTA 500', start, end, week: _rtgs_monday(end), twoWeek: false,
+                            surface: row.SURFACE, country: row.TOURNAMENT_COUNTRY, liveCup: true};
+                        events.push(event);
+                    }
+                    const winner = playerIndex(row._winnerId, row._winnerName, row._winnerCountry);
+                    const loser = playerIndex(row._loserId, row._loserName, row._loserCountry);
+                    const id = key + '|' + row._matchId;
+                    const previous = _rtgsCupMatches.get(id);
+                    if (previous) {
+                        for (const index of previous.slice(4, 6)) {
+                            const matches = players[index].matches;
+                            matches.splice(matches.indexOf(previous), 1);
+                        }
+                    }
+                    const match = [event.index, 'M', row.DATE, row.ROUND, winner, loser,
+                        row.SCORE === 'W/O', [row.DATE, row.SCORE, '', '', '', '', row._winnerRank, row._loserRank]];
+                    _rtgsCupMatches.set(id, match);
+                    players[winner].matches.push(match);
+                    players[loser].matches.push(match);
+                }
             }
 
             function loadRoadToGSArchive() {
                 const path = document.querySelector('meta[name="wtarg-points-archive"]')?.content;
                 if (!path) return;
-                if (_rtgsArchivePending) return _rtgsArchivePending;
+                const recent = checkRecentHistory();
+                if (!_rtgsArchivePending) _rtgsArchivePending = _rtgsLoadArchive(path);
+                return Promise.all([_rtgsArchivePending, recent]).then(([, rows]) => {
+                    if (_rtgsArchive) _rtgsUpdateUnitedCup(rows);
+                });
+            }
+
+            function _rtgsLoadArchive(path) {
                 const loadBundled = () => fetch(path, { cache: 'no-cache' }).then(response => {
                     if (!response.ok) throw new Error(`Singles archive returned HTTP ${response.status}`);
                     return response.json();
                 });
                 const remote = window.WTARG_READ_API?.loadPointsArchive;
-                _rtgsArchivePending = (remote ? remote().catch(loadBundled) : loadBundled()).then(archive => {
+                return (remote ? remote().catch(loadBundled) : loadBundled()).then(archive => {
                     _rtgsPrepareArchive(archive);
                     archive.players.forEach(player => {
                         const countryLabel = player.country ? `${player.name} (${player.country})` : player.name;
@@ -101,7 +170,6 @@
                     _rtgsArchivePending = null;
                     console.error('Failed to load the Points Breakdown archive:', error);
                 });
-                return _rtgsArchivePending;
             }
 
             function _rtgsShiftDays(date, days) {
@@ -241,6 +309,10 @@
                 return m.toISOString().slice(0,10);
             }
 
+            function _rtgsUnitedCupDropDate(event) {
+                return _rtgsShiftDays(_rtgs_monday(event.end), 52 * 7);
+            }
+
             // Single source of truth for drop-date computation. Both renderRoadToGS and
             // computeBest18 used to inline this; an out-of-sync edit on one side caused the
             // 767-vs-797 ACC PTS regression that motivated extracting it.
@@ -262,7 +334,9 @@
                 const freezeMondays = t.archiveEvent ? _rtgsArchive.freezeWeeks : _rtgs_twoWeekFreezeMondays;
                 const isConcurrentFreeze = !is2WeekEvent && freezeMondays.has(effectiveDateStr);
                 const dropDate = new Date(effectiveMonday);
-                if (is2WeekEvent) {
+                if (t.isUnitedCup && t.archiveEvent) {
+                    dropDate.setTime(Date.parse(_rtgsUnitedCupDropDate(t.archiveEvent)));
+                } else if (is2WeekEvent) {
                     dropDate.setUTCDate(effectiveMonday.getUTCDate() + _RTGS_DROP_WEEKS_2W * 7);
                 } else if (isConcurrentFreeze) {
                     // Share week1Mon of the concurrent two-week event so all concurrent
@@ -472,7 +546,8 @@
                 return entries.filter(row => !missedEditions.has(row.archiveEvent)).concat(rows);
             }
 
-            function _rtgsComputeBreakdown(selectedPlayer, windowEndStr, reconciledCommitments, projection, savedMatches) {
+            function _rtgsComputeBreakdown(selectedPlayer, windowEndStr, reconciledCommitments, projection, savedMatches,
+                live = false) {
                 _rtgs_initLookups();
                 const archivePlayer = _rtgsArchivePlayers.get(selectedPlayer);
                 const awards = _rtgsArchive?.rankingAwards?.get(selectedPlayer);
@@ -535,7 +610,11 @@
                             e.finalsPoints = (e.finalsPoints || 0) + points[round];
                         }
                     }
-                    if (isUC) { e.ucTotal++; if (res==='W') e.ucWins++; if (round!=='Round Robin'&&res==='W') e.ucHasKnockout=true; }
+                    if (isUC && !walkover) {
+                        e.ucTotal++;
+                        if (res === 'W') e.ucWins++;
+                        if (round !== 'Round Robin' && res === 'W') e.ucHasKnockout = true;
+                    }
                     if (draw==='Q') {
                         if (!walkover) {
                             e.playedQualMatches = true;
@@ -571,9 +650,15 @@
                 // publicationDateStr > windowEndStr means points are not yet live at cutoff.
                 // dropDate > windowEnd â†’ points still on the rolling 12-month ranking.
                 const editions = Array.from(tMap.values());
+                // Only the player's live breakdown shows provisional Cup points. Ranking
+                // projections use the same publication date as every other tournament.
+                const activeCup = !projection && live && editions.find(t => t.archiveEvent?.liveCup && t.ucTotal > 0);
                 const inWindow = (projection ? editions : _rtgs_keepLatestGrandSlamEditions(editions)).filter(t => {
                     if (!t.date) return false;
                     const { publicationDateStr, dropDate } = _rtgs_computeDropDate(t);
+                    if (t === activeCup) return dropDate > windowEnd;
+                    if (t.isUnitedCup && !t.ucTotal) return false;
+                    if (t.isUnitedCup && activeCup && dropDate <= new Date(activeCup.date)) return false;
                     if (projection && t.archiveEvent) {
                         const dates = projection.dates.get(t.archiveEvent.key);
                         if (dates) return dates.publish <= windowEndStr && dates.drop > windowEndStr;
@@ -921,7 +1006,8 @@
                     return;
                 }
                 if (requestSeq !== _rtgsRenderRequestSeq) return;
-                const breakdown = _rtgsComputeBreakdown(selectedPlayer, cutoff, undefined, undefined, savedMatches);
+                const breakdown = _rtgsComputeBreakdown(selectedPlayer, cutoff, undefined, undefined, savedMatches,
+                    !selectedCutoff);
                 document.getElementById('roadtogs-points-total').textContent = 'Points: ' + breakdown.totalPoints;
                 updateGSCutoffTables(selectedPlayer, savedMatches);
                 renderPointsRows(tbody, rankingNote, archivePlayer, breakdown, cutoff, !selectedCutoff);

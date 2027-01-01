@@ -6,6 +6,10 @@ import roster2027 from "../../web/united-cup-2027.json" with { type: "json" };
 
 const origin = "https://www.unitedcup.com";
 const stages = { QF: "Quarterfinals", SF: "Semifinals", F: "Final" };
+const rounds = { Quarterfinals: "Q", Semifinals: "S", Final: "F" };
+const day = 86400000;
+export const unitedCupDay = now => new Date(now + 11 * 3600000).toISOString().slice(0, 10);
+export const isUnitedCup = item => String(item.tournamentGroup.id) === "2084";
 // Teams can meet again in the knockout stage. There is only one singles
 // match per country pair in each stage, even after a substitution.
 const pairKey = ([a, b]) => [a.country, b.country].sort().join(":");
@@ -185,20 +189,70 @@ function updateStandings(fixtures, response, event) {
         const key = tieKey(label, players);
         const date = fixtures.get(key)?.date || parent.start_time?.slice(0, 10);
         if (!date || date < event.start_date || date > event.end_date) continue;
-        fixtures.set(key, { label, players, date, score, finished: true });
+        fixtures.set(key, { label, players, date, score, finished: true, start: match.start_time });
     }
 }
 
-export async function unitedCupDraw(fetcher, event, previous, now) {
-    const { start_date: start, end_date: end } = event;
+function savedFixtures(previous) {
     const players = new Map((previous?.players || []).map(p => [p.pos, p]));
     const fixtures = new Map();
     for (const [label, a, b, score, live, date] of previous?.extra || []) {
         const pair = [players.get(a), players.get(b)];
+        if (!pair.every(Boolean)) continue;
         fixtures.set(tieKey(label, pair), { label, players: pair, score, finished: Boolean(score && !live), date });
     }
+    return fixtures;
+}
+
+// Use the same winner-first fixtures as the grouped draw. A country pair can
+// meet again in the knockout stage, but a lineup change must keep the same ID.
+export function unitedCupSingles(event, standings, saved, archived, now) {
+    const fixtures = savedFixtures(saved?.draws?.MDS);
+    updateStandings(fixtures, standings, { start_date: event.startDate, end_date: event.endDate });
+    const matches = new Map(archived.map(match => [match.MatchID, match]));
+    for (const { label, players, date, score, finished, start } of fixtures.values()) {
+        if (!finished || score === "W/O" || !date || date < event.startDate || date > event.endDate) continue;
+        const round = rounds[label] || "RR";
+        const id = ["UC", round, ...players.map(p => p.country).sort()].join("-");
+        const previous = matches.get(id);
+        if (previous && !start) continue;
+        const started = Date.parse(start || date) - (start ? 0 : 11 * 3600000);
+        if (!Number.isFinite(started) || started > now) continue;
+        // Standings have no finish time. Keep the first observation across
+        // refreshes, and never make an old result appear new on a backfill.
+        const observed = started < now - day ? started : now;
+        const match = {
+            MatchID: id, DrawMatchType: "S", DrawLevelType: "M", RoundID: round, MatchState: "F",
+            Winner: score.endsWith(" RET") ? "4" : "2", ScoreString: score,
+            MatchTimeStamp: start || date, LastUpdated: previous?.LastUpdated || new Date(observed).toISOString(),
+        };
+        for (const [i, player] of players.entries()) {
+            const side = i ? "B" : "A";
+            const names = player.name.split(" ");
+            match["PlayerID" + side] = player.wta_id;
+            match["PlayerNameFirst" + side] = names.shift();
+            match["PlayerNameLast" + side] = names.join(" ");
+            match["PlayerCountry" + side] = player.country;
+        }
+        for (const [index, set] of score.split(" ").entries()) {
+            const values = /^(\d+)-(\d+)(?:\((\d+)\))?$/.exec(set);
+            if (!values) continue;
+            const n = index + 1;
+            match["ScoreSet" + n + "A"] = values[1];
+            match["ScoreSet" + n + "B"] = values[2];
+            if (values[3]) match["ScoreTbSet" + n] = values[3];
+        }
+        if (match.ScoreSet1A !== undefined) matches.set(id, match);
+    }
+    return [...matches.values()];
+}
+
+export async function unitedCupDraw(fetcher, event, previous, now) {
+    const { start_date: start, end_date: end } = event;
+    const today = unitedCupDay(now);
+    if (today > end) return previous;
+    const fixtures = savedFixtures(previous);
     const get = path => fetcher(origin + path, { redirect: "manual", signal: AbortSignal.timeout(12000) });
-    const today = new Date(now + 11 * 3600000).toISOString().slice(0, 10);
     // Load the six group days once. Recheck the current and next day's lineups
     // for substitutions and newly announced knockout ties.
     const days = new Set([today, addDays(today, 1)]);

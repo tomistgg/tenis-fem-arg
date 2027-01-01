@@ -235,6 +235,8 @@
             }
         }
         for (const match of results) {
+            // Team results are already scored by wins in the shared ledger.
+            if (match.MATCH_TYPE === 'WTA' && match.TOURNAMENT_ID === '2084') continue;
             const event = byTournament.get(`${match.MATCH_TYPE}|${match.TOURNAMENT_ID}|${match.DATE?.slice(0, 4)}`);
             if (!event || !validDate(match.DATE) || _rtgsMatchDate(match) > event.endDate || match.DATE < addDays(event.startDate, -7) ||
                 ['', '-', 'BYE'].includes(String(match.SCORE || '').toUpperCase())) continue;

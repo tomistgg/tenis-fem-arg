@@ -30,6 +30,8 @@ function requestDetails(path, params, now) {
         kind = "rankings"; allowed = ["metric", "type", "sort", "at", "page", "pageSize"];
     } else if (/^\/tennis\/tournaments\/\d+\/\d{4}\/matches$/.test(canonical)) {
         kind = "matches"; allowed = ["states"];
+    } else if (/^\/tennis\/tournaments\/2084\/\d{4}\/standings$/.test(canonical)) {
+        kind = "standings"; allowed = [];
     } else if (/^\/tennis\/players\/\d+\/matches$/.test(canonical)) {
         kind = "history"; allowed = ["year", "type", "page", "pageSize"];
     } else throw new Error("Unknown shared WTA source.");
@@ -42,7 +44,7 @@ function requestDetails(path, params, now) {
         }
         query.set(key, String(value));
     }
-    if (kind !== "matches") {
+    if (kind !== "matches" && kind !== "standings") {
         if (!query.has("page")) query.set("page", "0");
         if (!query.has("pageSize")) query.set("pageSize", "100");
         if (!/^\d+$/.test(query.get("page")) || Number(query.get("page")) > 10000 ||
@@ -91,7 +93,15 @@ function validatePage(data, query) {
 }
 
 function validateResponse(data, details) {
-    if (details.kind === "calendar") {
+    if (details.kind === "standings") {
+        const tournament = data?.tournament;
+        const raw = Array.isArray(data?.standingInfo) ? data.standingInfo[0] : data?.standingInfo;
+        const standings = typeof raw === "string" ? JSON.parse(raw) : raw;
+        if (String(tournament?.tournamentGroup?.id) !== "2084" ||
+            !details.url.pathname.endsWith(`/${tournament.year}/standings`) ||
+            !Array.isArray(standings?.STANDINGS)) throw new Error("Invalid United Cup standings.");
+        return { tournament, standingInfo: standings };
+    } else if (details.kind === "calendar") {
         const rows = validatePage(data, details.query);
         if (rows.some(row => !validTournament(row, false))) {
             throw new Error("Invalid WTA tournament identity.");
@@ -219,6 +229,11 @@ export function createSharedIO(db, { now = Date.now, fetch: upstream = globalThi
                 return false;
             })) return null;
             return saved;
+        },
+        async unitedCupDraw(year) {
+            const row = await db.prepare("SELECT payload_json FROM wta_snapshots WHERE kind = 'wtarg:wta_bracket' AND scope = ?")
+                .bind("2084:" + year).first();
+            return row ? JSON.parse(row.payload_json) : null;
         },
         async archivedMatches(tournament) {
             const scope = `${tournament.tournamentGroup.id}:${tournament.year}`;

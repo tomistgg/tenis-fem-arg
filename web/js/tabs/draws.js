@@ -74,36 +74,35 @@
             function showExtraMatches(draw, container) {
                 const players = new Map(draw.players.map(p => [p.pos, p]));
                 const groups = new Map();
+                const rounds = new Map();
                 for (const [label, a, b, score, live] of draw.extra) {
-                    if (!groups.has(label)) groups.set(label, []);
+                    const sections = label.startsWith('Group ') ? groups : rounds;
+                    if (!sections.has(label)) sections.set(label, []);
                     const first = players.get(a);
-                    groups.get(label).push(renderMatch(first, players.get(b), false, false, false, false,
+                    sections.get(label).push(renderMatch(first, players.get(b), false, false, false, false,
                         score ? parseScore(score, !archiveMode) : null, score && !live ? first : null));
                 }
-                const sections = archiveMode ? groups : new Map([...groups].filter(([label]) =>
-                    label.startsWith('Group ')).sort(([a], [b]) => a.localeCompare(b)));
                 if (!archiveMode) {
                     for (const [label, count] of [['Quarterfinals', 4], ['Semifinals', 2], ['Final', 1]]) {
-                        const matches = groups.get(label) || [];
+                        const matches = rounds.get(label) || [];
                         while (matches.length < count) {
                             matches.push('<div class="draw-match"><div class="draw-player draw-pending" data-ui-label>' +
                                 'To be confirmed</div></div>');
                         }
-                        sections.set(label, matches);
+                        rounds.set(label, matches);
                     }
                 }
-                for (const [label, matches] of sections) {
+                const groupGrid = document.createElement('div');
+                groupGrid.className = 'draw-groups';
+                if (groups.size) container.append(groupGrid);
+                const sortedGroups = [...groups].sort(([a], [b]) => a.localeCompare(b));
+                for (const [label, matches] of [...sortedGroups, ...rounds]) {
                     const section = document.createElement('section');
                     section.className = 'archive-matches';
-                    if (label.startsWith('Group ')) section.classList.add('archive-group');
-                    const heading = window.WTARG_I18N?.translate(label) || label;
+                    const title = groups.size && label === 'Final' ? 'Finals' : label;
+                    const heading = window.WTARG_I18N?.translate(title) || title;
                     section.innerHTML = '<div class="draw-round-header">' + escapeHtml(heading) + '</div>' + matches.join('');
-                    if (!archiveMode) {
-                        for (const name of section.querySelectorAll('.draw-player.winner .name')) {
-                            name.insertAdjacentHTML('afterend', '<span class="draw-result-status" data-ui-label>Finished</span>');
-                        }
-                    }
-                    container.append(section);
+                    (groups.has(label) ? groupGrid : container).append(section);
                 }
             }
 

@@ -1,5 +1,6 @@
 import { bracketRounds, compactMatches, drawChampion, eligibleTournament, mergePlayerForm, parseMatch } from "./shared-models.mjs";
 import { wtaHistoryEvents } from "./wtarg-live-history.mjs";
+import { isUnitedCup, unitedCupDay, unitedCupSingles } from "./united-cup.mjs";
 
 const DAY = 86400000;
 const KINDS = new Set(["calendar", "players", "matches", "player_form"]);
@@ -82,9 +83,12 @@ async function selectEvents(job, source, io) {
     const items = source.items.map(tournament);
     if (job.title_scan) {
         const scan = job.title_scan, known = new Set(scan.known);
+        // A team tie has no individual WTA singles champion to recover.
+        scan.pending = scan.pending.filter(item => !isUnitedCup(item));
         if (io.knownTitleEditions) {
             const since = scan.since < earliest ? scan.since : earliest;
-            const recentlyEnded = items.filter(item => eligibleTournament(item) && item.endDate >= since && item.endDate <= job.today);
+            const recentlyEnded = items.filter(item => !isUnitedCup(item) && eligibleTournament(item) &&
+                item.endDate >= since && item.endDate <= job.today);
             const candidates = new Map([...scan.pending, ...recentlyEnded].map(item =>
                 [edition(item), [String(item.tournamentGroup.id), item.year]]));
             for (const key of await io.knownTitleEditions([...candidates.values()])) known.add(key);
@@ -92,13 +96,32 @@ async function selectEvents(job, source, io) {
         }
         const pending = new Map(scan.pending.filter(item => !known.has(edition(item))).map(item => [edition(item), item]));
         for (const item of items) {
+            if (isUnitedCup(item)) continue;
             const key = edition(item);
             if (!eligibleTournament(item) || item.endDate > job.today || known.has(key)) pending.delete(key);
             else if (pending.has(key) || item.endDate >= scan.since) pending.set(key, item);
         }
         scan.pending = [...pending.values()];
     }
-    return items.filter(item => eligibleTournament(item) && item.startDate <= job.to && item.endDate >= earliest);
+    const cupDay = unitedCupDay(job.now_ms);
+    return items.filter(item => eligibleTournament(item) && item.endDate >= earliest &&
+        item.startDate <= (isUnitedCup(item) ? cupDay : job.to));
+}
+
+async function cupMatches(item, job, io) {
+    const archived = await io.archivedMatches?.(item) || [];
+    if (job.kind === "player_form" || archived.some(match => match.RoundID === "F")) return archived;
+    const saved = await io.unitedCupDraw?.(item.year);
+    const today = unitedCupDay(job.now_ms);
+    let standings;
+    if (today >= item.startDate && today <= item.endDate && !saved?.complete && !/^complete(d)?$/i.test(item.status)) {
+        try {
+            standings = await io.fetchJSON(`/api/tennis/tournaments/2084/${item.year}/standings`);
+        } catch {
+            // Keep the last confirmed scores if the standings are temporarily unavailable.
+        }
+    }
+    return unitedCupSingles(item, standings, saved, archived, job.now_ms);
 }
 
 function completeMatches(job) {
@@ -109,6 +132,7 @@ function completeMatches(job) {
             const match = parseMatch(row, event.tournament, now);
             if (match) matches.set(match.id, match);
         }
+        if (isUnitedCup(event.tournament)) continue;
         const title = drawChampion(event.tournament, event.matches, now);
         if (title) champions.push(title);
         const item = event.tournament;
@@ -257,11 +281,16 @@ export async function advanceSharedJob(job, io) {
                         results: mergePlayerForm(job.scope, job.history, job.event_matches, job.now_ms) } };
             }
             const item = job.tournaments[job.index];
-            const archived = item.endDate < job.today && job.title_scan?.known.includes(edition(item))
-                ? await io.archivedMatches?.(item) : null;
-            const matches = archived || (await io.fetchJSON(`/api/tennis/tournaments/${item.tournamentGroup.id}/${item.year}/matches`)).matches;
+            let matches;
+            if (isUnitedCup(item)) matches = await cupMatches(item, job, io);
+            else {
+                const archived = item.endDate < job.today && job.title_scan?.known.includes(edition(item))
+                    ? await io.archivedMatches?.(item) : null;
+                matches = archived || (await io.fetchJSON(`/api/tennis/tournaments/${item.tournamentGroup.id}/${item.year}/matches`)).matches;
+            }
             requests++;
-            job.event_matches.push({ tournament: item, matches: compactMatches(matches) });
+            const singles = compactMatches(matches);
+            if (singles.length || !isUnitedCup(item)) job.event_matches.push({ tournament: item, matches: singles });
             job.index++;
             job.progress = `Loading shared singles matches (${job.index}/${job.tournaments.length})…`;
         } else if (job.stage === "titles") {
@@ -271,6 +300,7 @@ export async function advanceSharedJob(job, io) {
                 return { job, done: true, result: completeMatches(job) };
             }
             const item = scan.work[scan.index++];
+            if (isUnitedCup(item)) continue;
             scan.attempted.push(edition(item));
             requests++;
             try {

@@ -24,6 +24,74 @@ async function finish(job, io) {
     throw new Error("Shared job did not finish");
 }
 
+test("United Cup refreshes archive women's singles once and stop at the final or Sydney's last day", async () => {
+    const cup = event(2084, { year: 2027, level: "WTA 500", city: "PERTH + SYDNEY",
+        startDate: "2027-01-01", endDate: "2027-01-10" });
+    const rows = [];
+    function add(group, home, away, sets, result = "ended") {
+        const context = group === "Final" ? { round: { name: group } } : { groups: [{ group_name: group }] };
+        const start_time = group === "Final" ? "2027-01-10T10:00:00Z" : "2027-01-01T04:30:00Z";
+        const competitors = [{ name: home, id: "a", qualifier: "home" }, { name: away, id: "b", qualifier: "away" }];
+        const period_scores = sets.map(([home_score, away_score, home_tiebreak_score]) =>
+            ({ type: "set", home_score, away_score, home_tiebreak_score }));
+        rows.push({ sport_event: { type: "parent", id: group, start_time, sport_event_context: context } },
+            { sport_event: { type: "child", parent_id: group, start_time, competitors,
+                sport_event_context: { season: { year: "2027" } } },
+            sport_event_status: { status: result === "live" ? "live" : "closed", match_status: result,
+                period_scores, winner_id: "b" } });
+    }
+    add("A", "Vekic, Donna", "Putintseva, Yulia", [[5, 7], [3, 6]]);
+    add("B", "Prizmic, Dino", "Shevchenko, Aleksandr", [[4, 6], [3, 6]]);
+    add("C", "Tauson, Clara", "Mboko, Victoria", [[4, 6]], "live");
+    add("D", "Parry, Diane", "Raducanu, Emma", [], "walkover");
+    const requests = [];
+    let archived = [];
+    const io = {
+        cachedCalendar: async (from, to) => ({ from, to, items: [cup] }),
+        archivedMatches: async () => archived,
+        fetchJSON: async path => {
+            requests.push(path);
+            return { tournament: cup, standingInfo: [JSON.stringify({ STANDINGS: rows })] };
+        },
+    };
+    async function refresh(time) {
+        const { result } = await finish(createSharedJob("matches", "global", Date.parse(time),
+            { pending: [cup], known: [] }), io);
+        assert.deepEqual(result.title_tracking.pending, []);
+        assert.deepEqual(result.champions, []);
+        assert.deepEqual(result.draws.tournaments, []);
+        archived = result.event_matches[0]?.matches || archived;
+        return result.results.matches;
+    }
+    assert.deepEqual(await refresh("2026-12-31T12:00:00Z"), []);
+    assert.deepEqual(requests, []);
+    const first = await refresh("2027-01-01T08:00:00Z");
+    assert.equal(first.length, 1);
+    assert.equal(first[0].id, "2084:2027:UC-RR-CRO-KAZ");
+    assert.deepEqual([first[0].winner.id, first[0].loser.id], ["317683", "318516"]);
+    assert.deepEqual(first[0].sets.map(s => [s.winner, s.loser]), [[7, 5], [6, 3]]);
+    add("E", "Bencic, Belinda", "Chwalinska, Maja", [[5, 7], [1, 6]]);
+    const second = await refresh("2027-01-01T12:00:00Z");
+    assert.deepEqual(second.map(m => m.winner.id), ["325639", "317683"]);
+    assert.deepEqual(second[1], first[0]);
+    const form = mergePlayerForm("319001", [], [{ tournament: cup, matches: archived }], Date.parse(second[0].completed_at));
+    assert.equal(form.at(-1), "loss");
+    assert.deepEqual(await refresh("2027-01-02T13:00:00Z"), []);
+    assert.equal(archived.length, 2);
+    const beforeFinal = archived;
+    assert.deepEqual(await refresh("2027-01-10T13:01:00Z"), []);
+    assert.equal(requests.length, 3);
+    archived = beforeFinal;
+    add("Final", "Sierra, Solana", "Mertens, Elise", [[6, 7, 4], [2, 4]], "retired");
+    const final = await refresh("2027-01-10T11:00:00Z");
+    assert.equal(final[0].round, "Final");
+    assert.equal(final[0].status, "RET.");
+    assert.equal(final[0].sets[0].tiebreak, "4");
+    assert.deepEqual(await refresh("2027-01-10T12:00:00Z"), final);
+    assert.deepEqual(await refresh("2027-01-11T12:00:00Z"), []);
+    assert.deepEqual(requests, Array(4).fill("/api/tennis/tournaments/2084/2027/standings"));
+});
+
 test("server singles transforms preserve result timestamps, qualifying labels, scores, and actual bracket positions", () => {
     const parsed = parseMatch(match({ DrawLevelType: "Q", RoundID: "2" }), event(), now);
     assert.equal(parsed.completed_at, "2026-11-12T10:00:00.000Z");

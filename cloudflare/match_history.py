@@ -367,6 +367,8 @@ def stored_rows(seed, index, year, refs):
             legacy.append((event, row[1], row[2], *sides, *row[5:8]))
         else:
             pair = (row[1], *ids)
+            if event[6] == "2084":
+                pair = (*pair, row[2])
             day = row[6] if len(row) > 6 else ""
             match_id = row[7] if len(row) > 7 else ""
             add_references(refs, key, event[6], {pair: (day, match_id)})
@@ -414,7 +416,10 @@ def save_history(archive, root, months, *, refs=None, seed=None, legacy_dir=None
                 pairs = [(code, str(winner[0]), str(loser[0])) for _, winner, loser, _ in played]
                 counts = Counter(pairs)
                 for (rnd, winner, loser, score), pair in zip(played, pairs, strict=True):
+                    # United Cup opponents can meet again in the knockout stage.
                     day, mid = details.get(pair, ("", "")) if counts[pair] == 1 else ("", "")
+                    if tid == "2084":
+                        day, mid = details.get((*pair, rnd), (day, mid))
                     if day and not event["start"] <= day <= event["end"]:
                         day = ""
                     history.add(event_no, code, rnd, winner, loser, score, day, mid)
