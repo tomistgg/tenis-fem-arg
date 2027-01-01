@@ -51,7 +51,12 @@ from cloudflare.source_checkpoint import (
     unpack_sources,
     validate_manifest,
 )
-from cloudflare.tournament_history import reconcile_tournament_history, restore_tournament_source_baselines
+from cloudflare.tournament_history import (
+    itf_fallback_sources,
+    reconcile_tournament_history,
+    restore_itf_tournament_keys,
+    restore_tournament_source_baselines,
+)
 from cloudflare.tournament_result_retries import (
     RETRIES_CHECKPOINT_KEY,
     RETRIES_ENV,
@@ -96,7 +101,10 @@ def timestamp() -> str:
 
 def read_tournament_source_baselines(client: CollectorClient, before: Path, after: Path) -> list[tuple[dict, dict]]:
     # Permanent aliases can outlive the source checkpoint and later reappear.
-    keys = new_tournament_source_keys(before, after)
+    return _read_tournament_sources(client, new_tournament_source_keys(before, after))
+
+
+def _read_tournament_sources(client: CollectorClient, keys: list[tuple[str, str]]) -> list[tuple[dict, dict]]:
     baselines = {}
     for offset in range(0, len(keys), 32):
         requested = keys[offset:offset + 32]
@@ -1201,6 +1209,13 @@ def collect(*, client: CollectorClient | None = None, pipeline=run_pipeline, ass
             before_model, after_model, prior_keys, reviewed_merges=identity_merges,
             reviewed_wta_transfers=wta_transfers,
         )
+        # Both models must use the published identity, including on the next run
+        # when the older edition has already disappeared from both calendars.
+        fallbacks = itf_fallback_sources(before_model, after_model)
+        if fallbacks:
+            saved_itf = _read_tournament_sources(client, fallbacks)
+            restore_itf_tournament_keys(before_model, saved_itf)
+            restore_itf_tournament_keys(after_model, saved_itf)
         retained = read_tournament_source_baselines(client, before_model, after_model)
         if retained:
             prior_history = restore_tournament_source_baselines(before_model, after_model, retained, prior_history)

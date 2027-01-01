@@ -16,6 +16,7 @@ from cloudflare.canonical_keys import remap_model_keys
 
 EDITION = re.compile(r"(wta:[0-9]+:[0-9]{4}):([0-9]{4}-[0-9]{2}-[0-9]{2})")
 WTA_ID = re.compile(r"[0-9]+")
+ITF_EDITION = re.compile(r"w-itf-[a-z]{3}-([0-9]{4})-[0-9]{3}")
 SLUG = re.compile(r"[a-z0-9-]+")
 CHECKSUM = re.compile(r"[a-f0-9]{64}")
 CONTROL = re.compile(r"[\x00-\x1f\x7f]")
@@ -64,6 +65,88 @@ def _metric_regions(db: sqlite3.Connection):
 
 def _json(value: object) -> str:
     return json.dumps(value, sort_keys=True, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
+
+
+def itf_fallback_sources(*models: Path) -> list[tuple[str, str]]:
+    """Find provider-backed ITF aliases that lost their calendar row in either model."""
+    keys = set()
+    for model in models:
+        with closing(sqlite3.connect(model.resolve().as_uri() + "?mode=ro", uri=True)) as db:
+            keys.update(db.execute(
+                "SELECT s.source,s.source_event_key FROM wtarg_tournament_sources s "
+                "JOIN wtarg_tournaments t USING(tournament_key) "
+                "WHERE t.source='itf' AND s.source='itf' AND t.tournament_key LIKE 'legacy:%' "
+                "AND s.event_id=t.source_id AND s.source_event_key LIKE 'w-itf-%'",
+            ))
+    return sorted(keys)
+
+
+def _retained_evidence(saved: str, current: str, field: str) -> str:
+    """Keep retired calendar evidence while accepting new observations for the same edition."""
+    previous, latest = json.loads(saved), json.loads(current)
+    records = previous.get(field, [])
+    for record in latest.get(field, []):
+        if record not in records:
+            records.append(record)
+    if records:
+        latest[field] = records
+    return _json({**previous, **latest})
+
+
+def restore_itf_tournament_keys(model: Path, retained: list[tuple[dict, dict]]) -> None:
+    """Restore the accepted ITF edition before diffing, even after both calendars have rolled over."""
+    if not retained:
+        return
+    with closing(sqlite3.connect(model.resolve().as_uri() + "?mode=rw", uri=True)) as db:
+        db.row_factory = sqlite3.Row
+        db.execute("PRAGMA foreign_keys=ON")
+        with db:
+            db.execute("BEGIN IMMEDIATE")
+            db.execute("PRAGMA defer_foreign_keys=ON")
+            mappings = {}
+            for alias, saved in retained:
+                raw = alias["source_event_key"]
+                match = ITF_EDITION.fullmatch(raw)
+                identifier = alias["event_id"]
+                stable = saved["tournament_key"]
+                if (alias["source"] != "itf" or not match or not identifier or not identifier.isdigit()
+                        or saved["source"] != "itf" or alias["tournament_key"] != stable
+                        or saved["source_id"] != identifier or saved["season"] != int(match[1])
+                        or not stable.startswith(f"itf:{identifier}:{match[1]}:")):
+                    continue
+                current = db.execute(
+                    "SELECT t.*,s.event_id,s.payload_json AS evidence FROM wtarg_tournaments t "
+                    "JOIN wtarg_tournament_sources s USING(tournament_key) "
+                    "WHERE s.source='itf' AND s.source_event_key=? AND t.source='itf' "
+                    "AND t.tournament_key LIKE 'legacy:%'", (raw,),
+                ).fetchone()
+                if (current is None or current["event_id"] != identifier or current["source_id"] != identifier
+                        or current["season"] != saved["season"]
+                        or (current["start_date"] and current["start_date"] != saved["start_date"])):
+                    continue
+                key = current["tournament_key"]
+                if key in mappings and mappings[key] != stable:
+                    raise ValueError("An ITF edition has conflicting saved tournament keys.")
+                mappings[key] = stable
+                # The fallback name is the raw list key. Retain the last known
+                # tournament details when the rolling calendar no longer supplies them.
+                name = saved["name"] if current["name"] == raw else current["name"]
+                db.execute(
+                    "UPDATE wtarg_tournaments SET name=?,start_date=?,end_date=?,category=?,surface=?,country=?,"
+                    "payload_json=? WHERE tournament_key=?",
+                    (name, current["start_date"] or saved["start_date"], current["end_date"] or saved["end_date"],
+                     current["category"] or saved["category"], current["surface"] or saved["surface"],
+                     current["country"] or saved["country"],
+                     _retained_evidence(saved["payload_json"], current["payload_json"], "catalog_records"), key),
+                )
+                evidence = _retained_evidence(alias["payload_json"], current["evidence"], "records")
+                db.execute(
+                    "UPDATE wtarg_tournament_sources SET source_url=COALESCE(source_url,?),payload_json=? "
+                    "WHERE source='itf' AND source_event_key=?",
+                    (alias["source_url"], evidence, raw),
+                )
+            if mappings:
+                remap_model_keys(db, "wtarg_tournaments", "tournament_key", mappings, "tournaments")
 
 
 def restore_tournament_source_baselines(
