@@ -320,6 +320,117 @@ def test_wta_main_draw_without_entry_codes_uses_completed_qualifying_wins():
     """)
 
 
+def test_next_week_draws_are_visible_before_their_points_count():
+    run_ranking_check("""
+        const key = 'https://www.wtatennis.com/tournaments/800/brisbane/2027/player-list';
+        const players = ['Main', 'Qualifier', 'Eliminated'].map((name, i) => ({
+            name, country: 'AUS', key: 'wta:' + (i + 1), wtaIds: [String(i + 1)]
+        }));
+        const official = players.map((player, i) =>
+            ({n: player.name, c: player.country, id: player.wtaIds[0], r: i + 1, pts: 100}));
+        context.pointsDistribution.push({Description: 'WTA 500 (48M, 24Q)', R64: 1, R32: 32, W: 500,
+            QR1: 1, QR2: 13, QLFR: 25});
+        context._rtgsPrepareArchive({players, events: [], matches: []});
+        context.readSharedWtaSnapshot = async () => null;
+        context.readLiveDrawCatalogue = async source => source === 'wta' ? [{key, name: 'Brisbane',
+            start_date: '2027-01-03', end_date: '2027-01-10', country: 'AUS', level: 'WTA 500',
+            types: ['MDS', 'QS']}] : [];
+        const slots = roster => roster.map((player, i) => ({pos: i + 1, name: player.name,
+            wta_id: player.wtaIds[0], country: player.country}));
+        context.readLiveDrawResults = async (_, type) => type === 'MDS'
+            ? {draw: {draw_size: 64, players: slots(players.slice(0, 1))}, matches: []}
+            : {draw: {draw_size: 32, players: slots(players.slice(1))},
+                matches: [{node: 16, winner: '2', loser: '3', score: '6-4 6-4'}]};
+        async function project(week, today) {
+            const days = context.rankingProjectionDates(week, today);
+            const input = await context.rankingLoadProjectionInputs(week, today);
+            const {rows} = context.rankingBuildProjection(official, week, days.live, days, input,
+                {highs: {}, adjustments: {}}, true);
+            return rows.sort((a, b) => a.id - b.id);
+        }
+        (async () => {
+            for (const today of ['2027-01-01', '2027-01-03', '2027-01-04']) {
+                const rows = await project('2026-12-28', today);
+                assert.deepEqual(Array.from(rows, r => r.playing[0]?.round), ['R64', 'QR2', undefined]);
+                for (const row of rows) {
+                    assert.deepEqual([row.pts, row.gain, row.next, row.max], [100, null, null, null]);
+                }
+            }
+            const [main, qualifier, eliminated] = await project('2027-01-04', '2027-01-04');
+            assert.deepEqual([main.pts, main.gain, main.next, main.max], [100, 0, 132, 600]);
+            assert.ok(qualifier.pts > 100 && qualifier.next > qualifier.pts && qualifier.max > qualifier.next);
+            assert.equal(eliminated.playing.length, 0);
+            assert.equal(eliminated.pts, 101);
+        })().catch(error => { console.error(error); process.exitCode = 1; });
+    """)
+
+
+def test_united_cup_replaces_the_prior_edition_and_scores_group_and_knockout_wins_once():
+    run_ranking_check("""
+        const week = '2026-12-28', today = '2027-01-01';
+        const players = ['SUI', 'POL', 'GER'].map((country, i) => ({
+            name: country, country, key: 'wta:' + (i + 1), wtaIds: [String(i + 1)], aliases: []
+        }));
+        const old = {key: 'wta:2084:2026:2026-01-02', id: '2084', type: 'WTA', name: 'United Cup',
+            start: '2026-01-02', end: '2026-01-11', category: 'WTA 500'};
+        context.pointsDistribution.push({Description: 'United Cup', '0W': 1, '1W_RR': 32, '1W_KO': 60,
+            '2W_RR': 90, '2W_KO': 108, '3W': 150, '4W': 325, '5W': 500});
+        context._rtgsPrepareArchive({players, events: [old],
+            matches: [[0, 'M', old.start, 'Round Robin', 0, 2, false]]});
+        const row = {_eventStartDate: today, _eventEndDate: '2027-01-10', MATCH_TYPE: 'WTA', TOURNAMENT_ID: '2084',
+            DRAW: 'M', ROUND: 'Round Robin', DATE: today, SCORE: '7-5 6-1', _matchId: 'UC-RR-POL-SUI',
+            _winnerId: '2', _loserId: '1'};
+        context._rtgsUpdateUnitedCup([row]);
+        context._rtgsUpdateUnitedCup([{...row}]);
+        assert.equal(players[1].matches.length, 1);
+        assert.equal(context.computeBest18('wta:1', week), 32);
+        assert.equal(context.computeBest18('wta:2', '2027-01-04'), 0);
+        const event = {key: 'https://www.wtatennis.com/tournaments/2084/united-cup/2027/player-list',
+            name: 'United Cup', level: 'WTA 500', country: 'AUS', start_date: today, end_date: row._eventEndDate,
+            grouped: true, types: ['MDS']};
+        context.readSharedWtaSnapshot = async () => null;
+        context.readLiveDrawCatalogue = async source => source === 'wta' ? [event] : [];
+        context.readLiveDrawResults = async () => ({draw: {
+            players: players.map(p => ({pos: p.wtaIds[0], wta_id: p.wtaIds[0], name: p.name, country: p.country})),
+            extra: [['Group E', '2', '1', row.SCORE, false, today],
+                ['Group E', '2', '3', '', false, '2027-01-02'], ['Group E', '1', '3', '', false, '2027-01-03']]
+        }});
+        (async () => {
+            const input = await context.rankingLoadProjectionInputs(week, today);
+            const official = [{n: 'SUI', c: 'SUI', id: '1', r: 1, pts: 132},
+                {n: 'POL', c: 'POL', id: '2', r: 2, pts: 100}];
+            const project = (date, today) => {
+                const days = context.rankingProjectionDates(date, today);
+                const {rows} = context.rankingBuildProjection(official, date, days.live, days, input,
+                    {highs: {}, adjustments: {}}, true);
+                return id => rows.find(p => p.id === id);
+            };
+            assert.equal(input.events.get('wta:2084:2027').week, '2027-01-04');
+            for (const day of [today, '2027-01-04']) {
+                const pending = project(week, day);
+                assert.equal(pending('1').expired, -32);
+                for (const id of ['1', '2']) {
+                    const result = pending(id);
+                    assert.equal(result.playing[0].name, 'United Cup');
+                    assert.deepEqual([result.pts, result.gain, result.next, result.max], [100, null, null, null]);
+                }
+            }
+            official[0].pts = 100;
+            const monday = project('2027-01-04', '2027-01-04');
+            assert.deepEqual([monday('1').pts, monday('1').gain, monday('1').next], [101, 1, 132]);
+            assert.deepEqual([monday('2').pts, monday('2').gain, monday('2').next, monday('2').max],
+                [132, 32, 190, 600]);
+            const quarter = {...row, ROUND: 'Quarter-finals', _matchId: 'UC-Q-POL-SUI', DATE: '2027-01-07'};
+            context._rtgsUpdateUnitedCup([row, quarter]);
+            assert.equal(context.computeBest18('wta:2', '2027-01-11'), 108);
+            const correction = {...quarter, _winnerId: '1', _loserId: '2'};
+            context._rtgsUpdateUnitedCup([row, correction]);
+            assert.equal(context.computeBest18('wta:2', '2027-01-11'), 32);
+            assert.equal(context.computeBest18('wta:1', '2027-01-11'), 60);
+        })().catch(error => { console.error(error); process.exitCode = 1; });
+    """)
+
+
 def test_non_arg_itf_singles_supply_live_points_and_max_for_existing_ranking_rows():
     run_ranking_check("""
         const key = 'w-itf-fra-2026-001';

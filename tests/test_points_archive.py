@@ -4,7 +4,9 @@ from contextlib import closing
 from datetime import date
 from unittest.mock import Mock
 
-from cloudflare.points_matches import itf_match_dates, itf_singles, wta_singles
+import pytest
+
+from cloudflare.points_matches import itf_match_dates, itf_singles, united_cup_singles, wta_singles
 from points_archive import (
     annotate_points_rules,
     annotate_profile_events,
@@ -177,6 +179,28 @@ def test_itf_daily_results_only_date_confirmed_singles_and_preserve_the_scoring_
         assert not itf_match_dates([row], read)
     schedule[1] = schedule[2] = [result]
     assert not itf_match_dates([row], read)
+
+
+def test_united_cup_publication_requires_a_complete_singles_edition():
+    event = {"startDate": "2027-01-01", "endDate": "2027-01-10", "year": 2027, "level": "WTA 500",
+             "tournamentGroup": {"id": 2084, "name": "UNITED CUP"}}
+    row = {"MATCH_TYPE": "WTA", "DRAW": "M", "TOURNAMENT_ID": "2084", "SCORE": "7-5 6-1",
+           "_eventStartDate": event["startDate"], "_eventEndDate": event["endDate"],
+           "_winnerId": "325639", "_winnerName": "Maja Chwalinska", "_winnerCountry": "POL",
+           "_loserId": "319001", "_loserName": "Belinda Bencic", "_loserCountry": "SUI", "_resultStatusDesc": ""}
+    rounds = ["Round Robin"] * 18 + ["Quarter-finals"] * 4 + ["Semi-finals"] * 2 + ["Final"]
+    results = [{**row, "ROUND": label, "_matchId": f"UC-{i}", "DATE": "2027-01-10" if label == "Final"
+                else "2027-01-03"} for i, label in enumerate(rounds)]
+    client = Mock()
+    client.call.return_value = {"events": [{"scope": "2027-01-01:wta:2084", "rows": results}],
+                                "through": "2027-01-11T00:00:00.000Z", "next": None}
+    saved = united_cup_singles(event, client)
+    assert len(saved) == 25
+    assert saved[0][11:17] == ("RR", 1, "completed", "7-5 6-1", "325639", "319001")
+    assert saved[-1][6] == "2027-01-10" and saved[-1][11] == "F"
+    results.pop()
+    with pytest.raises(ValueError, match="Incomplete"):
+        united_cup_singles(event, client)
 
 
 def test_archive_collector_keeps_official_scores_for_new_singles_matches():

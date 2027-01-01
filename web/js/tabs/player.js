@@ -119,7 +119,7 @@ function profileMatches(player, history) {
         const label = displayRound(round, event.id, date, event.name, event.category, event.type, draw);
         const saved = recorded.get(profileMatchKey(event.type, event.id, event.name, date, label, opponent));
         const tournament = events.get([event.type, event.id, date.slice(0, 4)].join(':'));
-        const [playedOn, score, winnerEntry, winnerSeed, loserEntry, loserSeed] = details || [];
+        const [playedOn, score, winnerEntry, winnerSeed, loserEntry, loserSeed, winnerRank, loserRank] = details || [];
         const victor = _rtgsArchive.players[winner];
         const defeated = _rtgsArchive.players[loser];
         const source = event.type === 'ITF' ? 'itfIds' : 'wtaIds';
@@ -130,9 +130,9 @@ function profileMatches(player, history) {
             TOURNAMENT_COUNTRY: event.country || tournament?.TOURNAMENT_COUNTRY || event.key?.match(/^itf:w-itf-([a-z]{3})-/i)?.[1],
             _tournamentWeek: !playedOn && event.type === 'ITF' && date === event.end ? event.start : '',
             _winnerName: victor.name, _winnerCountry: victor.country, _winnerId: victor[source]?.[0],
-            _winnerEntry: winnerEntry, _winnerSeed: winnerSeed, _winnerRank: event.ranks?.[winner],
+            _winnerEntry: winnerEntry, _winnerSeed: winnerSeed, _winnerRank: winnerRank ?? event.ranks?.[winner],
             _loserName: defeated.name, _loserCountry: defeated.country, _loserId: defeated[source]?.[0],
-            _loserEntry: loserEntry, _loserSeed: loserSeed, _loserRank: event.ranks?.[loser],
+            _loserEntry: loserEntry, _loserSeed: loserSeed, _loserRank: loserRank ?? event.ranks?.[loser],
             _resultStatusDesc: walkover ? 'Walkover' : '', SCORE: walkover ? 'W/O' : score || '—', _profileWon: won,
         };
         if (!saved) {
@@ -400,9 +400,25 @@ function renderProfileHistory(selectedPlayer, matches, country = '') {
 
 let profilePointsSelection = null;
 
+async function refreshProfileCupResults(previous, recent) {
+    const selection = profilePointsSelection;
+    const player = selection?.player;
+    if (!player?.wtaId) return;
+    const ids = player.archive?.wtaIds || [player.wtaId];
+    const results = rows => rows.filter(row => row.TOURNAMENT_ID === '2084' &&
+        (ids.includes(row._winnerId) || ids.includes(row._loserId)));
+    if (JSON.stringify(results(previous)) === JSON.stringify(results(recent))) return;
+    const historyRows = await loadMatchHistory();
+    if (_currentTabName !== 'player' || selection !== profilePointsSelection) return;
+    player.archive ||= _rtgsArchivePlayers.get(player.key);
+    currentPlayerData = profileMatches(player, historyRows);
+    applyHistoryFilters();
+    await renderRoadToGS(true);
+}
+
 function renderProfilePoints(player, matches, params) {
     const key = player.archive?.key || player.name.toUpperCase();
-    const selection = {key};
+    const selection = {key, player};
     if (!player.archive) {
         selection.matches = matches.map(row => ({
             ...row, _winnerKey: row._profileWon ? key : '', _loserKey: row._profileWon ? '' : key,

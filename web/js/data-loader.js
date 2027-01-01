@@ -308,7 +308,8 @@
     const historyRows = rows => rows.filter(row => record(row) && ['WTA', 'ITF'].includes(row.MATCH_TYPE) &&
         typeof row._matchId === 'string' && typeof row.TOURNAMENT_ID === 'string' &&
         /^\d{4}-\d{2}-\d{2}$/.test(row.DATE) && typeof row.SCORE === 'string' &&
-        (row._winnerCountry === 'ARG' || row._loserCountry === 'ARG'));
+        (row._winnerCountry === 'ARG' || row._loserCountry === 'ARG' ||
+            row.MATCH_TYPE === 'WTA' && row.TOURNAMENT_ID === '2084' && row.DRAW === 'M'));
 
     async function restoreSavedHistory() {
         const snapshot = await readSavedSnapshot(historyPath, 16 * 1024 * 1024, validHistoryBackup);
@@ -359,7 +360,10 @@
 
     global.readLiveMatchHistory = async function readLiveMatchHistory() {
         const config = meta('wtarg-api');
-        if (!config) return null;
+        if (!config) {
+            if (!historyThrough) await restoreSavedHistory();
+            return historyThrough ? savedHistory : null;
+        }
         const bjkc = global.readSharedWtaSnapshot('bjkc');
         try {
             const origin = apiOrigin(config);

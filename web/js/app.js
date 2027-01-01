@@ -747,8 +747,15 @@
                 const [base, live] = await Promise.all([ensureHistoryDataLoaded(), checkRecentHistory()]);
                 if (!live.length) return base;
                 if (combinedHistory?.base === base && combinedHistory.live === live) return combinedHistory.rows;
-                const matchKey = row => JSON.stringify([row.MATCH_TYPE, row.TOURNAMENT_ID,
-                    row.MATCH_TYPE === 'WTA' ? row.DATE?.slice(0, 4) : '', row._matchId]);
+                const matchKey = row => {
+                    // Legacy United Cup rows use 9999 and can reuse a match ID across stages.
+                    if (row.MATCH_TYPE === 'WTA' && (row.TOURNAMENT_ID === '2084' || row.TOURNAMENT === 'United Cup')) {
+                        return JSON.stringify(['United Cup', row.DATE.slice(0, 4), row.ROUND,
+                            ...[row._winnerId || row._winnerName, row._loserId || row._loserName].sort()]);
+                    }
+                    return JSON.stringify([row.MATCH_TYPE, row.TOURNAMENT_ID,
+                        row.MATCH_TYPE === 'WTA' ? row.DATE?.slice(0, 4) : '', row._matchId]);
+                };
                 const legacyKey = row => JSON.stringify([row.MATCH_TYPE, row.TOURNAMENT_ID,
                     row.DATE?.slice(0, 4), row.DRAW, row.ROUND, row._winnerId || row._winnerName, row._loserId || row._loserName]);
                 const keys = new Set();
@@ -766,6 +773,8 @@
                 }
                 const additions = [];
                 for (const row of live) {
+                    // The combined history powers All Argentine Players and Argentine milestones.
+                    if (row.TOURNAMENT_ID === '2084' && row._winnerCountry !== 'ARG' && row._loserCountry !== 'ARG') continue;
                     const key = matchKey(row);
                     if (keys.has(key) || oldKeys.has(legacyKey(row))) continue;
                     keys.add(key);
@@ -4305,12 +4314,16 @@
                     void window.refreshMilestones?.();
                     return;
                 }
-                const allPlayers = tab === 'player' && profileHistoryPlayer === '__ALL__';
-                if (!allPlayers && tab !== 'planner') return;
+                if (!(tab === 'player' && profileHistoryPlayer) && tab !== 'planner') return;
                 const previous = recentHistoryRows;
                 await checkRecentHistory();
+                if (_rtgsArchive && previous !== recentHistoryRows) _rtgsUpdateUnitedCup(recentHistoryRows);
                 if (tab === 'planner' && _currentTabName === tab) { void window.refreshPlannerInputs?.(); return; }
                 if (previous === recentHistoryRows || _currentTabName !== tab) return;
+                if (profileHistoryPlayer !== '__ALL__') {
+                    await refreshProfileCupResults(previous, recentHistoryRows);
+                    return;
+                }
                 const rows = await loadMatchHistory();
                 if (_currentTabName !== 'player' || profileHistoryPlayer !== '__ALL__') return;
                 currentPlayerData = rows.filter(row => !isDoublesHistoryRow(row));

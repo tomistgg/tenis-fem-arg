@@ -715,7 +715,8 @@ async function retiredDraws(db, now) {
     for (const { kind, scope, data } of results) {
         const event = JSON.parse(data);
         if (kind === "wtarg:wta_bracket") {
-            if (scope.startsWith("2084:") || event.level === "Grand Slam" || event.level === "Finals") continue;
+            if (event.level === "Grand Slam" || event.level === "Finals") continue;
+            if (scope.startsWith("2084:") && (!event.grouped || !event.complete)) continue;
             wta.push({ scope, event });
         } else {
             itf.push({ scope, event });

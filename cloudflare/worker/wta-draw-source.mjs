@@ -4,7 +4,8 @@ import { createSharedIO } from "./shared-io.mjs";
 import { deferTournamentScan, tournamentScanDeferred } from "./tournament-scan.mjs";
 import { payloadBytes, requireWtargStorage, storageCharge } from "./wtarg-storage.mjs";
 import { drawAlert, drawLabels, drawScoreAlerts, sourceEmail } from "./update-email.mjs";
-import { unitedCupDraw } from "./united-cup.mjs";
+import { unitedCupDay, unitedCupDraw } from "./united-cup.mjs";
+import { changedHistory, unitedCupHistoryEvents } from "./wtarg-live-history.mjs";
 
 const TYPES = { LS: "MDS", RS: "QS", LD: "MDD" };
 const KIND = "wtarg:wta_bracket";
@@ -280,6 +281,7 @@ export async function scheduledWtaDrawSource(env, { now = Date.now(), fetcher = 
         LEFT JOIN wta_snapshots d ON d.kind=? AND d.scope=printf('%s:%s',json_extract(t.value,'$.tournamentGroup.id'),json_extract(t.value,'$.year'))
         WHERE c.kind=? AND c.scope='global' AND c.fetched_at=?
         AND json_extract(t.value,'$.startDate')<=? AND json_extract(t.value,'$.endDate')>=?
+        AND (CAST(json_extract(t.value,'$.tournamentGroup.id') AS TEXT)!='2084' OR json_extract(t.value,'$.endDate')>=?)
         AND CAST(json_extract(t.value,'$.tournamentGroup.id') AS TEXT) NOT IN ('903','904','905')
         AND lower(json_extract(t.value,'$.level')) NOT IN ('finals','wta finals')
         AND NOT EXISTS(SELECT 1 FROM json_each(t.value,'$.tournamentGroup.metadata.cancelledSeasons')
@@ -287,7 +289,7 @@ export async function scheduledWtaDrawSource(env, { now = Date.now(), fetcher = 
         AND (d.fetched_at IS NULL OR d.fetched_at<?)
         AND (d.payload_json IS NULL OR json_extract(d.payload_json,'$.complete') IS NOT 1)
         ORDER BY d.fetched_at LIMIT 1`).bind(KIND, calendar.kind, calendar.fetched_at, addDays(today, WTA_DRAW_LOOKAHEAD_DAYS),
-        addDays(today, -1), new Date(slot).toISOString()).first("event");
+        addDays(today, -1), unitedCupDay(now), new Date(slot).toISOString()).first("event");
     if (!eligible) {
         await deferTournamentScan(db, SCAN, scanScope, now, slot + INTERVAL);
         return;
@@ -316,9 +318,23 @@ export async function scheduledWtaDrawSource(env, { now = Date.now(), fetcher = 
         if (!draw) return;
         const payload = JSON.stringify({ ...initial, grouped: true, draws: { MDS: draw }, saved_at: fetchedAt,
             complete: draw.extra.some(([label, , , score, live]) => label === "Final" && score && !live) });
-        await requireWtargStorage(db, env, storageCharge(Math.max(0, payloadBytes(payload) - payloadBytes(row)), 1));
-        await db.prepare("UPDATE wta_snapshots SET payload_json=?,expires_at=? WHERE kind=? AND scope=? AND fetched_at=?")
-            .bind(payload, expires, KIND, key, fetchedAt).run();
+        const [history] = await changedHistory(db, unitedCupHistoryEvents(initial, draw));
+        const growth = storageCharge(Math.max(0, payloadBytes(payload) - payloadBytes(row)), 1);
+        await requireWtargStorage(db, env, growth + (history?.charge || 0));
+        const save = db.prepare("UPDATE wta_snapshots SET payload_json=?,expires_at=? WHERE kind=? AND scope=? AND fetched_at=?")
+            .bind(payload, expires, KIND, key, fetchedAt);
+        if (!history) {
+            await save.run();
+            return;
+        }
+        // The draw and both players' history must describe the same refresh.
+        const record = db.prepare(`INSERT INTO wta_snapshots(kind,scope,payload_json,fetched_at)
+            SELECT ?,?,?,? WHERE EXISTS (
+                SELECT 1 FROM wta_snapshots WHERE kind=? AND scope=? AND fetched_at=? AND payload_json=?)
+            ON CONFLICT(kind,scope) DO UPDATE SET payload_json=excluded.payload_json,fetched_at=excluded.fetched_at
+            WHERE wta_snapshots.fetched_at<=excluded.fetched_at AND wta_snapshots.payload_json<>excluded.payload_json`)
+            .bind(history.kind, history.scope, history.serialized, fetchedAt, KIND, key, fetchedAt, payload);
+        await db.batch([save, record]);
         return;
     }
     const { draws, reason } = await fetchBrackets(fetcher, path, id, year);

@@ -598,19 +598,37 @@
             .archive-matches .draw-match { margin-bottom: 5px; }
             .archive-matches .draw-round-header { cursor: default; text-decoration: none; }
             .archive-matches .draw-pending { min-height: 39px; justify-content: center; opacity: .7; }
-            .archive-matches .draw-result-status { flex-shrink: 0; font-size: 9px; font-weight: 600; color: #17613c; }
-            [data-theme="dark"] .archive-matches .draw-result-status { color: #9ae1b2; }
-            #view-tournaments .draw-bracket:has(> .archive-group) {
+            #view-tournaments .draw-bracket:has(> .draw-groups) {
                 display: grid;
-                grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr));
-                gap: 16px 0;
+                grid-template-columns: repeat(5, minmax(0, 1fr));
+                align-items: start;
+                gap: 8px 12px;
                 box-sizing: border-box;
-                width: min(100%, 900px);
+                width: min(100%, 935px);
                 min-width: 0;
                 margin-inline: auto;
             }
-            .draw-bracket:has(> .archive-group) .archive-matches { width: auto; min-width: 0; }
-            .draw-bracket-wrapper:has(.archive-group) { -webkit-mask-image: none; mask-image: none; }
+            .draw-groups {
+                grid-column: span 2;
+                display: grid;
+                grid-template-columns: repeat(2, minmax(0, 1fr));
+                gap: inherit;
+            }
+            .draw-bracket:has(> .draw-groups) .archive-matches { width: auto; min-width: 0; padding: 0; }
+            #view-tournaments .draw-bracket:has(> .draw-groups) .seed-entry:empty { width: 4px; }
+            .draw-bracket-wrapper:has(.draw-groups) { -webkit-mask-image: none; mask-image: none; }
+            @media (max-width: 1120px) {
+                #view-tournaments .draw-bracket:has(> .draw-groups) .draw-player { font-size: 9px; }
+                #view-tournaments .draw-bracket:has(> .draw-groups) .set-score { width: 12px; font-size: 8px; }
+            }
+            @media (max-width: 1023px) {
+                #view-tournaments .draw-bracket:has(> .draw-groups) {
+                    grid-template-columns: minmax(0, 1fr);
+                    width: min(100%, 410px);
+                }
+                .draw-groups { grid-column: auto; }
+                .draw-bracket:has(> .draw-groups) > .archive-matches { width: min(100%, 175px); justify-self: center; }
+            }
             @media (max-width: 768px) {
                 .draws-layout:has(#draw-bracket-wrapper:not([hidden])) {
                     max-height: calc(100dvh - var(--app-mobile-header) - var(--app-mobile-nav)

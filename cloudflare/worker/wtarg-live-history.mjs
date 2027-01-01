@@ -23,8 +23,7 @@ const validDate = value => datePattern.test(value) && Number.isFinite(Date.parse
 
 function historyRow(event, match, winner, loser) {
     if (!/^[\w-]{1,32}$/.test(match.id) || !validDate(match.date) || !winner.id ||
-        !winner.name || !loser.name || !match.round || !match.score ||
-        (winner.nation !== "ARG" && loser.nation !== "ARG")) return null;
+        !winner.name || !loser.name || !match.round || !match.score) return null;
     const entry = value => value === "DA" ? "" : value === "L" ? "LL" : value;
     return {
         ...event, DATE: match.date, ROUND: match.round, SCORE: match.score, _matchId: match.id,
@@ -41,10 +40,38 @@ function roundOrder(value) {
     return ["1st Round", "2nd Round", "3rd Round", "4th Round"].indexOf(value) + 1 || 99;
 }
 
+// United Cup has no conventional WTA singles bracket. The country pairing and
+// stage identify a tie even when the lineup, winner or score is corrected.
+export function unitedCupHistoryEvents(event, draw) {
+    const scope = `${event.start_date}:wta:2084`;
+    const metadata = { MATCH_TYPE: "WTA", TOURNAMENT_ID: "2084", TOURNAMENT: "United Cup", DRAW: "M",
+        CATEGORY: "WTA 500", TOURNAMENT_COUNTRY: event.country, SURFACE: event.surface,
+        _eventStartDate: event.start_date, _eventEndDate: event.end_date };
+    const players = new Map(draw.players.map(p => [p.pos, {
+        id: p.wta_id, name: p.name, nation: p.country, seed: "", entry: "",
+    }]));
+    const stages = { Quarterfinals: "Q", Semifinals: "S", Final: "F" };
+    const rows = [];
+    for (const [label, first, second, result, live, date] of draw.extra) {
+        if (!result || live || date < event.start_date || date > event.end_date) continue;
+        const winner = players.get(first), loser = players.get(second);
+        const stage = /^Group [A-F]$/.test(label) ? "RR" : stages[label];
+        if (!stage || !winner?.id || !loser?.id || winner.nation === loser.nation) continue;
+        const id = ["UC", stage, ...[winner.nation, loser.nation].sort()].join("-");
+        const score = result.replace(/ (RET|DEF)$/, suffix => suffix.toLowerCase() + ".");
+        const status = score === "W/O" ? "Walkover" : score.endsWith("ret.") ? "Retired" :
+            score.endsWith("def.") ? "Default" : "";
+        const row = historyRow(metadata, { id, date, round: mainRounds[stage] || "Round Robin", score, status }, winner, loser);
+        if (row) rows.push(row);
+    }
+    return rows.length ? [{ scope, rows }] : [];
+}
+
 export function wtaHistoryEvents(events) {
     return events.flatMap(({ tournament, matches }) => {
         if (tournament.level === "Grand Slam") return [];
         const id = text(tournament.tournamentGroup?.id, 15);
+        if (id === "2084") return [];
         const scope = `${tournament.startDate}:wta:${id}`;
         if (!scopePattern.test(scope)) return [];
         const qualifying = [...new Set(matches.filter(match => match.DrawLevelType === "Q")
@@ -191,7 +218,8 @@ export async function changedHistory(db, events) {
             const next = { ...previous, ...row };
             if (!previous) added.push(next);
             if (previous && row.MATCH_TYPE === "ITF") next.DATE = previous.DATE;
-            if (!previous || previous._rankingWeek === "" ||
+            if (!previous || previous._winnerId !== next._winnerId || previous._loserId !== next._loserId ||
+                previous._rankingWeek === "" ||
                 previous._rankingWeek && previous._rankingWeek !== monday(next.DATE)) {
                 next._rankingWeek = "";
                 next._winnerRank = "";

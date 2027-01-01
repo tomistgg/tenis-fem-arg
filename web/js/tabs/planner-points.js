@@ -95,7 +95,7 @@
         const publicationCutoff = horizon;
         const warnings = [];
         const player = (global.WTARG_DATA.planner?.players || []).find(p => p.name === playerName);
-        const playerKey = _rtgsArchive?.rankingAwards?.has(player?.id) ? player.id : playerName.toUpperCase();
+        const playerKey = _rtgsArchivePlayers.has(player?.id) ? player.id : playerName.toUpperCase();
         const recorded = breakdown(playerKey, horizon);
         let results = [...recorded.countable, ...recorded.nonCountable];
         const currentTotal = breakdown(playerKey, asOf).totalPoints;

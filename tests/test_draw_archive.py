@@ -451,6 +451,35 @@ def test_itf_fills_known_gaps_before_blocked_calendar_and_skips_archived_draws(t
     assert (us_open, "Q") not in calls
 
 
+def test_united_cup_archive_keeps_both_dates_for_opponents_who_meet_again(tmp_path):
+    roster = [{**player(i), "pos": str(i), "country": f"AA{chr(64 + i)}"} for i in range(1, 19)]
+    games = []
+    for group, letter in enumerate("ABCDEF"):
+        a, b, c = (str(group * 3 + n) for n in (1, 2, 3))
+        games.extend([f"Group {letter}", x, y, "6-4 6-2", False, "2027-01-02"]
+                     for x, y in ((a, b), (a, c), (b, c)))
+    for label, day, pairs in (("Quarterfinals", "07", [(1, 4), (7, 10), (13, 16), (2, 5)]),
+                              ("Semifinals", "09", [(1, 7), (2, 13)]), ("Final", "10", [(1, 2)])):
+        games.extend([label, str(a), str(b), "7-5 6-1", False, f"2027-01-{day}"] for a, b in pairs)
+    event = {"name": "United Cup", "country": "AUS", "surface": "Hard", "grouped": True, "complete": True,
+             "start_date": "2027-01-01", "end_date": "2027-01-10",
+             "draws": {"MDS": {"players": roster, "extra": games}}}
+
+    class Client:
+        def call(self, method, path, *, fenced):
+            return {"from": "2027-01-04", "through": "2027-01-10", "itf": [],
+                    "wta": [{"scope": "2084:2027", "event": event}]}
+
+    client = Client()
+    assert not import_retired(client, tmp_path, tmp_path)["issues"]
+    assert not import_retired(client, tmp_path, tmp_path)["added"]
+    _, _, matches, _ = read_history(tmp_path, 2027)
+    assert len(matches) == 25
+    assert [(row[2], row[6]) for row in matches if row[3:5] == [0, 1]] == [
+        ("Group A", "2027-01-02"), ("Final", "2027-01-10"),
+    ]
+
+
 def test_weekly_archive_verifies_results_and_only_reads_retired_draws(tmp_path):
     draw = {"players": [{**player(1), "pos": 1}, {**player(2), "pos": 2}], "draw_size": 2, "num_rounds": 1,
             "matches": [{"round": 1, "match_num": 0, "winner_pos": 2, "score": "64 63"}], "complete": True}

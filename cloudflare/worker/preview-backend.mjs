@@ -18,6 +18,7 @@ async function relayWta(url, options = {}) {
     const entry = url.origin === "https://www.wtatennis.com" &&
         /^\/tournaments\/\d+\/[a-z0-9-]+\/\d{4}\/player-list\/?$/i.test(url.pathname);
     if (!api && !entry) throw new Error("Unknown WTA source.");
+    if (api && /^\/tennis\/tournaments\/2084\/\d{4}\/standings$/.test(url.pathname)) return fetch(url, options);
     const relay = new URL("https://tennis-wta-api.schiter-tomas.workers.dev");
     relay.pathname = (api ? "/api" : "/site") + url.pathname;
     relay.search = url.search;

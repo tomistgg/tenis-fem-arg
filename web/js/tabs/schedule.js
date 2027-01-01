@@ -375,7 +375,7 @@
         if (result.isUnitedCup) {
             // Match history alone may start in December and has no tournament end date.
             if (!result.archiveEvent) return result.dropDate;
-            played = _rtgs_monday(result.archiveEvent.end);
+            return _rtgsUnitedCupDropDate(result.archiveEvent);
         }
         return _rtgsShiftDays(played, 52 * 7);
     }

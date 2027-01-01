@@ -1081,9 +1081,24 @@ test("United Cup publishes women's singles by group and retains results when the
     match.PlayerTeam.SetScores[0].TieBreakScore = 3;
     const active = await refresh(schedule, [{ ...match, MatchStatus: "P" }]);
     assert.deepEqual(active.extra[0].slice(1, 5), ["318516", "317683", "6-7(3) 2-4", true]);
+    const history = () => db.prepare("SELECT payload_json,fetched_at FROM wta_snapshots WHERE kind=? AND scope=?")
+        .bind("wtarg:live_history", date + ":wta:2084").first();
+    assert.equal(await history(), null);
     const finished = await refresh(schedule, [{ ...match, MatchStatus: "F", WinningPlayerId: "317683", ExtendedMessage: "Retired" }]);
     assert.deepEqual(finished.extra[0].slice(1, 5), ["317683", "318516", "7-6(3) 4-2 RET", false]);
+    const saved = await history();
+    const rows = JSON.parse(saved.payload_json);
+    assert.equal(rows.length, 1);
+    assert.deepEqual([rows[0]._winnerId, rows[0]._loserId, rows[0].ROUND, rows[0].DATE, rows[0].SCORE],
+        ["317683", "318516", "Round Robin", date, "7-6(3) 4-2 ret."]);
     assert.deepEqual(await refresh("Unavailable"), finished);
+    assert.deepEqual(await history(), saved);
+    const quarters = schedule.replace("Perth - Group A", "Perth").replace(
+        '<div class="match-info"><a href="/singles/318516', '<div class="match-info"><span class="round">QF</span><a href="/singles/318516');
+    await refresh(quarters, [{ ...match, MatchStatus: "F", WinningPlayerId: "317683", RoundName: "Quarter-finals" }]);
+    const both = JSON.parse((await history()).payload_json);
+    assert.deepEqual(both.map(row => row.ROUND).sort(), ["Quarter-finals", "Round Robin"]);
+    assert.equal(new Set(both.map(row => row._matchId)).size, 2);
     assert.deepEqual((await recentSourceAlerts(db)).events, []);
 });
 

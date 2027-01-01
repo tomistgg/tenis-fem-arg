@@ -5,12 +5,14 @@ import logging
 import os
 import sqlite3
 import time
+from collections import Counter
 from contextlib import closing
 from datetime import date, timedelta
 from urllib.parse import urlencode
 
 import requests
 
+from cloudflare.collector_client import CollectorClient, read_match_history
 from cloudflare.itf_request_audit import audit_itf_browser, enable_itf_browser_audit
 from itf_drawsheet_cache import drawsheet_is_complete, itf_set_scores
 from points_archive import ITF_PROFILE_DATES_FROM
@@ -87,6 +89,34 @@ def wta_singles(event, document):
     return result
 
 
+def united_cup_singles(event: dict, client: CollectorClient) -> list[tuple]:
+    """Use the verified standings already collected by the Worker when the edition closes."""
+    edition = wta_edition(event)
+    start, end = edition[2:4]
+    feed = read_match_history(client, f"{start}T00:00:00.000Z")
+    rows = [row for item in feed["events"] if item["scope"] == f"{start}:wta:2084" for row in item["rows"]]
+    rounds = {"Round Robin": "RR", "Quarter-finals": "Q", "Semi-finals": "S", "Final": "F"}
+    results = []
+    for row in rows:
+        played = row["DATE"]
+        if (row["MATCH_TYPE"] != "WTA" or row["DRAW"] != "M" or row["TOURNAMENT_ID"] != "2084"
+                or row["_eventStartDate"] != start or row["_eventEndDate"] != end
+                or not start <= played <= end or not row["SCORE"]):
+            raise ValueError("Invalid United Cup result.")
+        sides = [[row[side + "Id"], row[side + "Name"], row[side + "Country"], "", ""]
+                 for side in ("_winner", "_loser")]
+        if any(not side[0].isdecimal() or not side[1] for side in sides) or sides[0][0] == sides[1][0]:
+            raise ValueError("Invalid United Cup players.")
+        status = {"Walkover": "walkover", "Retired": "retired", "Default": "defaulted"}.get(
+            row["_resultStatusDesc"], "completed")
+        results.append(record(edition, "MDS", row["_matchId"], played, rounds[row["ROUND"]], 1, status,
+                              sides, row["SCORE"]))
+    if (Counter(row[11] for row in results) != {"RR": 18, "Q": 4, "S": 2, "F": 1}
+            or len({row[3] for row in results}) != len(results)):
+        raise ValueError("Incomplete or repeated United Cup singles results.")
+    return results
+
+
 def itf_singles(event, details, read_draw):
     key = event["key"].removeprefix("itf:")
     number = str(details["tournamentId"])
@@ -153,6 +183,9 @@ def _refresh_wta(db, start, cutoff, errors, client):
                     or str(event["year"]) in text((group.get("metadata") or {}).get("cancelledSeasons"))):
                 continue
             try:
+                if edition[4] == "2084":
+                    _replace(db, united_cup_singles(event, client))
+                    continue
                 _replace(db, wta_singles(event, read(f"tournaments/{edition[4]}/{event['year']}/matches")))
             except (requests.RequestException, ValueError, KeyError, TypeError, IndexError):
                 errors.append(edition[1])
