@@ -725,6 +725,10 @@ duplicate. A WTA-only duplicate requires the same birth date and country as the 
 and preserves its primary WTA ID. The surviving record retains every provider ID and previous name.
 Publication moves the duplicate's IDs and updates normalized references while retaining previous
 database records used by historical data.
+For a reviewed ITF duplicate with a different country, include its exact `previousCountry` in
+`mergeFrom`. The WTA record keeps its country and primary ID. If an incorrect WTA link also
+supplied the donor's display name and birth date, `transferWtaFrom` can include the exact
+`restoreItfName` to restore the donor's ITF name and clear the transferred birth date.
 Use the `wtarg_player_id_coverage` view for WTA and ITF ID counts. It excludes historical merge records
 whose exact provider ID now resolves to a different player, and still shows active players with missing
 IDs. Collection rejects a normalized WTA or ITF player key with neither lookup link before publication.

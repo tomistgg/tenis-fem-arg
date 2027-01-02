@@ -59,16 +59,30 @@ def staged_identity_patch(git_hash: str) -> bool:
 def _detach_wta_id(donor: dict, reference: dict, before: PlayerRecord, after: PlayerRecord) -> dict:
     old = PlayerRecord.from_mapping(donor)
     wta_name = normalized_name(old.wta_name)
+    # A mislinked WTA profile can also supply the donor's display name and birth date.
+    # Only restore the existing ITF name when the reviewed transfer explicitly identifies it.
+    restore_itf_name = "restoreItfName" in reference
+    if restore_itf_name and (
+        not old.itf_name or reference["restoreItfName"] != old.itf_name
+        or old.display_name != f"{old.wta_name} (WTA {old.wta_id})"
+        or old.presentation_name != old.wta_name or old.dob != after.dob
+        or old.source_ids("bjkc") or old.bjkc_name
+    ):
+        raise ValueError("A WTA transfer must preserve the donor's exact ITF identity.")
     if (reference["beforeSha256"] != record_sha256(donor) or not old.itf_id or not before.itf_id
             or old.itf_id == before.itf_id or not old.wta_id or old.additional_wta_ids or before.source_ids("wta")
             or after.source_ids("wta") != (old.wta_id,) or not wta_name
             or normalized_name(after.wta_name) != wta_name
             or not any(normalized_name(name) == wta_name for name in before.names())
-            or any(normalized_name(name) == wta_name
-                   for name in (old.display_name, old.presentation_name, old.itf_name, old.bjkc_name))):
+            or any(normalized_name(name) == wta_name for name in (old.itf_name, old.bjkc_name))
+            or not restore_itf_name and any(normalized_name(name) == wta_name
+                                            for name in (old.display_name, old.presentation_name))):
         raise ValueError("A WTA ID transfer must match the exact existing donor and recipient identities.")
-    return {**donor, "wta_id": "", "wta_name": "",
-            "aliases": [alias for alias in donor["aliases"] if normalized_name(alias) != wta_name]}
+    detached = {**donor, "wta_id": "", "wta_name": "",
+                "aliases": [alias for alias in donor["aliases"] if normalized_name(alias) != wta_name]}
+    if restore_itf_name:
+        detached.update(display_name=old.itf_name, presentation_name=old.itf_name, dob="")
+    return detached
 
 
 def _patch_changes(patch: dict) -> tuple[list[dict], list[dict]]:
@@ -153,7 +167,9 @@ def patched_registry(rows: list[dict], patch: dict, *, accepted_source_version: 
             raise ValueError("Removing a provider ID requires a separately reviewed identity migration.")
         duplicate = update.get("mergeFrom")
         if "mergeFrom" in update:
-            if not isinstance(duplicate, dict) or set(duplicate) != {"canonicalName", "beforeSha256"}:
+            if not isinstance(duplicate, dict) or set(duplicate) - {"previousCountry"} != {
+                "canonicalName", "beforeSha256"
+            }:
                 raise ValueError("A merge requires an exact duplicate record.")
             duplicate_name = duplicate["canonicalName"]
             if not isinstance(duplicate_name, str) or duplicate_name not in positions or duplicate_name in seen:
@@ -167,9 +183,14 @@ def patched_registry(rows: list[dict], patch: dict, *, accepted_source_version: 
                              and before.dob and before.dob == old_identity.dob == after.dob
                              and before.country and before.country == old_identity.country == after.country
                              and after.wta_id == before.wta_id)
+            same_country = old["country"] == replacement["country"]
+            if "previousCountry" in duplicate:
+                same_country = (itf_duplicate and duplicate["previousCountry"] == old["country"]
+                                and before.country and before.country == after.country
+                                and before.wta_id == after.wta_id)
             if (duplicate["beforeSha256"] != record_sha256(old) or not before.wta_id
                     or not (itf_duplicate or wta_duplicate) or old_identity.source_ids("bjkc")
-                    or old["country"] != replacement["country"] or old["dob"] not in ("", replacement["dob"])
+                    or not same_country or old["dob"] not in ("", replacement["dob"])
                     or any(not set(old_identity.source_ids(source)) <= set(after.source_ids(source))
                            for source in ("wta", "itf"))
                     or not {normalized_name(alias) for alias in old_identity.names()} <= new_names):
@@ -181,7 +202,9 @@ def patched_registry(rows: list[dict], patch: dict, *, accepted_source_version: 
         result[position] = copy.deepcopy(replacement)
         if "transferWtaFrom" in update:
             reference = update["transferWtaFrom"]
-            if not isinstance(reference, dict) or set(reference) != {"canonicalName", "beforeSha256"}:
+            if not isinstance(reference, dict) or set(reference) - {"restoreItfName"} != {
+                "canonicalName", "beforeSha256"
+            }:
                 raise ValueError("A WTA ID transfer requires an exact existing donor record.")
             donor_name = reference["canonicalName"]
             if not isinstance(donor_name, str) or donor_name not in positions or donor_name in seen:
