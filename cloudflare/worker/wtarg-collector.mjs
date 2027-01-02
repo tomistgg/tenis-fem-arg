@@ -355,6 +355,7 @@ async function claim(db, env, body, now) {
     if (claimed.lease_token !== token) return { jobId: null, nextCollectionAt: (await gateRow(db)).not_before, sourceManifest: null };
     return { jobId, leaseToken: token, leaseUntil: now + LEASE, baseSourceVersion: next.baseSourceVersion,
         baseReleaseId: next.baseReleaseId, sourceManifest: source, repairing,
+        paidPublication: !repairing && paidPublication(env, now, body.websiteOnly),
         staticHistorySupported: true,
         pointsEmailSupported: true,
         identityEmailSupported: true,

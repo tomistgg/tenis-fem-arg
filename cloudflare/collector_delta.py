@@ -19,6 +19,8 @@ TABLES = tuple(name for name in TABLE_ORDER if name != "wta_snapshots")
 DELETABLE = {"wtarg_rankings", "wtarg_entry_lists", "wtarg_entries", "wtarg_calendar_changes", "wtarg_source_state"}
 MAX_BATCH_ROWS = 8
 MAX_BATCH_BYTES = 850000
+DEFAULT_PLANNING_WRITES = 60_000
+PAID_PUBLICATION_PLANNING_WRITES = 80_000
 
 
 class DeltaBudgetExceeded(ValueError):
@@ -298,12 +300,12 @@ def changed_tournament_keys(before_path: Path, after_path: Path) -> list[str]:
         return [operation["key"]["tournament_key"] for operation in _changes(before, after, "wtarg_tournaments")]
 
 
-def write_delta_plan(before_path: Path, after_path: Path, target: Path, *, max_writes: int = 60000,
+def write_delta_plan(before_path: Path, after_path: Path, target: Path, *, max_writes: int = DEFAULT_PLANNING_WRITES,
                      checkpoint_entry_baselines: bool = False,
                      tournament_baselines: dict[str, dict | None] | None = None) -> dict:
     """The planning ceiling includes indexes and journal overhead; actual billing is still measured separately."""
-    if not 1 <= max_writes <= 60000:
-        raise ValueError("The normalized-write planning allowance must be between 1 and 60000.")
+    if not 1 <= max_writes <= PAID_PUBLICATION_PLANNING_WRITES:
+        raise ValueError(f"Planning allowance must be between 1 and {PAID_PUBLICATION_PLANNING_WRITES} writes.")
     batches, batch, size, estimated = [], [], 0, 0
     changes = Counter()
     with closing(_readonly(before_path)) as db:

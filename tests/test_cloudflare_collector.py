@@ -799,7 +799,8 @@ def test_runner_publishes_only_after_bounded_deltas_checkpoint_and_parts(
     monkeypatch.setattr(runner, "normalized_model", normalized)
     if publication_failure == "planning":
         def limited_plan(*args, **kwargs):
-            return delta.write_delta_plan(*args, max_writes=1, **kwargs)
+            kwargs["max_writes"] = 1
+            return delta.write_delta_plan(*args, **kwargs)
 
         monkeypatch.setattr(runner, "write_delta_plan", limited_plan)
     monkeypatch.setattr("html_generator.frontend_application_version", lambda: "b" * 64)
@@ -836,6 +837,7 @@ def test_runner_publishes_only_after_bounded_deltas_checkpoint_and_parts(
                 assert options == ({"itf_only": True} if unchanged_sources or silent_repair else {})
             return {"jobId": self.job_id, "leaseToken": self.lease_token, "baseSourceVersion": source["sourceVersion"],
                     "baseReleaseId": self.current["releaseId"], "repairing": False,
+                    "paidPublication": identity_only,
                     "pointsEmailSupported": retrying_points, "identityEmailSupported": changes_aliases,
                     "wtnEmailSupported": silent_repair,
                     "entryDuplicateEmailSupported": not identity_only, "wtaDirectorySupported": True,
@@ -954,6 +956,7 @@ def test_runner_publishes_only_after_bounded_deltas_checkpoint_and_parts(
             assert "Public data uploads (**4 reserved writes**)" in report
         return
     assert result["published"] is True
+    assert result["normalized_delta"]["planningAllowance"] == (80_000 if identity_only else 60_000)
     assert result["status"] == ("success" if retrying_points else "degraded" if cleanup_fails else outcome)
     assert paths.index("/preflight") < paths.index("/stage") < paths.index("/part")
     if unchanged_sources:

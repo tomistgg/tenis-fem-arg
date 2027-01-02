@@ -9123,6 +9123,7 @@ async function claim(db, env, body, now) {
     baseReleaseId: next.baseReleaseId,
     sourceManifest: source,
     repairing,
+    paidPublication: !repairing && paidPublication(env, now, body.websiteOnly),
     staticHistorySupported: true,
     pointsEmailSupported: true,
     identityEmailSupported: true,
