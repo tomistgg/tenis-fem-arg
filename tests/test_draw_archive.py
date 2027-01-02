@@ -3,12 +3,21 @@ from datetime import date, datetime, timedelta
 import pytest
 import requests
 
-from cloudflare.build_draw_archive import build_itf, fill_itf_archive, itf_draw, wta_api_draw, wta_page_draw
+from cloudflare.build_draw_archive import (
+    build,
+    build_itf,
+    fill_itf_archive,
+    fill_wta_entries,
+    itf_draw,
+    wta_api_draw,
+    wta_page_draw,
+)
 from cloudflare.draw_archive import bracket, check_draw, read_archive, read_index, write_archive
 from cloudflare.draw_archive_browser import aligned_draw, apply_sheets, compare, page_url, parse_response, targets
 from cloudflare.draw_archive_itf import collect_itf, compare_slam_sheet, known_slam_ids, slam_checks
 from cloudflare.draw_archive_sources import PublisherUnavailable, Source, load, save
 from cloudflare.draw_archive_wta import parse_page
+from cloudflare.itf_season_archive import apply_event, verify_sheet
 from cloudflare.match_history import match_lookup, read_history, save_history
 from cloudflare.weekly_draw_archive import import_retired
 from time_utils import utc_now
@@ -85,6 +94,62 @@ def test_wta_draw_uses_confirmed_retirement_after_matching_the_winner(winner, sc
     page = {"rounds": [[["RS001", [a, b], side, "41", False]]]}
     feed = [{"MatchID": "RS001", "PlayerIDA": "1", "PlayerIDB": "2", "Winner": winner, "ScoreString": score}]
     assert wta_page_draw(page, feed, "QS")[1] == [[[side, "41 RET"]]]
+
+
+def test_wta_page_fills_missing_entry_codes_by_player_without_overwriting_the_draw():
+    a, b, c = player(1), player(2), {**player(3), "entry": "LL"}
+    a["seed"] = "1"
+    page = {"rounds": [
+        [["LS002", [a, None], 0, "", True], ["LS003", [b, c], 0, "60 60", False]],
+        [["LS001", [a, b], 0, "63 64", False]],
+    ]}
+    feed = [
+        {"MatchID": "LS001", "PlayerIDA": "1", "PlayerIDB": "2", "EntryTypeA": "Wc",
+         "EntryTypeB": "", "Winner": "2", "ScoreString": "6-3,6-4"},
+        {"MatchID": "LS003", "PlayerIDA": "2", "PlayerIDB": "3", "EntryTypeA": "Q",
+         "EntryTypeB": "Wc", "Winner": "2", "ScoreString": "6-0,6-0"},
+    ]
+    roster, _ = wta_page_draw(page, feed, "MDS")
+    assert roster == [
+        [1, "Player 1", "ARG", "1", "Wc"], None,
+        [2, "Player 2", "ARG", "", "Q"], [3, "Player 3", "ARG", "", "LL"],
+    ]
+    feed[0]["EntryTypeB"] = "Ll"
+    roster, _ = wta_page_draw(page, feed, "MDS")
+    assert roster[2] == [2, "Player 2", "ARG"]
+
+
+def test_wta_entry_codes_are_local_to_each_draw_when_the_identity_is_shared():
+    shared = [1, "Player 1", "ARG"]
+    main = [[shared], []]
+    qualifying = [[shared], []]
+    rows = [
+        {"MatchID": "RS001", "PlayerIDA": "1", "EntryTypeA": "Wc"},
+        {"MatchID": "LS001", "PlayerIDB": "1", "EntryTypeB": "Q"},
+    ]
+    fill_wta_entries(main, rows, "MDS")
+    assert qualifying[0][0] == [1, "Player 1", "ARG"]
+    fill_wta_entries(qualifying, rows, "QS")
+    assert main[0][0] == [1, "Player 1", "ARG", "", "Q"]
+    assert qualifying[0][0] == [1, "Player 1", "ARG", "", "Wc"]
+
+
+def test_wta_rebuild_keeps_verified_codes_when_a_later_feed_omits_them(tmp_path, monkeypatch):
+    monkeypatch.setattr("cloudflare.build_draw_archive.CACHE", tmp_path)
+    monkeypatch.setattr("cloudflare.build_draw_archive.SOURCE", tmp_path / "source")
+    event = {"year": 2026, "tournamentGroup": {"id": 100, "name": "Example"}, "level": "WTA 250",
+             "startDate": "2026-01-05", "endDate": "2026-01-11", "countryCode": "ARG", "country": "Argentina"}
+    row = {"MatchID": "LS001", "PlayerIDA": "1", "PlayerNameLastA": "One", "PlayerIDB": "2",
+           "PlayerNameLastB": "Two", "Winner": "2", "ScoreString": "6-4,6-2", "EntryTypeA": "Q"}
+    save(tmp_path / "wta-events.json", [event])
+    path = tmp_path / "matches-2026-100.json"
+    save(path, {"matches": [row]})
+    root = tmp_path / "archive"
+    build(root)
+    save(path, {"matches": [{**row, "EntryTypeA": "", "EntryTypeB": "Wc"}]})
+    build(root)
+    roster = read_archive(root)["wta-2026-100"]["draws"]["MDS"][0]
+    assert [p[4] for p in roster] == ["Q", "Wc"]
 
 
 def test_withdrawal_after_a_bye_does_not_send_the_withdrawn_player_to_the_next_round():
@@ -310,6 +375,94 @@ def test_browser_draw_rejects_wrong_edition_and_preserves_match_results():
     official[1][0][0][1] = "64 63"
     with pytest.raises(ValueError, match="results differ"):
         compare(previous, official, "MDS")
+
+
+def test_itf_season_uses_historical_calendar_link_and_compares_legacy_results(tmp_path):
+    key = "w-itf-usa-04a-2024"
+    link = f"/en/tournament/w75plush-vero-beach-fl/usa/2024/{key}/"
+    event = {"name": "W75+H Vero Beach, FL", "country": "USA", "tournamentLink": link}
+    assert page_url(key, event) == f"https://www.world.tennis{link}draws-and-results/"
+    teams = [
+        {"players": [{"playerId": 1, "familyName": "One"}], "isWinner": True,
+         "scores": [{"score": 6}, {"score": 3}]},
+        {"players": [{"playerId": 2, "familyName": "Two"}], "isWinner": False,
+         "scores": [{"score": 0}, {"score": 0}]},
+    ]
+    match = {"matchId": 45, "teams": teams, "playStatusCode": "PC", "resultStatusCode": "RET"}
+    sheet = {"info": {"event_id": "123", "type": "MDS", "key": key, "name": event["name"],
+                      "country": "USA", "start_date": "2024-01-22", "end_date": "2024-01-28"},
+             "data": {"koGroups": [{"rounds": [{"matches": [match]}]}]}}
+    previous = {("123", "MDS"): {"45": ("1", "2", "6-0 3-0 ret.")}}
+    draw, _, count = verify_sheet(sheet, previous)
+    assert count == 1 and draw[1] == [[[0, "60 30 RET"]]]
+    archive = {}
+    apply_event(tmp_path, archive, key, [sheet], previous, {})
+    assert read_archive(tmp_path)[key]["draws"]["MDS"] == draw
+    with pytest.raises(ValueError, match="round-trip failure"):
+        write_archive({key: {**archive[key], "tournamentLink": link}}, tmp_path)
+    assert read_archive(tmp_path) == archive
+    previous["123", "MDS"]["45"] = ("1", "2", "6-0 4-0 ret.")
+    with pytest.raises(ValueError, match="Score differs"):
+        verify_sheet(sheet, previous)
+    match["resultStatusCode"] = None
+    teams[0]["scores"][1]["score"] = 7
+    teams[1]["scores"][1].update(score=6, losingScore=0)
+    previous["123", "MDS"]["45"] = ("1", "2", "6-0 7-6")
+    assert verify_sheet(sheet, previous)[0][1] == [[[0, "60 76(0)"]]]
+    previous["123", "MDS"]["45"] = ("1", "2", "6-0 7-6(3)")
+    with pytest.raises(ValueError, match="Score differs"):
+        verify_sheet(sheet, previous)
+
+
+def test_itf_review_accepts_only_the_recorded_status_and_verified_replacement(monkeypatch):
+    teams = [
+        {"players": [{"playerId": 1, "familyName": "One"}], "isWinner": True, "scores": []},
+        {"players": [{"playerId": 2, "familyName": "Two"}], "isWinner": False, "scores": []},
+    ]
+    match = {"matchId": 1174660764, "teams": teams, "playStatusCode": "PC", "resultStatusCode": "RET"}
+    sheet = {"info": {"event_id": "123", "type": "QS", "key": "w-itf-tun-2024-004"},
+             "data": {"koGroups": [{"rounds": [{"matches": [match]}]}]}}
+    previous = {("123", "QS"): {"1174660764": ("1", "2", "W/O")}}
+    assert verify_sheet(sheet, previous)[0][1] == [[[0, "RET"]]]
+    match["resultStatusCode"] = "DEF"
+    with pytest.raises(ValueError, match="Score differs"):
+        verify_sheet(sheet, previous)
+    match["resultStatusCode"] = "RET"
+    monkeypatch.setattr("cloudflare.itf_season_archive.load_player_rows", lambda path: [
+        {"itf_id": "800000002", "additional_itf_ids": ["800000003"], "display_name": "Two"}
+    ])
+    teams[1]["players"][0]["playerId"] = 800000002
+    previous["123", "QS"]["1174660764"] = ("1", "800000003", "W/O")
+    assert verify_sheet(sheet, previous)[0][0][1][0] == 800000002
+    previous["123", "QS"]["1174660764"] = ("1", "800000004", "W/O")
+    with pytest.raises(ValueError, match="conflicting players"):
+        verify_sheet(sheet, previous)
+
+
+def test_huamantla_qualifying_reconstructs_only_the_empty_bye():
+    def team(player_id, winner):
+        return {"players": [{"playerId": player_id, "familyName": str(player_id)}] if player_id else [None],
+                "scores": [], "isWinner": winner}
+
+    def bye(match_id, player_id=None):
+        return {"matchId": match_id, "teams": [team(player_id, True), team(None, False)],
+                "playStatusCode": "NP", "resultStatusCode": "BYE"}
+
+    first = [bye(i) for i in range(16)]
+    first[12] = bye(1182978655)
+    first[13] = bye(1182978656, 800694423)
+    second = [bye(i + 16) for i in range(8)]
+    second[6] = {"matchId": 1182978641, "teams": [team(800660458, False), team(800694423, True)],
+                 "playStatusCode": "NP", "resultStatusCode": "WO"}
+    sheet = {"info": {"event_id": "1100196901", "type": "QS", "key": "w-itf-mex-2024-005"},
+             "data": {"koGroups": [{"rounds": [{"matches": first}, {"matches": second}]}]}}
+    draw, _, count = verify_sheet(sheet, {})
+    assert count == 1 and draw[3] == "reconstructed"
+    assert draw[0][24][0] == 800660458 and draw[1][1][6] == [1, "W/O"]
+    assert first[12]["teams"][0]["players"] == [None]
+    first[12] = bye(1182978655, 800000001)
+    with pytest.raises(ValueError, match="Unexpected Huamantla walkover"):
+        verify_sheet(sheet, {})
 
 
 def test_browser_matches_a_registered_alias_only_to_its_itf_id(monkeypatch):

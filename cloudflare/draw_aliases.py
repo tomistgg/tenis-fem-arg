@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import re
 import sqlite3
-from collections import defaultdict
+from collections import Counter, defaultdict
 from contextlib import closing, suppress
 from dataclasses import dataclass
 from datetime import date, timedelta
@@ -472,9 +472,35 @@ def first_itf_results(data, observed):
     return first
 
 
+def _link_exact_directory_matches(path, rows, index, cache, eligible, active):
+    """Only attach a unique, unclaimed WTA ID for an exact full name and known country."""
+    claims = Counter(wid for entry in cache.values() for wid in entry["matches"])
+    by_key = {row["player_key"]: row for row in rows}
+    linked = set()
+    for pid, since in eligible.items():
+        entry = cache[pid]
+        if entry.get("checked", "") < since or not entry["country"] or len(entry["matches"]) != 1:
+            continue
+        (wid, full_name), = entry["matches"].items()
+        if (wid in index.by_wta_id or claims[wid] != 1 or active.get(pid, {}).get("candidate_ids")
+                or normalized_name(entry["name"]) != normalized_name(full_name)):
+            continue
+        record = index.by_itf_id[pid]
+        if index.resolve("itf", name=entry["name"]) is not record:
+            continue
+        by_key[record.player_key].update(wta_id=wid, wta_name=full_name)
+        linked.add(pid)
+    if linked:
+        PlayerIdentityIndex(rows)
+        write_player_rows(path, rows)
+    return linked
+
+
 def review_wta_directory(data, client, aliases, previous, today):
-    """Search unpaired ITF identities for review only. Never feed directory hits into auto-linking."""
-    index = PlayerIdentityIndex(load_player_rows(data / REGISTRY))
+    """Search eligible ITF players, link exact matches and report remaining candidates."""
+    path = data / REGISTRY
+    rows = load_player_rows(path)
+    index = PlayerIdentityIndex(rows)
     active = {row["id"]: row for row in aliases["unlinked"] if row["source"] == "itf"}
     players = {}
     for record in index.records:
@@ -523,7 +549,7 @@ def review_wta_directory(data, client, aliases, previous, today):
                 if requests_made >= WTA_DIRECTORY_LIMIT:
                     break
                 requests_made += 1
-                rows, count = _directory_page(client, surname, 0)
+                results, count = _directory_page(client, surname, 0)
                 if count > WTA_DIRECTORY_LIMIT:
                     aliases["unavailable"].append(f"WTA directory: too many pages for {surname}")
                     continue
@@ -534,14 +560,19 @@ def review_wta_directory(data, client, aliases, previous, today):
                     batch, total = _directory_page(client, surname, page)
                     if total != count:
                         raise ValueError("WTA directory changed during pagination")
-                    rows.extend(batch)
-                pages[surname] = rows
+                    results.extend(batch)
+                pages[surname] = results
             matches = _directory_matches(name, country, pages[surname])
         except (ValueError, CollectorError) as error:
             aliases["unavailable"].append(f"WTA directory: {error}")
             break
         cache[pid].update(checked=today.isoformat(), matches=matches)
 
+    linked = _link_exact_directory_matches(path, rows, index, cache, eligible, active)
+    if linked:
+        aliases["linked"] += len(linked)
+        aliases["unlinked"] = [row for row in aliases["unlinked"]
+                               if row["source"] != "itf" or row["id"] not in linked]
     for pid, row in active.items():
         if pid not in players:
             continue
@@ -555,6 +586,8 @@ def review_wta_directory(data, client, aliases, previous, today):
             row["search_pending"] = "WTA search pending"
 
     for pid, since in eligible.items():
+        if pid in linked:
+            continue
         entry = cache[pid]
         matches = entry["matches"]
         if not matches or entry.get("checked", "") < since:
@@ -575,7 +608,7 @@ def review_wta_directory(data, client, aliases, previous, today):
         "checked": sum(cache[pid].get("checked", "") >= since for pid, since in eligible.items()),
         "waiting_for_match": len(players) - with_results, "waiting_for_14_days": with_results - len(eligible),
     }
-    return cache
+    return {pid: entry for pid, entry in cache.items() if pid not in linked}
 
 
 def new_unlinked_draw_players(accepted_data, unlinked):

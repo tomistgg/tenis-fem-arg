@@ -91,6 +91,31 @@ def wta_player(row, side):
             "seed": row.get("Seed" + side), "entry": row.get("EntryType" + side)}
 
 
+def apply_wta_entries(draw, entries):
+    for pos, player in enumerate(draw[0]):
+        if player and len(player) < 5 and (entry := entries.get(str(player[0]))):
+            # Unseeded players can share the same identity list across archived draws.
+            seed = player[3] if len(player) > 3 else ""
+            draw[0][pos] = [*player[:3], seed, entry]
+    return draw
+
+
+def fill_wta_entries(draw, rows, code):
+    """Fill blanks from this draw's match records, even when the first match was a bye."""
+    prefix = "LS" if code == "MDS" else "RS"
+    entries = {}
+    for row in rows:
+        if not row["MatchID"].startswith(prefix):
+            continue
+        for side in "AB":
+            pid = str(row.get("PlayerID" + side) or "")
+            entry = (row.get("EntryType" + side) or "").strip()
+            if pid and entry and entries.setdefault(pid, entry).upper() != entry.upper():
+                # Conflicting codes cannot establish how the player entered the draw.
+                entries[pid] = ""
+    return apply_wta_entries(draw, entries)
+
+
 def wta_result(row):
     winner = str(row.get("Winner"))
     side = {"2": 0, "4": 0, "6": 0, "3": 1, "5": 1, "7": 1}.get(winner)
@@ -181,7 +206,7 @@ def wta_api_draw(rows, code):
             winner, score = wta_result(row)
             result.append([row["MatchID"], players, winner, score, False])
         rounds.append(result)
-    return bracket("wta", rounds, code)
+    return fill_wta_entries(bracket("wta", rounds, code), rows, code)
 
 
 def wta_page_draw(page, rows, code):
@@ -246,7 +271,7 @@ def wta_page_draw(page, rows, code):
                 record[3] = api_score
     if any(details[mid].get("RoundID") != "?" for mid in details.keys() - seen):
         raise ValueError("Draw page omits results listed by WTA")
-    return bracket("wta", rounds, code)
+    return fill_wta_entries(bracket("wta", rounds, code), rows, code)
 
 
 def build_wta(events, problems):
@@ -278,7 +303,7 @@ def build_wta(events, problems):
                 elif item["level"] == "Finals":
                     draw = wta_finals(matches)
                 elif pdf.is_file():
-                    draw = load(pdf)
+                    draw = fill_wta_entries(load(pdf), matches, code)
                 elif prefix in pages:
                     draw = wta_page_draw(pages[prefix], matches, code)
                 else:
@@ -417,7 +442,10 @@ def build(root=ROOT):
     for key, entry in previous.items():
         updated = events.setdefault(key, entry)
         for code, draw in entry["draws"].items():
-            updated["draws"].setdefault(code, draw)
+            current = updated["draws"].setdefault(code, draw)
+            if key.startswith("wta-") and current is not draw:
+                # A later rebuild may have fewer entry codes than the verified archive.
+                apply_wta_entries(current, {str(p[0]): p[4] for p in draw[0] if p and len(p) > 4})
     write_archive(events, root, history_refs=saved_references(CACHE))
     save(CACHE / "build-problems.json", problems)
     counts = Counter((key.split("-")[0], code) for key, entry in events.items() for code in entry["draws"])

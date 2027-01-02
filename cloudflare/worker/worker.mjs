@@ -716,125 +716,8 @@ var manual_tournaments_default = {
       endDate: "2027-01-31",
       entryRankDate: "2026-11-16",
       directAcceptanceCutoff: 102,
-      asOf: "2027-01-01",
       source: "https://www.tennis.com.au/content/dam/tennisaustralia/documents/elite-player/ao27/entry-lists/Womens-Singles.pdf",
-      main: [
-        ["Elena Rybakina", "KAZ", "1", 6.55, "324166"],
-        ["Mirra Andreeva", "RUS", "2", 6.97, "331809"],
-        ["Aryna Sabalenka", "BLR", "3", 6.71, "320760"],
-        ["Coco Gauff", "USA", "4", 6.73, "328560"],
-        ["Jessica Pegula", "USA", "5", 6.89, "316956"],
-        ["Elina Svitolina", "UKR", "6", 7.37, "316738"],
-        ["Linda Noskova", "CZE", "7", 6.56, "329668"],
-        ["Karolina Muchova", "CZE", "8", 7.21, "322191"],
-        ["Iga Swiatek", "POL", "9", 6.82, "326408"],
-        ["Marta Kostyuk", "UKR", "10", 7.09, "326482"],
-        ["Diana Shnaider", "RUS", "11", 7.13, "330482"],
-        ["Maja Chwalinska", "POL", "12", 8.55, "325639"],
-        ["Iva Jovic", "USA", "13", 7.3, "332285"],
-        ["Elise Mertens", "BEL", "14", 7.81, "317964"],
-        ["Alexandra Eala", "PHI", "15", 7.57, "330332"],
-        ["Sorana Cirstea", "ROU", "16", 7.71, "312469"],
-        ["Naomi Osaka", "JPN", "17", 7.07, "319998"],
-        ["Leylah Fernandez", "CAN", "18", 7.42, "326735"],
-        ["Belinda Bencic", "SUI", "20", 7.47, "319001"],
-        ["Victoria Mboko", "CAN", "21", 7.22, "331006"],
-        ["Qinwen Zheng", "CHN", "22", 7.51, "328120"],
-        ["Amanda Anisimova", "USA", "23", 7.34, "326384"],
-        ["Marie Bouzkova", "CZE", "24", 7.75, "320983"],
-        ["Jelena Ostapenko", "LAT", "25", 7.89, "319939"],
-        ["Anna Kalinskaya", "RUS", "26", 7.82, "323942"],
-        ["Emma Navarro", "USA", "27", 7.76, "325410"],
-        ["Anastasia Potapova", "AUT", "28", 8.17, "325601"],
-        ["Maria Sakkari", "GRE", "29", 7.83, "318312"],
-        ["Nikola Bartunkova", "CZE", "30", 7.67, "330364"],
-        ["Ann Li", "USA", "31", 7.88, "326096"],
-        ["Ekaterina Alexandrova", "RUS", "32", 7.81, "319007"],
-        ["Sara Bejlek", "CZE", "33", 8.45, "330375"],
-        ["Diane Parry", "FRA", "34", 9.32, "327077"],
-        ["Jasmine Paolini", "ITA", "35", 8.11, "319280"],
-        ["Talia Gibson", "AUS", "36", 8.83, "329393"],
-        ["Peyton Stearns", "USA", "37", 8.71, "327573"],
-        ["Xinyu Wang", "CHN", "38", 9.24, "326376"],
-        ["Lois Boisson", "FRA", "38 (SR)", 9.13, "328884"],
-        ["Emma Raducanu", "GBR", "38 (SR)", 8.04, "328366"],
-        ["Donna Vekic", "CRO", "39", 9.12, "318516"],
-        ["Liudmila Samsonova", "RUS", "40", 8.57, "322222"],
-        ["Ashlyn Krueger", "USA", "41", 8.67, "329409"],
-        ["Daria Snigur", "UKR", "42", 8.71, "327845"],
-        ["Magda Linette", "POL", "43", 9.43, "315130"],
-        ["Cristina Bucsa", "ESP", "44", 9.4, "321158"],
-        ["Kamilla Rakhimova", "UZB", "45", 8.85, "325936"],
-        ["Kimberly Birrell", "AUS", "47", 9.28, "320728"],
-        ["Katerina Siniakova", "CZE", "48", 7.65, "320301"],
-        ["Barbora Krejcikova", "CZE", "49", 8.14, "318314"],
-        ["Katie Boulter", "GBR", "50", 8.88, "319125"],
-        ["Magdalena Frech", "POL", "51", 8.94, "320277"],
-        ["Karolina Pliskova", "CZE", "52", 8.4, "313974"],
-        ["Sonay Kartal", "GBR", "53", 7.32, "329918"],
-        ["Lilli Tagger", "AUT", "54", 8.22, "332150"],
-        ["Yuliia Starodubtseva", "UKR", "55", 9.5, "325338"],
-        ["Anhelina Kalinina", "UKR", "56", 9.25, "320567"],
-        ["Paula Badosa", "ESP", "57", 8.4, "320124"],
-        ["Clara Tauson", "DEN", "58", 9.25, "327793"],
-        ["Alycia Parks", "USA", "59", 10.67, "326007"],
-        ["Janice Tjen", "INA", "60", 8.92, "328818"],
-        ["Elena-Gabriela Ruse", "ROU", "61", 8.47, "320408"],
-        ["Lanlana Tararudee", "THA", "62", 8.97, "329651"],
-        ["Zeynep Sonmez", "TUR", "63", 8.99, "326907"],
-        ["Mayar Sherif", "EGY", "64", 8.76, "318711"],
-        ["Yulia Putintseva", "KAZ", "65", 8.35, "317683"],
-        ["Caty McNally", "USA", "66", 8.11, "325725"],
-        ["Tamara Korpatsch", "GER", "67", 10.16, "319571"],
-        ["Tatjana Maria", "GER", "68", 8.51, "310440"],
-        ["Claire Liu", "USA", "69", 8.29, "323966"],
-        ["Oleksandra Oliynykova", "UKR", "70", 9.95, "327182"],
-        ["Camila Osorio", "COL", "71", 8.74, "325898"],
-        ["Yafan Wang", "CHN", "71 (SR)", 9.9, "317510"],
-        ["Maria Timofeeva", "UZB", "72", 8.15, "328896"],
-        ["Kaitlin Quevedo", "ESP", "73", 9.06, "331742"],
-        ["Elisabetta Cocciaretto", "ITA", "74", 9.16, "327909"],
-        ["Daria Kasatkina", "AUS", "75", 9.65, "322082"],
-        ["Anna Bondar", "HUN", "76", 9.41, "322942"],
-        ["Bianca Andreescu", "CAN", "77", 7.79, "325088"],
-        ["Antonia Ruzic", "CRO", "78", 9.29, "329505"],
-        ["Mananchaya Sawangkaew", "THA", "80", 9.8, "326929"],
-        ["Katie Volynets", "USA", "81", 8.52, "327391"],
-        ["Irina-Camelia Begu-Crivoi", "ROU", "82 (SR)", 9.53, "313169"],
-        ["Xiyu Wang", "CHN", "83", 7.98, "326160"],
-        ["Alina Charaeva", "ARM", "84", 8.9, "329198"],
-        ["Harriet Dart", "GBR", "85", 9.03, "319489"],
-        ["Tereza Valentova", "CZE", "86", 8.71, "330808"],
-        ["Polina Kudermetova", "UZB", "87", 9.42, "328897"],
-        ["Panna Udvardy", "HUN", "88", 10.04, "325956"],
-        ["Jil Teichmann", "SUI", "89 (SR)", 9.25, "320926"],
-        ["Leolia Jeanjean", "FRA", "90", 9.78, "320313"],
-        ["Aliaksandra Sasnovich", "BLR", "91", 8.09, "317790"],
-        ["Maya Joint", "AUS", "92", 8.72, "330544"],
-        ["Taylor Townsend", "USA", "93", 7.71, "318609"],
-        ["Viktorija Golubic", "SUI", "94", 9.31, "316296"],
-        ["Taylah Preston", "AUS", "95", 9.16, "330291"],
-        ["Sinja Kraus", "AUT", "96", 8.86, "327061"],
-        ["Darja Vidmanova", "CZE", "97", 9.64, "329057"],
-        ["Shuai Zhang", "CHN", "98", 9.38, "311779"],
-        ["Fiona Ferro", "FRA", "99", 9.1, "319969"],
-        ["Francesca Jones", "GBR", "100", 9.5, "324479"],
-        ["Anna Blinkova", "FRA", "101", 9.14, "324267"],
-        ["Anastasia Zakharova", "RUS", "102", 10.1, "327367"],
-        ["Dayana Yastremska", "UKR", "103", 9.28, "324261"],
-        ["Jessica Bouzas Maneiro", "ESP", "104", 9.04, "328139"],
-        ["Emerson Jones", "AUS", "133 (WC)", 9.79, "333111"],
-        ["Maddison Inglis", "AUS", "138 (WC)", 10.17, "321179"],
-        ["Han Shi", "CHN", "143 (WC)", 9.11, "329824"],
-        ["Clara Burel", "FRA", "148 (WC)", 8.7, "325320"],
-        ["Storm Hunter", "AUS", "164 (WC)", 9.5, "317810"],
-        ["Reese Brantmeier", "USA", "183 (WC)", 8.78, "329512"],
-        ["Elena Micic", "AUS", "288 (WC)", 11.6, "330920"]
-      ],
-      withdrawals: [
-        { player_id: "320319", name: "Jaqueline Cristian", country: "ROU", rank: "82", pos: 82, date: "2027-01-01" },
-        { player_id: "330799", name: "Petra Marcinko", country: "CRO", rank: "89", pos: 90, date: "2027-01-01" }
-      ]
+      snapshot: "ao27-singles.json"
     },
     "https://www.wtatennis.com/tournaments/901/australian-open/2027/player-list#qual": {
       name: "Australian Open",
@@ -856,9 +739,131 @@ var manual_tournaments_default = {
   }
 };
 
+// ../../web/ao27-singles.json
+var ao27_singles_default = {
+  asOf: "2027-01-02",
+  main: [
+    ["Elena Rybakina", "KAZ", "1", 6.55, "324166"],
+    ["Mirra Andreeva", "RUS", "2", 6.97, "331809"],
+    ["Aryna Sabalenka", "BLR", "3", 6.71, "320760"],
+    ["Coco Gauff", "USA", "4", 6.73, "328560"],
+    ["Jessica Pegula", "USA", "5", 6.89, "316956"],
+    ["Elina Svitolina", "UKR", "6", 7.37, "316738"],
+    ["Linda Noskova", "CZE", "7", 6.56, "329668"],
+    ["Karolina Muchova", "CZE", "8", 7.21, "322191"],
+    ["Iga Swiatek", "POL", "9", 6.82, "326408"],
+    ["Marta Kostyuk", "UKR", "10", 7.09, "326482"],
+    ["Diana Shnaider", "RUS", "11", 7.13, "330482"],
+    ["Maja Chwalinska", "POL", "12", 8.55, "325639"],
+    ["Iva Jovic", "USA", "13", 7.3, "332285"],
+    ["Elise Mertens", "BEL", "14", 7.81, "317964"],
+    ["Alexandra Eala", "PHI", "15", 7.57, "330332"],
+    ["Sorana Cirstea", "ROU", "16", 7.71, "312469"],
+    ["Naomi Osaka", "JPN", "17", 7.07, "319998"],
+    ["Leylah Fernandez", "CAN", "18", 7.42, "326735"],
+    ["Belinda Bencic", "SUI", "20", 7.47, "319001"],
+    ["Victoria Mboko", "CAN", "21", 7.22, "331006"],
+    ["Qinwen Zheng", "CHN", "22", 7.51, "328120"],
+    ["Amanda Anisimova", "USA", "23", 7.34, "326384"],
+    ["Marie Bouzkova", "CZE", "24", 7.75, "320983"],
+    ["Jelena Ostapenko", "LAT", "25", 7.89, "319939"],
+    ["Anna Kalinskaya", "RUS", "26", 7.82, "323942"],
+    ["Emma Navarro", "USA", "27", 7.76, "325410"],
+    ["Anastasia Potapova", "AUT", "28", 8.17, "325601"],
+    ["Maria Sakkari", "GRE", "29", 7.83, "318312"],
+    ["Nikola Bartunkova", "CZE", "30", 7.67, "330364"],
+    ["Ann Li", "USA", "31", 7.88, "326096"],
+    ["Ekaterina Alexandrova", "RUS", "32", 7.81, "319007"],
+    ["Sara Bejlek", "CZE", "33", 8.45, "330375"],
+    ["Diane Parry", "FRA", "34", 9.32, "327077"],
+    ["Jasmine Paolini", "ITA", "35", 8.11, "319280"],
+    ["Talia Gibson", "AUS", "36", 8.83, "329393"],
+    ["Peyton Stearns", "USA", "37", 8.71, "327573"],
+    ["Xinyu Wang", "CHN", "38", 9.24, "326376"],
+    ["Lois Boisson", "FRA", "38 (SR)", 9.13, "328884"],
+    ["Emma Raducanu", "GBR", "38 (SR)", 8.04, "328366"],
+    ["Donna Vekic", "CRO", "39", 9.12, "318516"],
+    ["Liudmila Samsonova", "RUS", "40", 8.57, "322222"],
+    ["Ashlyn Krueger", "USA", "41", 8.67, "329409"],
+    ["Daria Snigur", "UKR", "42", 8.71, "327845"],
+    ["Magda Linette", "POL", "43", 9.43, "315130"],
+    ["Cristina Bucsa", "ESP", "44", 9.4, "321158"],
+    ["Kamilla Rakhimova", "UZB", "45", 8.85, "325936"],
+    ["Kimberly Birrell", "AUS", "47", 9.28, "320728"],
+    ["Katerina Siniakova", "CZE", "48", 7.65, "320301"],
+    ["Barbora Krejcikova", "CZE", "49", 8.14, "318314"],
+    ["Katie Boulter", "GBR", "50", 8.88, "319125"],
+    ["Magdalena Frech", "POL", "51", 8.94, "320277"],
+    ["Karolina Pliskova", "CZE", "52", 8.4, "313974"],
+    ["Sonay Kartal", "GBR", "53", 7.32, "329918"],
+    ["Lilli Tagger", "AUT", "54", 8.22, "332150"],
+    ["Yuliia Starodubtseva", "UKR", "55", 9.5, "325338"],
+    ["Anhelina Kalinina", "UKR", "56", 9.25, "320567"],
+    ["Paula Badosa", "ESP", "57", 8.4, "320124"],
+    ["Clara Tauson", "DEN", "58", 9.25, "327793"],
+    ["Alycia Parks", "USA", "59", 10.67, "326007"],
+    ["Janice Tjen", "INA", "60", 8.92, "328818"],
+    ["Elena-Gabriela Ruse", "ROU", "61", 8.47, "320408"],
+    ["Lanlana Tararudee", "THA", "62", 8.97, "329651"],
+    ["Zeynep Sonmez", "TUR", "63", 8.99, "326907"],
+    ["Mayar Sherif", "EGY", "64", 8.76, "318711"],
+    ["Yulia Putintseva", "KAZ", "65", 8.35, "317683"],
+    ["Caty McNally", "USA", "66", 8.11, "325725"],
+    ["Tamara Korpatsch", "GER", "67", 10.16, "319571"],
+    ["Tatjana Maria", "GER", "68", 8.51, "310440"],
+    ["Claire Liu", "USA", "69", 8.29, "323966"],
+    ["Oleksandra Oliynykova", "UKR", "70", 9.95, "327182"],
+    ["Camila Osorio", "COL", "71", 8.74, "325898"],
+    ["Yafan Wang", "CHN", "71 (SR)", 9.9, "317510"],
+    ["Maria Timofeeva", "UZB", "72", 8.15, "328896"],
+    ["Kaitlin Quevedo", "ESP", "73", 9.06, "331742"],
+    ["Elisabetta Cocciaretto", "ITA", "74", 9.16, "327909"],
+    ["Daria Kasatkina", "AUS", "75", 9.65, "322082"],
+    ["Anna Bondar", "HUN", "76", 9.41, "322942"],
+    ["Bianca Andreescu", "CAN", "77", 7.79, "325088"],
+    ["Antonia Ruzic", "CRO", "78", 9.29, "329505"],
+    ["Mananchaya Sawangkaew", "THA", "80", 9.8, "326929"],
+    ["Katie Volynets", "USA", "81", 8.52, "327391"],
+    ["Irina-Camelia Begu-Crivoi", "ROU", "82 (SR)", 9.53, "313169"],
+    ["Xiyu Wang", "CHN", "83", 7.98, "326160"],
+    ["Alina Charaeva", "ARM", "84", 8.9, "329198"],
+    ["Harriet Dart", "GBR", "85", 9.03, "319489"],
+    ["Tereza Valentova", "CZE", "86", 8.71, "330808"],
+    ["Polina Kudermetova", "UZB", "87", 9.42, "328897"],
+    ["Panna Udvardy", "HUN", "88", 10.04, "325956"],
+    ["Jil Teichmann", "SUI", "89 (SR)", 9.25, "320926"],
+    ["Leolia Jeanjean", "FRA", "90", 9.78, "320313"],
+    ["Aliaksandra Sasnovich", "BLR", "91", 8.09, "317790"],
+    ["Maya Joint", "AUS", "92", 8.72, "330544"],
+    ["Taylor Townsend", "USA", "93", 7.71, "318609"],
+    ["Viktorija Golubic", "SUI", "94", 9.31, "316296"],
+    ["Taylah Preston", "AUS", "95", 9.16, "330291"],
+    ["Sinja Kraus", "AUT", "96", 8.86, "327061"],
+    ["Darja Vidmanova", "CZE", "97", 9.64, "329057"],
+    ["Shuai Zhang", "CHN", "98", 9.38, "311779"],
+    ["Fiona Ferro", "FRA", "99", 9.1, "319969"],
+    ["Francesca Jones", "GBR", "100", 9.5, "324479"],
+    ["Anna Blinkova", "FRA", "101", 9.14, "324267"],
+    ["Anastasia Zakharova", "RUS", "102", 10.1, "327367"],
+    ["Dayana Yastremska", "UKR", "103", 9.28, "324261"],
+    ["Jessica Bouzas Maneiro", "ESP", "104", 9.04, "328139"],
+    ["Emerson Jones", "AUS", "133 (WC)", 9.79, "333111"],
+    ["Maddison Inglis", "AUS", "138 (WC)", 10.17, "321179"],
+    ["Han Shi", "CHN", "143 (WC)", 9.11, "329824"],
+    ["Clara Burel", "FRA", "148 (WC)", 8.7, "325320"],
+    ["Storm Hunter", "AUS", "164 (WC)", 9.5, "317810"],
+    ["Reese Brantmeier", "USA", "183 (WC)", 8.78, "329512"],
+    ["Elena Micic", "AUS", "288 (WC)", 11.6, "330920"]
+  ],
+  withdrawals: [
+    { player_id: "320319", name: "Jaqueline Cristian", country: "ROU", rank: "82", pos: 82, date: "2027-01-02" },
+    { player_id: "330799", name: "Petra Marcinko", country: "CRO", rank: "89", pos: 90, date: "2027-01-02" }
+  ]
+};
+
 // ../../web/ao27-qualifying.json
 var ao27_qualifying_default = {
-  asOf: "2027-01-01",
+  asOf: "2027-01-02",
   qualifying: [
     ["Solana Sierra", "ARG", "105", 10.08, "329081"],
     ["Kristina Liutova", "RUS", "106", 8.14, "335303"],
@@ -992,14 +997,14 @@ var ao27_qualifying_default = {
   withdrawals: [
     { player_id: "324361", name: "Carson Branstine", country: "CAN", rank: "192 (SR)", pos: 85, date: "2026-12-28" },
     { player_id: "330147", name: "Lucie Havlickova", country: "CZE", rank: "192", pos: 84, date: "2026-12-28" },
-    { player_id: "325826", name: "Eva Lys", country: "GER", rank: "177", pos: 70, date: "2027-01-01" }
+    { player_id: "325826", name: "Eva Lys", country: "GER", rank: "177", pos: 70, date: "2027-01-02" }
   ]
 };
 
 // ao-qualifying.mjs
 var MAX_BYTES = 1e6;
-var invalid = () => new Error("Unrecognized Australian Open qualifying PDF.");
-async function fetchQualifyingPdf(url) {
+var invalid = () => new Error("Unrecognized Australian Open entry list PDF.");
+async function fetchEntryPdf(url) {
   const response = await fetch(url, {
     headers: { Accept: "application/pdf" },
     redirect: "manual",
@@ -1051,8 +1056,13 @@ async function pageContent(bytes3) {
   if (bytes3.length > MAX_BYTES) throw invalid();
   const pdf = new TextDecoder("latin1").decode(bytes3);
   if (!pdf.startsWith("%PDF-") || !/%%EOF\s*$/.test(pdf)) throw invalid();
-  const page = pdf.match(/\/Contents\s+(\d+) 0 R[^]*?\/Font\s*<<([^>]+)>>/);
-  if (!page || !/\/Count\s+1\b/.test(pdf)) throw invalid();
+  const pages = [...pdf.matchAll(/\/Contents\s+(\d+) 0 R[^]*?\/Font\s*<<([^>]+)>>/g)];
+  const [page, extra] = pages;
+  if (!page || pages.length > 2 || !new RegExp("/Count\\s+" + pages.length + "\\b").test(pdf)) throw invalid();
+  if (extra) {
+    const tail = await readStream(bytes3, pdf, extra[1]);
+    if (/<[0-9A-Fa-f]+>|\([^\s)]/.test(tail)) throw invalid();
+  }
   const content = await readStream(bytes3, pdf, page[1]);
   const fonts = /* @__PURE__ */ new Map();
   for (const [, font, id] of page[2].matchAll(/\/(F\d+)\s+(\d+) 0 R/g)) {
@@ -1080,86 +1090,118 @@ function dateFromHeader(text5) {
   if (value.getUTCDate() !== Number(date3[1])) throw invalid();
   return value.toISOString().slice(0, 10);
 }
-async function qualifyingRows(bytes3) {
+async function entryRows(bytes3, side) {
   const { text: text5, lines } = await pageContent(bytes3);
   const header = text5.filter((cell) => cell.y > 745).map((cell) => cell.value).join("").replace(/\s+/g, " ");
-  if (!/Qualifying Entry List/.test(header)) throw invalid();
+  const main = side === "main";
+  if (!header.includes(main ? "Singles Main Draw Entry List" : "Qualifying Entry List")) throw invalid();
   const asOf = dateFromHeader(header);
+  const wildcards = main && text5.find((cell) => cell.value.trim() === "Wildcards");
   const rows = /* @__PURE__ */ new Map();
   for (const cell of text5) {
-    if (cell.y < 60 || cell.y >= 735) continue;
+    if (cell.y < 30 || cell.y >= 735) continue;
+    if (main && wildcards && cell.y <= wildcards.y && cell.y > wildcards.y - 23) continue;
     const column = cell.x < 300 ? 0 : 1;
     const key = column + ":" + cell.y;
     if (!rows.has(key)) rows.set(key, { column, y: cell.y, rank: "", name: "", country: "", withdrawn: false });
     const row = rows.get(key);
-    const field = cell.x < (column ? 365 : 80) ? "rank" : cell.x < (column ? 518 : 249) ? "name" : "country";
+    const nameX = column ? main ? 350 : 365 : 80;
+    const countryX = column ? main ? 500 : 518 : main ? 230 : 249;
+    const field = cell.x < nameX ? "rank" : cell.x < countryX ? "name" : "country";
     row[field] += cell.value;
     if (field === "name" && lines.some((line) => Math.abs(line.y - cell.y - 1.5) < 1 && line.x <= cell.x + 1 && line.x + line.width > cell.x + 10)) row.withdrawn = true;
   }
-  const players = [...rows.values()].sort((a, b) => a.column - b.column || b.y - a.y).map((row) => {
+  const inWildcardTable = (row) => Boolean(wildcards && row.y < wildcards.y);
+  const players = [...rows.values()].sort((a, b) => Number(inWildcardTable(a)) - Number(inWildcardTable(b)) || a.column - b.column || b.y - a.y).map((row) => {
     const rank = row.rank.trim().match(/^(\*?)([1-9]\d{0,3})$/);
     const name = row.name.trim().replace(/\s+/g, " ");
-    const wildcard = /^WC\s*-\s*/.test(name);
+    const wildcard = inWildcardTable(row) || /^WC\s*-\s*/.test(name);
     const country2 = row.country.trim();
     if (!rank || !name || name.includes("\uFFFD") || country2 && !/^[A-Z]{3}$/.test(country2) || wildcard && rank[1]) {
       throw invalid();
     }
     return { name: name.replace(/^WC\s*-\s*/, ""), country: country2, rank: rank[2] + (wildcard ? " (WC)" : rank[1] ? " (SR)" : ""), withdrawn: row.withdrawn };
   });
-  if (players.filter((row) => !row.withdrawn).length !== 128) throw invalid();
+  const active = players.filter((row) => !row.withdrawn);
+  const validField = main ? active.filter((row) => !row.rank.endsWith(" (WC)")).length === 104 && active.length <= 112 : active.length === 128;
+  if (!validField) throw invalid();
   return { asOf, players };
 }
 var nameKey = (name) => name.normalize("NFKD").replace(/\p{M}/gu, "").toLowerCase().replace(/[^\p{L}]/gu, "");
-async function readQualifyingPdf(bytes3, saved, previous = {}, loadRankings) {
-  const { asOf, players } = await qualifyingRows(bytes3);
-  if (!validDate(asOf) || asOf < saved.asOf || asOf < previous.qualifyingAsOf || asOf > saved.endDate) throw invalid();
+async function readEntryPdfs(mainBytes, qualifyingBytes, main, qualifying, previous = {}, loadRankings) {
+  const [singles, qualifiers] = await Promise.all([entryRows(mainBytes, "main"), entryRows(qualifyingBytes, "qualifying")]);
+  for (const [pdf, saved, last] of [[singles, main, previous.mainAsOf], [qualifiers, qualifying, previous.qualifyingAsOf]]) {
+    if (!validDate(pdf.asOf) || pdf.asOf < saved.asOf || pdf.asOf < last || pdf.asOf > saved.endDate) throw invalid();
+  }
   const identities = /* @__PURE__ */ new Map();
   const remember = (name, country2, id, wtn) => {
     const key = nameKey(name);
     const prior = identities.get(key);
-    if (prior && prior.id !== id) throw invalid();
+    if (!/^\d+$/.test(id) || prior && prior.id !== id) throw invalid();
     identities.set(key, { id, country: country2, wtn: wtn ?? prior?.wtn });
   };
-  for (const [name, country2, , wtn, id] of [...saved.qualifying, ...saved.alternates]) {
+  for (const [name, country2, , wtn, id] of [...main.main, ...qualifying.qualifying, ...qualifying.alternates]) {
     remember(name, country2, id, wtn);
   }
-  const history = /* @__PURE__ */ new Map();
-  for (const row of [...saved.withdrawals, ...previous.withdrawals || []]) {
+  for (const row of [
+    ...main.withdrawals || [],
+    ...qualifying.withdrawals,
+    ...previous.mainWithdrawals || [],
+    ...previous.withdrawals || []
+  ]) {
     remember(row.name, row.country, row.player_id);
-    history.set(row.player_id, row);
   }
-  for (const row of previous.qualifying || []) remember(row.name, row.country, row.id);
-  const missing = new Set(players.map((row) => nameKey(row.name)).filter((key) => !identities.has(key)));
+  for (const row of [...previous.main || [], ...previous.qualifying || [], ...previous.alternates || []]) {
+    remember(row.name, row.country, row.id);
+  }
+  const missing = new Set([...singles.players, ...qualifiers.players].map((row) => nameKey(row.name)).filter((key) => !identities.has(key)));
   if (missing.size) {
     for (const row of await loadRankings?.() || []) {
       if (missing.has(nameKey(row.name))) remember(row.name, row.country, row.id);
     }
   }
-  const qualifying = [], ids = /* @__PURE__ */ new Set();
-  for (const [index, row] of players.entries()) {
-    const identity = identities.get(nameKey(row.name));
-    if (!identity || ids.has(identity.id)) throw invalid();
-    const { id, wtn } = identity;
-    const country2 = row.country || identity.country;
-    ids.add(id);
-    if (row.withdrawn) {
-      const prior = history.get(id);
-      const position = previous.qualifying?.findIndex((player2) => player2.id === id) ?? -1;
-      history.set(id, {
-        player_id: id,
-        name: row.name,
-        country: country2,
-        rank: row.rank,
-        pos: prior?.pos ?? (position >= 0 ? position + 1 : index + 1),
-        date: prior?.date || asOf
-      });
-    } else {
-      history.delete(id);
-      qualifying.push([row.name, country2, row.rank, wtn ?? null, id]);
+  const active = /* @__PURE__ */ new Set(), listed = /* @__PURE__ */ new Set();
+  function field(pdf, saved, old, withdrawals2) {
+    const history = new Map([...saved.withdrawals || [], ...withdrawals2 || []].map((row) => [row.player_id, row]));
+    const players = [], ids = /* @__PURE__ */ new Set();
+    for (const [index, row] of pdf.players.entries()) {
+      const identity = identities.get(nameKey(row.name));
+      if (!identity || ids.has(identity.id)) throw invalid();
+      const { id, wtn } = identity;
+      const country2 = row.country || identity.country;
+      ids.add(id);
+      listed.add(id);
+      if (row.withdrawn) {
+        const prior = history.get(id);
+        const position = old?.findIndex((player2) => player2.id === id) ?? -1;
+        history.set(id, {
+          player_id: id,
+          name: row.name,
+          country: country2,
+          rank: row.rank,
+          pos: prior?.pos ?? (position >= 0 ? position + 1 : index + 1),
+          date: prior?.date || pdf.asOf
+        });
+      } else {
+        if (active.has(id)) throw invalid();
+        active.add(id);
+        players.push([row.name, country2, row.rank, wtn ?? null, id]);
+      }
     }
+    return { asOf: pdf.asOf, players, history };
   }
-  const alternates = saved.alternates.filter(([, , , , id]) => !ids.has(id));
-  return { asOf, qualifying, alternates, withdrawals: [...history.values()] };
+  const md = field(singles, main, previous.main, previous.mainWithdrawals);
+  const qs = field(qualifiers, qualifying, previous.qualifying, previous.withdrawals);
+  const withdrawals = (field2) => [...field2.history.values()].filter((row) => !active.has(row.player_id));
+  return {
+    main: { asOf: md.asOf, main: md.players, withdrawals: withdrawals(md) },
+    qualifying: {
+      asOf: qs.asOf,
+      qualifying: qs.players,
+      withdrawals: withdrawals(qs),
+      alternates: qualifying.alternates.filter(([, , , , id]) => !listed.has(id))
+    }
+  };
 }
 
 // entry-collector.mjs
@@ -1204,16 +1246,17 @@ function createEntryJob(nowMs = Date.now()) {
 }
 async function australianOpenEntries(tournament2, path, io, old) {
   const key = "https://www.wtatennis.com" + path;
-  const main = manual_tournaments_default.entryLists[key], config = manual_tournaments_default.entryLists[key + "#qual"];
-  let qualifying = config && { ...config, ...ao27_qualifying_default };
-  if (!main && !qualifying) return null;
-  if (qualifying && io.fetchQualifyingPdf) {
+  const config = manual_tournaments_default.entryLists[key], qualifyingConfig = manual_tournaments_default.entryLists[key + "#qual"];
+  if (!config || !qualifyingConfig) return null;
+  let main = { ...config, ...ao27_singles_default }, qualifying = { ...qualifyingConfig, ...ao27_qualifying_default };
+  if (io.fetchEntryPdf) {
     try {
-      const bytes3 = await io.fetchQualifyingPdf(qualifying.source);
-      const latest = await readQualifyingPdf(bytes3, qualifying, old, () => io.loadRankings(main.entryRankDate));
-      qualifying = { ...config, ...latest };
+      const [singles, qualifiers] = await Promise.all([io.fetchEntryPdf(main.source), io.fetchEntryPdf(qualifying.source)]);
+      const latest = await readEntryPdfs(singles, qualifiers, main, qualifying, old, () => io.loadRankings(main.entryRankDate));
+      main = { ...config, ...latest.main };
+      qualifying = { ...qualifyingConfig, ...latest.qualifying };
     } catch (error) {
-      if (old?.qualifyingAsOf >= qualifying.asOf) throw error;
+      if (old?.mainAsOf >= main.asOf || old?.qualifyingAsOf >= qualifying.asOf) throw error;
     }
   }
   const sources = {}, complete = {}, ids = /* @__PURE__ */ new Set();
@@ -1242,7 +1285,8 @@ async function australianOpenEntries(tournament2, path, io, old) {
   if (qualifying?.alternates?.length) model.alternates = players(qualifying, "alternates");
   if (main?.withdrawals?.length) model.mainWithdrawals = main.withdrawals;
   if (qualifying?.withdrawals?.length) model.withdrawals = qualifying.withdrawals;
-  if (qualifying) model.qualifyingAsOf = qualifying.asOf;
+  model.mainAsOf = main.asOf;
+  model.qualifyingAsOf = qualifying.asOf;
   return model;
 }
 async function parseWorkerEntryList(html, tournament2) {
@@ -1530,7 +1574,11 @@ async function advanceEntryJob(job, io, previousModels = []) {
       const australianOpen = String(group.id) === "901";
       let parsed2;
       try {
-        if (australianOpen && io.fetchQualifyingPdf) requests++;
+        if (australianOpen && io.fetchEntryPdf && requests > 2) {
+          job.entry_index--;
+          return { job, done: false };
+        }
+        if (australianOpen && io.fetchEntryPdf) requests += 2;
         parsed2 = australianOpen ? await australianOpenEntries(tournament2, path, io, old) : await parseWorkerEntryList(await io.fetchHTML("/site" + path), tournament2);
       } catch {
         if (old && (!australianOpen || old.sources)) job.models.push({ ...old, retained: true, verified: {}, complete: {} });
@@ -1558,6 +1606,7 @@ async function advanceEntryJob(job, io, previousModels = []) {
         ...parsed2.alternates ? { alternates: parsed2.alternates } : {},
         ...parsed2.mainWithdrawals ? { mainWithdrawals: parsed2.mainWithdrawals } : {},
         ...parsed2.withdrawals ? { withdrawals: parsed2.withdrawals } : {},
+        ...parsed2.mainAsOf ? { mainAsOf: parsed2.mainAsOf } : {},
         ...parsed2.qualifyingAsOf ? { qualifyingAsOf: parsed2.qualifyingAsOf } : {},
         dates: rankingDates(parsed2.start, job.today, openingRank),
         main: parsed2.main,
@@ -2926,7 +2975,7 @@ function collectionIO(env) {
       return shared.fetchJSON(path, params);
     },
     fetchHTML: (path) => wtaText(path),
-    fetchQualifyingPdf,
+    fetchEntryPdf,
     loadRankings: (date3) => shared.loadRankings(date3),
     saveRankings: (date3, rows) => shared.saveRankings(date3, rows),
     loadSpecialRankings: () => rankingEntrySpecialRankings(env).catch(() => null)
@@ -10149,7 +10198,13 @@ function wtaLabel(text5, players) {
   return player("wta", known?.id, name, country2 || known?.country, entry || seed || known?.tag);
 }
 function wtaMatch(raw) {
-  const event = { RS: "WSQ", LS: "WS", LD: "WD" }[raw.MatchId?.slice(0, 2)];
+  const type = raw.MatchId?.slice(0, 2);
+  if (raw.AssociationCode === "ATP") {
+    const event2 = { QS: "MSQ", MS: "MS", MD: "MD" }[type];
+    if (!event2) throw new Error("Invalid ATP match type.");
+    return { event: event2, round: "", ...matchTiming(raw.NotBefore) };
+  }
+  const event = { RS: "WSQ", LS: "WS", LD: "WD" }[type];
   if (!event) throw new Error("Invalid WTA match type.");
   const players = list(raw.Players);
   const names = [1, 2].map((team) => players.filter((side) => Number(side.plyrTeam) === team).flatMap((side) => list(side.Player).map((p) => player(
@@ -10170,7 +10225,8 @@ function wtaMatch(raw) {
     }
     return known;
   });
-  return { event, round: WTA_ROUNDS[raw.RoundId] || "", ...matchTiming(raw.NotBefore), teams };
+  const round = event === "WSQ" && Number(raw.RoundId) === 10 ? "QR2" : WTA_ROUNDS[raw.RoundId] || "";
+  return { event, round, ...matchTiming(raw.NotBefore), teams };
 }
 function projectWtaDays(html, event, tournamentId, from, through) {
   const marker = /console\.log\(\s*["']tennisTournamentOop:["']\s*,\s*/.exec(html);
@@ -10271,6 +10327,7 @@ var ITF_KEY2 = /^w-itf-[a-z]{3}-\d{4}-\d{1,6}$/;
 var ITF_PATH = /^\/en\/tournament\/[\w-]+\/[a-z]{3}\/\d{4}\/(w-itf-[\w-]+)\/?$/;
 var WTA_KEY2 = /^https:\/\/www\.wtatennis\.com\/tournaments\/(\d{1,10})\/[\w-]+\/(\d{4})\/player-list$/;
 var TIME_ZONES = { BRA: "America/Sao_Paulo", FRA: "Europe/Paris", PER: "America/Lima", SGP: "Asia/Singapore" };
+var WTA_TIME_ZONES = { AUS: "Australia/Sydney", NZL: "Pacific/Auckland" };
 var DOUBLES_CACHE = "wtarg:order_of_play_doubles_ranks";
 var ITF_CHECK = "wtarg:order_of_play_itf_check";
 var ITF_SCAN = "wtarg:order_of_play_itf_scan";
@@ -10314,17 +10371,16 @@ async function fromItf(browser, attempts, tournament2, from, through) {
   if (!Array.isArray(result?.days)) throw new Error("Official ITF page did not return valid schedule data.");
   return result.days.filter(({ date: date3 }) => date3 >= from && date3 <= through && date3 >= tournament2.start && date3 <= tournament2.end).map(({ date: date3, id, courts }) => projectItfDay(date3, tournament2.event_id, id, courts));
 }
-async function fromWta(fetcher, tournament2, id, year, today2) {
-  const tomorrow = addDays(today2, 1);
+async function fromWta(fetcher, tournament2, id, year, from, through) {
   try {
     const url = `https://api.wtatennis.com/tennis/tournaments/${id}/${year}/oop`;
     const json3 = await readUpstream(fetcher, url, "application/json", 3e6);
-    return projectWtaApiDays(JSON.parse(json3), tournament2, id, year, today2, tomorrow);
+    return projectWtaApiDays(JSON.parse(json3), tournament2, id, year, from, through);
   } catch (apiError) {
     try {
       const url = tournament2.key.replace(/player-list$/, "order-of-play");
       const html = await readUpstream(fetcher, url, "text/html", 3e6);
-      return projectWtaDays(html, tournament2, id, today2, tomorrow);
+      return projectWtaDays(html, tournament2, id, from, through);
     } catch (pageError) {
       throw new Error(`WTA schedule API: ${apiError.message} WTA schedule page: ${pageError.message}`);
     }
@@ -10474,28 +10530,32 @@ async function refreshOrderOfPlay(env, { now = Date.now(), fetcher = fetch } = {
   const saved = snapshot3 || {};
   const { day: day7 } = localWindow(now, "Europe/Madrid");
   const snapshotNext = Object.fromEntries(Object.entries(saved).filter(([, event]) => event.end >= addDays(day7, -14)));
-  const targets = wtaDrawSourceEnabled(env) ? await readWtaBrackets(db, null, addDays(day7, -1), addDays(day7, 1)) : [];
+  const targets = wtaDrawSourceEnabled(env) ? await readWtaBrackets(db, null, addDays(day7, -1), addDays(day7, WTA_DRAW_LOOKAHEAD_DAYS + 1)) : [];
   const enrich = enrichSchedule(env, now, fetcher);
   let checked = 0, failed = 0;
   for (const event of targets) {
     if (event.grouped) continue;
-    const wta = WTA_KEY2.exec(event.key), timeZone = TIME_ZONES[event.country] || "UTC";
+    const wta = WTA_KEY2.exec(event.key);
+    const timeZone = wta?.[1] === "800" ? "Australia/Brisbane" : WTA_TIME_ZONES[event.country] || TIME_ZONES[event.country] || "UTC";
     const { day: today2, open } = localWindow(now, timeZone);
-    if (!wta || !open || today2 < event.start_date || today2 > event.end_date) continue;
+    const earliest = event.draws?.QS ? addDays(event.start_date, -WTA_DRAW_LOOKAHEAD_DAYS) : event.start_date;
+    if (!wta || !open || today2 < earliest || today2 > event.end_date) continue;
     try {
       const next = {
         key: event.key,
         name: event.name,
         flag: order_of_play_flags_default[event.country] || "",
         timeZone,
-        start: event.start_date,
+        start: earliest,
         end: event.end_date,
         source: `https://wtafiles.wtatennis.com/pdf/draws/${wta[2]}/${wta[1]}/OP.pdf`
       };
-      const days = await fromWta(fetcher, next, wta[1], wta[2], today2);
+      const from = today2 <= event.start_date ? earliest : today2;
+      const days = await fromWta(fetcher, next, wta[1], wta[2], from, addDays(today2, 1));
       const playable = days.filter((date3) => date3.courts.length);
       if (playable.length) {
         await enrich(playable);
+        next.start = [event.start_date, saved[event.key]?.start, ...playable.map((date3) => date3.date)].filter(Boolean).sort()[0];
         snapshotNext[event.key] = mergeSchedule(next, saved[event.key], playable);
       }
       checked++;

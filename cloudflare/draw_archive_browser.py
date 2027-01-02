@@ -70,8 +70,12 @@ def page_key(key):
 
 def page_url(key, event):
     year = season(key, event)
-    if key.startswith("w-itf-"):
-        year = int(key.split("-")[3])
+    if key.startswith("w-itf-") and event.get("tournamentLink"):
+        # The calendar supplies the exact slug, including the ITF spelling of +H.
+        path = event["tournamentLink"].rstrip("/")
+        if not re.fullmatch(rf"/en/tournament/[^/?#\\]+/[a-z]{{3}}/{year}/{re.escape(key)}", path):
+            raise ValueError(f"Unexpected ITF calendar link for {key}")
+        return f"https://www.world.tennis{path}/draws-and-results/"
     name = "French Open" if key.startswith("w-sl-fra-") else event["name"]
     if key == "w-sl-aus-01a-1968":
         name = "Australian Championships"
@@ -107,7 +111,7 @@ def sheet_info(key, event, url, data, expected_id):
 
 def response_body(browser, event):
     response = event["response"]
-    if response["status"] in (403, 429) or response["mimeType"] == "text/html":
+    if response["status"] in (403, 408, 429, 500, 502, 503, 504) or response["mimeType"] == "text/html":
         raise PublisherUnavailable(f"ITF returned {response['status']} {response['mimeType']}")
     if response["status"] != 200 or response["mimeType"] != "application/json":
         raise ValueError(f"Unexpected draw response {response['status']}")
@@ -130,7 +134,7 @@ def capture(browser, key, event, tid, pending):
             yield sheet_info(key, event, url, json.loads(body), tid)
         return
     browser.get(page_url(key, event))
-    if "Incapsula incident" in browser.page_source or "Request unsuccessful" in browser.page_source:
+    if any(text in browser.page_source for text in ("Incapsula incident", "Request unsuccessful", "Access Denied")):
         raise PublisherUnavailable("ITF blocked the tournament page")
     if f"/{page_key(key)}/" not in urlsplit(browser.current_url).path:
         raise ValueError("Tournament page redirected to another event")

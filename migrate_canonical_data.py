@@ -187,6 +187,7 @@ NAME_OVERRIDE_BY_WTA_ID = {
     "319854": ("Montserrat González (PAR)", "Montserrat González"),
     "311072": ("Montserrat González (MEX)", "Montserrat González"),
     "314483": ("Yue Yuan (1991)", "Yue Yuan"),
+    "313617": ("Sacha Jones", "Sacha Jones"),
     # User-curated public names for WTA-only players with long source names.
     "318785": ("Claudia Herrero Garica", "Claudia Herrero Garica"),
     "320083": ("Clementina Riobueno", "Clementina Riobueno"),
@@ -210,9 +211,11 @@ PRESENTATION_BY_PLAYER_KEY = {
 
 PRIMARY_ITF_BY_WTA_ID = {
     # Both IDs occur in the same player's contiguous ranking/match history.
+    "110049": "800179881",
     "180052": "800180377",
     "180297": "800199860",
     "180393": "800205007",
+    "328984": "800533713",
 }
 
 # Verified WTA/ITF crosswalks that were absent from the legacy aliases.  These
@@ -228,6 +231,8 @@ WTA_BY_ITF_ID = {
     "800182267": "180081",  # Belkis Rodriguez
     "800177048": "80039",   # Chiu-Mei Ho
     "800587892": "333499",  # Daphnee Mpetshi Perricard
+    "800179881": "110049",  # Denisa Krajcovicova
+    "800181402": "110049",  # Denisa Szabova (married name)
     "800177871": "30020",   # Dyan Castillejo
     "800546838": "332098",  # Elena Ruxandra Bertea
     "800785739": "336029",  # Emery Combs
@@ -249,6 +254,7 @@ WTA_BY_ITF_ID = {
     "800240123": "310974",  # Laura Vallverdu-Zafra / Vallverdu-Zaira
     "800700710": "332753",  # Lorena Schaedel
     "800543563": "330991",  # Lucie Pawlak
+    "800248269": "311561",  # Lutfiye Esen / Lyutfya Esen
     "800590927": "332229",  # Maayan Laron
     "800447468": "327643",  # Maddalena Giordano
     "800586966": "334909",  # Manon Favier
@@ -259,15 +265,18 @@ WTA_BY_ITF_ID = {
     "800101514": "110124",  # Natasha Khan (AUS)
     "800240168": "312278",  # Natasha Khan (GBR)
     "800737949": "316823",  # Natasha Fourouclas / Fourouclas - De Castro
-    "800800767": "260014",  # Ni Zhong / Zhong Shen Ni
+    "800178614": "260014",  # Ni Zhong
     "800537809": "331009",  # Olga Bienzobas Fernandez Sancho
     "800435272": "330844",  # Olga Golas
+    "800533713": "328984",  # Paulina Franco Martinessi
+    "800868620": "328984",  # Paulina Franco
     "800561777": "333462",  # Polina Kaibekova
     "800279562": "314429",  # Qiang Wang
     "800673210": "334210",  # Rachael Smith
     "800179163": "190114",  # Reeka Szikszay
     "800572950": "331158",  # Romane Longueville
     "800180479": "70022",   # Sabrina Giusto
+    "800245725": "313617",  # Sacha Hughes / Sacha Jones
     "800412854": "326799",  # Sara Dahlstrom
     "800520051": "331078",  # Sarafina Olivia Hansen / Sarafina Hansen
     "800179171": "30082",   # Silvana Casaretto
@@ -310,7 +319,7 @@ ITF_NAME_BY_ID = {
     "800101514": "Natasha Khan",
     "800179196": "Jennifer Young",
     "800192053": "Stephanie Johnson",
-    "800800767": "Zhong Shen Ni",
+    "800178614": "Ni Zhong",
 }
 
 
@@ -419,6 +428,17 @@ def _merge_legacy_players(data_dir: Path) -> tuple[list[dict], dict[str, int]]:
         ):
             dropped_placeholders += 1
             continue
+        # Older exports combined Ni Zhong's WTA profile with a different ITF player.
+        if normalized_identifier(row.get("wta_id")) == "260014" and normalized_identifier(
+            row.get("itf_id")
+        ) == "800800767":
+            other_name = compact_text(row.get("itf_name")) or "Zhong Shen Ni"
+            rows.append({
+                "display_name": other_name, "country": row.get("country", ""),
+                "itf_id": "800800767", "itf_name": other_name,
+            })
+            row.update(display_name="Ni Zhong", presentation_name="Ni Zhong", itf_id="800178614",
+                       itf_name=ITF_NAME_BY_ID["800178614"], aliases=[])
         itf_ids = _source_ids(row, "itf")
         mapped_wta_ids = {WTA_BY_ITF_ID[value] for value in itf_ids if value in WTA_BY_ITF_ID}
         if len(mapped_wta_ids) > 1:
@@ -494,6 +514,12 @@ def _merge_legacy_players(data_dir: Path) -> tuple[list[dict], dict[str, int]]:
             primary_itf = itf_ids[0] if itf_ids else ""
         if primary_itf and primary_itf not in itf_ids:
             raise ValueError(f"configured primary ITF ID {primary_itf} is absent")
+        # A shorter alias can sort before the primary profile in the legacy registry.
+        if wta_id in PRIMARY_ITF_BY_WTA_ID:
+            component.sort(key=lambda row: primary_itf not in _source_ids(row, "itf"))
+        elif len(component) > 1 and any(value in WTA_BY_ITF_ID for value in itf_ids):
+            # Keep the WTA profile's country when an older match used a previous nationality.
+            component.sort(key=lambda row: not compact_text(row.get("wta_name")))
         additional_itf_ids = [value for value in itf_ids if value != primary_itf]
         player_key = f"wta:{wta_id}" if wta_id else f"itf:{primary_itf}"
 

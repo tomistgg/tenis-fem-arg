@@ -42,6 +42,8 @@ RETAINED_DRAWS = {
     "w-sl-aus-01a-2000": ("MDS", "QS"),
     "w-sl-gbr-01a-2000": ("QS",),
     "w-sl-usa-01a-2000": ("MDS", "QS"),
+    # Huamantla's sheet omits Holmberg in QR1 but records her QR2 walkover.
+    "w-itf-mex-2024-005": ("QS",),
     # Australian Open retirements and Sakatsume's tiebreak, and Zhu's Wimbledon score.
     "w-sl-aus-2026-001": ("QS",),
     "w-sl-gbr-2026-001": ("QS",),

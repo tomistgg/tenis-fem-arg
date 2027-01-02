@@ -51,7 +51,7 @@ def test_wta_500_does_not_send_a_zero_warning_when_other_opportunities_cover_the
 def test_slam_cutoff_uses_the_manual_pdfs_without_a_shared_entry_list():
     key = "901:2027"
     deadline = "2026-11-16"
-    today = date(2027, 1, 1)
+    today = date(2027, 1, 2)
     event = {"start": "2027-01-17", "end": "2027-01-31", "level": "Grand Slam", "name": "Australian Open"}
     calendar = {key: event}
     rankings = {deadline: {
@@ -91,5 +91,12 @@ def test_slam_cutoff_uses_the_manual_pdfs_without_a_shared_entry_list():
     roster = new_commitment_lists([updated], rankings, date(2027, 1, 2), calendar, old)[key]["roster"]
     assert "1" in roster and "329081" not in roster
     assert "313169" in roster and len(roster) == 239
+    with_main = {
+        **updated, "sources": {**updated["sources"], "main": lists[key]["source"]},
+        "verified": {"main": True, "qualifying": True}, "mainAsOf": "2027-01-03",
+        "main": [{"id": str(i)} for i in range(500, 611)],
+    }
+    roster = new_commitment_lists([with_main], rankings, date(2027, 1, 3), calendar, old)[key]["roster"]
+    assert "500" in roster and "313169" not in roster and len(roster) == 239
     updated["qualifying"].pop()
     assert new_commitment_lists([updated], rankings, date(2027, 1, 2), calendar, old) == lists

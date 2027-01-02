@@ -5,6 +5,7 @@ import { build } from "esbuild";
 import { Miniflare } from "miniflare";
 import { createEntryJob } from "./entry-collector.mjs";
 import { monday, rankingDates, slug } from "./entry-utils.mjs";
+import singlesSnapshot from "../../web/ao27-singles.json" with { type: "json" };
 import qualifyingSnapshot from "../../web/ao27-qualifying.json" with { type: "json" };
 
 const tournament = { tournamentGroup: { id: 1, name: "EXAMPLE" }, year: 2026, level: "WTA 125",
@@ -36,9 +37,10 @@ test.before(async () => {
                             return pages[params.page];
                         },
                         async fetchHTML(path) { calls.push({path}); return input.html; },
-                        fetchQualifyingPdf: input.pdf && (async path => {
+                        fetchEntryPdf: input.pdf && (async path => {
                             calls.push({path});
-                            return Uint8Array.from(atob(input.pdf), value => value.charCodeAt(0));
+                            const data = path.endsWith('Womens-Singles.pdf') ? input.singles : input.pdf;
+                            return Uint8Array.from(atob(data), value => value.charCodeAt(0));
                         }),
                         async loadRankings(date) { return input.cache?.[date] || null; },
                         async loadSpecialRankings() { return input.specialRankings || null; },
@@ -166,7 +168,7 @@ test("a missing player or an expired, unbounded or unconfirmed SR cannot reorder
 test("the Australian Open uses the two official PDFs without fetching the WTA page or replacing PDF ranks", async () => {
     const ao = { ...tournament, tournamentGroup: { id: 901, name: "AUSTRALIAN OPEN" }, year: 2027,
         startDate: "2027-01-17", level: "Grand Slam", city: "MELBOURNE" };
-    const result = await run({ job: createEntryJob(Date.parse("2027-01-01T12:00:00Z")), calendarPages: [page([ao])],
+    const result = await run({ job: createEntryJob(Date.parse("2027-01-02T12:00:00Z")), calendarPages: [page([ao])],
         html: "<html>Broken WTA page</html>" });
     assert.equal(result.done, true);
     assert.deepEqual(result.calls.map(call => call.path), ["/api/tennis/tournaments/"]);
@@ -193,15 +195,16 @@ test("the Australian Open uses the two official PDFs without fetching the WTA pa
     assert.ok([...model.mainWithdrawals, ...model.withdrawals].every(player => !active.has(player.player_id)));
 });
 
-function qualifyingPdf(rows, date) {
+function entryPdf(rows, date, main = false) {
     const text = (x, y, value) => "BT /F1 9 Tf 1 0 0 1 " + x + " " + y + " Tm [(" + value + ")] TJ ET";
-    const cells = [text(85, 800, "Women's Qualifying Entry List"), text(36, 760, "As of " + date)];
+    const title = main ? "Women's Singles Main Draw Entry List" : "Women's Qualifying Entry List";
+    const cells = [text(85, 800, title), text(36, 760, "As of " + date)];
     for (const [index, [name, country, rank, withdrawn]] of rows.entries()) {
-        const x = index < 65 ? 0 : 285, y = 730 - index % 65 * 10;
+        const x = index < 65 ? 0 : main ? 270 : 285, y = 730 - index % 65 * 10;
         const label = rank.replace(" (SR)", "").replace(" (WC)", "");
         cells.push(text(x + 39, y, rank.endsWith("(SR)") ? "*" + label : label),
             text(x + 85, y, rank.endsWith("(WC)") ? "WC - " + name : name));
-        if (country) cells.push(text(x + 251, y, country));
+        if (country) cells.push(text(x + (main ? 235 : 251), y, country));
         if (withdrawn) cells.push((x + 85) + " " + (y + 1.5) + " 75 0.75 re f*");
     }
     const stream = deflateSync(cells.join("\n"));
@@ -212,29 +215,40 @@ function qualifyingPdf(rows, date) {
     ]).toString("base64");
 }
 
-test("the qualifying PDF drives withdrawals, promotions and order, and a partial PDF keeps the last field", async () => {
+test("both PDFs drive withdrawals and promotions, and a partial PDF keeps the last complete field", async () => {
     const ao = { ...tournament, tournamentGroup: { id: 901, name: "AUSTRALIAN OPEN" }, year: 2027,
         startDate: "2027-01-17", level: "Grand Slam", city: "MELBOURNE" };
-    const input = { job: createEntryJob(Date.parse("2027-01-02T12:00:00Z")), calendarPages: [page([ao])] };
+    const input = { job: createEntryJob(Date.parse("2027-01-03T12:00:00Z")), calendarPages: [page([ao])] };
+    const main = singlesSnapshot.main.map(row => row.slice(0, 3));
     const rows = qualifyingSnapshot.qualifying.map(row => row.slice(0, 3));
+    main[0].push(true);
+    main.splice(104, 0, [...rows[0]]);
     rows[0].push(true);
     rows.splice(119, 0, ["Xinyu Gao", "CHN", "232"]);
-    const result = await run({ ...input, pdf: qualifyingPdf(rows, "Saturday 2 January 2027") });
+    const date = "Sunday 3 January 2027";
+    const singles = entryPdf(main, date, true);
+    const pdf = entryPdf(rows, date);
+    const result = await run({ ...input, singles, pdf });
     assert.equal(result.done, true);
     const [model] = result.models;
-    assert.equal(result.calls[1].path, model.sources.qualifying);
-    assert.equal(model.qualifyingAsOf, "2027-01-02");
+    assert.deepEqual(result.calls.slice(1).map(call => call.path), [model.sources.main, model.sources.qualifying]);
+    assert.equal(model.mainAsOf, "2027-01-03");
+    assert.equal(model.qualifyingAsOf, "2027-01-03");
+    assert.equal(model.main[103].id, "329081");
+    assert.equal(model.mainWithdrawals.at(-1).player_id, "324166");
+    assert.equal(model.mainWithdrawals.at(-1).pos, 1);
     assert.equal(model.qualifying.length, 128);
     assert.equal(model.qualifying[0].id, "335303");
     assert.equal(model.qualifying[118].id, "322925");
     assert.equal(model.alternates.length, 3);
-    assert.deepEqual(model.withdrawals.at(-1), { player_id: "329081", name: "Solana Sierra",
-        country: "ARG", rank: "105", pos: 1, date: "2027-01-02" });
+    assert.ok(!model.withdrawals.some(row => row.player_id === "329081"));
     assert.equal(model.withdrawals[0].date, "2026-12-28");
-    for (const pdf of [qualifyingPdf(rows.slice(1, -1), "Sunday 3 January 2027"),
-        qualifyingPdf(rows, "Friday 1 January 2027")]) {
-        const failed = await run({ ...input, pdf, previousModels: [model] });
+    for (const partial of [{ pdf: entryPdf(rows.slice(1, -1), date) },
+        { singles: entryPdf(main.slice(0, 100), date, true) },
+        { singles: entryPdf(main, "Saturday 2 January 2027", true) }]) {
+        const failed = await run({ ...input, singles, pdf, ...partial, previousModels: [model] });
         assert.equal(failed.job.models[0].retained, true);
+        assert.deepEqual(failed.job.models[0].main, model.main);
         assert.deepEqual(failed.job.models[0].qualifying, model.qualifying);
     }
 });

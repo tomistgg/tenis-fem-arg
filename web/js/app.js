@@ -2940,16 +2940,22 @@
                 return changed.some(Boolean);
             }
 
-            function qualifyingListForModel(list, model) {
-                if (!(model?.verified?.qualifying || model?.retained) || model.sources?.qualifying !== list.source ||
-                    !model.qualifyingAsOf || model.qualifyingAsOf < list.asOf || model.qualifying?.length !== 128) return list;
-                const saved = new Map([...list.qualifying, ...(list.alternates || [])].map(row => [row[4], row[3]]));
+            function entryListForModel(list, model, side) {
+                const main = side === 'main';
+                const asOf = main ? model?.mainAsOf : model?.qualifyingAsOf;
+                if (!(model?.verified?.[side] || model?.retained) || model.sources?.[side] !== list.source ||
+                    !asOf || asOf < list.asOf || !Array.isArray(model[side])) return list;
+                const count = model[side].length;
+                if (main ? count < 104 || count > 112 : count !== 128) return list;
+                const saved = new Map([...list[side], ...(list.alternates || [])].map(row => [row[4], row[3]]));
                 const rows = players => players.map(player => [
                     player.name, player.country, player.entry_type === 'other' ? player.rank + ' (WC)' : entryRankDisplay(player),
                     window.WTARG_DATA.wtaSinglesWtn?.[player.id] ?? saved.get(player.id), player.id,
                 ]);
-                return { ...list, asOf: model.qualifyingAsOf, qualifying: rows(model.qualifying),
-                    alternates: rows(model.alternates || []), withdrawals: model.withdrawals || [] };
+                const updated = { ...list, asOf, [side]: rows(model[side]),
+                    withdrawals: (main ? model.mainWithdrawals : model.withdrawals) || [] };
+                if (!main) updated.alternates = rows(model.alternates || []);
+                return updated;
             }
 
             function entryPlayerSource(key) {
@@ -3113,11 +3119,12 @@
                         typeof model.name !== 'string' || typeof model.level !== 'string' ||
                         !Array.isArray(model.main) || !Array.isArray(model.qualifying)) continue;
                     const key = keys.get(id) || sourceKey;
-                    const qualifying = manualEntryLists.get(key + '#qual');
-                    if (qualifying) {
-                        const list = qualifyingListForModel(qualifying, model);
-                        if (list !== qualifying) {
-                            Object.assign(qualifying, list, { players: manualListPlayers(list, qualifying.players) });
+                    for (const [side, listKey] of [['main', key], ['qualifying', key + '#qual']]) {
+                        const savedList = manualEntryLists.get(listKey);
+                        if (!savedList?.[side]) continue;
+                        const list = entryListForModel(savedList, model, side);
+                        if (list !== savedList) {
+                            Object.assign(savedList, list, { players: manualListPlayers(list, savedList.players) });
                         }
                     }
                     const previous = saved[key] || [];

@@ -66,6 +66,43 @@ async function read(path, env) {
     return (await response.json()).snapshot;
 }
 
+test("WTA Order of Play keeps early qualifying days and mixed court order across the main draw start", async t => {
+    const { db, env } = await setup(t);
+    env.WTARG_WTA_DRAW_SOURCE_ENABLED = "true";
+    const now = Date.parse("2027-01-02T00:19:00Z");
+    const key = "https://www.wtatennis.com/tournaments/800/brisbane/2027/player-list";
+    const edition = { key, name: "Brisbane", country: "AUS", start_date: "2027-01-03", end_date: "2027-01-10",
+        saved_at: new Date(now).toISOString(), draws: { QS: {} } };
+    await db.prepare("INSERT INTO wta_snapshots VALUES('wtarg:wta_bracket','800:2027',?,?,NULL)")
+        .bind(JSON.stringify(edition), edition.saved_at).run();
+    const day = (ISODate, matches) => ({ ISODate, Court: { CourtName: "Show Court 1", Matches: { Match: matches } } });
+    const match = { MatchId: "RS009", AssociationCode: "WTA", RoundId: 10, NotBefore: "Starting at 10:00 AM",
+        MatchupDisplayLine: "Ana Ejemplo (ARG) vs Otra Jugadora (PER)" };
+    const days = [
+        day("2026-12-20", [match]),
+        day("2027-01-01", [{ ...match, RoundId: 11 }]),
+        day("2027-01-02", [match, { AssociationCode: "ATP", MatchId: "QS023" }, match]),
+    ];
+    const fetcher = async url => {
+        assert.equal(url, "https://api.wtatennis.com/tennis/tournaments/800/2027/oop");
+        return Response.json({ tournament: { tournamentGroup: { id: 800 }, year: 2027 },
+            orderOfPlay: [JSON.stringify({ OOP: { Schedule: { WtaEventCode: 800, Day: days } } })] });
+    };
+    assert.deepEqual(await refreshOrderOfPlay(env, { now, fetcher }), { checked: 1, failed: 0, changed: true });
+    const saved = (await read("order-of-play", env))[key];
+    assert.equal(saved.timeZone, "Australia/Brisbane");
+    assert.equal(saved.start, "2027-01-01");
+    assert.deepEqual(saved.days.map(d => d.date), ["2027-01-01", "2027-01-02"]);
+    const matches = saved.days[1].courts[0].matches;
+    assert.deepEqual(matches.map(m => m.event), ["WSQ", "MSQ", "WSQ"]);
+    assert.equal(matches[0].round, "QR2");
+    assert.equal(matches[1].teams, undefined);
+    days.splice(0, days.length, day("2027-01-03", [{ ...match, MatchId: "LS001", RoundId: 5 }]));
+    await refreshOrderOfPlay(env, { now: now + 86400000, fetcher });
+    assert.deepEqual((await read("order-of-play", env))[key].days.map(d => d.date),
+        ["2027-01-01", "2027-01-02", "2027-01-03"]);
+});
+
 test("Order of Play rotates through ITF editions before draws publish and preserves saved schedules", async t => {
     const { db, env } = await setup(t);
     env.WTARG_WTA_DRAW_SOURCE_ENABLED = "true";

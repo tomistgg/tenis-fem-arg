@@ -106,7 +106,7 @@ class ProjectDataConstraintTests(unittest.TestCase):
     def test_verified_homonym_crosswalks_remain_distinct(self):
         expected = {
             "10001": "800178944",
-            "260014": "800800767",
+            "260014": "800178614",
             "250023": "800179196",
             "312770": "800263174",
             "110124": "800101514",
@@ -119,8 +119,11 @@ class ProjectDataConstraintTests(unittest.TestCase):
             self.assertEqual(self.index.by_wta_id[wta_id].itf_id, itf_id)
         self.assertNotEqual(
             self.index.by_wta_id["260014"].player_key,
-            self.index.by_itf_id["800178614"].player_key,
+            self.index.by_itf_id["800800767"].player_key,
         )
+        self.assertEqual(self.index.by_wta_id["260014"].bjkc_name, "Ni Zhong")
+        self.assertEqual(self.index.by_itf_id["800800767"].itf_name, "Zhong Shen Ni")
+        self.assertFalse(self.index.by_itf_id["800800767"].source_ids("wta"))
 
     def test_united_cup_duplicate_player_id_is_absent(self):
         with (DATA_DIR / "united_cup_matches_arg.csv").open(

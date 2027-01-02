@@ -201,9 +201,10 @@ both players and excludes byes, walkovers and unplayed matches. When ITF omits t
 the collector uses the first saved result or the end date of a completed archived tournament.
 It preserves the earliest date across runs and waits for evidence of play before searching.
 The collector prioritizes current draws and uses up to 48 requests per run. It repeats completed searches after
-30 days or when a player's name or country changes. The private review page links to possible
-WTA profiles. A newly found ID triggers a review email even for a previously registered player.
-Directory suggestions require a reviewed identity patch before they can change the registry.
+30 days or when a player's name or country changes. It links a single exact full-name and country match
+when the ITF name identifies one player and the WTA ID is unclaimed. Partial names, missing countries,
+multiple candidates and conflicting IDs stay in the private review page. A new unresolved candidate
+triggers a review email even for a previously registered player.
 
 The regular collector imports the saved snapshots. It checks pending and sent alerts through the
 private `GET /wtarg/internal/v1/update-email` endpoint before writing the report. It omits matching
@@ -671,7 +672,7 @@ New verified WTA entry lists are checked against deadline rankings and the estim
 cutoff. The email marks potential penalties for review. Scoring uses completed draw results and the
 first effective ranking cutoff. A new zero must uniquely explain the change in the official ranking gap.
 WTA 500 screening also accounts for the season commitment.
-Grand Slam screening uses the official main-draw list in [web/manual-tournaments.json](../web/manual-tournaments.json).
+Grand Slam screening uses the latest verified Tennis Australia singles and qualifying lists.
 For Australian Open qualifying it uses the latest verified Worker PDF field or the
 [offline qualifying snapshot](../web/ao27-qualifying.json).
 The main-draw record supplies the start date, ranking week (`entryRankDate`) and last direct acceptance.
@@ -724,6 +725,10 @@ duplicate. A WTA-only duplicate requires the same birth date and country as the 
 and preserves its primary WTA ID. The surviving record retains every provider ID and previous name.
 Publication moves the duplicate's IDs and updates normalized references while retaining previous
 database records used by historical data.
+For a reviewed ITF duplicate with a different country, include its exact `previousCountry` in
+`mergeFrom`. The WTA record keeps its country and primary ID. If an incorrect WTA link also
+supplied the donor's display name and birth date, `transferWtaFrom` can include the exact
+`restoreItfName` to restore the donor's ITF name and clear the transferred birth date.
 Use the `wtarg_player_id_coverage` view for WTA and ITF ID counts. It excludes historical merge records
 whose exact provider ID now resolves to a different player, and still shows active players with missing
 IDs. Collection rejects a normalized WTA or ITF player key with neither lookup link before publication.

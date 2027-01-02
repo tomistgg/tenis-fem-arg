@@ -112,6 +112,17 @@ def test_reviewed_merge_keeps_both_source_ids_and_requires_the_duplicate_hash():
                                            git_registry_sha256="d" * 64)
 
     assert apply() == [replacement]
+    duplicate["country"] = "URY"
+    reference = patch["updates"][0]["mergeFrom"]
+    reference["beforeSha256"] = identities.record_sha256(duplicate)
+    with pytest.raises(ValueError, match="preserve the exact duplicate"):
+        apply()
+    reference["previousCountry"] = "URY"
+    assert apply() == [replacement]
+    replacement["country"] = "BRA"
+    with pytest.raises(ValueError, match="preserve the exact duplicate"):
+        apply()
+    replacement["country"] = primary["country"]
     duplicate["aliases"] = ["Earlier ITF Name"]
     with pytest.raises(ValueError, match="exact duplicate"):
         apply()
@@ -260,6 +271,20 @@ def test_reviewed_wta_transfer_detaches_only_the_misassigned_id_and_name():
 
     assert apply() == [{**donor, "wta_id": "", "wta_name": "", "aliases": ["Historical Alias"]}, replacement]
     assert rows == original
+    donor.update(display_name="Second Player (WTA 1)", presentation_name="Second Player", dob="1970-02-19")
+    replacement["dob"] = donor["dob"]
+    reference = patch["updates"][0]["transferWtaFrom"]
+    reference["canonicalName"] = donor["display_name"]
+    reference["beforeSha256"] = identities.record_sha256(donor)
+    with pytest.raises(ValueError, match="exact existing donor and recipient"):
+        apply()
+    reference["restoreItfName"] = "First Player"
+    assert apply() == [{**donor, "display_name": "First Player", "presentation_name": "First Player",
+                        "dob": "", "wta_id": "", "wta_name": "", "aliases": ["Historical Alias"]}, replacement]
+    reference["restoreItfName"] = "Different Player"
+    with pytest.raises(ValueError, match="exact ITF identity"):
+        apply()
+    reference["restoreItfName"] = "First Player"
     patch["updates"][0]["transferWtaFrom"]["beforeSha256"] = "e" * 64
     with pytest.raises(ValueError, match="exact existing donor and recipient"):
         apply()

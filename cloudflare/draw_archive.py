@@ -168,8 +168,11 @@ def read_index(root=ROOT):
 def read_month(root, month, entry):
     if not re.fullmatch(r"\d{4}-\d{2}", month):
         raise ValueError("Invalid archive month")
+    return decode_month((root / f"{month}.json.gz").read_bytes(), month, entry)
+
+
+def decode_month(body, month, entry):
     digest, metadata = entry
-    body = (root / f"{month}.json.gz").read_bytes()
     if hashlib.sha256(body).hexdigest() != digest:
         raise ValueError(f"Archive hash mismatch for {month}")
     version, people, blocks = json.loads(gzip.decompress(body))
@@ -220,9 +223,9 @@ def write_archive(events, root=ROOT, *, history_refs=None, history_seed=None):
             blocks.append([pack_draw(event["draws"][t], people) for t in types])
         body = compact([VERSION, list(people), blocks])
         months[month] = [hashlib.sha256(body).hexdigest(), metadata]
-        write_bytes(root / f"{month}.json.gz", body)
-        if read_month(root, month, months[month]) != dict(editions):
+        if decode_month(body, month, months[month]) != dict(editions):
             raise ValueError(f"Archive round-trip failure for {month}")
+        write_bytes(root / f"{month}.json.gz", body)
     save_history(events, root, months, refs=history_refs, seed=history_seed)
     write_bytes(root / INDEX, compact([VERSION, months]))
 
