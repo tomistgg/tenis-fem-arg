@@ -1111,6 +1111,29 @@ test("the January 1 reserve covers only website publication above the existing d
     assert.equal((await f.call("gc", { limit: 50, websiteOnly: true }, end)).status, 429);
 });
 
+test("a paid publication uses a separate reserve for the approved day only", async t => {
+    const f = await setup(t);
+    const start = Date.parse("2027-01-02T00:00:00Z");
+    const end = Date.parse("2027-01-03T00:00:00Z");
+    f.env.WTARG_PAID_PUBLICATION_DATE = "2027-01-02";
+    const seedBudget = day => f.db.prepare(
+        "INSERT INTO wtarg_source_state(source,scope,payload_json) VALUES('wtarg:collector',?,?)",
+    ).bind(`write-budget:${day}`, json({ reserved: 80000 })).run();
+    await seedBudget("2027-01-02");
+    assert.equal((await f.call("gc", { limit: 50 }, start)).status, 429);
+    await f.cleanup(start, true);
+    const lease = (await f.call("claim", { websiteOnly: true }, start)).data;
+    await f.cleanup(start, true);
+    const plan = { ...lease, manifest: f.manifest(), sourceManifest: f.source,
+        deltaBudget: { operations: 6300, batches: 788, bytes: 1900000 } };
+    const approved = await f.call("preflight", plan, start);
+    assert.equal(approved.status, 200, json(approved.data));
+    assert.equal((await f.call("write-budget", undefined, start)).data.reserved, 80000);
+    await f.call("finish", { ...lease, state: "failed" }, start);
+    await seedBudget("2027-01-03");
+    assert.equal((await f.call("gc", { limit: 50, websiteOnly: true }, end)).status, 429);
+});
+
 test("write budget exhaustion keeps the old accepted version and does not prevent prepaid rollback", async t => {
     const f = await setup(t), lease = await f.claim();
     const after = { player_key: "fixture:budget", display_name: "Budget Fixture", name_key: "budget fixture", presentation_name: "",

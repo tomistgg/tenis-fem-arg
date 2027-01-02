@@ -236,10 +236,10 @@ def test_draw_advances_the_correct_player_when_two_players_share_a_surname():
     assert result.returncode == 0, result.stderr
 
 
-def _draw_scripts():
+def _draw_scripts(player_mapping=()):
     scripts = PROJECT_ROOT / "web/js"
     return "\n".join((
-        "const playerMapping = [], location = {protocol: 'https:'};",
+        f"const playerMapping = {json.dumps(player_mapping)}, location = {{protocol: 'https:'}};",
         "const normalizeSearchText = value => String(value).toLowerCase();",
         (scripts / "player-links.js").read_text(encoding="utf-8"),
         (scripts / "tabs/draws.js").read_text(encoding="utf-8"),
@@ -384,7 +384,7 @@ def test_draw_rejects_duplicate_players_and_contradictory_advancement():
         const saved = render(partial);
         assert.equal(saved.issues.length, 0);
         assert.match(saved.html, /set-score won">6<\/span><span class="set-score">3</);
-        assert.match(saved.html, /DELTA, Dina<\/a><span class="stoppage"> \(def\.\)<\/span>/);
+        assert.match(saved.html, /Dina Delta<\/a><span class="stoppage"> \(def\.\)<\/span>/);
     """
     result = subprocess.run([shutil.which("node"), "-e", script], input=source, text=True, capture_output=True)
     assert result.returncode == 0, result.stderr
@@ -429,7 +429,9 @@ def test_itf_order_of_play_links_use_the_selected_edition(tmp_path):
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="Node.js unavailable")
 def test_draws_use_canonical_player_names_without_changing_provider_results():
-    source = _draw_scripts()
+    source = _draw_scripts([{
+        "player_key": "wta:333885", "wta_id": "333885", "display_name": "Ava Monet Sycamore", "country": "AUS",
+    }])
     script = r"""
         const assert = require('node:assert/strict');
         const vm = require('node:vm');
@@ -485,6 +487,20 @@ def test_draws_use_canonical_player_names_without_changing_provider_results():
         assert.equal(vm.runInContext("formatDrawName({name: 'WEST, Avalon'})", context), 'Ava West');
         const legacyTeam = vm.runInContext("formatDrawName({name: 'WEST, Avalon / OTHER, Bea'})", context);
         assert.equal(legacyTeam, 'Ava West / OTHER, Bea');
+
+        const archived = vm.runInContext(`
+            archiveMode = true;
+            const qualifying = decodeArchiveDraw([[0, 1, 2, null], [[[0, '64 62'], null]]], [
+                [800728158, 'BOND-SCOTT, Kirra', 'AUS'],
+                [800101, 'RODRIGUEZ, A.', 'ESP'],
+                [800683771, 'SYCAMORE, Ava-Monet', 'AUS'],
+            ], 'itf');
+            renderBracket(qualifying, bracket);
+            bracket.innerHTML;`, context);
+        assert.match(archived, /id=itf%3A800728158[^>]*>Kirra Bond-Scott</);
+        assert.match(archived, />Ava Rodriguez</);
+        assert.match(archived, /player\/ava-monet-sycamore-333885\/">Ava Monet Sycamore</);
+        assert.equal(vm.runInContext('qualifying.players[0].name', context), 'BOND-SCOTT, Kirra');
     """
     result = subprocess.run([shutil.which("node"), "-e", script], input=source, text=True, capture_output=True)
     assert result.returncode == 0, result.stderr

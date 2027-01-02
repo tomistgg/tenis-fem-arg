@@ -1,9 +1,10 @@
 /**
  * Anonymous aggregate analytics receiver for WTARG.
  *
- * Copy this complete file into the spreadsheet-bound Apps Script project. It
- * creates a NEW "Anonymous Page Views" sheet as needed. Deploy a new web-app
- * version after saving it.
+ * Copy this file into the spreadsheet-bound Apps Script project. Run
+ * configureVisitSpreadsheet once in the editor, then update the existing
+ * web-app deployment to a new version. The receiver creates the
+ * "Anonymous Page Views" sheet as needed.
  *
  * The browser sends the country returned by a country-only IP lookup. It does
  * not send the IP, city, region, full URL, referrer, UTM value, cookie or a
@@ -41,18 +42,22 @@ const LEGACY_COUNTRY_PAGE_VIEW_HEADERS_ = [
 ];
 
 const PAGE_VIEWS_SHEET_NAME_ = 'Anonymous Page Views';
+const VISIT_SPREADSHEET_PROPERTY_ = 'WTARG_VISITS_SPREADSHEET_ID';
 const ANALYTICS_EVENT_FIELDS_ = new Set([
   'country',
   'page_type',
   'content_id'
 ]);
 
+const TOURNAMENT_FILTER_PARAMS_ = [
+  'view', 'archive', 't', 'type', 'round', 'wtn', 'year', 'level', 'surface', 'region', 'sort', 'page'
+];
 const ANALYTICS_FILTER_PARAMS_ = {
   home: [],
   player: ['player', 'id', 'view', 'cutoff', 'metric', 'surface', 'round', 'result', 'year',
     't', 'category', 'opp', 'oppcountry', 'entry', 'seed', 'asrank', 'asmode', 'vsrank', 'vsmode'],
   entrylists: ['t', 'prio', 'view', 'wtn'],
-  tournaments: ['view', 'archive', 't', 'type', 'round', 'wtn', 'year', 'level', 'surface', 'region', 'sort', 'page'],
+  tournaments: TOURNAMENT_FILTER_PARAMS_,
   calendar: ['view', 'level', 'continent', 'surface', 'changes', 'q', 'scope', 'page',
     'player', 'starting', 'ending', 'compare', 'schedule', 'target', 'results'],
   rankings: ['q', 'scope', 'mode', 'date'],
@@ -61,7 +66,7 @@ const ANALYTICS_FILTER_PARAMS_ = {
   information: [],
   planner: ['player', 'starting', 'ending', 'compare', 'schedule', 'target', 'results'],
   upcoming: ['q'],
-  draws: ['t', 'type', 'round', 'wtn'],
+  draws: TOURNAMENT_FILTER_PARAMS_,
   roadtogs: ['player', 'cutoff'],
   history: [
     'page', 'mcat', 'qualy', 'player', 'surface', 'round', 'result',
@@ -82,15 +87,23 @@ function analyticsJsonResponse_(payload) {
     .setMimeType(ContentService.MimeType.JSON);
 }
 
+// Only the editor has the bound spreadsheet context. Web app requests need its saved ID.
+function configureVisitSpreadsheet() {
+  const spreadsheet = SpreadsheetApp.getActiveSpreadsheet();
+  if (!spreadsheet) throw new Error('Run this function from the spreadsheet-bound Apps Script editor');
+  PropertiesService.getScriptProperties().setProperty(VISIT_SPREADSHEET_PROPERTY_, spreadsheet.getId());
+}
+
 /**
  * Read-only deployment check. Open the web-app URL in a browser after
- * deploying; schema_version must be 2 for filtered Content IDs to be accepted.
+ * deploying and check that page_types includes "tournaments".
  */
 function doGet() {
   return analyticsJsonResponse_({
     ok: true,
     schema_version: ANALYTICS_SCHEMA_VERSION_,
-    accepts_filter_content_ids: true
+    accepts_filter_content_ids: true,
+    page_types: Array.from(ALLOWED_ANALYTICS_PAGES_)
   });
 }
 
@@ -115,10 +128,9 @@ function doPost(e) {
   try {
     const data = parseAnalyticsRequest_(e);
     const event = normalizeAggregateEvent_(data);
-    const spreadsheet = SpreadsheetApp.getActiveSpreadsheet();
-    if (!spreadsheet) {
-      throw new Error('Bind this Apps Script project to the destination spreadsheet');
-    }
+    const id = PropertiesService.getScriptProperties().getProperty(VISIT_SPREADSHEET_PROPERTY_);
+    if (!id) throw new Error('Run configureVisitSpreadsheet in the Apps Script editor before deploying');
+    const spreadsheet = SpreadsheetApp.openById(id);
     const result = recordAggregateEvent_(spreadsheet, event);
     return analyticsJsonResponse_({
       ok: true,

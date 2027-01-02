@@ -742,6 +742,10 @@
             #view-tournaments .draw-bracket[data-draw-type="MDD"] .draw-round { min-width: 210px; }
             .draw-round.hidden-round { display: none; }
             .draw-round-header { text-align: center; font-weight: bold; font-size: 9px; color: #64748b; padding: 3px 0 6px; text-transform: uppercase; letter-spacing: 0.5px; position: sticky; top: 0; z-index: 2; cursor: pointer; }
+            .draw-round > .draw-round-header {
+                background: var(--page-background);
+                background-attachment: fixed;
+            }
             .draw-round-header:hover { color: #1e40af; text-decoration: underline; }
             .draw-round-header.active-filter { color: #1e40af; }
             .draw-filter-reset { display: none; font-size: 10px; color: #64748b; cursor: pointer; padding: 4px 10px; border: 1px solid #cbd5e1; border-radius: 8px; background: white; font-family: inherit; }
@@ -3215,7 +3219,10 @@
                DARK MODE OVERRIDES
                ============================ */
             [data-theme="dark"] body { color: #e2e8f0; }
-            [data-theme="dark"] .main-content { background: #111827; }
+            [data-theme="dark"] .main-content {
+                --page-background: var(--c-bg);
+                background: var(--page-background);
+            }
             [data-theme="dark"] h1 { color: #e2e8f0; }
             [data-theme="dark"] .content-card { background: #1e293b; border-color: #334155; }
             [data-theme="dark"] table { border-color: #334155; }
@@ -3326,15 +3333,17 @@
 
             body {
                 overflow-x: hidden;
-                background:
+                --page-background:
                     radial-gradient(circle at 90% 0%, rgba(117,170,219,0.16), transparent 34%),
                     linear-gradient(180deg, #f2f8fc 0%, var(--c-bg) 48%, #f8fbfd 100%);
+                background: var(--page-background);
             }
             [data-theme="dark"] body {
-                background:
+                --page-background:
                     radial-gradient(circle at 90% 0%, rgba(117,170,219,0.10), transparent 34%),
                     var(--c-bg);
             }
+            body:has(#btn-tournaments.active) { background-attachment: fixed; }
             .app-container { min-width: 0; }
 
             /* Navigation: base styles, themes, and responsive variants. */
@@ -3960,7 +3969,7 @@
                     overscroll-behavior-x: none;
                 }
                 body {
-                    background: var(--c-bg);
+                    --page-background: var(--c-bg);
                     -webkit-tap-highlight-color: transparent;
                 }
                 .app-container { min-height: 100dvh; }

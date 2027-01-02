@@ -23,7 +23,7 @@ def test_all_site_routes_and_filter_visits_are_accepted_by_analytics_receiver():
             receiver.event = event;
             return vm.runInContext('normalizeAggregateEvent_(event)', receiver);
         }
-        function browser(path, navigator = {}) {
+        function browser(path, navigator = {}, respond = () => ({ok: true})) {
             const events = [], listeners = {};
             const sierra = {player_key: 'wta:329081', wta_id: '329081', display_name: 'Solana Sierra'};
             const context = {URL, URLSearchParams, Intl, console, location: new URL(path, 'https://wtarg.com/'),
@@ -36,9 +36,9 @@ def test_all_site_routes_and_filter_visits_are_accepted_by_analytics_receiver():
                     if (options.method === 'POST') {
                         const event = JSON.parse(options.body);
                         assert.deepEqual(Object.keys(event).sort(), ['content_id', 'country', 'page_type']);
-                        accepted(event);
+                        const normalized = accepted(event);
                         events.push(event);
-                        return Promise.resolve({});
+                        return Promise.resolve({json: () => respond(event, normalized)});
                     }
                     return Promise.resolve({ok: true, json: () => Promise.resolve({country: 'AR'})});
                 }};
@@ -77,6 +77,10 @@ def test_all_site_routes_and_filter_visits_are_accepted_by_analytics_receiver():
                 ['/tournaments/?archive=list&year=2026&level=wta-500&sort=weakest&q=private%40example.com',
                     'view=archive&archive=list&year=2026&level=wta-500&sort=weakest'],
                 ['/tournaments/?archive=wta-2026-2084&type=MDS', 'view=archive&archive=wta-2026-2084&type=mds'],
+                ['/tournaments/?archive=w-itf-nzl-2024-001&type=QS&year=2024',
+                    'view=archive&archive=w-itf-nzl-2024-001&type=qs&year=2024'],
+                ['/fedbcup/?view=records', 'view=records'],
+                ['/fedbcup/?surface=clay&captain=mercedes-paz', 'captain=mercedes-paz&surface=clay'],
                 ['/rankings/?mode=old&date=2026-11-16', 'mode=old&date=2026-11-16'],
                 ['/player/solana-sierra-329081/?view=points&cutoff=ao-md',
                     'player=solana-sierra&id=wta:329081&view=points&cutoff=ao-md'],
@@ -106,6 +110,23 @@ def test_all_site_routes_and_filter_visits_are_accepted_by_analytics_receiver():
             const oldDraw = accepted({country: 'Argentina', page_type: 'draws', content_id: 't=curitiba&type=mds'});
             assert.equal(oldDraw.pageType, 'tournaments');
             assert.equal(oldDraw.contentId, 'view=current&t=curitiba&type=mds');
+            const archivePath = '/tournaments/?archive=w-itf-nzl-2024-001&type=QS&year=2024';
+            const stored = [];
+            const older = browser(archivePath, {}, (event, normalized) => {
+                if (event.page_type === 'tournaments') return {ok: false, error: 'Invalid analytics page_type'};
+                stored.push(normalized);
+                return {ok: true};
+            });
+            const lostResponse = browser(archivePath, {}, () => Promise.reject(new Error('Network error')));
+            await flush();
+            assert.deepEqual(older.events.map(event => event.page_type), ['tournaments', 'draws']);
+            assert.equal(stored.length, 1);
+            assert.equal(stored[0].pageType, 'tournaments');
+            assert.equal(stored[0].contentId, 'view=archive&archive=w-itf-nzl-2024-001&type=qs&year=2024');
+            assert.equal(lostResponse.events.length, 1);
+            assert.throws(() => accepted({
+                country: 'Argentina', page_type: 'draws', content_id: 'archive=list&q=name'
+            }));
             const legacyPoints = accepted({country: 'Argentina', page_type: 'roadtogs', content_id: 'solana-sierra'});
             assert.equal(legacyPoints.pageType, 'player');
             assert.equal(legacyPoints.contentId, 'player=solana-sierra&view=points');
@@ -170,6 +191,47 @@ def test_all_site_routes_and_filter_visits_are_accepted_by_analytics_receiver():
     }
     result = subprocess.run(
         [shutil.which("node"), "-e", script], input=json.dumps(payload), text=True, capture_output=True, timeout=20
+    )
+    assert result.returncode == 0, result.stderr
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="Node.js unavailable")
+def test_visit_receiver_opens_bound_spreadsheet_without_active_web_app_context():
+    script = r"""
+        const assert = require('node:assert/strict');
+        const vm = require('node:vm');
+        const properties = new Map();
+        const sheet = {getId: () => 'fixture-spreadsheet'};
+        const context = vm.createContext({
+            PropertiesService: {getScriptProperties: () => ({
+                setProperty: (key, value) => properties.set(key, value),
+                getProperty: key => properties.get(key)
+            })},
+            SpreadsheetApp: {
+                getActiveSpreadsheet: () => sheet,
+                openById: id => id === sheet.getId() ? sheet : null
+            },
+            Utilities: {formatDate: () => '2027-01-02'},
+            ContentService: {MimeType: {JSON: 'json'}, createTextOutput: text => ({
+                setMimeType: () => JSON.parse(text)
+            })}
+        });
+        vm.runInContext(require('fs').readFileSync(0, 'utf8'), context);
+        context.configureVisitSpreadsheet();
+        context.SpreadsheetApp.getActiveSpreadsheet = () => null;
+        const writes = [];
+        context.recordAggregateEvent_ = (spreadsheet, event) => {
+            writes.push([spreadsheet, event.pageType, event.contentId]);
+            return {views: 1};
+        };
+        const content_id = 'view=archive&archive=w-itf-nzl-2024-001&type=qs&year=2024';
+        const contents = JSON.stringify({country: 'Argentina', page_type: 'tournaments', content_id});
+        assert.equal(context.doPost({postData: {contents}}).ok, true);
+        assert.deepEqual(writes, [[sheet, 'tournaments', content_id]]);
+    """
+    source = (PROJECT_DIR / "google_apps_script_visit_tracker.gs").read_text(encoding="utf-8")
+    result = subprocess.run(
+        [shutil.which("node"), "-e", script], input=source, text=True, capture_output=True, timeout=20
     )
     assert result.returncode == 0, result.stderr
 
