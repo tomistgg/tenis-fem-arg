@@ -6,14 +6,23 @@ from unittest.mock import Mock
 
 import pytest
 
+from canonical_data import PlayerIdentityIndex
 from cloudflare.points_matches import itf_match_dates, itf_singles, united_cup_singles, wta_singles
 from points_archive import (
     annotate_points_rules,
     annotate_profile_events,
     annotate_published_points,
     archive_players,
+    points_identity_rows,
     preview_payload,
 )
+from runtime_paths import PROJECT_ROOT
+
+
+def test_reviewed_points_ids_have_one_owner_in_the_published_registry():
+    rows = points_identity_rows(PROJECT_ROOT / "data/player_aliases_wta_itf.json")
+    index = PlayerIdentityIndex(rows)
+    assert index.by_itf_id["800535273"] is index.by_wta_id["331422"]
 
 
 def test_singles_export_links_provider_ids_and_recovers_slam_qualifying_rounds():

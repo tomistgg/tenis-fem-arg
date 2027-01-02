@@ -1,7 +1,7 @@
 {
   "schemaVersion": 3,
   "registrySha256": "928d2cf6446ba542a496985f10c46cb72d0cbde8b6864dc9f68b9418eadeeeb4",
-  "gitRegistrySha256": "65c025ab7b3a0384f2d5941d143e227d40d30ea871becdf41450b9ddeafdac8c",
+  "gitRegistrySha256": "26b266f83ab508be0400439ab7a530b00b20b5e5665707b650970b05d45796ca",
   "batches": [
     {
       "updates": [
@@ -4516,6 +4516,26 @@
     {
       "updates": [
         {
+          "canonicalName": "Bella Bergkvist Larsson",
+          "beforeSha256": "120acb675dde0ce4db7e17215731b332e347fb9d81b85e2a222ed820fc6e9b8c",
+          "record": {
+            "player_key": "wta:331422",
+            "display_name": "Bella Bergkvist Larsson",
+            "country": "SWE",
+            "dob": "2006-03-09",
+            "wta_id": "331422",
+            "wta_name": "Bella Bergkvist Larsson",
+            "itf_id": "800535273",
+            "itf_name": "Bella Bergqvist Larsson",
+            "bjkc_id": "",
+            "bjkc_name": "",
+            "aliases": [],
+            "additional_wta_ids": [],
+            "additional_itf_ids": [],
+            "additional_bjkc_ids": []
+          }
+        },
+        {
           "canonicalName": "Lola Marandel",
           "beforeSha256": "8130c458e8ebab4d2638d2d26e6263ff9966ea283d5513acecdf7f9c78334295",
           "record": {
@@ -7779,22 +7799,6 @@
           "additional_bjkc_ids": []
         },
         {
-          "player_key": "itf:800535273",
-          "display_name": "Bella Bergqvist Larsson",
-          "country": "SWE",
-          "dob": "",
-          "wta_id": "",
-          "wta_name": "",
-          "itf_id": "800535273",
-          "itf_name": "Bella Bergqvist Larsson",
-          "bjkc_id": "",
-          "bjkc_name": "",
-          "aliases": [],
-          "additional_wta_ids": [],
-          "additional_itf_ids": [],
-          "additional_bjkc_ids": []
-        },
-        {
           "player_key": "itf:800542387",
           "display_name": "Benedetta Baratto",
           "country": "ITA",
@@ -8853,7 +8857,68 @@
       ]
     },
     {
-      "updates": [],
+      "updates": [
+        {
+          "canonicalName": "Cristina Tiglea",
+          "beforeSha256": "940ddc0d3a6fc533850eb5fd146b6f92d35e6e75fd2a9045a9a2c60d7f2b9c8e",
+          "record": {
+            "player_key": "wta:328108",
+            "display_name": "Cristina Tiglea",
+            "country": "ITA",
+            "dob": "2001-06-09",
+            "wta_id": "328108",
+            "wta_name": "Cristina Tiglea",
+            "itf_id": "800391024",
+            "itf_name": "Cristina Elena Tiglea",
+            "bjkc_id": "",
+            "bjkc_name": "",
+            "aliases": [],
+            "additional_wta_ids": [],
+            "additional_itf_ids": [],
+            "additional_bjkc_ids": []
+          }
+        },
+        {
+          "canonicalName": "Elena Bocchi",
+          "beforeSha256": "4782aa2563a4522eb3c9b36066b1604a8e00c26683170f72b8b841757c9e95c6",
+          "record": {
+            "player_key": "wta:332900",
+            "display_name": "Elena Bocchi",
+            "country": "ITA",
+            "dob": "",
+            "wta_id": "332900",
+            "wta_name": "Elena Bocchi",
+            "itf_id": "800567946",
+            "itf_name": "Elena Bocchi",
+            "bjkc_id": "",
+            "bjkc_name": "",
+            "aliases": [],
+            "additional_wta_ids": [],
+            "additional_itf_ids": [],
+            "additional_bjkc_ids": []
+          }
+        },
+        {
+          "canonicalName": "Emma Si Yu Dong",
+          "beforeSha256": "d63c02209bad1484753619eeba2b7ded69e0b55c7e37899ad36b1b586df8a2f3",
+          "record": {
+            "player_key": "wta:333845",
+            "display_name": "Emma Si Yu Dong",
+            "country": "CAN",
+            "dob": "2007-02-19",
+            "wta_id": "333845",
+            "wta_name": "Emma Si Yu Dong",
+            "itf_id": "800631985",
+            "itf_name": "Emma Dong",
+            "bjkc_id": "",
+            "bjkc_name": "",
+            "aliases": [],
+            "additional_wta_ids": [],
+            "additional_itf_ids": [],
+            "additional_bjkc_ids": []
+          }
+        }
+      ],
       "additions": [
         {
           "player_key": "itf:800355951",
@@ -9472,22 +9537,6 @@
           "wta_name": "",
           "itf_id": "800486973",
           "itf_name": "Crissy Alexia Tudora",
-          "bjkc_id": "",
-          "bjkc_name": "",
-          "aliases": [],
-          "additional_wta_ids": [],
-          "additional_itf_ids": [],
-          "additional_bjkc_ids": []
-        },
-        {
-          "player_key": "itf:800391024",
-          "display_name": "Cristina Elena Tiglea",
-          "country": "ITA",
-          "dob": "",
-          "wta_id": "",
-          "wta_name": "",
-          "itf_id": "800391024",
-          "itf_name": "Cristina Elena Tiglea",
           "bjkc_id": "",
           "bjkc_name": "",
           "aliases": [],
@@ -10796,23 +10845,6 @@
           "additional_bjkc_ids": []
         },
         {
-          "player_key": "itf:800567946",
-          "display_name": "Elena Bocchi (ITF 800567946)",
-          "presentation_name": "Elena Bocchi",
-          "country": "ITA",
-          "dob": "",
-          "wta_id": "",
-          "wta_name": "",
-          "itf_id": "800567946",
-          "itf_name": "Elena Bocchi",
-          "bjkc_id": "",
-          "bjkc_name": "",
-          "aliases": [],
-          "additional_wta_ids": [],
-          "additional_itf_ids": [],
-          "additional_bjkc_ids": []
-        },
-        {
           "player_key": "itf:800632351",
           "display_name": "Elena Camacho",
           "country": "ESP",
@@ -11831,22 +11863,6 @@
           "wta_name": "",
           "itf_id": "800601713",
           "itf_name": "Emma Claussmann",
-          "bjkc_id": "",
-          "bjkc_name": "",
-          "aliases": [],
-          "additional_wta_ids": [],
-          "additional_itf_ids": [],
-          "additional_bjkc_ids": []
-        },
-        {
-          "player_key": "itf:800631985",
-          "display_name": "Emma Dong",
-          "country": "CAN",
-          "dob": "",
-          "wta_id": "",
-          "wta_name": "",
-          "itf_id": "800631985",
-          "itf_name": "Emma Dong",
           "bjkc_id": "",
           "bjkc_name": "",
           "aliases": [],
@@ -12961,7 +12977,48 @@
       ]
     },
     {
-      "updates": [],
+      "updates": [
+        {
+          "canonicalName": "Cai Jialan",
+          "beforeSha256": "7e5ccae4b29c93af086d8542da59d3e751de44b3b54342c67dec1d37306e3169",
+          "record": {
+            "player_key": "wta:333921",
+            "display_name": "Cai Jialan",
+            "country": "CHN",
+            "dob": "2007-07-27",
+            "wta_id": "333921",
+            "wta_name": "Cai Jialan",
+            "itf_id": "800733308",
+            "itf_name": "Jialan Cai",
+            "bjkc_id": "",
+            "bjkc_name": "",
+            "aliases": [],
+            "additional_wta_ids": [],
+            "additional_itf_ids": [],
+            "additional_bjkc_ids": []
+          }
+        },
+        {
+          "canonicalName": "Gloriana Goreti Nahum",
+          "beforeSha256": "2b9a16e035fadd5cea2daf4b1adef0239b3283028cbcd47cff1255346b1b0fbf",
+          "record": {
+            "player_key": "wta:332306",
+            "display_name": "Gloriana Goreti Nahum",
+            "country": "BEN",
+            "dob": "2006-10-02",
+            "wta_id": "332306",
+            "wta_name": "Gloriana Goreti Nahum",
+            "itf_id": "800726863",
+            "itf_name": "Gloriana Nahum",
+            "bjkc_id": "",
+            "bjkc_name": "",
+            "aliases": [],
+            "additional_wta_ids": [],
+            "additional_itf_ids": [],
+            "additional_bjkc_ids": []
+          }
+        }
+      ],
       "additions": [
         {
           "player_key": "itf:800600921",
@@ -13580,22 +13637,6 @@
           "wta_name": "",
           "itf_id": "800581531",
           "itf_name": "Gloria Jovic",
-          "bjkc_id": "",
-          "bjkc_name": "",
-          "aliases": [],
-          "additional_wta_ids": [],
-          "additional_itf_ids": [],
-          "additional_bjkc_ids": []
-        },
-        {
-          "player_key": "itf:800726863",
-          "display_name": "Gloriana Nahum",
-          "country": "BEN",
-          "dob": "",
-          "wta_id": "",
-          "wta_name": "",
-          "itf_id": "800726863",
-          "itf_name": "Gloriana Nahum",
           "bjkc_id": "",
           "bjkc_name": "",
           "aliases": [],
@@ -16341,22 +16382,6 @@
           "additional_bjkc_ids": []
         },
         {
-          "player_key": "itf:800733308",
-          "display_name": "Jialan Cai",
-          "country": "CHN",
-          "dob": "",
-          "wta_id": "",
-          "wta_name": "",
-          "itf_id": "800733308",
-          "itf_name": "Jialan Cai",
-          "bjkc_id": "",
-          "bjkc_name": "",
-          "aliases": [],
-          "additional_wta_ids": [],
-          "additional_itf_ids": [],
-          "additional_bjkc_ids": []
-        },
-        {
           "player_key": "itf:800722795",
           "display_name": "jiale Zhang",
           "country": "CHN",
@@ -17063,7 +17088,28 @@
       ]
     },
     {
-      "updates": [],
+      "updates": [
+        {
+          "canonicalName": "Karina Kovalchuk",
+          "beforeSha256": "d6e64748d5c760288086cc32a284d05c5e0ecbbf725d14b118a14b3c1ccf5f09",
+          "record": {
+            "player_key": "wta:333576",
+            "display_name": "Karina Kovalchuk",
+            "country": "UKR",
+            "dob": "",
+            "wta_id": "333576",
+            "wta_name": "Karina Kovalchuk",
+            "itf_id": "800598122",
+            "itf_name": "Karina Kovalchuk",
+            "bjkc_id": "",
+            "bjkc_name": "",
+            "aliases": [],
+            "additional_wta_ids": [],
+            "additional_itf_ids": [],
+            "additional_bjkc_ids": []
+          }
+        }
+      ],
       "additions": [
         {
           "player_key": "itf:800765595",
@@ -17506,23 +17552,6 @@
           "wta_name": "",
           "itf_id": "800534386",
           "itf_name": "Karina Jumazhanova",
-          "bjkc_id": "",
-          "bjkc_name": "",
-          "aliases": [],
-          "additional_wta_ids": [],
-          "additional_itf_ids": [],
-          "additional_bjkc_ids": []
-        },
-        {
-          "player_key": "itf:800598122",
-          "display_name": "Karina Kovalchuk (ITF 800598122)",
-          "presentation_name": "Karina Kovalchuk",
-          "country": "UKR",
-          "dob": "",
-          "wta_id": "",
-          "wta_name": "",
-          "itf_id": "800598122",
-          "itf_name": "Karina Kovalchuk",
           "bjkc_id": "",
           "bjkc_name": "",
           "aliases": [],
@@ -21169,7 +21198,108 @@
       ]
     },
     {
-      "updates": [],
+      "updates": [
+        {
+          "canonicalName": "Malene Helgø",
+          "beforeSha256": "539e65999d725fbed991af68db0f37d6d1377ec7a384eb6c6fee19cfcba94a00",
+          "record": {
+            "player_key": "wta:323055",
+            "display_name": "Malene Helgø",
+            "country": "NOR",
+            "dob": "1999-08-26",
+            "wta_id": "323055",
+            "wta_name": "Malene Helgø",
+            "itf_id": "800392786",
+            "itf_name": "Malene Helgo",
+            "bjkc_id": "",
+            "bjkc_name": "",
+            "aliases": [],
+            "additional_wta_ids": [],
+            "additional_itf_ids": [],
+            "additional_bjkc_ids": []
+          }
+        },
+        {
+          "canonicalName": "Martina Vazquez Valles",
+          "beforeSha256": "c55ed70c831a533612f7afbb03677b3977097414f5afdb570e1ebbc1b935bcdd",
+          "record": {
+            "player_key": "wta:335224",
+            "display_name": "Martina Vazquez Valles",
+            "country": "ESP",
+            "dob": "",
+            "wta_id": "335224",
+            "wta_name": "Martina Vazquez Valles",
+            "itf_id": "800729464",
+            "itf_name": "Martina Vazquez Valles",
+            "bjkc_id": "",
+            "bjkc_name": "",
+            "aliases": [],
+            "additional_wta_ids": [],
+            "additional_itf_ids": [],
+            "additional_bjkc_ids": []
+          }
+        },
+        {
+          "canonicalName": "Meng-Yi Chen",
+          "beforeSha256": "d8946ccc0bfbe2a7c3a4ed8c47779e14ec7f1430b9e1d3bc28b738ae3dad0f62",
+          "record": {
+            "player_key": "wta:329401",
+            "display_name": "Meng-Yi Chen",
+            "country": "CHN",
+            "dob": "2003-01-19",
+            "wta_id": "329401",
+            "wta_name": "Meng-Yi Chen",
+            "itf_id": "800554078",
+            "itf_name": "Meng Yi Chen",
+            "bjkc_id": "",
+            "bjkc_name": "",
+            "aliases": [],
+            "additional_wta_ids": [],
+            "additional_itf_ids": [],
+            "additional_bjkc_ids": []
+          }
+        },
+        {
+          "canonicalName": "Michelle Dzjachangirova",
+          "beforeSha256": "faa4f72155d45db039fbfc354f28130bf8663aa325a4b6d350ff84a3041dc7d4",
+          "record": {
+            "player_key": "wta:330638",
+            "display_name": "Michelle Dzjachangirova",
+            "country": "NED",
+            "dob": "2001-12-15",
+            "wta_id": "330638",
+            "wta_name": "Michelle Dzjachangirova",
+            "itf_id": "800435831",
+            "itf_name": "Michelle Dzjachangirova",
+            "bjkc_id": "",
+            "bjkc_name": "",
+            "aliases": [],
+            "additional_wta_ids": [],
+            "additional_itf_ids": [],
+            "additional_bjkc_ids": []
+          }
+        },
+        {
+          "canonicalName": "Milena Ciocan",
+          "beforeSha256": "01377d7b6b2dbcc2b82e0a901a5e2da62a62e3b68ea38c072a5eb2dff103b781",
+          "record": {
+            "player_key": "wta:334057",
+            "display_name": "Milena Ciocan",
+            "country": "FRA",
+            "dob": "2008-08-12",
+            "wta_id": "334057",
+            "wta_name": "Milena Ciocan",
+            "itf_id": "800576659",
+            "itf_name": "Milena Maria Ciocan",
+            "bjkc_id": "",
+            "bjkc_name": "",
+            "aliases": [],
+            "additional_wta_ids": [],
+            "additional_itf_ids": [],
+            "additional_bjkc_ids": []
+          }
+        }
+      ],
       "additions": [
         {
           "player_key": "itf:800598408",
@@ -21436,22 +21566,6 @@
           "wta_name": "",
           "itf_id": "800683384",
           "itf_name": "Majra Djokic",
-          "bjkc_id": "",
-          "bjkc_name": "",
-          "aliases": [],
-          "additional_wta_ids": [],
-          "additional_itf_ids": [],
-          "additional_bjkc_ids": []
-        },
-        {
-          "player_key": "itf:800392786",
-          "display_name": "Malene Helgo",
-          "country": "NOR",
-          "dob": "",
-          "wta_id": "",
-          "wta_name": "",
-          "itf_id": "800392786",
-          "itf_name": "Malene Helgo",
           "bjkc_id": "",
           "bjkc_name": "",
           "aliases": [],
@@ -23125,23 +23239,6 @@
           "additional_bjkc_ids": []
         },
         {
-          "player_key": "itf:800729464",
-          "display_name": "Martina Vazquez Valles (ITF 800729464)",
-          "presentation_name": "Martina Vazquez Valles",
-          "country": "ESP",
-          "dob": "",
-          "wta_id": "",
-          "wta_name": "",
-          "itf_id": "800729464",
-          "itf_name": "Martina Vazquez Valles",
-          "bjkc_id": "",
-          "bjkc_name": "",
-          "aliases": [],
-          "additional_wta_ids": [],
-          "additional_itf_ids": [],
-          "additional_bjkc_ids": []
-        },
-        {
           "player_key": "itf:800551421",
           "display_name": "Martyna Mackiewicz",
           "country": "POL",
@@ -23654,22 +23751,6 @@
           "additional_bjkc_ids": []
         },
         {
-          "player_key": "itf:800554078",
-          "display_name": "Meng Yi Chen",
-          "country": "CHN",
-          "dob": "",
-          "wta_id": "",
-          "wta_name": "",
-          "itf_id": "800554078",
-          "itf_name": "Meng Yi Chen",
-          "bjkc_id": "",
-          "bjkc_name": "",
-          "aliases": [],
-          "additional_wta_ids": [],
-          "additional_itf_ids": [],
-          "additional_bjkc_ids": []
-        },
-        {
           "player_key": "itf:800579438",
           "display_name": "Mengke Li",
           "country": "CHN",
@@ -23990,23 +24071,6 @@
           "additional_bjkc_ids": []
         },
         {
-          "player_key": "itf:800435831",
-          "display_name": "Michelle Dzjachangirova (ITF 800435831)",
-          "presentation_name": "Michelle Dzjachangirova",
-          "country": "AZE",
-          "dob": "",
-          "wta_id": "",
-          "wta_name": "",
-          "itf_id": "800435831",
-          "itf_name": "Michelle Dzjachangirova",
-          "bjkc_id": "",
-          "bjkc_name": "",
-          "aliases": [],
-          "additional_wta_ids": [],
-          "additional_itf_ids": [],
-          "additional_bjkc_ids": []
-        },
-        {
           "player_key": "itf:800598381",
           "display_name": "Michelle Khomich",
           "country": "GER",
@@ -24191,22 +24255,6 @@
           "wta_name": "",
           "itf_id": "800462127",
           "itf_name": "Milena Malkhasyan",
-          "bjkc_id": "",
-          "bjkc_name": "",
-          "aliases": [],
-          "additional_wta_ids": [],
-          "additional_itf_ids": [],
-          "additional_bjkc_ids": []
-        },
-        {
-          "player_key": "itf:800576659",
-          "display_name": "Milena Maria Ciocan",
-          "country": "FRA",
-          "dob": "",
-          "wta_id": "",
-          "wta_name": "",
-          "itf_id": "800576659",
-          "itf_name": "Milena Maria Ciocan",
           "bjkc_id": "",
           "bjkc_name": "",
           "aliases": [],
@@ -25273,7 +25321,28 @@
       ]
     },
     {
-      "updates": [],
+      "updates": [
+        {
+          "canonicalName": "Ranah Stoiber",
+          "beforeSha256": "b35226f56cd657abd18819ae37037aeb66eb1309f46e52b3ecc664cc98f86d58",
+          "record": {
+            "player_key": "wta:330953",
+            "display_name": "Ranah Stoiber",
+            "country": "GBR",
+            "dob": "2005-05-25",
+            "wta_id": "330953",
+            "wta_name": "Ranah Stoiber",
+            "itf_id": "800517470",
+            "itf_name": "Ranah Akua Stoiber",
+            "bjkc_id": "",
+            "bjkc_name": "",
+            "aliases": [],
+            "additional_wta_ids": [],
+            "additional_itf_ids": [],
+            "additional_bjkc_ids": []
+          }
+        }
+      ],
       "additions": [
         {
           "player_key": "itf:800604174",
@@ -27572,22 +27641,6 @@
           "wta_name": "",
           "itf_id": "800739105",
           "itf_name": "Ran Yang",
-          "bjkc_id": "",
-          "bjkc_name": "",
-          "aliases": [],
-          "additional_wta_ids": [],
-          "additional_itf_ids": [],
-          "additional_bjkc_ids": []
-        },
-        {
-          "player_key": "itf:800517470",
-          "display_name": "Ranah Akua Stoiber",
-          "country": "GBR",
-          "dob": "",
-          "wta_id": "",
-          "wta_name": "",
-          "itf_id": "800517470",
-          "itf_name": "Ranah Akua Stoiber",
           "bjkc_id": "",
           "bjkc_name": "",
           "aliases": [],
