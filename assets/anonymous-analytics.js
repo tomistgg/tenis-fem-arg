@@ -13,7 +13,7 @@
         calendar: ['view', 'level', 'continent', 'surface', 'changes', 'q', 'scope', 'page',
             'player', 'starting', 'ending', 'compare', 'schedule', 'target', 'results'],
         rankings: ['q', 'scope', 'mode', 'date'],
-        fedbcup: ['player', 'captain', 'oppcountry', 'surface']
+        fedbcup: ['view', 'player', 'captain', 'oppcountry', 'surface']
     };
     var ANALYTICS_PAGES = new Set(Object.keys(ANALYTICS_FILTER_PARAMS));
     var appRouting = typeof _currentTabName !== 'undefined';
@@ -162,22 +162,31 @@
         return countryPromise;
     }
 
-    function sendAggregatePage(page) {
-        getCountry().then(function (country) {
-            fetch(ANALYTICS_ENDPOINT, {
-                method: 'POST',
-                body: JSON.stringify({
-                    country: country,
-                    page_type: page.page_type,
-                    content_id: page.content_id
-                }),
-                mode: 'no-cors',
-                credentials: 'omit',
-                cache: 'no-store',
-                referrerPolicy: 'no-referrer',
-                keepalive: true
-            }).catch(function () {});
+    async function postAggregatePage(country, pageType, contentId) {
+        var response = await fetch(ANALYTICS_ENDPOINT, {
+            method: 'POST',
+            body: JSON.stringify({
+                country: country,
+                page_type: pageType,
+                content_id: contentId
+            }),
+            mode: 'cors',
+            credentials: 'omit',
+            cache: 'no-store',
+            referrerPolicy: 'no-referrer',
+            keepalive: true
         });
+        return response.json();
+    }
+
+    async function sendAggregatePage(page) {
+        var country = await getCountry();
+        var result = await postAggregatePage(country, page.page_type, page.content_id);
+        // Older deployments use "draws". Only retry a rejection that precedes the sheet write.
+        if (page.page_type === 'tournaments' && result.ok === false && result.error === 'Invalid analytics page_type') {
+            result = await postAggregatePage(country, 'draws', page.content_id);
+        }
+        if (result.ok === false) console.warn('WTARG analytics rejected a visit:', result.error);
     }
 
     function trackVisit(pageOverride) {
@@ -195,7 +204,7 @@
             url = page.page_type + ':' + page.content_id;
         }
         if (lastTrackedUrl === url) return;
-        sendAggregatePage(page);
+        sendAggregatePage(page).catch(function () {});
         lastTrackedUrl = url;
     }
     window.trackVisit = trackVisit;

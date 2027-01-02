@@ -9035,11 +9035,15 @@ async function tournamentSourceBaselines(db, body, now) {
   if (payloadBytes(result) > BODY_LIMIT) fail3("Tournament source baselines exceed the bounded response size.", 413);
   return result;
 }
+function paidPublication(env, now, websiteOnly) {
+  return websiteOnly && env.WTARG_PAID_PUBLICATION_DATE === iso6(now).slice(0, 10) && Number(env.WTARG_DAILY_WRITE_BUDGET || DEFAULT_COLLECTOR_WRITE_BUDGET) === DEFAULT_COLLECTOR_WRITE_BUDGET;
+}
 function collectorWriteBudget(env, now, websiteOnly = false) {
   const limit = Number(env.WTARG_DAILY_WRITE_BUDGET || DEFAULT_COLLECTOR_WRITE_BUDGET);
   if (!Number.isInteger(limit) || limit < 1e3 || limit > DEFAULT_COLLECTOR_WRITE_BUDGET) {
     fail3("Collector write budget is not configured safely.", 503);
   }
+  if (paidPublication(env, now, websiteOnly)) return Number.MAX_SAFE_INTEGER;
   if (limit === DEFAULT_COLLECTOR_WRITE_BUDGET && writeBudgetScope(now) === "write-budget:2026-12-14") {
     return 83e3;
   }
@@ -9051,7 +9055,7 @@ function collectorWriteBudget(env, now, websiteOnly = false) {
   }
   return limit;
 }
-var writeBudgetScope = (now) => "write-budget:" + iso6(now).slice(0, 10);
+var writeBudgetScope = (now, paid = false) => "write-budget:" + iso6(now).slice(0, 10) + (paid ? ":publication" : "");
 async function writeBudgetStatus(db, env, now) {
   const limit = collectorWriteBudget(env, now);
   const scope = writeBudgetScope(now);
@@ -9065,7 +9069,7 @@ function deltaWriteReservation(operations, batches) {
 }
 async function reserveWrites(db, body, count, env, now, { required = count, websiteOnly = false } = {}) {
   const limit = collectorWriteBudget(env, now, websiteOnly);
-  const scope = writeBudgetScope(now);
+  const scope = writeBudgetScope(now, paidPublication(env, now, websiteOnly));
   await db.prepare("INSERT OR IGNORE INTO wtarg_source_state(source,scope,payload_json) SELECT ?,?,? WHERE " + fence2).bind(CONTROL, scope, '{"reserved":0}', ...fenceValues2(body, now)).run();
   const reserved = await db.prepare("UPDATE wtarg_source_state SET payload_json=json_set(payload_json,'$.reserved',COALESCE(json_extract(payload_json,'$.reserved'),0)+?) WHERE source=? AND scope=? AND COALESCE(json_extract(payload_json,'$.reserved'),0)+?<=? AND " + fence2 + " RETURNING payload_json").bind(count, CONTROL, scope, required, limit, ...fenceValues2(body, now)).first();
   if (!reserved) fail3("The collector's daily write reserve is exhausted; saved data was kept.", 429);
@@ -9928,7 +9932,7 @@ async function garbageCollect(db, env, body, now) {
   ];
   const websiteOnly = body.websiteOnly === true && (!live || state.websiteOnly === true);
   const budgetLimit = collectorWriteBudget(env, now, websiteOnly);
-  const budgetScope = writeBudgetScope(now);
+  const budgetScope = writeBudgetScope(now, paidPublication(env, now, websiteOnly));
   const oldBudget = await db.prepare("SELECT payload_json FROM wtarg_source_state WHERE source=? AND scope=?").bind(CONTROL, budgetScope).first();
   const reserved = parsed(oldBudget)?.reserved || 0;
   const charge = deletions.length * 2 + 12;

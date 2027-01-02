@@ -814,9 +814,17 @@
                 const id = (wta ? player.wta_id : player.itf_id) || player.id;
                 let name = player.name.replace(/\.\.\.$/, '').trim();
                 const [family, given] = name.split(/,\s*/, 2);
+                const fullName = given ? `${given} ${family}` : name;
                 const canonical = findDisplayNameForIdentity(source, id, name) ||
-                    (given && findDisplayNameForIdentity(source, '', `${given} ${family}`));
+                    (given && findDisplayNameForIdentity(source, '', fullName));
                 if (canonical) return canonical;
+                if (archiveMode && given && family) {
+                    // Match punctuation variants the same way as the player's profile link.
+                    const match = playerDirectory.resolve(fullName, {source, id, country: player.country});
+                    if (match) return match.presentation_name || match.display_name;
+                    return fullName.replace(/\p{L}+/gu, word =>
+                        word === word.toUpperCase() ? word[0] + word.slice(1).toLowerCase() : word);
+                }
                 if (wta && id) name = given ? `${family.toUpperCase()}, ${given}` : family.toUpperCase();
                 // Shorten names > 25 chars: "LASTNAME1 LASTNAME2, First" -> "LASTNAME1 L., First"
                 if (name.length > 25) {

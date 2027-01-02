@@ -263,11 +263,17 @@ async function tournamentSourceBaselines(db, body, now) {
     return result;
 }
 
+function paidPublication(env, now, websiteOnly) {
+    return websiteOnly && env.WTARG_PAID_PUBLICATION_DATE === iso(now).slice(0, 10) &&
+        Number(env.WTARG_DAILY_WRITE_BUDGET || DEFAULT_COLLECTOR_WRITE_BUDGET) === DEFAULT_COLLECTOR_WRITE_BUDGET;
+}
+
 function collectorWriteBudget(env, now, websiteOnly = false) {
     const limit = Number(env.WTARG_DAILY_WRITE_BUDGET || DEFAULT_COLLECTOR_WRITE_BUDGET);
     if (!Number.isInteger(limit) || limit < 1000 || limit > DEFAULT_COLLECTOR_WRITE_BUDGET) {
         fail("Collector write budget is not configured safely.", 503);
     }
+    if (paidPublication(env, now, websiteOnly)) return Number.MAX_SAFE_INTEGER;
     if (limit === DEFAULT_COLLECTOR_WRITE_BUDGET && writeBudgetScope(now) === "write-budget:2026-12-14") {
         return 83000;
     }
@@ -280,7 +286,8 @@ function collectorWriteBudget(env, now, websiteOnly = false) {
     return limit;
 }
 
-const writeBudgetScope = now => "write-budget:" + iso(now).slice(0, 10);
+// Track paid publication writes separately so a completed release leaves the scheduled reserve available.
+const writeBudgetScope = (now, paid = false) => "write-budget:" + iso(now).slice(0, 10) + (paid ? ":publication" : "");
 
 async function writeBudgetStatus(db, env, now) {
     const limit = collectorWriteBudget(env, now);
@@ -298,7 +305,7 @@ function deltaWriteReservation(operations, batches) {
 
 async function reserveWrites(db, body, count, env, now, { required = count, websiteOnly = false } = {}) {
     const limit = collectorWriteBudget(env, now, websiteOnly);
-    const scope = writeBudgetScope(now);
+    const scope = writeBudgetScope(now, paidPublication(env, now, websiteOnly));
     await db.prepare("INSERT OR IGNORE INTO wtarg_source_state(source,scope,payload_json) SELECT ?,?,? WHERE " + fence)
         .bind(CONTROL, scope, '{"reserved":0}', ...fenceValues(body, now)).run();
     const reserved = await db.prepare("UPDATE wtarg_source_state SET payload_json=json_set(payload_json,'$.reserved'," +
@@ -1115,7 +1122,7 @@ async function garbageCollect(db, env, body, now) {
         ...pointerGuards.flatMap(([kind, scope, saved]) => [kind, scope, saved?.payload_json || null])];
     const websiteOnly = body.websiteOnly === true && (!live || state.websiteOnly === true);
     const budgetLimit = collectorWriteBudget(env, now, websiteOnly);
-    const budgetScope = writeBudgetScope(now);
+    const budgetScope = writeBudgetScope(now, paidPublication(env, now, websiteOnly));
     const oldBudget = await db.prepare("SELECT payload_json FROM wtarg_source_state WHERE source=? AND scope=?")
         .bind(CONTROL, budgetScope).first();
     const reserved = parsed(oldBudget)?.reserved || 0;
