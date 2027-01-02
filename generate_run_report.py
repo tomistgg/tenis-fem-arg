@@ -144,16 +144,16 @@ def find_new_player_names_for_review(before_rows, after_rows):
     return sorted(alerts, key=lambda item: (item["name"].casefold(), item["source_ids"]))
 
 
-def _name_similarity(left, right):
-    left_key = normalized_name(left)
-    right_key = normalized_name(right)
-    if not left_key or not right_key:
+def _name_similarity(left, right, threshold):
+    # quick_ratio bounds the exact score. Reuse the right-hand character counts across the batch.
+    if not left[0] or not right[0].b:
         return 0.0
-    direct = SequenceMatcher(None, left_key, right_key).ratio()
-    token_sorted_left = " ".join(sorted(left_key.split()))
-    token_sorted_right = " ".join(sorted(right_key.split()))
-    token_sorted = SequenceMatcher(None, token_sorted_left, token_sorted_right).ratio()
-    return max(direct, token_sorted)
+    best = 0.0
+    for key, matcher in zip(left, right, strict=True):
+        matcher.set_seq1(key)
+        if matcher.real_quick_ratio() >= threshold and matcher.quick_ratio() >= threshold:
+            best = max(best, matcher.ratio())
+    return best
 
 
 def find_player_identity_links(before_rows, after_rows):
@@ -220,15 +220,23 @@ def find_player_identity_review_candidates(before_rows, after_rows, *, similarit
         for index, ids in enumerate(source_ids)
         if ids - before_ids and not ids & ignored_ids
     }
+    if not changed_indexes:
+        return []
+    records = [PlayerRecord.from_mapping(row) for row in after]
+    names = [_player_alert_name(row) for row in after]
+    keys = [(key, " ".join(sorted(key.split()))) for key in map(normalized_name, names)]
+    matchers = [(SequenceMatcher(None, "", key), SequenceMatcher(None, "", ordered)) for key, ordered in keys]
     candidates = []
     seen_pairs = set()
     for left_index in sorted(changed_indexes):
-        left = after[left_index]
         left_ids = source_ids[left_index]
-        left_name = _player_alert_name(left)
-        left_record = PlayerRecord.from_mapping(left)
-        for right_index, right in enumerate(after):
+        left_name = names[left_index]
+        left_record = records[left_index]
+        for right_index, right_record in enumerate(records):
             if right_index == left_index:
+                continue
+            similarity = _name_similarity(keys[left_index], matchers[right_index], similarity_threshold)
+            if similarity < similarity_threshold:
                 continue
             right_ids = source_ids[right_index]
             if left_ids & right_ids or right_ids & ignored_ids:
@@ -236,15 +244,11 @@ def find_player_identity_review_candidates(before_rows, after_rows, *, similarit
             if any((a in left_ids and b in right_ids) or (b in left_ids and a in right_ids)
                    for a, b in _REVIEWED_DISTINCT_PAIRS):
                 continue
-            pair_key = tuple(sorted((left_record.player_key, PlayerRecord.from_mapping(right).player_key)))
+            pair_key = tuple(sorted((left_record.player_key, right_record.player_key)))
             if pair_key in seen_pairs:
                 continue
-            right_name = _player_alert_name(right)
-            similarity = _name_similarity(left_name, right_name)
-            if similarity < similarity_threshold:
-                continue
+            right_name = names[right_index]
             seen_pairs.add(pair_key)
-            right_record = PlayerRecord.from_mapping(right)
             candidates.append({
                 "left_name": left_name,
                 "left_ids": sorted(left_ids),
