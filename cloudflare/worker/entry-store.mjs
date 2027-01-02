@@ -1,5 +1,5 @@
 import { createEntryJob, advanceEntryJob } from "./entry-collector.mjs";
-import { fetchQualifyingPdf } from "./ao-qualifying.mjs";
+import { fetchEntryPdf } from "./ao-qualifying.mjs";
 import { previousEntryModels, withEntryHistory, withLegacyHistory, wtaEntryAlerts } from "./entry-history.mjs";
 import { countryFlagAlerts, entryDuplicateAlert, sourceEmail } from "./update-email.mjs";
 import { addDays, entryPlayerNames } from "./entry-utils.mjs";
@@ -134,7 +134,7 @@ function collectionIO(env) {
             return shared.fetchJSON(path, params);
         },
         fetchHTML: path => wtaText(path),
-        fetchQualifyingPdf,
+        fetchEntryPdf,
         loadRankings: date => shared.loadRankings(date),
         saveRankings: (date, rows) => shared.saveRankings(date, rows),
         loadSpecialRankings: () => rankingEntrySpecialRankings(env).catch(() => null),

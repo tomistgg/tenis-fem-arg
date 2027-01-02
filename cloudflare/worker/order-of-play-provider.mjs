@@ -73,7 +73,14 @@ function wtaLabel(text, players) {
 }
 
 function wtaMatch(raw) {
-    const event = { RS: "WSQ", LS: "WS", LD: "WD" }[raw.MatchId?.slice(0, 2)];
+    const type = raw.MatchId?.slice(0, 2);
+    if (raw.AssociationCode === "ATP") {
+        // Combined events supply only the ATP match ID and court position.
+        const event = { QS: "MSQ", MS: "MS", MD: "MD" }[type];
+        if (!event) throw new Error("Invalid ATP match type.");
+        return { event, round: "", ...matchTiming(raw.NotBefore) };
+    }
+    const event = { RS: "WSQ", LS: "WS", LD: "WD" }[type];
     if (!event) throw new Error("Invalid WTA match type.");
     const players = list(raw.Players);
     const names = [1, 2].map(team => players.filter(side => Number(side.plyrTeam) === team).flatMap(side =>
@@ -89,7 +96,8 @@ function wtaMatch(raw) {
         }
         return known;
     });
-    return { event, round: WTA_ROUNDS[raw.RoundId] || "", ...matchTiming(raw.NotBefore), teams };
+    const round = event === "WSQ" && Number(raw.RoundId) === 10 ? "QR2" : WTA_ROUNDS[raw.RoundId] || "";
+    return { event, round, ...matchTiming(raw.NotBefore), teams };
 }
 
 export function projectWtaDays(html, event, tournamentId, from, through) {

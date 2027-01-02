@@ -1,0 +1,428 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>WTARG · Player ID review</title>
+<link rel="icon" href="/icon.png">
+<style>
+@font-face { font-family: Montserrat; font-weight: 600; src: url(/regular.woff2); }
+@font-face { font-family: Montserrat; font-weight: 800; src: url(/bold.woff2); }
+:root {
+    --navy: #0c315b; --blue: #185483; --ink: #142a43; --muted: #526984;
+    --line: #d3deeb; --light: #edf4fb; --surface: #fff; --gold: #f9c84a;
+    font: 600 14px/1.5 Montserrat, system-ui, sans-serif;
+    color: var(--ink); background: #eaf1f8;
+}
+* { box-sizing: border-box; }
+body, h1, h2, h3, p { margin: 0; }
+button, input, select { font: inherit; color: inherit; }
+button, a, select { cursor: pointer; }
+button, select, input {
+    border: 1px solid var(--line); background: var(--surface); padding: 9px 13px;
+    border-radius: 9px; min-height: 40px;
+}
+button { font-weight: 800; }
+button:hover:not(:disabled), select:hover { border-color: #7a9ac1; background: var(--light); }
+button:disabled { opacity: .46; cursor: default; }
+button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible {
+    outline: 3px solid #6bade7; outline-offset: 2px;
+}
+a { color: var(--blue); text-decoration: none; font-weight: 800; }
+a:hover { text-decoration: underline; }
+header { background: var(--navy); color: white; }
+.bar, main { width: min(1190px, 96%); margin: auto; }
+.bar { display: flex; align-items: center; gap: 16px; padding: 18px 0; }
+.bar img { width: 48px; }
+h1 { font-size: 21px; font-weight: 800; letter-spacing: -.5px; }
+h2 { font-size: 21px; line-height: 1.32; font-weight: 800; overflow-wrap: anywhere; }
+h3 { font-size: 15px; font-weight: 800; }
+.progress { margin-left: auto; width: min(290px, 32%); font-size: 12px; }
+.progress div { display: flex; justify-content: space-between; gap: 6px; }
+progress { appearance: none; display: block; width: 100%; height: 6px; margin-top: 6px; border: 0;
+    background: #ffffff33; border-radius: 6px; overflow: hidden; }
+progress::-webkit-progress-bar { background: #ffffff33; }
+progress::-webkit-progress-value { background: var(--gold); }
+progress::-moz-progress-bar { background: var(--gold); }
+#export { color: white; background: #1b4e7e; border-color: #6684a5; }
+#export:hover:not(:disabled) { background: #255f97; }
+main { display: grid; grid-template-columns: minmax(310px, 35%) 1fr; gap: 18px; padding: 22px 0; }
+.panel { background: var(--surface); border-radius: 14px; border: 1px solid var(--line);
+    box-shadow: 0 3px 16px #0e33550a; min-width: 0; }
+aside { display: flex; flex-direction: column; min-height: 450px; height: calc(100dvh - 130px); overflow: hidden; }
+.filters { padding: 17px 16px 13px; display: grid; gap: 10px; }
+input, select { width: 100%; min-width: 0; }
+input::placeholder { color: #647a95; }
+.filter-row, .row, .actions, .status, .nav, .meta { display: flex; align-items: center; gap: 9px; }
+.filter-row select { flex: 1; font-size: 12px; }
+#status { flex: 1.25; padding-inline: 8px; }
+.status, .meta, .hint, .caption { color: var(--muted); font-size: 12px; }
+.status, .nav, .row { justify-content: space-between; }
+.status { padding-top: 3px; }
+#queue { flex: 1; overflow: auto; padding: 0 8px 8px; }
+.person { text-align: left; width: 100%; display: flex; justify-content: space-between; align-items: center;
+    gap: 9px; padding: 12px 10px; font-weight: 600; background: transparent; border: 1px solid transparent; }
+.person + .person { margin-top: 2px; }
+.person[aria-current="true"] { background: var(--navy); color: white; }
+.person[aria-current="true"] .meta { color: #c9dcee; }
+.person strong { display: block; overflow-wrap: anywhere; }
+strong, .tag, .eyebrow { font-weight: 800; }
+.meta { flex-wrap: wrap; margin-top: 3px; }
+.tag { display: inline-block; font-size: 11px; border-radius: 6px; padding: 3px 7px; color: var(--blue);
+    background: #daebfc; flex-shrink: 0; }
+.tag.green { background: #d7f4e3; color: #156240; }
+.tag.amber { background: #fff0d4; color: #824a06; }
+.tag.gray { background: #e9eef4; color: #49617a; }
+#detail { min-width: 0; display: flex; flex-direction: column; gap: 14px; }
+.nav { font-size: 12px; }
+.nav button { min-height: 34px; padding: 6px 12px; }
+.profile, .candidates { padding: 20px; }
+.eyebrow { color: var(--blue); font-size: 11px; letter-spacing: 1px; }
+.profile h2 { margin: 5px 0 6px; }
+.profile .row { align-items: flex-start; }
+.profile a { white-space: nowrap; padding: 3px 0; font-size: 12px; }
+.evidence { margin-top: 16px; background: var(--light); padding: 12px 14px; border-radius: 9px; }
+.evidence .row { flex-wrap: wrap; }
+.evidence .caption { margin-top: 4px; }
+.candidates h3 { margin-bottom: 12px; }
+.candidates .hint { margin-top: 12px; }
+#results { display: grid; gap: 9px; max-height: 34vh; overflow-y: auto; padding: 4px 4px 4px 0; margin-top: 8px; }
+.candidate { border: 1px solid var(--line); border-radius: 10px; display: flex; gap: 10px;
+    align-items: center; padding: 12px 14px; }
+.candidate.chosen { background: #ebf5ff; border-color: #3881c3; }
+.candidate .info { flex: 1; min-width: 0; }
+.candidate a { font-size: 12px; }
+.candidate strong { overflow-wrap: anywhere; }
+.candidate button { font-size: 12px; min-width: 80px; }
+.candidate .tag { margin-top: 6px; }
+.actions { flex-wrap: wrap; padding-top: 14px; border-top: 1px solid var(--line); margin-top: 16px; }
+.primary { background: var(--navy); color: white; border-color: var(--navy); }
+.primary:hover:not(:disabled) { background: var(--blue); }
+#result-status { min-height: 18px; color: #176444; font-size: 12px; }
+#result-status.error { color: #a42b24; }
+#empty { padding: 25px; }
+[hidden] { display: none !important; }
+@media (max-width: 800px) {
+    .bar, main { width: 94%; }
+    .bar { flex-wrap: wrap; gap: 10px; padding: 12px 0; }
+    .bar img { width: 34px; }
+    h1 { font-size: 17px; }
+    .progress { order: 4; width: 100%; }
+    #export { margin-left: auto; font-size: 11px; padding: 7px 10px; min-height: 34px; }
+    main { grid-template-columns: 1fr; gap: 12px; padding: 12px 0; }
+    aside { height: auto; min-height: 0; }
+    .filters { padding: 12px; }
+    #queue { max-height: 25vh; }
+    .profile, .candidates { padding: 14px; }
+    h2 { font-size: 18px; }
+    .actions button { font-size: 12px; }
+    #detail { gap: 10px; }
+    .profile a { white-space: normal; text-align: right; min-width: 82px; }
+    .person { padding: 8px; }
+    .candidate { padding: 10px; }
+    .candidate .meta { gap: 5px; }
+    .candidate button { min-width: 62px; padding: 6px; }
+    .nav { font-size: 11px; }
+}
+</style>
+</head>
+<body>
+<header>
+    <div class="bar">
+        <img src="/icon.png" alt="WTARG">
+        <h1>Player ID review</h1>
+        <div class="progress">
+            <div><span id="reviewed">Loading players…</span><span id="linked"></span></div>
+            <progress id="progress" value="0" max="1" aria-label="Players reviewed"></progress>
+        </div>
+        <button id="export" disabled>Download matches</button>
+    </div>
+</header>
+<main>
+    <aside class="panel">
+        <div class="filters">
+            <input id="filter" type="search" placeholder="Search ITF player or ID" aria-label="Search ITF player or ID">
+            <div class="filter-row">
+                <select id="country" aria-label="ITF country">
+                    <option value="all">All countries</option>
+                    <option value="ARG">Argentina</option>
+                </select>
+                <select id="status" aria-label="Review status">
+                    <option value="pending">Pending</option>
+                    <option value="matched">Matched</option>
+                    <option value="none">No WTA profile</option>
+                    <option value="all">All players</option>
+                </select>
+            </div>
+            <div class="status">
+                <span id="count"></span>
+                <button id="toggle-queue" hidden>Hide list</button>
+            </div>
+        </div>
+        <div id="queue" aria-label="ITF players"></div>
+    </aside>
+    <div id="detail">
+        <div class="nav">
+            <button id="previous">← Previous</button>
+            <span id="position"></span>
+            <button id="next">Next →</button>
+        </div>
+        <section class="panel profile">
+            <div class="row">
+                <div>
+                    <div class="eyebrow">ITF PLAYER</div>
+                    <h2 id="name"></h2>
+                    <div class="meta" id="identity"></div>
+                </div>
+                <a id="itf-link" target="_blank" rel="noopener noreferrer">ITF profile ↗</a>
+            </div>
+            <div class="caption" id="aliases"></div>
+            <div id="evidence" class="evidence" hidden>
+                <div class="row"><strong id="event"></strong><span class="caption" id="week"></span></div>
+                <div class="caption" id="match"></div>
+            </div>
+        </section>
+        <section class="panel candidates" id="candidates">
+            <h3>Find a WTA player</h3>
+            <input type="search" id="search" aria-label="Search the WTA directory" placeholder="Name, WTA ID or profile link" autocomplete="off">
+            <p class="hint" id="suggestions"></p>
+            <div id="results"></div>
+            <div class="actions">
+                <button class="primary" id="save" disabled>Save match</button>
+                <button id="none" title="Save this decision and remove the player from Pending">No WTA profile</button>
+                <button id="undo" hidden>Undo decision</button>
+            </div>
+        </section>
+        <output id="result-status" aria-live="polite"></output>
+    </div>
+    <div id="empty" class="panel" hidden>No players in this view. Try a different filter.</div>
+</main>
+<script>
+'use strict';
+const el = id => document.getElementById(id);
+const normalize = text => text.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase().replace(/[^\p{L}\d]+/gu, ' ').trim();
+const make = (tag, text, cls) => {
+    const node = document.createElement(tag);
+    node.textContent = text;
+    if (cls) node.className = cls;
+    return node;
+};
+const tag = (text, color = '') => make('span', text, 'tag ' + color);
+const queue = el('queue'), search = el('search'), results = el('results');
+let players, wta, byId, countries, decisions, visible = [], current, selected, saving = false;
+
+function message(text, error = false) {
+    el('result-status').textContent = text;
+    el('result-status').classList.toggle('error', error);
+}
+
+function showQueue() {
+    const country = el('country').value, filter = normalize(el('filter').value).replace(/^itf (?=\d)/, '');
+    const status = el('status').value;
+    const matched = Object.values(decisions).filter(Boolean).length;
+    el('linked').textContent = matched + ' matched';
+    el('reviewed').textContent = Object.keys(decisions).length + ' of ' + players.length + ' reviewed';
+    el('progress').max = players.length;
+    el('progress').value = Object.keys(decisions).length;
+    el('export').disabled = matched === 0;
+    visible = players.filter(p => {
+        if (!p.singles && !(p.id in decisions)) return false;
+        const state = !(p.id in decisions) ? 'pending' : decisions[p.id] ? 'matched' : 'none';
+        return (country === 'all' || country === p.country) && (status === 'all' || status === state) &&
+            (!filter || p.search.includes(filter) || decisions[p.id]?.includes(filter));
+    });
+    el('count').textContent = visible.length + (visible.length === 1 ? ' player' : ' players');
+    queue.replaceChildren();
+    for (const p of visible) {
+        const button = make('button', '', 'person');
+        const info = make('div', '');
+        info.append(make('strong', p.name), make('span', (p.country || '—') + ' · ' + p.id, 'meta'));
+        button.append(info);
+        if (p.id in decisions) button.append(decisions[p.id] ? tag('Matched', 'green') : tag('No WTA profile', 'gray'));
+        else if (p.candidates.length) {
+            button.append(tag(p.candidates.length === 1 ? '1 candidate' : p.candidates.length + ' candidates'));
+        }
+        button.dataset.id = p.id;
+        button.onclick = () => selectPlayer(p);
+        queue.append(button);
+    }
+    el('detail').hidden = !visible.length;
+    el('empty').hidden = !!visible.length;
+    el('empty').textContent = status === 'pending' && players.every(p => p.id in decisions)
+        ? 'All players reviewed.' : 'No players in this view. Try a different filter.';
+    if (visible.length) selectPlayer(visible.find(p => p === current) || visible[0]);
+}
+
+function selectPlayer(player) {
+    if (saving) return;
+    current = player;
+    const index = visible.indexOf(player);
+    el('position').textContent = (index + 1) + ' / ' + visible.length;
+    el('previous').disabled = index === 0;
+    el('next').disabled = index === visible.length - 1;
+    for (const item of queue.children) item.setAttribute('aria-current', String(item.dataset.id === player.id));
+    if (!queue.hidden) queue.children[index].scrollIntoView({block: 'nearest'});
+    el('name').textContent = player.name;
+    el('identity').textContent = (player.country || 'Country unknown') + ' · ITF ' + player.id;
+    el('aliases').textContent = player.names.filter(name => name !== player.name).join(' · ');
+    el('itf-link').href = player.url;
+    el('itf-link').textContent = player.url.includes('?q=') ? 'Search ITF ↗' : 'ITF profile ↗';
+    const match = player.singles;
+    el('evidence').hidden = !match;
+    if (match) {
+        el('event').textContent = match.event + ' · ' + match.round;
+        el('week').textContent = match.date || 'Week of ' + match.week;
+        el('match').textContent = match.result + ' vs ' + match.opponent + ' · ' + match.score;
+    }
+    search.value = '';
+    selected = decisions[player.id] || '';
+    el('candidates').hidden = player.applied;
+    if (player.applied) {
+        message('Linked locally · WTA ' + selected + ' · ' + byId.get(selected).name);
+        return;
+    }
+    el('undo').hidden = !(player.id in decisions);
+    message(selected ? 'Saved locally · WTA ' + selected : player.id in decisions ? 'Saved locally · No WTA profile' : '');
+    showCandidates();
+}
+
+function findCandidates() {
+    const query = search.value.trim();
+    const id = query.match(/^(?:https?:\/\/(?:www\.)?wtatennis\.com\/players\/|wta[: ]+)?([1-9]\d{0,14})(?:[/?#].*)?$/i)?.[1];
+    if (id) return [byId.get(id) || {id, name: 'WTA ' + id, country: '', manual: true}];
+    const key = normalize(query);
+    if (!key) {
+        const ids = new Set(current.candidates);
+        if (selected) ids.add(selected);
+        return [...ids].map(id => byId.get(id) || {id, name: 'WTA ' + id, country: '', manual: true});
+    }
+    const words = key.split(' ');
+    return wta.filter(p => words.every(word => p.search.includes(word))).sort((a, b) =>
+        Number(b.search.startsWith(key)) - Number(a.search.startsWith(key)) ||
+        Number(countries[b.country] === countries[current.country]) - Number(countries[a.country] === countries[current.country]));
+}
+
+function showCandidates() {
+    const candidates = findCandidates();
+    const query = search.value.trim();
+    el('suggestions').textContent = query ? (candidates.length > 25 ? 'First 25 results. Add a surname or ID to narrow the search.' :
+        candidates.length + (candidates.length === 1 ? ' result' : ' results')) :
+        current.candidates.length ? 'Name matches in the saved WTA directory' : 'No exact name match. Try a surname or paste a WTA profile link.';
+    results.replaceChildren();
+    for (const player of candidates.slice(0, 25)) {
+        const item = make('div', '', 'candidate' + (player.id === selected ? ' chosen' : ''));
+        const info = make('div', '', 'info');
+        const link = make('a', 'View WTA ↗');
+        const slug = normalize(player.name).replaceAll(' ', '-');
+        link.href = 'https://www.wtatennis.com/players/' + player.id + (player.manual ? '' : '/' + slug);
+        link.target = '_blank';
+        link.rel = 'noopener noreferrer';
+        const metadata = make('div', '', 'meta');
+        metadata.append(make('span', [player.country || '—', 'WTA ' + player.id, player.dob].filter(Boolean).join(' · ')), link);
+        info.append(make('strong', player.name), metadata);
+        const duplicate = Object.keys(decisions).find(key => key !== current.id && decisions[key] === player.id);
+        const conflict = player.linked || duplicate;
+        if (conflict) info.append(tag('Already linked to ITF ' + conflict, 'gray'));
+        else if (player.manual) info.append(tag('ID outside saved directory', 'amber'));
+        else if (player.country && current.country && countries[player.country] !== countries[current.country]) {
+            info.append(tag('Different country', 'amber'));
+        } else if (current.candidates.includes(player.id)) info.append(tag('Name match', 'green'));
+        const choice = make('button', player.id === selected ? 'Selected' : 'Select');
+        choice.disabled = !!conflict;
+        choice.setAttribute('aria-pressed', String(player.id === selected));
+        choice.onclick = () => {
+            selected = player.id;
+            showCandidates();
+            message('Selected WTA ' + selected + ' · Save to confirm');
+        };
+        item.append(info, choice);
+        results.append(item);
+    }
+    el('save').disabled = !selected || selected === decisions[current.id] || saving;
+    el('save').textContent = selected ? 'Save WTA ' + selected : 'Save match';
+    el('none').disabled = decisions[current.id] === '' || saving;
+}
+
+async function save(value) {
+    if (saving || !current) return;
+    saving = true;
+    const id = current.id;
+    const index = visible.indexOf(current);
+    const previous = decisions[id] ?? null;
+    const next = visible[index + 1] || visible[index - 1];
+    el('save').disabled = el('none').disabled = el('undo').disabled = true;
+    try {
+        const response = await fetch('/decisions', {method: 'POST', headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({itf_id: id, wta_id: value, previous})});
+        const data = await response.json();
+        if (!response.ok) throw new Error(data.error);
+        decisions = data;
+        saving = false;
+        if (value !== null && next) current = next;
+        showQueue();
+        message(value === null ? 'Decision removed' : 'Saved locally · ITF ' + id + (value ? ' → WTA ' + value : ' · No WTA profile'));
+    } catch (error) {
+        message(error.message, true);
+    } finally {
+        saving = false;
+        el('undo').disabled = false;
+        if (current) showCandidates();
+    }
+}
+
+async function start() {
+    const [data, saved] = await Promise.all(['/players', '/decisions'].map(async url => {
+        const response = await fetch(url);
+        if (!response.ok) throw new Error('Unable to load the local review data.');
+        return response.json();
+    }));
+    players = data.players;
+    wta = data.wta;
+    countries = data.countries;
+    byId = new Map(wta.map(p => [p.id, p]));
+    const valid = new Set(players.map(p => p.id));
+    decisions = Object.fromEntries(Object.entries(saved).filter(([id]) => valid.has(id)));
+    for (const p of players) p.search = normalize([p.id, p.country, ...p.names].join(' '));
+    for (const p of wta) p.search = normalize([p.name, p.alias, p.country, p.id].join(' '));
+    for (const code of [...new Set(players.map(p => p.country))].sort()) {
+        if (code !== 'ARG') el('country').add(new Option(code || 'Unknown country', code));
+    }
+    el('filter').oninput = el('country').onchange = el('status').onchange = showQueue;
+    el('previous').onclick = () => selectPlayer(visible[visible.indexOf(current) - 1]);
+    el('next').onclick = () => selectPlayer(visible[visible.indexOf(current) + 1]);
+    search.oninput = () => { selected = ''; showCandidates(); };
+    el('save').onclick = () => save(selected);
+    el('none').onclick = () => save('');
+    el('undo').onclick = () => save(null);
+    el('export').onclick = () => {
+        const pairs = Object.entries(decisions).filter(([, id]) => id)
+            .map(([itf_id, wta_id]) => ({itf_id, wta_id, decision: 'accept'}));
+        const link = document.createElement('a');
+        link.href = URL.createObjectURL(new Blob([JSON.stringify(pairs, null, 2)], {type: 'application/json'}));
+        link.download = 'wtarg-player-decisions.json';
+        link.click();
+        setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+    };
+    const mobile = matchMedia('(max-width: 800px)');
+    const toggle = el('toggle-queue');
+    function mobileQueue() {
+        toggle.hidden = !mobile.matches;
+        queue.hidden = mobile.matches;
+        toggle.textContent = 'Show list';
+    }
+    mobile.onchange = mobileQueue;
+    toggle.onclick = () => {
+        queue.hidden = !queue.hidden;
+        toggle.textContent = queue.hidden ? 'Show list' : 'Hide list';
+        if (!queue.hidden) queue.querySelector('[aria-current="true"]')?.scrollIntoView({block: 'nearest'});
+    };
+    mobileQueue();
+    showQueue();
+}
+start().catch(error => {
+    el('reviewed').textContent = error.message;
+    el('detail').hidden = true;
+});
+</script>
+</body>
+</html>

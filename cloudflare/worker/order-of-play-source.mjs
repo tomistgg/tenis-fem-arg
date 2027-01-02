@@ -3,7 +3,7 @@ import { ITF_EVENT_ID, ITF_LIVE_CALENDAR, itfDrawSourceEnabled, reserveItf } fro
 import { appendItfBrowserAttempts, attemptStatements } from "./itf-request-audit.mjs";
 import { itfScheduleBrowser } from "./order-of-play-browser.mjs";
 import { readItfOrderOfPlay, readOrderOfPlay, saveItfOrderOfPlay, saveOrderOfPlay } from "./order-of-play-store.mjs";
-import { readWtaBrackets, wtaDrawSourceEnabled } from "./wta-draw-source.mjs";
+import { readWtaBrackets, WTA_DRAW_LOOKAHEAD_DAYS, wtaDrawSourceEnabled } from "./wta-draw-source.mjs";
 import { madridRankingWeek, readRankingWeek } from "./wta-ranking-weeks.mjs";
 import { projectItfDay, projectWtaApiDays, projectWtaDays, schedulePlayers } from "./order-of-play-provider.mjs";
 import { deferTournamentScan, tournamentScanDeferred } from "./tournament-scan.mjs";
@@ -15,6 +15,7 @@ const ITF_KEY = /^w-itf-[a-z]{3}-\d{4}-\d{1,6}$/;
 const ITF_PATH = /^\/en\/tournament\/[\w-]+\/[a-z]{3}\/\d{4}\/(w-itf-[\w-]+)\/?$/;
 const WTA_KEY = /^https:\/\/www\.wtatennis\.com\/tournaments\/(\d{1,10})\/[\w-]+\/(\d{4})\/player-list$/;
 const TIME_ZONES = { BRA: "America/Sao_Paulo", FRA: "Europe/Paris", PER: "America/Lima", SGP: "Asia/Singapore" };
+const WTA_TIME_ZONES = { AUS: "Australia/Sydney", NZL: "Pacific/Auckland" };
 const DOUBLES_CACHE = "wtarg:order_of_play_doubles_ranks";
 const ITF_CHECK = "wtarg:order_of_play_itf_check";
 const ITF_SCAN = "wtarg:order_of_play_itf_scan";
@@ -57,17 +58,16 @@ async function fromItf(browser, attempts, tournament, from, through) {
         .map(({ date, id, courts }) => projectItfDay(date, tournament.event_id, id, courts));
 }
 
-async function fromWta(fetcher, tournament, id, year, today) {
-    const tomorrow = addDays(today, 1);
+async function fromWta(fetcher, tournament, id, year, from, through) {
     try {
         const url = `https://api.wtatennis.com/tennis/tournaments/${id}/${year}/oop`;
         const json = await readUpstream(fetcher, url, "application/json", 3000000);
-        return projectWtaApiDays(JSON.parse(json), tournament, id, year, today, tomorrow);
+        return projectWtaApiDays(JSON.parse(json), tournament, id, year, from, through);
     } catch (apiError) {
         try {
             const url = tournament.key.replace(/player-list$/, "order-of-play");
             const html = await readUpstream(fetcher, url, "text/html", 3000000);
-            return projectWtaDays(html, tournament, id, today, tomorrow);
+            return projectWtaDays(html, tournament, id, from, through);
         } catch (pageError) {
             throw new Error(`WTA schedule API: ${apiError.message} WTA schedule page: ${pageError.message}`);
         }
@@ -221,22 +221,31 @@ export async function refreshOrderOfPlay(env, { now = Date.now(), fetcher = fetc
     const saved = snapshot || {};
     const { day } = localWindow(now, "Europe/Madrid");
     const snapshotNext = Object.fromEntries(Object.entries(saved).filter(([, event]) => event.end >= addDays(day, -14)));
-    const targets = wtaDrawSourceEnabled(env) ? await readWtaBrackets(db, null, addDays(day, -1), addDays(day, 1)) : [];
+    const targets = wtaDrawSourceEnabled(env)
+        ? await readWtaBrackets(db, null, addDays(day, -1), addDays(day, WTA_DRAW_LOOKAHEAD_DAYS + 1)) : [];
     const enrich = enrichSchedule(env, now, fetcher);
     let checked = 0, failed = 0;
     for (const event of targets) {
         if (event.grouped) continue;
-        const wta = WTA_KEY.exec(event.key), timeZone = TIME_ZONES[event.country] || "UTC";
+        const wta = WTA_KEY.exec(event.key);
+        const timeZone = wta?.[1] === "800" ? "Australia/Brisbane"
+            : WTA_TIME_ZONES[event.country] || TIME_ZONES[event.country] || "UTC";
         const { day: today, open } = localWindow(now, timeZone);
-        if (!wta || !open || today < event.start_date || today > event.end_date) continue;
+        // The calendar starts with the main draw. A published qualifying draw can start several days earlier.
+        const earliest = event.draws?.QS ? addDays(event.start_date, -WTA_DRAW_LOOKAHEAD_DAYS) : event.start_date;
+        if (!wta || !open || today < earliest || today > event.end_date) continue;
         try {
             const next = { key: event.key, name: event.name, flag: flags[event.country] || "", timeZone,
-                start: event.start_date, end: event.end_date,
+                start: earliest, end: event.end_date,
                 source: `https://wtafiles.wtatennis.com/pdf/draws/${wta[2]}/${wta[1]}/OP.pdf` };
-            const days = await fromWta(fetcher, next, wta[1], wta[2], today);
+            const from = today <= event.start_date ? earliest : today;
+            const days = await fromWta(fetcher, next, wta[1], wta[2], from, addDays(today, 1));
             const playable = days.filter(date => date.courts.length);
             if (playable.length) {
                 await enrich(playable);
+                // Retain published qualifying days when the main draw begins.
+                next.start = [event.start_date, saved[event.key]?.start, ...playable.map(date => date.date)]
+                    .filter(Boolean).sort()[0];
                 snapshotNext[event.key] = mergeSchedule(next, saved[event.key], playable);
             }
             checked++;

@@ -39,19 +39,21 @@ def _manual_slam_lists(today, ranking_weeks, updates, models):
         initial_cutoff = entry.get("directAcceptanceCutoff", max(direct))
         cutoff = original["cutoff"] if original.get("deadline") == deadline else initial_cutoff
         qualifying = entries.get(url + "#qual", {})
-        roster = {row[4] for row in entry["main"]}
-        live = next((
-            model for model in models
-            if f"{model.get('wta_id')}:{model.get('year')}" == key
-            and model.get("sources", {}).get("qualifying") == qualifying.get("source")
-            and model.get("qualifyingAsOf", "") >= qualifying.get("asOf", "")
-            and (model.get("verified", {}).get("qualifying") or model.get("retained"))
-            and len(model.get("qualifying", ())) == 128
-        ), None)
-        if live:
-            roster.update(row["id"] for row in live["qualifying"])
-        else:
-            roster.update(row[4] for row in qualifying.get("qualifying", []))
+        roster = set()
+        for side, saved in (("main", entry), ("qualifying", qualifying)):
+            live = next((
+                model for model in models
+                if f"{model.get('wta_id')}:{model.get('year')}" == key
+                and model.get("sources", {}).get(side) == saved.get("source")
+                and saved.get("source")
+                and saved.get("asOf", "") <= model.get(f"{side}AsOf", "") <= today.isoformat()
+                and (model.get("verified", {}).get(side) or model.get("retained"))
+                and (104 <= len(model.get(side, ())) <= 112 if side == "main" else len(model.get(side, ())) == 128)
+            ), None)
+            if live:
+                roster.update(row["id"] for row in live[side])
+            else:
+                roster.update(row[4] for row in saved.get(side, []))
         updates[key] = {"name": entry["name"], "level": entry["level"], "start": start, "end": entry["endDate"],
                         "deadline": deadline, "cutoff": cutoff, "cutoff_source": "main_draw",
                         "source": entry["source"], "roster": sorted(roster)}

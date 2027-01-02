@@ -123,8 +123,8 @@
                 .map(player => nameKey(drawName('wta', player.wta_id, player.name))).filter(Boolean));
             const main = published('MDS'), qual = published('QS');
             const replacements = [];
-            // The main draw in Entry Lists takes precedence over an older shared roster.
-            const manualMain = window.WTARG_DATA.manualTournaments?.entryLists?.[key]?.main;
+            const fallback = window.WTARG_DATA.manualTournaments?.entryLists?.[key];
+            const manualMain = fallback?.main && entryListForModel(fallback, model, 'main').main;
             for (const [type, field] of [['MAIN', 'main'], ['QUAL', 'qualifying']]) {
                 const manual = field === 'main' && manualMain?.length;
                 const list = manual ? manualMain.map(([name, country, , , id]) => ({ name, country, id })) : model[field];
@@ -247,7 +247,7 @@
 
         for (const [edition, fallback] of manualQualifyingLists) {
             const model = wta?.models?.find(item => wtaId('https://www.wtatennis.com' + item.player_list_path) === edition);
-            const list = qualifyingListForModel(fallback, model);
+            const list = entryListForModel(fallback, model, 'qualifying');
             const sameDraw = row => ['QUAL', 'ALT'].includes(row.type) && wtaId(row.key) === edition;
             const confirmed = rows.filter(row => row.confirmed && sameDraw(row));
             rows = rows.filter(row => !sameDraw(row));

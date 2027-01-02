@@ -29,7 +29,8 @@ def season(key, event):
     if key.startswith("w-sl-"):
         return int(parts[4] if parts[3] == "01a" else parts[3])
     if key.startswith("w-itf-") and key != "w-itf-ken-2025-003":
-        return int(parts[3])
+        # Older ITF page keys use the edition before the year (w-itf-tha-01a-2024).
+        return int(parts[3] if parts[3].isdigit() and len(parts[3]) == 4 else parts[4])
     return int(event["end"][:4])
 
 

@@ -2,8 +2,9 @@ import { addDays, freshSpecialRankings, monday, rankingDates, slug, specialRanks
 import { projectSeeds } from "./wta-ranking-weeks.mjs";
 import { decodeHTML } from "entities";
 import manualTournaments from "../../web/manual-tournaments.json" with { type: "json" };
+import singlesSnapshot from "../../web/ao27-singles.json" with { type: "json" };
 import qualifyingSnapshot from "../../web/ao27-qualifying.json" with { type: "json" };
-import { readQualifyingPdf } from "./ao-qualifying.mjs";
+import { readEntryPdfs } from "./ao-qualifying.mjs";
 
 const LEVELS = new Set(["WTA 125", "WTA 250", "WTA 500", "WTA 1000", "Finals", "WTA Finals", "Grand Slam"]);
 const titleCase = value => String(value).toLowerCase().replace(/(^|[\s'-])\p{L}/gu, letter => letter.toUpperCase());
@@ -31,17 +32,18 @@ export function createEntryJob(nowMs = Date.now()) {
 async function australianOpenEntries(tournament, path, io, old) {
     // The main and qualifying lists share the main event's edition key.
     const key = "https://www.wtatennis.com" + path;
-    const main = manualTournaments.entryLists[key], config = manualTournaments.entryLists[key + "#qual"];
-    let qualifying = config && { ...config, ...qualifyingSnapshot };
-    if (!main && !qualifying) return null;
-    if (qualifying && io.fetchQualifyingPdf) {
+    const config = manualTournaments.entryLists[key], qualifyingConfig = manualTournaments.entryLists[key + "#qual"];
+    if (!config || !qualifyingConfig) return null;
+    let main = { ...config, ...singlesSnapshot }, qualifying = { ...qualifyingConfig, ...qualifyingSnapshot };
+    if (io.fetchEntryPdf) {
         try {
-            const bytes = await io.fetchQualifyingPdf(qualifying.source);
-            const latest = await readQualifyingPdf(bytes, qualifying, old, () => io.loadRankings(main.entryRankDate));
-            qualifying = { ...config, ...latest };
+            const [singles, qualifiers] = await Promise.all([io.fetchEntryPdf(main.source), io.fetchEntryPdf(qualifying.source)]);
+            const latest = await readEntryPdfs(singles, qualifiers, main, qualifying, old, () => io.loadRankings(main.entryRankDate));
+            main = { ...config, ...latest.main };
+            qualifying = { ...qualifyingConfig, ...latest.qualifying };
         } catch (error) {
             // A broken or older PDF must never roll back a newer accepted roster.
-            if (old?.qualifyingAsOf >= qualifying.asOf) throw error;
+            if (old?.mainAsOf >= main.asOf || old?.qualifyingAsOf >= qualifying.asOf) throw error;
         }
     }
     const sources = {}, complete = {}, ids = new Set();
@@ -63,7 +65,8 @@ async function australianOpenEntries(tournament, path, io, old) {
     if (qualifying?.alternates?.length) model.alternates = players(qualifying, "alternates");
     if (main?.withdrawals?.length) model.mainWithdrawals = main.withdrawals;
     if (qualifying?.withdrawals?.length) model.withdrawals = qualifying.withdrawals;
-    if (qualifying) model.qualifyingAsOf = qualifying.asOf;
+    model.mainAsOf = main.asOf;
+    model.qualifyingAsOf = qualifying.asOf;
     return model;
 }
 
@@ -341,7 +344,11 @@ export async function advanceEntryJob(job, io, previousModels = []) {
             const australianOpen = String(group.id) === "901";
             let parsed;
             try {
-                if (australianOpen && io.fetchQualifyingPdf) requests++;
+                if (australianOpen && io.fetchEntryPdf && requests > 2) {
+                    job.entry_index--;
+                    return { job, done: false };
+                }
+                if (australianOpen && io.fetchEntryPdf) requests += 2;
                 parsed = australianOpen ? await australianOpenEntries(tournament, path, io, old)
                     : await parseWorkerEntryList(await io.fetchHTML("/site" + path), tournament);
             } catch {
@@ -364,6 +371,7 @@ export async function advanceEntryJob(job, io, previousModels = []) {
                 ...(parsed.alternates ? { alternates: parsed.alternates } : {}),
                 ...(parsed.mainWithdrawals ? { mainWithdrawals: parsed.mainWithdrawals } : {}),
                 ...(parsed.withdrawals ? { withdrawals: parsed.withdrawals } : {}),
+                ...(parsed.mainAsOf ? { mainAsOf: parsed.mainAsOf } : {}),
                 ...(parsed.qualifyingAsOf ? { qualifyingAsOf: parsed.qualifyingAsOf } : {}),
                 dates: rankingDates(parsed.start, job.today, openingRank), main: parsed.main, qualifying: parsed.qualifying,
                 ...(openingRank ? { entry_rank_date: openingRank } : {}),

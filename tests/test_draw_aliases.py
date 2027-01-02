@@ -23,7 +23,7 @@ def player(source, identifier, name, country="FRA"):
     return DrawPlayer(source, identifier, name, country, "Sample MDS")
 
 
-def test_directory_reviews_unlinked_players_without_changing_the_registry(tmp_path):
+def test_directory_links_unique_full_names_and_keeps_ambiguous_names_for_review(tmp_path):
     path = tmp_path / REGISTRY
     write_player_rows(path, [])
     disha = player("itf", "800565717", "Disha Behera", "IND")
@@ -40,7 +40,7 @@ def test_directory_reviews_unlinked_players_without_changing_the_registry(tmp_pa
         queries.append((params["name"], params["page"]))
         results = {
             "shinde": [[(336987, "Prisha Nikhil Shinde", "IND"), (336988, "Riddhi Shinde", "IND")],
-                       [(123459, "Prisha Nikhil Shinde", "USA"), (123460, "Prisha Shinde", "IND")]],
+                       [(123459, "Prisha Nikhil Shinde", "USA"), (123460, "Riddhi Shinde", "IND")]],
             "behera": [[(335401, "Disha Behera", "IND")]],
         }[params["name"]]
         content = [{"id": pid, "fullName": name, "countryCode": country}
@@ -56,17 +56,56 @@ def test_directory_reviews_unlinked_players_without_changing_the_registry(tmp_pa
     cache = review_wta_directory(tmp_path, client, aliases, {}, today)
     assert queries == [("shinde", 0), ("shinde", 1), ("behera", 0)]
     review = new_unlinked_draw_players(tmp_path, aliases["unlinked"])
-    assert {row["id"]: row["candidate_ids"] for row in review} == {
-        disha.identifier: ["335401"], shinde.identifier: ["336987"], riddhi.identifier: ["336988"],
-    }
-    assert path.read_bytes() == saved
-    assert aliases["linked"] == 0
+    assert {row["id"]: row["candidate_ids"] for row in review} == {riddhi.identifier: ["123460", "336988"]}
+    assert aliases["linked"] == 2
+    assert path.read_bytes() != saved
+    index = PlayerIdentityIndex(load_player_rows(path))
+    assert index.by_itf_id[disha.identifier].wta_id == "335401"
+    assert index.by_itf_id[shinde.identifier].wta_id == "336987"
+    assert index.by_itf_id[shinde.identifier].wta_name == "Prisha Nikhil Shinde"
+    assert not index.by_itf_id[riddhi.identifier].wta_id
+    assert set(cache) == {riddhi.identifier}
+    saved = path.read_bytes()
     repeat = update_draw_registry(path, [shinde, riddhi], [])
     repeat["unavailable"] = []
     assert review_wta_directory(tmp_path, client, repeat, cache, today) == cache
     assert repeat["directory"]["requests"] == 0
     assert not new_unlinked_draw_players(tmp_path, repeat["unlinked"])
-    assert len(repeat["unlinked"]) == 3
+    assert len(repeat["unlinked"]) == 1
+    assert path.read_bytes() == saved
+
+
+def test_directory_links_cached_exact_matches_but_preserves_id_and_name_conflicts(tmp_path):
+    path = tmp_path / REGISTRY
+    candidates = [
+        ("800100001", "Alicia Lopez", "ARG", "123450"),
+        ("800100002", "Maria Diaz", "ARG", "123451"),
+        ("800100003", "Maria Diaz", "ESP", "123452"),
+        ("800100004", "Julia Gomez", "ARG", "123457"),
+        ("800100005", "Sofia Castro", "ARG", "123453"),
+        ("800100006", "Ana Green", "", "123454"),
+    ]
+    records = [{"player_key": "wta:123456", "wta_id": "123456", "display_name": "Other player",
+                "additional_wta_ids": ["123457"]}]
+    prior = {}
+    for pid, name, country, wid in candidates:
+        records.append({"player_key": "itf:" + pid, "itf_id": pid, "display_name": f"{name} ({country})",
+                        "itf_name": name, "country": country})
+        prior[pid] = {"name": name, "country": country, "firstPlayed": "2026-12-10",
+                      "checked": "2026-12-25", "matches": {wid: name}}
+    write_player_rows(path, records)
+    aliases = update_draw_registry(path, [], [])
+    aliases["unavailable"] = []
+    aliases["unlinked"].append({"id": "800100005", "source": "itf", "candidate_ids": ["123455"]})
+    client = Mock()
+    cache = review_wta_directory(tmp_path, client, aliases, prior, date(2026, 12, 27))
+    client.paced_request.assert_not_called()
+    assert aliases["linked"] == 1
+    updated = PlayerIdentityIndex(load_player_rows(path))
+    assert updated.by_itf_id["800100001"].wta_id == "123450"
+    assert set(cache) == set(prior) - {"800100001"}
+    assert {r["id"] for r in aliases["unlinked"]} == set(cache)
+    assert all(not updated.by_itf_id[pid].wta_id for pid in cache)
 
 
 def test_directory_retries_incomplete_searches_and_rechecks_empty_results(tmp_path):

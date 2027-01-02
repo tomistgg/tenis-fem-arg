@@ -900,7 +900,7 @@ def import_cloudflare_wta_entries(
                 entry_rank = player.get("entry_rank")
                 if isinstance(entry_rank, int) and 1 <= entry_rank <= 750:
                     row.update(rank=f"{entry_rank} (SR)", rank_num=entry_rank)
-            elif side == "qualifying" and model.get("qualifyingAsOf") and player.get("entry_type") == "other":
+            elif side in ("main", "qualifying") and model.get(f"{side}AsOf") and player.get("entry_type") == "other":
                 row["rank"] = f"{rank} (WC)"
             rows.append(row)
         if not manual_order:
