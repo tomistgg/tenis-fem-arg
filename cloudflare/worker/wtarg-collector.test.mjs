@@ -1123,6 +1123,7 @@ test("a paid publication uses a separate reserve for the approved day only", asy
     assert.equal((await f.call("gc", { limit: 50 }, start)).status, 429);
     await f.cleanup(start, true);
     const lease = (await f.call("claim", { websiteOnly: true }, start)).data;
+    assert.equal(lease.paidPublication, true);
     await f.cleanup(start, true);
     const plan = { ...lease, manifest: f.manifest(), sourceManifest: f.source,
         deltaBudget: { operations: 6300, batches: 788, bytes: 1900000 } };

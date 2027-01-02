@@ -24,6 +24,8 @@ from cloudflare.collector_client import (
     log_workflow_error,
 )
 from cloudflare.collector_delta import (
+    DEFAULT_PLANNING_WRITES,
+    PAID_PUBLICATION_PLANNING_WRITES,
     DeltaBudgetExceeded,
     changed_tournament_keys,
     migrate_legacy_entry_keys,
@@ -1232,8 +1234,11 @@ def collect(*, client: CollectorClient | None = None, pipeline=run_pipeline, ass
         )
         tournament_baselines = read_tournament_baselines(client, before_model, after_model)
         summary["daily_write_budget"] = read_write_budget(client)
+        planning_writes = (PAID_PUBLICATION_PLANNING_WRITES if identity_only and claim.get("paidPublication") is True
+                           else DEFAULT_PLANNING_WRITES)
         plan = write_delta_plan(before_model, after_model, work / "normalized-deltas.json",
-                                checkpoint_entry_baselines=True, tournament_baselines=tournament_baselines)
+                                max_writes=planning_writes, checkpoint_entry_baselines=True,
+                                tournament_baselines=tournament_baselines)
         migration = None
         budget = summary["daily_write_budget"]
         if full_collection and budget and plan["operationsByTable"].get("wtarg_entries"):
